@@ -10,12 +10,12 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use weavr_client::{
-    Account, AttachEvent, ConnectError, Connection, Held, LinkState, RemoteStatus, Request, Response, SessionView, StatePaths,
-    WorkspaceView, connect, connect_or_start, held_grants, load_account,
+    Account, AttachEvent, ConnectError, Connection, Held, LinkState, QuestionView, RemoteStatus, Request, Response, SessionView,
+    StageView, StatePaths, WorkspaceView, connect, connect_or_start, held_grants, load_account,
 };
 
 /// Lines kept above the screen of a terminal.
-const HISTORY: usize = 10_000;
+pub const HISTORY: usize = 10_000;
 /// How often the service is asked how things are.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How often a lost service is looked for.
@@ -26,9 +26,9 @@ pub const RETRY_EVERY: Duration = Duration::from_secs(4);
 pub struct Look {
     pub sessions: Vec<SessionView>,
     pub workspaces: Vec<WorkspaceView>,
-    /// As the service words them; `None` if it does not know the request.
-    pub agents: Option<Value>,
-    pub questions: Option<Value>,
+    /// `None` if the service does not know the request, here and below.
+    pub agents: Option<Vec<StageView>>,
+    pub questions: Option<Vec<QuestionView>>,
     /// What this person asked teammates.
     pub asked: Option<Value>,
     pub remote: Option<RemoteStatus>,
@@ -363,10 +363,34 @@ async fn watch(
 /// Requests an older service does not know; they are not asked again.
 #[derive(Default)]
 struct Unknown {
-    agents: bool,
-    questions: bool,
+    /// How many wordings of the request it does not know.
+    agents: usize,
+    questions: usize,
     remote: bool,
     shares: bool,
+}
+
+fn is_unknown(reply: &Response) -> bool {
+    matches!(reply, Response::Error { code } if code == "invalid_request" || code == "unsupported_request")
+}
+
+/// Asks in the words of now, and an older service in those of before.
+async fn watched<T: serde::de::DeserializeOwned>(
+    conn: &mut Connection,
+    unknown: &mut usize,
+    words: [Request; 2],
+    typed: fn(Response) -> Option<Vec<T>>,
+) -> Result<Option<Vec<T>>, ConnectError> {
+    for request in words.into_iter().skip(*unknown) {
+        match conn.call(request).await? {
+            reply if is_unknown(&reply) => *unknown += 1,
+            Response::Json { value: Value::Array(list) } => {
+                return Ok(Some(list.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()));
+            }
+            reply => return Ok(typed(reply)),
+        }
+    }
+    Ok(None)
 }
 
 async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) -> Result<Look, ConnectError> {
@@ -377,24 +401,19 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
     if let Response::Workspaces { workspaces } = conn.call(Request::ListWorkspaces).await? {
         look.workspaces = workspaces;
     }
-    let old = |r: &Response| matches!(r, Response::Error { code } if code == "invalid_request" || code == "unsupported_request");
-    if !unknown.agents {
-        let reply = conn.call(Request::AgentStages).await?;
-        unknown.agents = old(&reply);
-        if let Response::Json { value } = reply {
-            look.agents = Some(value);
-        }
-    }
-    if !unknown.questions {
-        let reply = conn.call(Request::OpenQuestions).await?;
-        unknown.questions = old(&reply);
-        if let Response::Json { value } = reply {
-            look.questions = Some(value);
-        }
-    }
+    look.agents = watched(conn, &mut unknown.agents, [Request::Stages, Request::AgentStages], |reply| match reply {
+        Response::Stages { stages } => Some(stages),
+        _ => None,
+    })
+    .await?;
+    look.questions = watched(conn, &mut unknown.questions, [Request::Questions, Request::OpenQuestions], |reply| match reply {
+        Response::Questions { questions } => Some(questions),
+        _ => None,
+    })
+    .await?;
     if !unknown.remote {
         let reply = conn.call(Request::RemoteStatus {}).await?;
-        unknown.remote = old(&reply);
+        unknown.remote = is_unknown(&reply);
         if let Response::Remote(status) = reply {
             look.remote = Some(*status);
         }
@@ -410,7 +429,7 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
     }
     if !unknown.shares {
         let reply = conn.call(Request::SharesHere).await?;
-        unknown.shares = old(&reply);
+        unknown.shares = is_unknown(&reply);
         if let Response::Shares { shares } = reply {
             look.shares = shares;
         }
@@ -494,7 +513,7 @@ mod tests {
         let mut told = Told::default();
         let quiet = Look::default();
         let mut agents = quiet.clone();
-        agents.agents = Some(serde_json::json!([{"stage": "idle"}]));
+        agents.agents = Some(Vec::new());
         let heard = |told: &mut Told, look: &Look| (0..5).filter(|_| told.is_news(look)).count();
         assert_eq!(heard(&mut told, &quiet), usize::from(weavr_app_model::watch::SURE));
         assert_eq!(heard(&mut told, &agents), usize::from(weavr_app_model::watch::SURE));

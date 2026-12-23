@@ -18,15 +18,17 @@ use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{Project, Terminal};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
-use weavr_client::{RelayError, RemoteStatus, Request, Response};
+use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
 
+use super::field::Field;
+use super::layouts::Stored;
 use super::overlay::{Dialog, Overlay};
 use super::style::{REM, Style, t, tf};
 use super::team_view::Desk;
 use super::terminal::{TerminalEvent, TerminalView};
 use super::updates_view::Updates;
-use crate::link::{Link, Look, Trouble, Update};
+use crate::link::{End, Link, Look, Trouble, Update};
 use crate::shares::Shares;
 
 pub const TITLE_HEIGHT: f32 = 44.;
@@ -82,6 +84,8 @@ pub struct Shell {
     pub look: Look,
     pub watch: Watch,
     pub questions: Vec<Question>,
+    /// Answers being written, by question. They stay when the panel is closed.
+    pub written: HashMap<String, Entity<Field>>,
     /// What this person asked teammates, the newest first.
     pub asked: Vec<Asked>,
     /// Answers nobody has looked at yet.
@@ -118,8 +122,10 @@ pub struct Shell {
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
     pub drag: Option<SplitHandle>,
-    /// What this app started in which terminal.
-    started: HashMap<String, Choice>,
+    /// Terminals by id, also ended ones that are still in a pane.
+    pub known: HashMap<String, SessionView>,
+    /// The layouts as the service has them, by project.
+    pub stored: HashMap<String, Stored>,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
     /// Since when the card shows its question.
@@ -177,7 +183,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("no_agent", "refused.no_agent"),
     ("unverified", "refused.unverified"),
     ("empty_question", "asked.empty"),
-    ("not_linked", "asked.not_linked"),
+    ("not_linked", "refused.not_linked"),
+    ("cannot_answer", "questions.cannot_answer"),
     ("server:unreachable", "refused.relay_unreachable"),
     ("server:unauthenticated", "refused.relay_unauthorized"),
     ("server:device_only", "refused.relay_unauthorized"),
@@ -245,6 +252,7 @@ impl Shell {
             look: Look::default(),
             watch: Watch::default(),
             questions: Vec::new(),
+            written: HashMap::new(),
             asked: Vec::new(),
             unread: HashSet::new(),
             later: HashMap::new(),
@@ -269,7 +277,8 @@ impl Shell {
             tree_at: 0,
             column_over: false,
             drag: None,
-            started: HashMap::new(),
+            known: HashMap::new(),
+            stored: HashMap::new(),
             empty_at: 0,
             card: None,
             updates: Updates::default(),
@@ -341,7 +350,8 @@ impl Shell {
 
     fn on_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         self.look = look;
-        let samples = self.look.agents.as_ref().map(samples).unwrap_or_default();
+        self.learn(self.look.sessions.clone());
+        let samples = self.look.agents.iter().flatten().map(sample).collect();
         let news = self.watch.observe(now_ms(), samples);
         self.refresh(window);
         for (id, news) in news {
@@ -355,6 +365,8 @@ impl Shell {
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
+        let layout = self.open.as_ref().map(|o| &o.layout);
+        self.known.retain(|id, _| running.contains(id.as_str()) || layout.is_some_and(|l| panes::tab_of(l, id).is_some()));
     }
 
     /// Builds the list of terminals from the last look and the open layout.
@@ -428,7 +440,7 @@ impl Shell {
 
     /// The name of a terminal, also of one that has just ended.
     pub fn terminal_name(&self, id: &str) -> Option<String> {
-        self.look.sessions.iter().find(|s| s.id == id).map(|s| s.alias.clone())
+        self.known.get(id).map(|s| s.alias.clone())
     }
 
     // ---- telling the person ----
@@ -506,7 +518,7 @@ impl Shell {
     }
 
     fn on_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let list = self.look.questions.as_ref().map(questions::read).unwrap_or_default();
+        let list = self.look.questions.as_deref().map(questions::read).unwrap_or_default();
         let known: HashSet<String> = self.questions.iter().filter(|q| q.needs_owner()).map(|q| q.id.clone()).collect();
         for q in list.iter().filter(|q| q.needs_owner() && !known.contains(&q.id)) {
             if !window.is_window_active() && self.settings.tell_questions {
@@ -514,6 +526,7 @@ impl Shell {
             }
         }
         self.later.retain(|id, _| list.iter().any(|q| q.id == *id));
+        self.written.retain(|id, _| list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
         self.questions = list;
         let first = self.waiting_question().map(|q| q.id.clone());
         if self.card.as_ref().map(|(id, _)| id) != first.as_ref() {
@@ -612,12 +625,10 @@ impl Shell {
             return;
         }
         self.opening = Some(key);
-        let request = Request::OpenWorkspace { path, cols: 100, rows: 30 };
-        self.try_ask(request, window, cx, |this, reply, window, cx| {
+        self.load_layout(path, window, cx, |this, found, window, cx| {
             this.opening = None;
-            match reply {
-                Ok(Response::Workspace { path, layout, .. }) => this.on_opened(path, *layout, window, cx),
-                Ok(_) => {}
+            match found {
+                Ok((path, layout)) => this.on_opened(path, layout, window, cx),
                 Err(code) => {
                     this.say_refusal(&code, cx);
                     this.arrange(window, cx);
@@ -678,23 +689,10 @@ impl Shell {
             TerminalEvent::Menu(at) => self.open_terminal_menu(id, *at, window, cx),
             TerminalEvent::Typed => self.watch.looked_at(id),
             TerminalEvent::Again => {
-                let pane = self.open.as_ref().and_then(|o| panes::tab_of(&o.layout, id)).map(|(_, pane)| pane);
-                if let Some(pane) = pane {
-                    let choice = self.started.get(id).cloned().unwrap_or_else(shell_choice);
-                    self.start(choice, Place::Pane(pane), window, cx);
-                }
+                self.start_again(id, window, cx);
             }
             TerminalEvent::Ended => cx.notify(),
         }
-    }
-
-    pub fn save_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            let request = Request::SaveLayout { path: open.path.clone(), layout: open.layout.clone() };
-            self.ask(request, window, cx, |_, _, _, _| {});
-        }
-        self.refresh(window);
-        cx.notify();
     }
 
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -706,26 +704,9 @@ impl Shell {
             cx.dismiss_system_notification(&id).detach();
         }
         self.refresh(window);
-        // The terminal interface may have changed the same layout meanwhile.
-        let Some(open) = self.open.as_ref().filter(|_| matches!(self.service, Service::Up)) else { return };
-        let request = Request::OpenWorkspace { path: open.path.clone(), cols: 100, rows: 30 };
-        self.try_ask(request, window, cx, |this, reply, window, cx| {
-            let Ok(Response::Workspace { path, layout, .. }) = reply else { return };
-            let key = workspace_key(&path);
-            let ended: HashSet<String> = this.shown_ended(cx);
-            if let Some(open) = this.open.as_mut().filter(|o| o.key == key && o.layout != *layout && ended.is_empty()) {
-                open.layout = *layout;
-                this.arrange(window, cx);
-                if this.overlay.is_none() {
-                    this.focus_terminal(window, cx);
-                }
-            }
-        });
-    }
-
-    fn shown_ended(&self, cx: &Context<Self>) -> HashSet<String> {
-        let ended = self.views.iter().filter(|(_, (view, _))| view.read(cx).end().is_some());
-        ended.map(|(id, _)| id.clone()).collect()
+        if matches!(self.service, Service::Up) {
+            self.look_at_layout(window, cx);
+        }
     }
 
     // ---- going somewhere ----
@@ -833,20 +814,43 @@ impl Shell {
         let by_tab = open.layout.active().filter(|_| place != Place::Tab).and_then(|tab| panes::name_in_tab(tab, alias));
         let by_program = || choice.name.as_deref().and_then(weavr_types::Alias::from_text).map(|a| a.free(taken).to_string());
         let name = by_tab.or_else(by_program);
-        let request = Request::StartSession {
-            alias: name,
-            program: choice.program.clone(),
-            args: choice.args.clone(),
-            cwd: open.path.clone(),
-            cols: 100,
-            rows: 30,
+        self.start_named(name, choice.program, choice.args, place, window, cx);
+    }
+
+    /// Whether it is known what to start again in a pane whose program has ended.
+    pub fn can_start_again(&self, id: &str) -> bool {
+        self.known.contains_key(id) && !self.look.older
+    }
+
+    /// The same program under the same name, in the pane where it ended. When only the view was
+    /// cut off, the program may still run: then it is looked at again.
+    pub fn start_again(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(End::Exited(_)) = self.views.get(id).and_then(|(view, _)| view.read(cx).end()) else {
+            self.views.remove(id);
+            self.arrange(window, cx);
+            return self.focus_terminal(window, cx);
         };
+        let pane = self.open.as_ref().and_then(|o| panes::tab_of(&o.layout, id)).map(|(_, pane)| pane);
+        let (Some(pane), Some(ended)) = (pane, self.known.get(id).filter(|_| self.can_start_again(id)).cloned()) else { return };
+        self.start_named(Some(ended.alias), ended.program, ended.args, Place::Pane(pane), window, cx);
+    }
+
+    fn start_named(
+        &mut self,
+        alias: Option<String>,
+        program: Option<String>,
+        args: Vec<String>,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.open else { return };
+        let request = Request::StartSession { alias, program, args, cwd: open.path.clone(), cols: 100, rows: 30 };
         let key = open.key.clone();
         let split_from = open.layout.active().map(|tab| tab.focus);
         self.ask(request, window, cx, move |this, reply, window, cx| {
             let Response::Session { session } = reply else { return };
             let Ok(id) = SessionId::parse(&session.id) else { return };
-            this.started.insert(session.id.clone(), choice);
             // The person may have gone to another project meanwhile; the terminal runs there.
             let Some(open) = this.open.as_mut().filter(|o| o.key == key) else { return };
             let layout = &mut open.layout;
@@ -864,6 +868,7 @@ impl Shell {
                 layout.tabs[tab].focus = pane;
             }
             this.alone = None;
+            this.learn(vec![(*session).clone()]);
             this.look.sessions.push(*session);
             this.save_layout(window, cx);
             this.arrange(window, cx);
@@ -1211,16 +1216,8 @@ fn child_name(child: &weavr_types::Child) -> Option<String> {
     child.name.as_ref().map(|n| format!("{sign}{n}"))
 }
 
-/// The agents in a reply to `AgentStages`.
-fn samples(reply: &serde_json::Value) -> Vec<Sample> {
-    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
-    let one = |a: &serde_json::Value| Sample {
-        id: text(&a["session_id"]),
-        agent: text(&a["name"]),
-        stage: serde_json::from_value(a["stage"].clone()).ok(),
-        background: serde_json::from_value(a["background"].clone()).ok(),
-    };
-    reply.as_array().into_iter().flatten().map(one).collect()
+fn sample(agent: &StageView) -> Sample {
+    Sample { id: agent.session_id.clone(), agent: agent.name.clone(), stage: agent.stage, background: agent.background.clone() }
 }
 
 pub fn style_for(settings: &Settings, appearance: gpui::WindowAppearance) -> Style {

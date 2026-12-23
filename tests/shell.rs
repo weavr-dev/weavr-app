@@ -9,12 +9,12 @@ use std::rc::Rc;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 use support::*;
-use weavr_app::link::{Trouble, Update};
+use weavr_app::link::{End, Trouble, Update};
 use weavr_app::program::BUILD;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Service, Shell, now_ms};
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
-use weavr_types::{ApprovalMode, Capability, Layout, SplitDir, workspace_key};
+use weavr_types::{ApprovalMode, Capability, Layout, SessionState, SplitDir, workspace_key};
 
 #[gpui::test]
 fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppContext) {
@@ -239,7 +239,7 @@ fn a_question_is_accepted_from_its_card_and_never_by_a_key_for_the_terminal(cx: 
     fake.run(cx);
     assert_eq!(accepts(&fake), 1);
     // The card goes, with the button that had the keyboard: the terminal has it again.
-    fake.look.questions = Some(json!([]));
+    fake.look.questions = Some(Vec::new());
     fake.show(cx);
     press(cx, "x");
     fake.run(cx);
@@ -262,9 +262,9 @@ fn a_click_meant_for_what_was_there_before_accepts_nothing(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_question_with_something_missing_cannot_be_accepted(cx: &mut TestAppContext) {
-    for missing in ["from_device", "expires_ms", "way"] {
+    for (missing, nothing) in [("from_device", json!("")), ("expires_ms", json!(0)), ("way", json!(null))] {
         let (mut fake, shell, cx) = at_work(cx);
-        fake.question(|q| q[missing] = serde_json::Value::Null);
+        fake.question(|q| q[missing] = nothing);
         fake.show(cx);
         assert!(!click(cx, "Accept"), "{missing}");
         assert!(click(cx, "Read it"));
@@ -608,4 +608,147 @@ fn an_agent_that_cannot_be_asked_is_not_offered(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
     fake.run(cx);
     assert!(!click(cx, "Ask its agent"));
+}
+
+/// Tests (2) has ended by itself with code 3 before the app was opened.
+fn with_an_ended_one(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    at_work_after(cx, |fake| {
+        let mut ended = fake.look.sessions.remove(1);
+        ended.state = SessionState::Exited;
+        ended.program = Some("cmd.exe".into());
+        ended.args = vec!["/d".into(), "/k".into(), "npm test".into()];
+        fake.ended = vec![ended];
+    })
+}
+
+fn end(fake: &Fake, n: u8, how: End) {
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
+    attach.screen.parser().process(b"3 tests failed");
+    *attach.screen.ended.lock().unwrap() = Some(how);
+    attach.dirty.send(()).unwrap();
+}
+
+const STARTS: fn(&Request) -> bool = |r| matches!(r, Request::StartSession { .. });
+
+#[gpui::test]
+fn an_ended_program_shows_its_last_screen_and_starts_again_as_it_was(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_one(cx);
+    assert!(fake.attached.iter().any(|a| a.id == id(2)), "its last screen is asked for");
+    end(&fake, 2, End::Exited(Some(3)));
+    fake.run(cx);
+    assert!(cx.debug_bounds("words The program ended with code 3.").is_some());
+    shell.read_with(cx, |s, _| assert!(s.terminal(&id(2)).is_none() && s.terminal_name(&id(2)).as_deref() == Some("tests")));
+    // It stays through every look, until somebody decides.
+    fake.show(cx);
+    assert!(click(cx, "Start again"));
+    fake.run(cx);
+    let started = fake.asked.iter().find(|r| STARTS(r)).unwrap();
+    let Request::StartSession { alias, program, args, .. } = started else { unreachable!() };
+    assert_eq!((alias.as_deref(), program.as_deref()), (Some("tests"), Some("cmd.exe")));
+    assert_eq!(args.join(" "), "/d /k npm test");
+    let tab = &fake.layout(API).tabs[0];
+    assert_eq!(weavr_app_model::panes::terminals_in(tab).len(), 2);
+    assert!(!weavr_app_model::panes::terminals_in(tab).contains(&id(2)), "in the pane where it was");
+}
+
+#[gpui::test]
+fn an_ended_program_can_be_put_away(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = with_an_ended_one(cx);
+    end(&fake, 2, End::Exited(Some(3)));
+    fake.run(cx);
+    assert!(click(cx, "Close"));
+    fake.run(cx);
+    assert_eq!(weavr_app_model::panes::terminals_in(&fake.layout(API).tabs[0]), [id(1)]);
+    assert_eq!(fake.count(STARTS), 0);
+}
+
+/// Its program may still run: a second one would work on the same files.
+#[gpui::test]
+fn a_view_that_was_cut_off_is_looked_at_again_and_starts_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    end(&fake, 1, End::CutOff);
+    fake.run(cx);
+    let before = fake.attached.len();
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!((fake.attached.len(), fake.count(STARTS)), (before + 1, 0));
+}
+
+const SAVES: fn(&Request) -> bool = |r| matches!(r, Request::SaveLayout { .. });
+
+#[gpui::test]
+fn quick_changes_are_saved_one_after_the_other(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| {
+        for name in ["one", "two", "three"] {
+            s.open.as_mut().unwrap().layout.tabs[0].title = Some(name.into());
+            s.save_layout(window, cx);
+        }
+    });
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs[0].title.as_deref(), Some("three"));
+    assert_eq!(fake.count(SAVES), 2, "what was overtaken is not sent");
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty()));
+}
+
+/// The terminal interface has the same project open.
+#[gpui::test]
+fn a_change_from_elsewhere_is_shown_and_not_written_over(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let theirs = tab_with(3);
+    fake.layouts[0].1 = theirs.clone();
+    fake.revision += 1;
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(0, window, cx));
+    fake.run(cx);
+    assert_eq!(fake.layout(API), &theirs);
+    shell.read_with(cx, |s, _| {
+        assert_eq!(s.open.as_ref().unwrap().layout, theirs);
+        assert_eq!(s.messages.len(), 1);
+    });
+}
+
+/// After an update of the service the same layout can have another number.
+#[gpui::test]
+fn another_number_for_the_same_layout_loses_nothing(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.revision += 7;
+    shell.update_in(cx, |s, window, cx| {
+        s.open.as_mut().unwrap().layout.tabs[0].title = Some("mine".into());
+        s.save_layout(window, cx);
+    });
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs[0].title.as_deref(), Some("mine"));
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty()));
+}
+
+#[gpui::test]
+fn where_no_agent_can_answer_its_owner_writes_the_answer(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.question(|q| q["way"] = json!("yourself"));
+    fake.show(cx);
+    assert!(!click(cx, "Accept"));
+    assert!(click(cx, "Write the answer"));
+    fake.run(cx);
+    read_it();
+    let sent = |fake: &Fake| fake.count(|r| matches!(r, Request::InboxRelease { text: Some(t), .. } if t == "In refunds."));
+    assert!(click(cx, "Send the answer"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::InboxRelease { .. })), 0, "nothing was written yet");
+    shell.update_in(cx, |s, window, cx| {
+        let field = s.written["req_1"].read(cx).focus.clone();
+        window.focus(&field, cx);
+    });
+    cx.simulate_input("In refunds.");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(sent(&fake), 0, "it cannot be taken back: only the button sends");
+    // Put aside and opened again, the words are still there.
+    shell.update_in(cx, |s, window, cx| {
+        s.close_overlay(window, cx);
+        s.open_questions(Some("req_1".into()), window, cx);
+    });
+    read_it();
+    assert!(click(cx, "Send the answer"));
+    fake.run(cx);
+    assert_eq!(sent(&fake), 1);
 }

@@ -176,6 +176,12 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     room.look("menu of a project", cx);
     fake.shared = json!([{"session_id": "ses_far", "owner": "elif", "alias": "payments", "device": "laptop",
         "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]}]);
+    fake.question(|q| q["way"] = json!("yourself"));
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    room.look("nobody can answer it", cx);
+    shell.update_in(cx, |s, window, cx| s.write_answer("req_1", window, cx));
+    room.look("writing an answer", cx);
     let statuses = ["sending", "delivered", "pending_approval", "answered", "declined", "cancelled", "offline"];
     fake.sent = statuses
         .map(|s| {

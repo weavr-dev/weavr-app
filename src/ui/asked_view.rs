@@ -2,7 +2,7 @@
 use std::time::Instant;
 
 use gpui::{ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*};
-use weavr_app_model::asked::{Asked, State};
+use weavr_app_model::asked::{Asked, By, State};
 use weavr_client::Request;
 
 use super::parts::{Kind, button, small, wrap};
@@ -36,7 +36,7 @@ impl Shell {
             State::Arrived => tf(cx, "asked.arrived", &who),
             State::WaitsForOwner => tf(cx, "asked.waits_for_owner", &who),
             State::Ended(how) => tf(cx, how, &who),
-            State::Answered { text, apart } => {
+            State::Answered { text, by } => {
                 content = content
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "asked.answer"))))
                     .child(self.draw_text(text.clone().into(), cx));
@@ -47,7 +47,11 @@ impl Shell {
                         this.say(t(cx, "team.copied"), None, false, cx);
                     },
                 )));
-                t(cx, if *apart { "asked.from_apart" } else { "asked.from_agent" })
+                match by {
+                    By::Agent => t(cx, "asked.from_agent"),
+                    By::Apart => t(cx, "asked.from_apart"),
+                    By::Owner => tf(cx, "asked.from_owner", &who),
+                }
             }
         };
         if a.waits() {

@@ -71,6 +71,15 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     .expect("it did not end");
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
 
+    // Its last screen is still there for a window that is opened later, in a pane of another size.
+    let mut later = link.attach(&session.id);
+    later.send.send(Send::Resize(60, 10)).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(20), async { while later.dirty.recv().await.is_some() {} });
+    ended.await.expect("the last screen did not come");
+    assert_eq!(later.screen.end(), Some(End::Exited(Some(3))));
+    let seen = later.screen.parser().screen().contents();
+    assert!(seen.contains("onetwo"), "{seen}");
+
     shutdown(&paths).await.unwrap();
     until(&mut updates, |u| (*u == Update::Down(Trouble::Lost)).then_some(())).await;
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));

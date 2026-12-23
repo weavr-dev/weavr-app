@@ -9,13 +9,17 @@ use weavr_app::link::{Attach, Ends, Link, Look, Send, Update};
 use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
-use weavr_client::{Account, LinkState, RelayError, Request, Response, SessionView, UpdateView, WorkspaceView};
+use weavr_client::{Account, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WorkspaceView};
 use weavr_types::{Layout, SessionId, SessionState, SplitDir, workspace_key};
 
 pub struct Fake {
     pub ends: Ends,
     pub updates: UnboundedSender<Update>,
     pub layouts: Vec<(PathBuf, Layout)>,
+    /// Counts the changes of layouts, whoever makes them.
+    pub revision: u64,
+    /// Sessions that ended and whose last screen is there.
+    pub ended: Vec<SessionView>,
     pub look: Look,
     pub asked: Vec<Request>,
     pub attached: Vec<Attach>,
@@ -43,6 +47,8 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         exit_code: None,
         pid: None,
         description: None,
+        program: None,
+        args: Vec::new(),
     }
 }
 
@@ -68,16 +74,21 @@ impl Fake {
                     self.layouts.len() - 1
                 });
                 let (path, layout) = self.layouts[at].clone();
-                Response::Workspace { path, layout: Box::new(layout), sessions: Vec::new() }
+                Response::Workspace { path, layout: Box::new(layout), sessions: self.ended.clone(), revision: self.revision }
             }
-            Request::SaveLayout { path, layout } => {
+            Request::SaveLayout { revision, .. } if *revision != Some(self.revision) => {
+                Response::Error { code: "layout_changed".into() }
+            }
+            Request::SaveLayout { path, layout, .. } => {
                 let at = self.layouts.iter().position(|(p, _)| find(p) == find(path)).unwrap();
                 self.layouts[at].1 = layout.clone();
-                Response::Saved
+                self.revision += 1;
+                Response::LayoutSaved { revision: self.revision }
             }
-            Request::StartSession { alias, cwd, .. } => {
+            Request::StartSession { alias, cwd, program, args, .. } => {
                 let n = 100 + self.look.sessions.len() as u8;
-                let new = session(n, alias.as_deref().unwrap_or("cmd"), &cwd.display().to_string());
+                let mut new = session(n, alias.as_deref().unwrap_or("cmd"), &cwd.display().to_string());
+                (new.program, new.args) = (program.clone(), args.clone());
                 self.look.sessions.push(new.clone());
                 Response::Session { session: Box::new(new) }
             }
@@ -116,11 +127,12 @@ impl Fake {
 
     /// Logged in as Can, with a question that the core describes like this.
     pub fn question(&mut self, change: impl FnOnce(&mut serde_json::Value)) {
-        let mut q = json!({"request_id": "req_1", "from": "elif", "from_device": "desk", "session_id": id(1), "alias": "api",
+        let mut q = json!({"request_id": "req_1", "conversation_id": null, "grant_id": "grt_1", "source": null, "detail": null,
+            "draft": null, "created_ms": 1, "automatic": false, "live": false, "queued": false, "stage": null, "from": "elif", "from_device": "desk", "session_id": id(1), "alias": "api",
             "question": "Which table holds refunds?", "status": "delivered", "way": "live",
             "expires_ms": now_ms() + 600_000, "updated_ms": 1});
         change(&mut q);
-        self.look.questions = Some(json!([q]));
+        self.look.questions = Some(vec![serde_json::from_value(q).unwrap()]);
     }
 
     pub fn log_in(&mut self) {
@@ -160,7 +172,15 @@ impl Fake {
     }
 
     pub fn stage(&mut self, stages: &[(u8, &str)]) {
-        let one = |(n, stage): &(u8, &str)| json!({"session_id": id(*n), "name": "Agent", "stage": stage, "background": []});
+        let one = |(n, stage): &(u8, &str)| StageView {
+            session_id: id(*n),
+            workspace: PathBuf::new(),
+            alias: String::new(),
+            agent: "agent".into(),
+            name: "Agent".into(),
+            stage: serde_json::from_value(json!(stage)).unwrap(),
+            background: Some(Vec::new()),
+        };
         self.look.agents = Some(stages.iter().map(one).collect());
     }
 
@@ -230,6 +250,8 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
         ends,
         updates,
         layouts: Vec::new(),
+        revision: 1,
+        ended: Vec::new(),
         look: Look::default(),
         asked: Vec::new(),
         attached: Vec::new(),
@@ -246,8 +268,23 @@ pub fn at_work(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTest
     at_work_in(Lang::En, cx)
 }
 
+/// The same, with something else about it before the app looks for the first time.
+pub fn at_work_after(cx: &mut TestAppContext, change: impl FnOnce(&mut Fake)) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = window_in(Lang::En, cx);
+    two_projects(&mut fake);
+    change(&mut fake);
+    fake.show(cx);
+    (fake, shell, cx)
+}
+
 pub fn at_work_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     let (mut fake, shell, cx) = window_in(lang, cx);
+    two_projects(&mut fake);
+    fake.show(cx);
+    (fake, shell, cx)
+}
+
+fn two_projects(fake: &mut Fake) {
     let mut api = tab_with(1);
     let left = api.tabs[0].focus;
     let right = api.split(left, SplitDir::SideBySide).unwrap();
@@ -256,6 +293,4 @@ pub fn at_work_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, 
     fake.project(API, api, 9);
     fake.project(WEB, tab_with(3), 5);
     fake.look.sessions = vec![session(1, "api", API), session(2, "tests", API), session(3, "cart", WEB)];
-    fake.show(cx);
-    (fake, shell, cx)
 }
