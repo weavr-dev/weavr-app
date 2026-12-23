@@ -360,7 +360,11 @@ fn what_was_started_again_keeps_its_pane_when_the_tabs_changed_elsewhere(cx: &mu
     fake.run(cx);
     let new = fake.look.sessions.last().unwrap().id.clone();
     assert_eq!((tabs(&fake), fake.layout(API).tabs.len()), (vec![new], 2));
-    shell.read_with(cx, |s, _| assert_eq!(&s.open.as_ref().unwrap().layout, fake.layout(API)));
+    // The other tabs are taken over; what the person was in stays in front.
+    shell.read_with(cx, |s, _| {
+        let shown = &s.open.as_ref().unwrap().layout;
+        assert_eq!((&shown.tabs, shown.active_tab), (&fake.layout(API).tabs, 0));
+    });
 }
 
 /// This window had it wrong: it is shown as it is.

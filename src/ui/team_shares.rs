@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use gpui::{Context, Role, SharedString, Stateful, Window, div, prelude::*};
-use weavr_app_model::team::{Theirs, theirs};
+use weavr_app_model::asked::Asked;
+use weavr_app_model::team::{Theirs, called, theirs};
 use weavr_client::{Request, Response};
 
 use super::column::tree_row;
@@ -17,12 +18,21 @@ const HIDDEN: u32 = 6;
 /// The group's name among the folded projects; no folder is called so.
 pub const GROUP: &str = "team shares";
 
-/// `@elif/payments`, as the terminal interface calls it.
-pub fn target(share: &Theirs) -> String {
-    format!("@{}/{}", share.owner, share.name)
-}
-
 impl Shell {
+    /// What a teammate's terminal is called, so that two of one name are told apart.
+    pub fn name_of_theirs(&self, share: &Theirs) -> String {
+        called(self.their_shares(), &share.owner, &share.name, &share.id)
+    }
+
+    pub fn name_of_asked(&self, a: &Asked) -> String {
+        called(self.their_shares(), &a.owner, &a.terminal, &a.session)
+    }
+
+    /// `@elif/payments`, as the terminal interface calls it.
+    pub fn target(&self, share: &Theirs) -> String {
+        format!("@{}/{}", share.owner, self.name_of_theirs(share))
+    }
+
     /// Looks from time to time for as long as the window is there.
     pub fn follow_team_shares(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -97,7 +107,7 @@ impl Shell {
             [] => {}
             [one] => {
                 let key = if one.may_ask { "told.shared" } else { "told.shared_seen" };
-                let text = tf(cx, key, &[("who", &one.owner), ("name", &one.name)]);
+                let text = tf(cx, key, &[("who", &one.owner), ("name", &self.name_of_theirs(one))]);
                 self.say(text, one.may_ask.then(|| one.id.clone()), false, cx);
             }
             more => self.say(tf(cx, "told.shared_more", &[("n", &more.len().to_string())]), None, false, cx),
@@ -112,7 +122,7 @@ impl Shell {
     pub fn choose_team_share(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(share) = self.their_shares().iter().find(|s| s.id == id).cloned() else { return };
         self.column_over = false;
-        let whose = target(&share);
+        let whose = self.target(&share);
         if share.can_be_asked() {
             return self.open_ask(share, window, cx);
         }
@@ -150,13 +160,17 @@ impl Shell {
     /// Somebody else's terminal always says whose it is and where (WR-UI-02).
     pub fn draw_team_share(&self, share: &Theirs, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let t_ = theme(cx);
-        let state = SharedString::from(format!("{} · {}", t(cx, share.state), share.device));
+        let whose = self.target(share);
+        let (state, device) = (t(cx, share.state), &share.device);
+        // The end of a line may be cut off, and then the computer is what tells two apart.
+        let twice = self.name_of_theirs(share) != share.name;
+        let state = SharedString::from(if twice { format!("{device} · {state}") } else { format!("{state} · {device}") });
         let id = share.id.clone();
         tree_row(format!("theirs {id}"), false, chosen, cx)
-            .aria_label(format!("{}, {state}", target(share)))
+            .aria_label(format!("{whose}, {state}"))
             .h(u(42.))
             .child(icon("people", 14., c(t_.muted)))
-            .child(div().flex_1().min_w_0().child(cut(target(share)).line_height(u(18.))).child(small(cx).child(cut(state))))
+            .child(div().flex_1().min_w_0().child(cut(whose).line_height(u(18.))).child(small(cx).child(cut(state))))
             .on_click(cx.listener(move |this, _, window, cx| this.choose_team_share(&id, window, cx)))
     }
 }

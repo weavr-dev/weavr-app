@@ -7,6 +7,7 @@ use weavr_client::SessionView;
 use weavr_types::PaneId;
 
 use super::going_on::STARTS_AGAIN;
+use super::keyboard::Held;
 use super::overlay::Overlay;
 use super::shell::Shell;
 use super::style::tf;
@@ -72,23 +73,27 @@ impl Shell {
     /// The pane with the focus.
     pub fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of_focus() {
-            self.close(spot, Part::Pane, false, window, cx);
+            self.close(spot, Part::Pane, None, window, cx);
         }
     }
 
     pub fn close_pane_of(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of(id) {
-            self.close(spot, Part::Pane, false, window, cx);
+            self.close(spot, Part::Pane, None, window, cx);
         }
     }
 
+    pub fn close_pane_at(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(spot, Part::Pane, None, window, cx);
+    }
+
     pub fn close_tab_of(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(spot, Part::Tab, false, window, cx);
+        self.close(spot, Part::Tab, None, window, cx);
     }
 
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of_tab(index) {
-            self.close(spot, Part::Tab, false, window, cx);
+            self.close(spot, Part::Tab, None, window, cx);
         }
     }
 
@@ -101,12 +106,18 @@ impl Shell {
             .collect()
     }
 
-    /// `known`: the service was asked what is known of those that ended.
-    fn close(&mut self, spot: Spot, part: Part, known: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// `asked`: the service was asked what is known of those that ended, when so much was typed.
+    fn close(&mut self, spot: Spot, part: Part, asked: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let ended: Vec<String> = self.inside(&spot, part).into_iter().filter(|id| self.has_ended(id)).collect();
         let unknown = |id: &String| self.known.get(id).is_some_and(|s: &SessionView| s.continues.is_none());
-        if !known && self.look.contract >= STARTS_AGAIN && ended.iter().any(unknown) {
-            return self.learn_ended(window, cx, move |this, window, cx| this.close(spot, part, true, window, cx));
+        if asked.is_none() && self.look.contract >= STARTS_AGAIN && ended.iter().any(unknown) {
+            let typed = Some(self.typed());
+            return self.learn_ended(window, cx, move |this, window, cx| this.close(spot, part, typed, window, cx));
+        }
+        // The person is in the middle of a line: nothing opens over it and nothing goes from under it.
+        if asked.is_some_and(|typed| typed != self.typed()) {
+            let names: Vec<String> = ended.iter().filter_map(|id| self.terminal_name(id)).collect();
+            return self.offer_to_close(spot, part, &names.join(", "), cx);
         }
         let agents: Vec<String> =
             ended.iter().filter(|id| self.goes_on(id).is_some()).filter_map(|id| self.terminal_name(id)).collect();
@@ -127,10 +138,18 @@ impl Shell {
             _ => open.layout.close_tab(index),
         };
         let view = inside.into_iter().next().filter(|_| part == Part::Pane);
-        self.after_closing(running, view, window, cx);
+        self.after_closing(running, view, None, window, cx);
     }
 
-    pub fn after_closing(&mut self, running: Option<String>, view: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// `held`: what had the keyboard, if the person may have typed since.
+    pub fn after_closing(
+        &mut self,
+        running: Option<String>,
+        view: Option<String>,
+        held: Option<Held>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.alone = None;
         if let Some(id) = view {
             self.views.remove(&id);
@@ -141,8 +160,12 @@ impl Shell {
             let key = if seen || keys.is_empty() { "told.keeps_running" } else { "told.keeps_running_hidden" };
             self.say(tf(cx, key, &[("name", &name), ("keys", &keys)]), None, false, cx);
         }
+        let there = held.as_ref().is_none_or(|held| self.keep_pane(held));
         self.save_layout(window, cx);
         self.arrange(window, cx);
-        self.focus_terminal(window, cx);
+        match held {
+            Some(held) => self.keep_keyboard(&held, there, window, cx),
+            None => self.focus_terminal(window, cx),
+        }
     }
 }

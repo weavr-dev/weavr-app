@@ -80,6 +80,15 @@ pub fn theirs(reply: &Value) -> Vec<Theirs> {
     list(reply).map(one).collect()
 }
 
+/// What to call a terminal of `owner`: with its computer if they share another one of that name.
+pub fn called(shares: &[Theirs], owner: &str, name: &str, id: &str) -> String {
+    let namesakes = || shares.iter().filter(|s| s.owner == owner && s.name == name);
+    match namesakes().find(|s| s.id == id) {
+        Some(it) if namesakes().any(|s| s.id != id) && !it.device.is_empty() => format!("{name} ({})", it.device),
+        _ => name.to_owned(),
+    }
+}
+
 /// The address to open in a browser, if it is safe: a server could otherwise make this program
 /// start whatever is registered for an address.
 pub fn safe_address(url: &str) -> bool {

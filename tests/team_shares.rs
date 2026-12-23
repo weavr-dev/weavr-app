@@ -142,3 +142,77 @@ fn without_an_account_nothing_is_asked(cx: &mut TestAppContext) {
     later(&mut fake, cx, SHARES_EVERY * 10);
     assert_eq!(fake.count(|r| matches!(r, Request::TeamSessions | Request::Teams | Request::TeamMembers { .. })), 0);
 }
+
+/// Elif shares two terminals with one name, on two computers.
+fn namesakes(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let on = |id: &str, device: &str| {
+        let mut one = share(id, "payments");
+        one["device"] = json!(device);
+        one
+    };
+    shared(cx, json!([on("ses_a", "laptop"), on("ses_b", "desk"), share("ses_c", "docs")]))
+}
+
+/// The name alone would reach whichever comes first.
+#[gpui::test]
+fn of_two_with_one_name_the_chosen_one_is_asked(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = namesakes(cx);
+    for (id, device) in [("ses_b", "desk"), ("ses_a", "laptop")] {
+        click_words(cx, &format!("{device} · free"));
+        cx.run_until_parked();
+        let title = format!("words Ask the agent in payments ({device}) of @elif");
+        assert!(cx.debug_bounds(title.leak()).is_some(), "{device}");
+        cx.simulate_input("Which table?");
+        press(cx, "enter");
+        fake.run(cx);
+        let asked = |r: &Request| match r {
+            Request::AskRemote { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        };
+        assert_eq!(fake.asked.iter().filter_map(asked).collect::<Vec<_>>(), [id], "{device}");
+        fake.asked.clear();
+        shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    }
+    // A name that is there once needs no more.
+    click_words(cx, "@elif/docs");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("words Ask the agent in docs of @elif").is_some());
+    // What was begun for one is not in the field of the other.
+    press(cx, "escape");
+    click_words(cx, "desk · free");
+    cx.simulate_input("Only for the desk");
+    press(cx, "escape");
+    click_words(cx, "laptop · free");
+    shell.read_with(cx, |s, cx| match &s.overlay {
+        Some(Overlay::Dialog(dialog)) => assert_eq!(dialog.field.read(cx).text(), ""),
+        _ => panic!("no question"),
+    });
+}
+
+#[gpui::test]
+fn an_answer_says_which_of_two_it_is_from(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = namesakes(cx);
+    let sent = |status: &str, unread: bool| {
+        vec![json!({"request_id": "req_1", "owner": "elif", "alias": "payments", "session_id": "ses_b",
+            "question": "Which table?", "status": status, "answer": "In refunds.", "unread": unread, "tell": true})]
+    };
+    fake.sent = sent("sending", false);
+    fake.show(cx);
+    fake.sent = sent("answered", true);
+    fake.show(cx);
+    assert_eq!(told(&shell, cx), ["@elif/payments (desk) answered. Click to read."]);
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cut @elif · payments (desk)").is_some());
+    assert!(cx.debug_bounds("words You asked in payments (desk) of @elif").is_some());
+}
+
+#[gpui::test]
+fn a_new_share_with_a_known_name_says_where_it_is(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = shared(cx, json!([share("ses_a", "payments")]));
+    let mut second = share("ses_b", "payments");
+    second["device"] = json!("desk");
+    fake.shared.as_array_mut().unwrap().push(second);
+    later(&mut fake, cx, SHARES_EVERY);
+    assert_eq!(told(&shell, cx), ["@elif shares payments (desk) with you. Click to ask."]);
+}

@@ -748,7 +748,7 @@ impl Shell {
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let (id, about) = (m.serial(), m.about.clone());
+        let (id, about, offer) = (m.serial(), m.about.clone(), m.offer.clone());
         let picture = match (&about, m.failure) {
             (_, true) => Some(icon("sign-waiting", 14., c(t_.danger))),
             (Some(about), _) => self.terminal(about).map(|x| sign(x.mark, 14., cx)),
@@ -777,6 +777,13 @@ impl Shell {
             .children(picture)
             .child(wrap(m.text.clone()))
             .child(away)
+            .when_some(offer, |d, offer| {
+                let d = d.role(Role::Button).aria_label(m.text.clone());
+                d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss(id, cx);
+                    this.take_offer(offer.clone(), window, cx);
+                }))
+            })
             .when_some(about, |d, about| {
                 let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {

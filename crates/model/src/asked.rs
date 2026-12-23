@@ -37,6 +37,8 @@ pub struct Asked {
     pub id: String,
     pub owner: String,
     pub terminal: String,
+    /// The id of that terminal: a name can be there twice.
+    pub session: String,
     pub text: String,
     pub state: State,
     pub updated_ms: i64,
@@ -77,7 +79,8 @@ pub fn one(value: &Value) -> Option<Asked> {
     };
     let updated_ms = value["updated_ms"].as_i64().unwrap_or(0);
     let (owner, terminal, unread) = (text("owner"), text("alias"), value["unread"].as_bool());
-    Some(Asked { id, owner, terminal, text: text("question"), state, updated_ms, unread })
+    let session = text("session_id");
+    Some(Asked { id, owner, terminal, session, text: text("question"), state, updated_ms, unread })
 }
 
 /// As the core orders them: the newest first.

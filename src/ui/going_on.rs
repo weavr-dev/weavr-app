@@ -183,17 +183,19 @@ impl Shell {
     /// first whether a conversation goes on in one that nobody has looked at since it ended.
     pub fn close_ended_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.open.as_ref().map(|open| open.key.clone()) else { return };
+        let typed = self.typed();
         self.learn_ended(window, cx, move |this, window, cx| {
             if this.open.as_ref().is_none_or(|open| open.key != key) {
                 return;
             }
+            let held = (this.typed() != typed).then(|| this.held(window, cx));
             let ended = this.ended_tabs();
             if let Some(open) = &mut this.open {
                 for index in ended.into_iter().rev() {
                     open.layout.close_tab(index);
                 }
             }
-            this.after_closing(None, None, window, cx);
+            this.after_closing(None, None, held, window, cx);
         });
     }
 

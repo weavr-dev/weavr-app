@@ -21,7 +21,8 @@ impl Shell {
         self.leave_find(cx);
         view.update(cx, |view, cx| view.open_find(cx));
         let field = cx.new(|cx| Field::new(t(cx, "cmd.find"), t(cx, "find.hint"), "", false, cx));
-        cx.subscribe(&field, move |_, field, _: &FieldEvent, cx| {
+        cx.subscribe(&field, move |this, field, _: &FieldEvent, cx| {
+            this.note_typed();
             let text = field.read(cx).text().to_owned();
             view.update(cx, |view, cx| view.find_text(&text, cx));
             cx.notify();

@@ -6,6 +6,7 @@ pub mod field;
 pub mod find_view;
 pub mod frame;
 pub mod going_on;
+pub mod keyboard;
 pub mod keys;
 pub mod layouts;
 pub mod left_behind;

@@ -53,6 +53,26 @@ pub struct Fake {
     pub newer: UpdateView,
 }
 
+/// A request whose answer comes when the test says so.
+pub struct Held {
+    pub request: Request,
+    answer: tokio::sync::oneshot::Sender<Result<Response, String>>,
+}
+
+impl Held {
+    pub fn answer(self, reply: Response, cx: &mut VisualTestContext) {
+        let _ = self.answer.send(Ok(reply));
+        cx.run_until_parked();
+    }
+
+    /// As the service does it otherwise.
+    pub fn go_on(self, fake: &mut Fake, cx: &mut VisualTestContext) {
+        let reply = fake.reply(&self.request);
+        self.answer(reply, cx);
+        fake.run(cx);
+    }
+}
+
 pub fn id(n: u8) -> String {
     format!("ses_{n:032x}")
 }
@@ -210,6 +230,22 @@ impl Fake {
             self.asked.push(request);
             let _ = answer.send(Ok(reply));
         }
+    }
+
+    /// Answers everything but this, and hands those back to be answered later.
+    pub fn hold(&mut self, what: impl Fn(&Request) -> bool, cx: &mut VisualTestContext) -> Vec<Held> {
+        let mut held = Vec::new();
+        cx.run_until_parked();
+        while let Ok((request, answer)) = self.ends.asks.try_recv() {
+            self.asked.push(request.clone());
+            if what(&request) {
+                held.push(Held { request, answer });
+            } else {
+                let _ = answer.send(Ok(self.reply(&request)));
+            }
+            cx.run_until_parked();
+        }
+        held
     }
 
     /// The service was looked at as often as the watch wants before it believes a change.

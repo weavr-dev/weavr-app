@@ -280,7 +280,9 @@ impl Shell {
             at: None,
             from_settings: false,
         });
-        window.focus(&focus, cx);
+        if self.overlay.is_none() && !self.is_adrift() {
+            window.focus(&focus, cx);
+        }
         cx.notify();
     }
 
@@ -386,7 +388,7 @@ impl Shell {
 
     pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
         let title = if share.has_no_agent() { "asked.owner_title" } else { "asked.ask_title" };
-        let title = tf(cx, title, &[("who", &share.owner), ("terminal", &share.name)]);
+        let title = tf(cx, title, &[("who", &share.owner), ("terminal", &self.name_of_theirs(&share))]);
         let begun = self.begun(&share.owner, &share.id).unwrap_or_default().to_owned();
         self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), &begun, window, cx);
         if let Some(field) = self.dialog_mut().map(|dialog| dialog.field.clone()) {
@@ -430,6 +432,9 @@ impl Shell {
     /// Every key press, before the terminal gets it.
     pub fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // AltGr makes a character: that is text, never a command.
+        if self.enter_from_elsewhere(ev, window, cx) {
+            return cx.stop_propagation();
+        }
         if ev.prefer_character_input {
             return;
         }
@@ -449,7 +454,7 @@ impl Shell {
         } else if self.tree_focus.is_focused(window) {
             plain && self.tree_key(ev, window, cx)
         } else if !terminal_has_it {
-            plain && self.empty_key(ev, window, cx)
+            plain && !self.goes_nowhere(window, cx) && self.empty_key(ev, window, cx)
         } else {
             false
         };
@@ -537,7 +542,7 @@ impl Shell {
             return true;
         }
         match &self.overlay {
-            // Held down since the window before this one: it was not meant here.
+            // One choice for each press.
             Some(Overlay::Palette(_) | Overlay::New(_) | Overlay::Dialog(_) | Overlay::Menu { .. })
                 if key == "enter" && ev.is_held =>
             {
@@ -641,9 +646,13 @@ impl Shell {
     /// Takes a project off the list; the question was asked before.
     pub fn forget_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let key = weavr_types::workspace_key(&path);
+        let typed = self.typed();
         self.ask(Request::ForgetWorkspace { path }, window, cx, move |this, _, window, cx| {
             this.look.workspaces.retain(|w| weavr_types::workspace_key(&w.path) != key);
             if this.open.as_ref().is_some_and(|o| o.key == key) {
+                if this.typed() != typed {
+                    this.let_go(None, window, cx);
+                }
                 this.open = None;
                 this.settings.project = None;
                 this.open_something(window, cx);

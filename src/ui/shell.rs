@@ -27,6 +27,7 @@ use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState
 
 use super::closing::Spot;
 use super::field::Field;
+use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
 use super::overlay::{Dialog, Overlay};
@@ -69,6 +70,7 @@ pub struct Message {
     pub text: SharedString,
     /// The terminal it is about.
     pub about: Option<String>,
+    pub offer: Option<Offer>,
     pub failure: bool,
 }
 
@@ -187,6 +189,7 @@ pub struct Shell {
     pub ending: HashSet<String>,
     /// The header that was pressed last.
     pub pressed: Option<PaneId>,
+    pub keyboard: Keyboard,
 }
 
 pub fn now_ms() -> i64 {
@@ -321,6 +324,7 @@ impl Shell {
         // What had the keyboard went away, a card with its button for example.
         cx.on_focus_lost(window, |this, window, cx| match this.overlay {
             Some(_) => window.focus(&this.panel.clone(), cx),
+            None if this.is_adrift() => window.focus(&this.focus.clone(), cx),
             None => this.focus_terminal(window, cx),
         })
         .detach();
@@ -389,6 +393,7 @@ impl Shell {
             on_its_way: Vec::new(),
             ending: HashSet::new(),
             pressed: None,
+            keyboard: Keyboard::default(),
         }
     }
 
@@ -439,6 +444,7 @@ impl Shell {
     /// The service answers, for the first time or again.
     fn come_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Views of the time before are cut off; new ones are attached.
+        self.leave_views(window, cx);
         self.views.clear();
         self.open_something(window, cx);
     }
@@ -448,7 +454,9 @@ impl Shell {
         let next = self.next_project();
         self.wanted = None;
         match next {
-            Some(path) => self.open_project(path, window, cx),
+            Some(path) => self.bring_project(path, false, window, cx),
+            // With what is written there already.
+            None if self.first.is_some() => {}
             None => self.open_first_run(window, cx),
         }
     }
@@ -683,7 +691,7 @@ impl Shell {
                 asked::State::Ended("asked.declined") => "told.said_no",
                 _ => "told.no_answer",
             };
-            let text = tf(cx, key, &[("who", &a.owner), ("target", &format!("@{}/{}", a.owner, a.terminal))]);
+            let text = tf(cx, key, &[("who", &a.owner), ("target", &format!("@{}/{}", a.owner, self.name_of_asked(&a)))]);
             if !in_front(window) && self.settings.tell_questions {
                 self.notify_windows(&a.id, text, window, cx);
             } else if in_front(window) && self.settings.messages {
@@ -778,7 +786,7 @@ impl Shell {
         let id = self.next_message;
         // One line for each terminal, three in all.
         self.messages.retain(|m| about.is_none() || m.about != about);
-        self.messages.insert(0, Message { id, text, about, failure });
+        self.messages.insert(0, Message { id, text, about, offer: None, failure });
         self.messages.truncate(3);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN }).await;
@@ -876,6 +884,11 @@ impl Shell {
     // ---- projects ----
 
     pub fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_project(path, true, window, cx);
+    }
+
+    /// `chosen`: by the person, who goes there with the keyboard.
+    fn bring_project(&mut self, path: PathBuf, chosen: bool, window: &mut Window, cx: &mut Context<Self>) {
         let key = workspace_key(&path);
         if self.opening.as_ref() == Some(&key) {
             return;
@@ -883,6 +896,7 @@ impl Shell {
         // A terminal of another project was to be shown: that is over.
         self.going_to.take_if(|(project, _)| *project != key);
         self.opening = Some(key.clone());
+        let typed = self.typed();
         self.load_layout(path, window, cx, move |this, found, window, cx| {
             // Another project was chosen after this one.
             if this.opening.as_ref() != Some(&key) {
@@ -890,14 +904,23 @@ impl Shell {
             }
             this.opening = None;
             let going_to = this.going_to.take().map(|(_, id)| id);
+            // Somebody who typed on meanwhile is in the middle of a line.
+            let goes = (chosen || going_to.is_some()) && this.typed() == typed;
+            let elsewhere = this.open.as_ref().is_some_and(|open| open.key != key);
             match found {
-                Ok((path, layout)) => this.on_opened(path, layout, going_to, window, cx),
+                Ok((path, _)) if chosen && !goes && elsewhere => match going_to {
+                    Some(id) => {
+                        let name = this.shown_name(&id).unwrap_or_default();
+                        this.say(tf(cx, "told.can_open", &[("name", &name)]), Some(id), false, cx);
+                    }
+                    None => this.offer_project(path, cx),
+                },
+                Ok((path, layout)) => this.on_opened(path, layout, going_to, goes, window, cx),
                 Err(code) => {
+                    let held = this.held(window, cx);
                     this.say_refusal(&code, cx);
                     this.arrange(window, cx);
-                    if this.overlay.is_none() {
-                        this.focus_terminal(window, cx);
-                    }
+                    this.keep_keyboard(&held, true, window, cx);
                 }
             }
         });
@@ -908,15 +931,18 @@ impl Shell {
         path: PathBuf,
         layout: Layout,
         going_to: Option<String>,
+        goes: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = workspace_key(&path);
+        let held = self.held(window, cx);
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;
         self.open = Some(Open { path, key, layout });
-        if let Some(id) = going_to {
+        let there = goes || self.keep_pane(&held);
+        if let Some(id) = going_to.filter(|_| goes) {
             // What ended may have lost its tab in the terminal interface; it gets no new one.
             if self.terminal(&id).is_some() || self.has_a_tab(&id) {
                 self.show_here(&id);
@@ -927,7 +953,11 @@ impl Shell {
         self.offer_to_go_on();
         self.place_unseen(window, cx);
         self.arrange(window, cx);
-        self.focus_terminal(window, cx);
+        if goes {
+            self.focus_terminal(window, cx);
+        } else {
+            self.keep_keyboard(&held, there, window, cx);
+        }
     }
 
     /// Attaches what is on the screen and is not attached yet.
@@ -959,6 +989,7 @@ impl Shell {
     fn on_terminal(&mut self, id: &str, event: &TerminalEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             TerminalEvent::Focused => {
+                self.found_keyboard();
                 let Some(open) = &mut self.open else { return };
                 let Some((tab, pane)) = panes::tab_of(&open.layout, id) else { return };
                 if tab == open.layout.active_tab && open.layout.tabs[tab].focus != pane {
@@ -975,7 +1006,10 @@ impl Shell {
             }
             TerminalEvent::Open(address) => self.open_link(address, cx),
             TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
-            TerminalEvent::Typed => self.watch.looked_at(id),
+            TerminalEvent::Typed => {
+                self.note_typed();
+                self.watch.looked_at(id);
+            }
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
             }
@@ -993,7 +1027,7 @@ impl Shell {
         notify_if_seen(window, cx);
         self.keep_pace(window);
         if !in_front(window) {
-            return;
+            return self.forget_enter();
         }
         for id in self.shown_terminals() {
             cx.dismiss_system_notification(&id).detach();
@@ -1008,8 +1042,12 @@ impl Shell {
 
     // ---- going somewhere ----
 
-    /// Gives the keyboard to the pane with the focus.
+    /// Gives the keyboard to the pane with the focus, but takes it from nothing that lies over it.
     pub fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.found_keyboard();
         let view = self.current().and_then(|id| self.views.get(&id));
         let handle = view.map_or(self.focus.clone(), |(view, _)| view.read(cx).focus.clone());
         window.focus(&handle, cx);
@@ -1162,7 +1200,11 @@ impl Shell {
         if once.as_ref().is_some_and(|once| !self.starting.insert(once.clone())) {
             return;
         }
+        let typed = self.typed();
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            let mut held = this.held(window, cx);
+            // Somebody who typed on meanwhile is in the middle of a line.
+            let goes = front && this.typed() == typed;
             if let Some(once) = &once {
                 this.starting.remove(once);
             }
@@ -1175,7 +1217,7 @@ impl Shell {
                 {
                     this.views.remove(old);
                     this.arrange(window, cx);
-                    this.focus_terminal(window, cx);
+                    this.keep_keyboard(&held, true, window, cx);
                     return this.say_refusal(&code, cx);
                 }
                 Err(code) => return this.say_refusal(&code, cx),
@@ -1196,19 +1238,29 @@ impl Shell {
             let pane = pane.unwrap_or_else(|| layout.new_tab(&fresh.to_string()));
             layout.assign(pane, id.clone());
             if let Some(before) = before {
+                if held.terminal.as_ref() == Some(&before) {
+                    held.terminal = Some(session.id.clone());
+                }
                 this.again.insert(before, id);
             }
-            if front && let Some((tab, pane)) = panes::tab_of(layout, &session.id) {
+            if goes && let Some((tab, pane)) = panes::tab_of(layout, &session.id) {
                 layout.active_tab = tab;
                 layout.tabs[tab].focus = pane;
                 this.alone = None;
+            }
+            let there = goes || this.keep_pane(&held);
+            if front && !goes {
+                let words = tf(cx, "told.runs", &[("name", &session.alias)]);
+                this.say(words, Some(session.id.clone()), false, cx);
             }
             this.learn(vec![(*session).clone()]);
             this.look.sessions.push(*session);
             this.save_layout(window, cx);
             this.arrange(window, cx);
-            if front || this.overlay.is_none() {
+            if goes {
                 this.focus_terminal(window, cx);
+            } else {
+                this.keep_keyboard(&held, there, window, cx);
             }
         });
     }
@@ -1553,7 +1605,7 @@ impl Shell {
     }
 }
 
-fn folder_name(p: &Path) -> String {
+pub fn folder_name(p: &Path) -> String {
     p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 

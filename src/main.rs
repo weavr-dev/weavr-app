@@ -92,10 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cx.spawn(async move |cx| {
                     while let Some(knock) = door::next(&mut knocked).await {
                         let in_front = window.update(cx, |shell, window, cx| {
-                            window.activate_window();
-                            if let Some(project) = folders::project(&knock.folder) {
-                                shell.open_project(project, window, cx);
-                            }
+                            shell.started_again(folders::project(&knock.folder), window, cx);
                         });
                         if in_front.is_ok() {
                             let _ = knock.done.send(());
