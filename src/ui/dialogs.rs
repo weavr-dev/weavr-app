@@ -91,14 +91,27 @@ impl Shell {
 
     pub fn draw_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> Div {
         let project = dialog.about == About::Project;
-        let yes = t(cx, if project { "button.open" } else { "button.save" });
+        let yes = match &dialog.about {
+            About::Project => t(cx, "button.open"),
+            About::Ask(_) => t(cx, "asked.send"),
+            _ => t(cx, "button.save"),
+        };
+        // Before the question leaves this computer: where it goes, and who sees it there.
+        let about = match &dialog.about {
+            About::Ask(share) => {
+                let who = [("who", share.owner.as_str()), ("device", share.device.as_str())];
+                Some(wrap(tf(cx, "asked.about", &who)).mt(u(10.)).line_height(u(18.)).text_color(c(theme(cx).muted)))
+            }
+            _ => None,
+        };
         let yes =
             button("finish", yes, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx)));
         let no = button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
-        body(if project { 560. } else { 440. })
+        body(if project || about.is_some() { 560. } else { 440. })
             .child(self.draw_title(dialog.title.clone(), cx))
             .child(self.draw_field(dialog, cx))
+            .children(about)
             .child(buttons().child(no).child(yes))
     }
 

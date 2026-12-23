@@ -12,6 +12,7 @@ use support::*;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms};
 use weavr_app::ui::style::ui_font;
+use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, UpdateView};
 
@@ -173,6 +174,22 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         s.open_menu(vec![MenuItem::RenameProject(project.clone()), MenuItem::ForgetProject(project)], corner, window, cx);
     });
     room.look("menu of a project", cx);
+    fake.shared = json!([{"session_id": "ses_far", "owner": "elif", "alias": "payments", "device": "laptop",
+        "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]}]);
+    let statuses = ["sending", "delivered", "pending_approval", "answered", "declined", "cancelled", "offline"];
+    fake.sent = statuses
+        .map(|s| {
+            json!({"request_id": s, "owner": "elif", "alias": "payments", "question": "Which table?",
+        "status": s, "answer": "In refunds.", "source": "separate_call"})
+        })
+        .to_vec();
+    fake.show(cx);
+    for id in statuses {
+        shell.update_in(cx, |s, window, cx| s.open_questions(Some(id.into()), window, cx));
+        room.look(&format!("asked, {id}"), cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.open_ask(theirs(&fake.shared).remove(0), window, cx));
+    room.look("ask", cx);
     for page in PAGES {
         shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
         fake.run(cx);

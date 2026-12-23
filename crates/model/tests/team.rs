@@ -19,16 +19,6 @@ fn teams_members_and_shares_are_read_and_names_cannot_steer_the_screen() {
     assert!(members(&json!({"error": "?"})).is_empty());
 }
 
-/// The person pastes it into a shell, and a teammate wrote the names.
-#[test]
-fn a_command_is_offered_only_for_names_that_mean_nothing_to_a_shell() {
-    let command = |alias: &str| theirs(&json!([{"owner": "elif", "alias": alias}]))[0].ask_command();
-    assert_eq!(command("ön-yüz.2").as_deref(), Some("weavr ask @elif/ön-yüz.2 \"\""));
-    for alias in ["a&calc", "a\"b", "$(x)", "a;b", "a b", "a%b%", ""] {
-        assert_eq!(command(alias), None, "{alias}");
-    }
-}
-
 #[test]
 fn only_web_addresses_are_opened() {
     for good in ["https://github.com/login/device", "http://127.0.0.1:8080/x", "http://localhost"] {

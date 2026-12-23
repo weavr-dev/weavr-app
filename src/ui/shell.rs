@@ -8,6 +8,7 @@ use gpui::{
     Context, Entity, FocusHandle, Point, SharedString, Subscription, SystemNotification, Window, WindowBounds, prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
+use weavr_app_model::asked::{self, Asked};
 use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
 use weavr_app_model::panes;
@@ -81,6 +82,10 @@ pub struct Shell {
     pub look: Look,
     pub watch: Watch,
     pub questions: Vec<Question>,
+    /// What this person asked teammates, the newest first.
+    pub asked: Vec<Asked>,
+    /// Answers nobody has looked at yet.
+    pub unread: HashSet<String>,
     /// Questions put aside, with the time of their last change.
     pub later: HashMap<String, i64>,
     pub desk: Desk,
@@ -171,6 +176,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("team_policy_denied", "refused.team_policy"),
     ("no_agent", "refused.no_agent"),
     ("unverified", "refused.unverified"),
+    ("empty_question", "asked.empty"),
+    ("not_linked", "asked.not_linked"),
     ("server:unreachable", "refused.relay_unreachable"),
     ("server:unauthenticated", "refused.relay_unauthorized"),
     ("server:device_only", "refused.relay_unauthorized"),
@@ -238,6 +245,8 @@ impl Shell {
             look: Look::default(),
             watch: Watch::default(),
             questions: Vec::new(),
+            asked: Vec::new(),
+            unread: HashSet::new(),
             later: HashMap::new(),
             desk: Desk::default(),
             shares: Shares::default(),
@@ -341,6 +350,7 @@ impl Shell {
             }
         }
         self.on_questions(window, cx);
+        self.on_answers(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -454,11 +464,45 @@ impl Shell {
     /// A Windows notification was clicked.
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
-        if self.questions.iter().any(|q| q.id == tag) {
-            self.open_questions(Some(tag.to_owned()), window, cx);
-        } else {
+        if !self.open_if_question(tag, window, cx) {
             self.go_to(tag, window, cx);
         }
+    }
+
+    /// Messages and notifications are about a terminal or about a question.
+    pub fn open_if_question(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is = self.questions.iter().any(|q| q.id == id) || self.asked.iter().any(|a| a.id == id);
+        if is {
+            self.open_questions(Some(id.to_owned()), window, cx);
+        }
+        is
+    }
+
+    /// Tells once how a question to a teammate's agent went, if somebody waited for it here.
+    fn on_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.look.asked.as_ref().map(asked::read).unwrap_or_default();
+        let waited: HashSet<String> = self.asked.iter().filter(|a| a.waits()).map(|a| a.id.clone()).collect();
+        for a in list.iter().filter(|a| !a.waits() && waited.contains(&a.id)) {
+            let key = match a.state {
+                asked::State::Answered { .. } => "told.answer",
+                asked::State::Ended("asked.cancelled") => continue,
+                _ => "told.no_answer",
+            };
+            let read = matches!(&self.overlay, Some(Overlay::Questions(p)) if p.chosen.as_ref() == Some(&a.id));
+            if read && window.is_window_active() {
+                continue;
+            }
+            self.unread.insert(a.id.clone());
+            // Who, never what (WR-UI-09).
+            let text = tf(cx, key, &[("who", &a.owner)]);
+            if !window.is_window_active() && self.settings.tell_questions {
+                self.notify_windows(&a.id, text, window, cx);
+            } else if window.is_window_active() && self.settings.messages {
+                self.say(text, Some(a.id.clone()), false, cx);
+            }
+        }
+        self.asked = list;
+        self.unread.retain(|id| self.asked.iter().any(|a| a.id == *id));
     }
 
     fn on_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {

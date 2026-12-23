@@ -21,6 +21,10 @@ pub struct Fake {
     pub attached: Vec<Attach>,
     /// What the relay says to everything about teams, instead of an answer.
     pub relay: Option<RelayError>,
+    /// What teammates share with Can.
+    pub shared: serde_json::Value,
+    /// What Can asked them, the newest first.
+    pub sent: Vec<serde_json::Value>,
     /// What it knows of newer versions.
     pub newer: UpdateView,
 }
@@ -92,7 +96,16 @@ impl Fake {
                 let member = |login: &str, role: &str| json!({"login": login, "role": role});
                 Response::Json { value: json!([member("Can", "owner"), member("elif", "member"), member("deniz", "member")]) }
             }
-            Request::TeamSessions => Response::Json { value: json!([]) },
+            Request::TeamSessions => Response::Json { value: self.shared.clone() },
+            Request::AskRemote { owner, alias, text, .. } => {
+                let sent = json!({"request_id": "req_9", "owner": owner, "alias": alias, "question": text, "status": "sending"});
+                self.sent.insert(0, sent.clone());
+                Response::Json { value: sent }
+            }
+            Request::CancelRequest { .. } => {
+                self.sent[0]["status"] = json!("cancelled");
+                Response::Json { value: self.sent[0].clone() }
+            }
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
                 Response::Update(Box::new(self.newer.clone()))
             }
@@ -139,6 +152,7 @@ impl Fake {
 
     /// The service was looked at as often as the watch wants before it believes a change.
     pub fn show(&mut self, cx: &mut VisualTestContext) {
+        self.look.asked = Some(json!(self.sent));
         for _ in 0..4 {
             self.updates.send(Update::Look(Box::new(self.look.clone()))).unwrap();
             self.run(cx);
@@ -220,6 +234,8 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
         asked: Vec::new(),
         attached: Vec::new(),
         relay: None,
+        shared: json!([]),
+        sent: Vec::new(),
         newer: UpdateView::default(),
     };
     (fake, shell, cx)

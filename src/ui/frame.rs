@@ -535,7 +535,9 @@ impl Shell {
             .when_some(about, |d, about| {
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss(id, cx);
-                    this.choose(&about, window, cx);
+                    if !this.open_if_question(&about, window, cx) {
+                        this.choose(&about, window, cx);
+                    }
                 }))
             })
     }

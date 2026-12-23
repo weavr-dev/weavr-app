@@ -29,6 +29,8 @@ pub struct Look {
     /// As the service words them; `None` if it does not know the request.
     pub agents: Option<Value>,
     pub questions: Option<Value>,
+    /// What this person asked teammates.
+    pub asked: Option<Value>,
     pub remote: Option<RemoteStatus>,
     pub link: Option<LinkState>,
     /// `None`: local use (WR-PRD-01).
@@ -236,6 +238,8 @@ fn goes_far(request: &Request) -> bool {
             | Grant { .. }
             | Revoke { .. }
             | RevokeSession { .. }
+            | AskRemote { .. }
+            | CancelRequest { .. }
             | InboxAccept { .. }
             | InboxDecline { .. }
             | InboxRelease { .. }
@@ -399,6 +403,11 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
         look.link = Some(state);
     }
     look.account = load_account(paths);
+    if look.account.is_some()
+        && let Response::Json { value } = conn.call(Request::Conversations).await?
+    {
+        look.asked = Some(value);
+    }
     if !unknown.shares {
         let reply = conn.call(Request::SharesHere).await?;
         unknown.shares = old(&reply);

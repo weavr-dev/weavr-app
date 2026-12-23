@@ -1,0 +1,69 @@
+//! Questions this person put to teammates' agents, as the core keeps them.
+use serde_json::Value;
+
+use crate::text::printable;
+
+/// So many are shown, the newest first; the core keeps all.
+const SHOWN: usize = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    OnItsWay,
+    /// It is at the owner's computer.
+    Arrived,
+    /// The owner is asked. It stays so until an answer is sent: no more is told from there.
+    WaitsForOwner,
+    Answered {
+        text: String,
+        /// By a separate read-only run, not by the agent open in the terminal.
+        apart: bool,
+    },
+    /// It ended without an answer: the text that says how.
+    Ended(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub id: String,
+    pub owner: String,
+    pub terminal: String,
+    pub text: String,
+    pub state: State,
+    pub updated_ms: i64,
+}
+
+impl Asked {
+    pub fn waits(&self) -> bool {
+        matches!(self.state, State::OnItsWay | State::Arrived | State::WaitsForOwner)
+    }
+}
+
+pub fn one(value: &Value) -> Option<Asked> {
+    let text = |name: &str| printable(value[name].as_str().unwrap_or_default());
+    let id = value["request_id"].as_str()?.to_owned();
+    let state = match value["status"].as_str()? {
+        "sending" => State::OnItsWay,
+        "delivered" => State::Arrived,
+        "pending_approval" => State::WaitsForOwner,
+        "answered" => State::Answered {
+            text: text("answer"),
+            apart: matches!(value["source"].as_str(), Some("separate_call" | "selected_summary")),
+        },
+        "declined" => State::Ended("asked.declined"),
+        "cancelled" => State::Ended("asked.cancelled"),
+        "expired" => State::Ended("asked.expired"),
+        "revoked" | "not_available" => State::Ended("asked.not_available"),
+        "limit_exceeded" => State::Ended("asked.limit"),
+        "capability_unavailable" => State::Ended("asked.unavailable"),
+        "offline" => State::Ended("asked.offline"),
+        "failed" => State::Ended("asked.failed"),
+        _ => State::Ended("asked.unknown"),
+    };
+    let updated_ms = value["updated_ms"].as_i64().unwrap_or(0);
+    Some(Asked { id, owner: text("owner"), terminal: text("alias"), text: text("question"), state, updated_ms })
+}
+
+/// As the core orders them: the newest first.
+pub fn read(reply: &Value) -> Vec<Asked> {
+    reply.as_array().into_iter().flatten().filter_map(one).take(SHOWN).collect()
+}
