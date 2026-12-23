@@ -16,7 +16,7 @@ pub enum FieldEvent {
 pub struct Field {
     pub focus: FocusHandle,
     /// What a screen reader calls it.
-    name: SharedString,
+    pub name: SharedString,
     hint: SharedString,
     mono: bool,
     text: String,

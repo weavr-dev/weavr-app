@@ -109,7 +109,7 @@ fn it_keeps_to_that_terminal_while_the_tabs_change(cx: &mut TestAppContext) {
     choose(cx, "End the program…");
     assert_eq!(about(&shell, cx), id(2));
     elsewhere(&mut fake, &shell, cx, |layout| layout.tabs.swap(0, 1));
-    assert!(click(cx, "End the program"));
+    assert!(click_seen(cx, "End the program"));
     fake.run(cx);
     let ended: Vec<_> =
         fake.asked.iter().filter_map(|r| if let Request::Terminate { target } = r { Some(target) } else { None }).collect();

@@ -11,10 +11,12 @@ use weavr_app_model::watch::Mark;
 
 use super::closing::Spot;
 use super::field::Field;
-use super::overlay::Overlay;
+use super::overlay::{Overlay, Page};
 use super::parts::{cut, icon, line, said_chosen, sign, small, wrap};
+use super::settings_view::PAGES;
 use super::shell::Shell;
 use super::style::{c, t, theme, u};
+use super::team_shares::target;
 
 pub struct Palette {
     pub field: Entity<Field>,
@@ -44,6 +46,13 @@ pub enum Act {
     Go(String),
     Run(Command),
     Open(PathBuf),
+    Page(Page),
+    /// One that ended: with its conversation, or anew.
+    StartOver(String, bool),
+    /// A question to the agent in a teammate's terminal, by its id.
+    Ask(String),
+    /// Closes the window; what runs goes on.
+    Leave,
 }
 
 #[derive(Debug, Clone)]
@@ -55,8 +64,9 @@ pub struct Item {
     /// The sign of a terminal's agent.
     pub mark: Option<Option<Mark>>,
     pub act: Act,
-    /// What is searched.
+    /// What is searched, and other words for it.
     text: String,
+    words: SharedString,
 }
 
 impl Shell {
@@ -68,19 +78,61 @@ impl Shell {
             let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
             items.push(Item {
                 group: "palette.go",
-                text: format!("{} {detail} {}", terminal.name, terminal.agent.as_deref().unwrap_or_default()),
-                label: terminal.name.clone().into(),
+                text: format!("{} {detail} {}", terminal.full_name(), terminal.agent.as_deref().unwrap_or_default()),
+                label: terminal.full_name().into(),
                 detail: detail.into(),
                 keys: String::new(),
                 mark: Some(terminal.mark),
                 act: Act::Go(terminal.id.clone()),
+                words: SharedString::default(),
+            });
+        }
+        for ended in self.ended() {
+            let project = self.projects().into_iter().find(|p| p.key == ended.project).map(|p| p.name).unwrap_or_default();
+            let detail = format!("{} · {project}", t(cx, if ended.left { "tree.left" } else { "tree.ended" }));
+            items.push(Item {
+                group: "palette.go",
+                text: format!("{} {detail}", ended.name),
+                words: SharedString::default(),
+                label: ended.name.into(),
+                detail: detail.into(),
+                keys: String::new(),
+                mark: Some(None),
+                act: Act::Go(ended.id),
+            });
+        }
+        for share in self.their_shares() {
+            let detail = format!("{} · {}", t(cx, share.state), share.device);
+            items.push(Item {
+                group: "team.shared_with_you",
+                text: format!("{} {detail}", target(share)),
+                words: t(cx, "words.shares"),
+                label: target(share).into(),
+                detail: detail.into(),
+                keys: String::new(),
+                mark: None,
+                act: Act::Ask(share.id.clone()),
+            });
+        }
+        let current = self.current();
+        for (id, (key, how)) in current.iter().flat_map(|id| self.ways_on(id).into_iter().map(move |way| (id, way))) {
+            let label = t(cx, key);
+            items.push(Item {
+                group: "palette.do",
+                text: label.to_string(),
+                words: if how { SharedString::default() } else { t(cx, "words.again") },
+                label,
+                detail: self.agent_name(id).into(),
+                keys: String::new(),
+                mark: None,
+                act: Act::StartOver(id.clone(), how),
             });
         }
         for entry in TABLE.iter().filter(|e| self.possible(e.command)) {
             if matches!(entry.command, Command::GoToTab(_) | Command::Commands) {
                 continue;
             }
-            let label = t(cx, entry.text);
+            let label = self.command_words(entry.command, current.as_deref(), cx);
             items.push(Item {
                 group: "palette.do",
                 text: label.to_string(),
@@ -89,7 +141,12 @@ impl Shell {
                 keys: entry.command.shortcut(),
                 mark: None,
                 act: Act::Run(entry.command),
+                words: entry.command.words().map(|words| t(cx, words)).unwrap_or_default(),
             });
+        }
+        for (label, detail, words, act) in elsewhere(cx) {
+            let (keys, mark) = (String::new(), None);
+            items.push(Item { group: "palette.do", text: format!("{label} {detail}"), label, detail, keys, mark, act, words });
         }
         for project in self.projects().iter().filter(|p| self.open.as_ref().is_none_or(|o| o.key != p.key)) {
             let folder = project.folder.display().to_string();
@@ -101,12 +158,13 @@ impl Shell {
                 keys: String::new(),
                 mark: None,
                 act: Act::Open(project.folder.clone()),
+                words: SharedString::default(),
             });
         }
         if query.trim().is_empty() {
             return items;
         }
-        search::rank(query, items.into_iter(), |i| i.text.as_str()).collect()
+        search::rank(query, items.into_iter(), |i| (i.text.as_str(), i.words.as_ref())).collect()
     }
 
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +180,10 @@ impl Shell {
                 (_, Some(tab)) if command.is_for_tab() => self.run_for_tab(command, tab, window, cx),
                 _ => self.run(command, window, cx),
             },
+            Act::Page(page) => self.open_settings_page(page, window, cx),
+            Act::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
+            Act::Ask(id) => self.choose_team_share(&id, window, cx),
+            Act::Leave => self.leave(window, cx),
             Act::Open(path) => {
                 self.round.end();
                 self.open_project(path, window, cx);
@@ -170,13 +232,19 @@ impl Shell {
                 rows.push(small(cx).px(u(12.)).pt(u(8.)).pb(u(3.)).child(wrap(t(cx, item.group))).into_any_element());
             }
             let act = item.act.clone();
+            // Not its place in the list, which changes while terminals come and go.
+            let same = items[..i].iter().filter(|other| other.act == act).count();
+            let id = (SharedString::from(format!("{act:?}")), same);
             let picture = match (&item.act, item.mark) {
                 (_, Some(mark)) => sign(mark, 14., cx),
                 (Act::Run(command), _) => icon(picture(*command), 14., c(t_.muted)),
+                (Act::Ask(_), _) => icon("people", 14., c(t_.muted)),
+                (Act::Page(_), _) => icon("settings", 14., c(t_.muted)),
+                (Act::Leave, _) => icon("close", 14., c(t_.muted)),
                 _ => icon("folder", 14., c(t_.muted)),
             };
             rows.push(
-                row(i, i == marked, cx)
+                row(id, i == marked, cx)
                     .aria_label(item.label.clone())
                     .aria_keyshortcuts(item.keys.clone())
                     .child(picture)
@@ -222,6 +290,22 @@ impl Shell {
     }
 }
 
+/// What no command of the table does: the pages of the settings, and closing the window.
+fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
+    let words = |page: Page| match page {
+        Page::Look => "words.look",
+        Page::Alerts => "words.alerts",
+        Page::Keyboard => "words.keyboard",
+        Page::Team => "words.team",
+        Page::Remote => "words.remote",
+        Page::Updates => "words.updates",
+        Page::About => "words.about",
+    };
+    let page = |(page, name): &(Page, &str)| (t(cx, name), t(cx, "cmd.settings"), t(cx, words(*page)), Act::Page(*page));
+    let leave = (t(cx, "leave.window"), SharedString::default(), t(cx, "words.leave"), Act::Leave);
+    PAGES.iter().map(page).chain([leave]).collect()
+}
+
 /// The number of the drawn row that shows item `at`; every group has a heading above it.
 fn row_of(items: &[Item], at: usize) -> usize {
     let before = items.iter().take(at + 1).zip(items.iter().skip(1).take(at));
@@ -245,10 +329,10 @@ fn picture(command: Command) -> &'static str {
 }
 
 /// A row of a list that can be chosen.
-pub fn row(index: usize, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
+pub fn row(id: impl Into<gpui::ElementId>, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
     let t_ = theme(cx);
     div()
-        .id(("row", index))
+        .id(id)
         .role(Role::ListBoxOption)
         .aria_selected(chosen)
         .relative()

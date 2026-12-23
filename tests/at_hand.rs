@@ -1,0 +1,141 @@
+//! Small things at the place where a person looks for them.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use support::*;
+use weavr_app::ui::overlay::Overlay;
+use weavr_app::ui::shell::{Shell, language};
+use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
+use weavr_app_model::text::Lang;
+use weavr_client::SessionView;
+use weavr_types::{Continues, SessionState, default_name};
+
+fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak()).is_some()
+}
+
+fn right_click(cx: &mut VisualTestContext, selector: &str) {
+    cx.run_until_parked();
+    let place = cx.debug_bounds(selector.to_owned().leak()).unwrap_or_else(|| panic!("no {selector}")).center();
+    cx.simulate_mouse_down(place, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(place, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn title(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
+    shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Menu { title, .. }) => Some(title.to_string()),
+        _ => None,
+    })
+}
+
+const SHARE: &str = "cut Share this terminal…";
+const SPLIT: &str = "cut Split side by side";
+
+#[gpui::test]
+fn a_right_click_in_the_column_opens_the_menu_of_that_terminal(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    right_click(cx, "cut cart");
+    assert_eq!(title(&shell, cx).as_deref(), Some("cart"));
+    assert!(there(cx, SHARE) && !there(cx, SPLIT), "it has no pane here");
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(1)), "looking changes nothing"));
+    press(cx, "escape");
+    // The keyboard does the same.
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    press(cx, "down");
+    press(cx, "shift-f10");
+    assert_eq!(title(&shell, cx).as_deref(), Some("tests"));
+    assert!(there(cx, SPLIT));
+}
+
+#[gpui::test]
+fn a_right_click_on_the_line_over_a_pane_does_too(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    right_click(cx, &format!("header {}", id(2)));
+    assert_eq!(title(&shell, cx).as_deref(), Some("tests"));
+}
+
+fn ended(cx: &mut TestAppContext, code: Option<i32>, left: bool) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    at_work_after(cx, move |fake| {
+        let one = fake.look.sessions.remove(0);
+        let state = if left { SessionState::Lost } else { SessionState::Exited };
+        let continues = left.then_some(Continues::Yes);
+        let program = Some("claude".into());
+        fake.ended = vec![SessionView { state, left, continues, exit_code: code, program, ..one }];
+    })
+}
+
+#[gpui::test]
+fn one_that_ended_offers_what_its_buttons_do(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = ended(cx, None, true);
+    right_click(cx, "cut api");
+    assert!(there(cx, "cut Continue") && there(cx, "cut Start again") && there(cx, "cut Close the pane"));
+    assert!(!there(cx, "cut Close the pane (program keeps running)"));
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.open_palette(window, cx));
+    cx.simulate_input("restart");
+    press(cx, "enter");
+    fake.run(cx);
+    let again = |r: &weavr_client::Request| matches!(r, weavr_client::Request::StartAgain { session, .. } if *session == id(1));
+    assert_eq!(fake.count(again), 1);
+}
+
+#[gpui::test]
+fn a_program_that_failed_is_told_from_one_that_ended(cx: &mut TestAppContext) {
+    let (_, _, cx) = ended(cx, Some(3), false);
+    assert!(there(cx, "cut ended, code 3"));
+}
+
+#[gpui::test]
+fn with_the_column_hidden_nothing_is_found_on_the_left(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::ClosePane, window, cx));
+    fake.run(cx);
+    let told = shell.read_with(cx, |s, _| s.messages[0].text.to_string());
+    assert_eq!(told, "api keeps running. Ctrl+Shift+B shows the list with it.");
+}
+
+#[gpui::test]
+fn an_agent_that_was_typed_in_a_shell_gives_it_its_name(cx: &mut TestAppContext) {
+    let shell_name = default_name().to_string();
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| fake.look.sessions[0].alias = default_name().to_string());
+    fake.stage(&[(1, "idle")]);
+    fake.show(cx);
+    let full = format!("agent ({shell_name})");
+    assert!(there(cx, &format!("cut {full}")));
+    // Nothing to report is not worth a line of its own words.
+    assert!(there(cx, "cut Agent") && !there(cx, "words nothing to report"));
+    // What teammates see and commands take is the terminal's own name.
+    shell.update_in(cx, |s, window, cx| s.run(Command::RenameTerminal, window, cx));
+    let typed = shell.read_with(cx, |s, cx| match &s.overlay {
+        Some(Overlay::Dialog(dialog)) => dialog.field.read(cx).text().to_owned(),
+        _ => String::new(),
+    });
+    assert_eq!(typed, shell_name);
+}
+
+#[test]
+fn the_language_is_the_chosen_one_then_the_one_asked_for_then_that_of_windows() {
+    let chosen = Settings { language: Some(Lang::En), ..Settings::default() };
+    assert_eq!(language(&chosen, Some("tr"), "tr-TR"), Lang::En);
+    assert_eq!(language(&Settings::default(), Some("tr"), "en-US"), Lang::Tr);
+    assert_eq!(language(&Settings::default(), Some(""), "tr-TR"), Lang::Tr);
+    assert_eq!(language(&Settings::default(), None, "de-DE"), Lang::En);
+}
+
+/// The bars at the top are explained where the pointer is.
+#[gpui::test]
+fn a_bar_says_what_it_stands_for(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    fake.stage(&[(3, "waiting")]);
+    fake.show(cx);
+    cx.run_until_parked();
+    let place = cx.debug_bounds(format!("bar {}", id(3)).leak()).unwrap().center();
+    cx.simulate_mouse_move(place, None, Modifiers::default());
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    assert!(there(cx, "words cart: waiting for you"));
+}

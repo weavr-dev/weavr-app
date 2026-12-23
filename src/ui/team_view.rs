@@ -1,5 +1,6 @@
 //! The account and the team: a page of the settings. Nothing here is needed for local work
-//! (WR-PRD-01), and nothing is asked of the server before a person opens this page or shares.
+//! (WR-PRD-01), and without an account nothing is asked of the server before a person opens this
+//! page or shares.
 use std::time::Duration;
 
 use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
@@ -33,12 +34,25 @@ pub struct Desk {
     teams: Vec<Team>,
     active: Option<String>,
     members: Vec<(String, &'static str)>,
-    theirs: Vec<Theirs>,
+    /// The team they are in.
+    members_of: Option<String>,
+    /// What teammates share with this person; `None` until it was asked.
+    pub theirs: Option<Vec<Theirs>>,
+    pub asking_theirs: bool,
+    /// New ones that nobody was told of yet.
+    pub untold: Vec<String>,
     seen_ms: Option<i64>,
     pub loading: bool,
     pub trouble: Option<SharedString>,
-    /// The link of an invite that was just made.
-    pub invite: Option<String>,
+    /// An invite that was just made here and that nobody has used yet.
+    pub invite: Option<Invite>,
+    asking_members: bool,
+}
+
+pub struct Invite {
+    pub link: String,
+    /// Whom it is for; without a name whoever has it first.
+    pub login: Option<String>,
 }
 
 impl Desk {
@@ -46,6 +60,14 @@ impl Desk {
     pub fn team(&self) -> Option<&Team> {
         let active = self.teams.iter().find(|t| Some(&t.id) == self.active.as_ref());
         active.or_else(|| self.teams.first().filter(|_| self.teams.len() == 1))
+    }
+
+    /// What gives the buttons of the page their places.
+    pub fn as_drawn(&self) -> String {
+        let teams = self.teams.iter().map(|team| &team.id).collect::<Vec<_>>();
+        let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
+        let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some());
+        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?}", self.active, self.members)
     }
 
     /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).
@@ -70,7 +92,9 @@ impl Shell {
     /// Everybody else in the team.
     pub fn teammates(&self) -> Vec<String> {
         let me = self.look.account.as_ref().map(|a| a.login.to_lowercase());
-        let others = self.desk.members.iter().map(|(login, _)| login);
+        // Those of another team are nobody to choose from in this one.
+        let known = self.desk.team().is_some_and(|team| self.desk.members_of.as_ref() == Some(&team.id));
+        let others = self.desk.members.iter().filter(|_| known).map(|(login, _)| login);
         others.filter(|login| Some(login.to_lowercase()) != me).cloned().collect()
     }
 
@@ -86,6 +110,7 @@ impl Shell {
                 Ok(Response::Teams { teams: list, active }) => {
                     this.desk.teams = teams(&list);
                     this.desk.active = active;
+                    this.settle_share();
                 }
                 Ok(_) => {}
                 Err(code) => return this.team_trouble(&code, cx),
@@ -94,15 +119,15 @@ impl Shell {
                 this.desk.members.clear();
                 return this.team_seen();
             };
-            this.try_ask(Request::TeamMembers { team }, window, cx, |this, reply, window, cx| {
+            this.try_ask(Request::TeamMembers { team: team.clone() }, window, cx, |this, reply, window, cx| {
                 match reply {
-                    Ok(Response::Json { value }) => this.desk.members = members(&value),
+                    Ok(Response::Json { value }) => this.on_members(team, members(&value), cx),
                     Ok(_) => {}
                     Err(code) => return this.team_trouble(&code, cx),
                 }
-                this.try_ask(Request::TeamSessions, window, cx, |this, reply, _, cx| match reply {
+                this.try_ask(Request::TeamSessions, window, cx, |this, reply, window, cx| match reply {
                     Ok(Response::Json { value }) => {
-                        this.desk.theirs = theirs(&value);
+                        this.on_team_shares(theirs(&value), window, cx);
                         this.team_seen();
                     }
                     Ok(_) => this.team_seen(),
@@ -110,6 +135,52 @@ impl Shell {
                 });
             });
         });
+        cx.notify();
+    }
+
+    /// Who is in the team, while somebody looks at it or a link waits to be used.
+    pub fn look_at_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team)));
+        let wanted = self.logged_in() && (looks || self.desk.invite.is_some()) && !self.desk.loading;
+        let Some(team) = self.desk.team().map(|t| t.id.clone()).filter(|_| wanted) else { return };
+        if std::mem::replace(&mut self.desk.asking_members, true) {
+            return;
+        }
+        let reply = self.link.ask(Request::TeamMembers { team: team.clone() });
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = reply.await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.desk.asking_members = false;
+                // The team may be another one by now, or none.
+                let same = this.desk.team().is_some_and(|t| t.id == team);
+                if let Ok(Ok(Response::Json { value })) = reply
+                    && same
+                {
+                    this.on_members(team, members(&value), cx);
+                    this.desk.seen_ms = Some(now_ms());
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Says who is new, and takes away the link that they used.
+    fn on_members(&mut self, team: String, list: Vec<(String, &'static str)>, cx: &mut Context<Self>) {
+        if self.desk.members == list && self.desk.members_of.as_ref() == Some(&team) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.desk.members, list);
+        if self.desk.members_of.replace(team.clone()) == Some(team) {
+            let new = |login: &String| before.iter().all(|(old, _)| old != login);
+            let new: Vec<String> = self.desk.members.iter().map(|(login, _)| login).filter(|l| new(l)).cloned().collect();
+            let name = self.desk.team().map(|t| t.name.clone()).unwrap_or_default();
+            for login in new {
+                let used = |invite: &mut Invite| invite.login.as_ref().is_none_or(|l| l.eq_ignore_ascii_case(&login));
+                self.desk.invite.take_if(used);
+                self.say(tf(cx, "team.has_joined", &[("who", &login), ("team", &name)]), None, false, cx);
+            }
+        }
+        self.settle_share();
         cx.notify();
     }
 
@@ -191,6 +262,9 @@ impl Shell {
     }
 
     fn log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.steady("sure") {
+            return;
+        }
         self.open_settings_page(Page::Team, window, cx);
         self.ask(Request::Logout, window, cx, |this, reply, _, cx| {
             this.desk = Desk { server: this.desk.server.take(), waits: this.desk.waits + 1, ..Desk::default() };
@@ -260,7 +334,7 @@ impl Shell {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
         page = page.child(self.draw_team_itself(cx));
-        let theirs: Vec<_> = self.desk.theirs.iter().enumerate().map(|(i, s)| self.draw_theirs(i, s, cx)).collect();
+        let theirs: Vec<_> = self.their_shares().iter().map(|s| self.draw_theirs(s, cx)).collect();
         let held = self.draw_held(self.shares.all(), cx);
         let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));
         page = page.child(heading("team.you_share", cx)).children(none(held.is_empty(), "team.nothing_yours", cx)).children(held);
@@ -317,16 +391,28 @@ impl Shell {
                 out = out.child(note(t(cx, key), cx));
             }
         }
-        for (i, other) in self.desk.teams.iter().filter(|x| Some(&x.id) != team.map(|t| &t.id)).enumerate() {
+        for other in self.desk.teams.iter().filter(|x| Some(&x.id) != team.map(|t| &t.id)) {
             let id = other.id.clone();
-            let take = self.act_button(("use-team", i), "team.use", Kind::Plain, cx, move |this, window, cx| {
-                this.ask(Request::TeamUse { team: id.clone() }, window, cx, |this, _, window, cx| this.load_team(window, cx));
-            });
+            let take = button(format!("use-team {id}"), t(cx, "team.use"), Kind::Plain, cx);
+            let take =
+                take.when(self.ending.contains(&id), |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, window, cx| {
+                    if this.steady("team") {
+                        let used = id.clone();
+                        this.end_one(&id, Request::TeamUse { team: id.clone() }, window, cx, move |this, window, cx| {
+                            this.ending.remove(&used);
+                            this.load_team(window, cx);
+                        });
+                    }
+                }));
             out = out.child(div().py(u(5.)).flex().items_center().child(cut(other.name.clone()).flex_1()).child(take));
         }
-        if let Some(link) = &self.desk.invite {
+        if let Some(Invite { link, login }) = &self.desk.invite {
             let copy = self.copy_button("copy-link", "team.copy_link", link.clone(), cx);
-            let words = div().flex_1().min_w_0().child(wrap(t(cx, "team.invited"))).child(small(cx).child(cut(link.clone())));
+            let invited = match login {
+                Some(login) => tf(cx, "team.invited_who", &[("who", login)]),
+                None => t(cx, "team.invited"),
+            };
+            let words = div().flex_1().min_w_0().child(wrap(invited)).child(small(cx).child(cut(link.clone())));
             let row = div().mt(u(8.)).p(u(12.)).bg(c(theme(cx).screen)).rounded(u(5.)).flex().items_center().gap(u(12.));
             out = out.child(row.child(words).child(copy));
         }
@@ -334,19 +420,19 @@ impl Shell {
     }
 
     /// Somebody else's terminal always says whose it is and where (WR-UI-02).
-    fn draw_theirs(&self, i: usize, share: &Theirs, cx: &mut Context<Self>) -> Div {
+    fn draw_theirs(&self, share: &Theirs, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let what = small(cx).child(cut(format!("{} · {}", share.device, t(cx, share.state))));
         let words = div().flex_1().min_w_0().child(cut(format!("@{} · {}", share.owner, share.name))).child(what);
         let ask = share.can_be_asked().then(|| {
             let share = share.clone();
-            let begun = self.unsent.asked(&share.owner, &share.id).is_some();
+            let begun = self.begun(&share.owner, &share.id).is_some();
             let label = match share.has_no_agent() {
                 _ if begun => "asked.finish",
                 true => "asked.ask_owner",
                 false => "asked.ask",
             };
-            button(("ask", i), t(cx, label), Kind::Plain, cx)
+            button(format!("ask {} {}", share.owner, share.id), t(cx, label), Kind::Plain, cx)
                 .h(u(26.))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_ask(share.clone(), window, cx)))
         });

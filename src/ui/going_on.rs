@@ -33,6 +33,16 @@ impl Shell {
         known.continues.filter(|how| *how != Continues::No)
     }
 
+    /// What the buttons in an ended pane offer: the words, and whether it is with the conversation.
+    pub fn ways_on(&self, id: &str) -> Vec<(&'static str, bool)> {
+        if !self.has_ended(id) || !self.can_start_again(id) {
+            return Vec::new();
+        }
+        let words = |how| if how == Continues::Choose { "pane.continue_choose" } else { "pane.continue" };
+        let with = self.goes_on(id).map(|how| (words(how), true));
+        with.into_iter().chain([("pane.start_again", false)]).collect()
+    }
+
     /// Enter in a pane whose program has ended: its first button. When only the view was cut
     /// off, the program may still run: then it is looked at again.
     pub fn start_again(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -65,7 +75,7 @@ impl Shell {
         self.terminal(id).is_none() && self.known.get(id).is_some_and(|s| s.state != SessionState::Running)
     }
 
-    /// Terminals that ended and still have a tab in the open project; of others nothing is known.
+    /// Terminals that ended and still have a tab in the open project.
     pub fn ended_here(&self) -> Vec<Ended> {
         let Some(open) = &self.open else { return Vec::new() };
         let tabs = open.layout.tabs.iter().enumerate();
@@ -73,7 +83,8 @@ impl Shell {
         let over = all.filter(|(_, id)| self.has_ended(id)).filter_map(|(tab, id)| {
             let known = self.known.get(&id)?;
             let (name, project) = (known.alias.clone(), open.key.clone());
-            Some(Ended { id, name, project, tab, started_ms: known.started_at_ms, left: known.left })
+            let (tab, code) = (Some(tab), known.exit_code);
+            Some(Ended { id, name, project, tab, started_ms: known.started_at_ms, left: known.left, code })
         });
         over.collect()
     }
@@ -81,7 +92,7 @@ impl Shell {
     // ---- several at once ----
 
     /// Agents that ended with the service and can go on, tab by tab.
-    fn left_here(&self) -> Vec<String> {
+    pub fn left_here(&self) -> Vec<String> {
         let Some(open) = self.open.as_ref().filter(|_| matches!(self.service, Service::Up)) else { return Vec::new() };
         let left = |id: &String| {
             let away = self.settings.not_continued.contains(id);
@@ -148,8 +159,12 @@ impl Shell {
                 },
             ))
         });
-        let all = button("offer-all", t(cx, all), Kind::Main, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.continue_all(window, cx)));
+        let all = button("offer-all", t(cx, all), Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
+            // The line comes by itself, over what somebody was about to click.
+            if this.steady("band") {
+                this.continue_all(window, cx);
+            }
+        }));
         let buttons = [Some(away), choose, Some(all)].into_iter().flatten().map(IntoElement::into_any_element).collect();
         self.band(t_.accent, icon("terminal", 18., c(t_.accent)), said, words, buttons, window, cx)
     }

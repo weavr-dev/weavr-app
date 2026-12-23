@@ -14,7 +14,7 @@ use super::stops::{Stops, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
 use crate::program::{BUILD, notices_file};
 
-const PAGES: &[(Page, &str)] = &[
+pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
@@ -77,7 +77,7 @@ impl Shell {
                 title = label.clone();
             }
             pages = pages.child(
-                super::palette::row(i, chosen, cx)
+                super::palette::row(("row", i), chosen, cx)
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .px(u(10.))
@@ -169,7 +169,8 @@ impl Shell {
         let switch = switch("remote", on, t(cx, "remote.title"), cx).on_click(cx.listener(move |this, _, window, cx| {
             if on {
                 this.cut_browsers(window, cx);
-            } else {
+            } else if this.steady("remote") {
+                // Not by a click that was to cut the browsers off.
                 this.ask(Request::RemoteSet { on: true }, window, cx, |_, _, _, _| {});
             }
         }));
@@ -179,9 +180,9 @@ impl Shell {
         }
         let mut page =
             page.child(div().mt(u(14.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "remote.browsers"))));
-        for (i, browser) in remote.browsers.iter().enumerate() {
+        for browser in &remote.browsers {
             let connected = remote.connected.iter().any(|b| b.browser_id == browser.id);
-            page = page.child(self.draw_browser(i, browser, connected, cx));
+            page = page.child(self.draw_browser(browser, connected, cx));
         }
         if remote.browsers.is_empty() {
             page = page.child(note(t(cx, "remote.no_browser"), cx));
@@ -207,7 +208,7 @@ impl Shell {
         }))
     }
 
-    fn draw_browser(&self, i: usize, browser: &RemoteBrowser, connected: bool, cx: &mut Context<Self>) -> Div {
+    fn draw_browser(&self, browser: &RemoteBrowser, connected: bool, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let id = browser.id.clone();
         let when = if connected {
@@ -215,9 +216,12 @@ impl Shell {
         } else {
             tf(cx, "remote.last_used", &[("when", &ago(browser.last_used_at_ms, now_ms(), cx))])
         };
-        let forget = button(("forget", i), t(cx, "remote.forget"), Kind::Plain, cx).on_click(cx.listener(
+        let forget = button(format!("forget {id}"), t(cx, "remote.forget"), Kind::Plain, cx);
+        let forget = forget.when(self.ending.contains(&id), |d| d.opacity(0.5)).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {
-                this.ask(Request::RemoteForget { browser: id.clone() }, window, cx, |_, _, _, _| {});
+                if this.steady("remote") {
+                    this.end_one(&id, Request::RemoteForget { browser: id.clone() }, window, cx, |_, _, _| {});
+                }
             },
         ));
         let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
@@ -282,6 +286,7 @@ pub fn switch(id: &'static str, on: bool, name: SharedString, cx: &gpui::App) ->
     let picture = svg().path(if on { "switch-on" } else { "switch-off" }).w(u(34.)).h(u(18.));
     let switch = div()
         .id(id)
+        .debug_selector(|| format!("switch {name}"))
         .role(Role::Switch)
         .aria_label(name)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })

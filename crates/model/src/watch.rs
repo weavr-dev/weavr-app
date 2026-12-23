@@ -1,6 +1,6 @@
 //! What each terminal's agent is doing, over time: from one look a second to "it finished" and
 //! "it needs you", each said once.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use weavr_types::{Child, Stage};
 
@@ -124,6 +124,8 @@ impl Seen {
 #[derive(Default)]
 pub struct Watch {
     seen: HashMap<String, Seen>,
+    /// Remembered from the last window, until the agent is seen again.
+    before: HashSet<String>,
 }
 
 impl Watch {
@@ -134,7 +136,13 @@ impl Watch {
         for sample in samples {
             let Some(stage) = sample.stage else { continue };
             let Some(seen) = self.seen.get_mut(&sample.id) else {
-                self.seen.insert(sample.id.clone(), Seen::first(sample, stage));
+                let id = sample.id.clone();
+                let mut first = Seen::first(sample, stage);
+                // It finished while no window was there, or just before.
+                if self.before.remove(&id) && first.mark.is_none() {
+                    first.mark = Some(Mark::Done);
+                }
+                self.seen.insert(id, first);
                 continue;
             };
             // Untold, as while a menu covers the screen, it is as it was.
@@ -146,6 +154,31 @@ impl Watch {
             }
         }
         news
+    }
+
+    /// With what `unseen` said when the window was closed.
+    pub fn remembering(unseen: Vec<String>) -> Watch {
+        Watch { before: unseen.into_iter().collect(), ..Watch::default() }
+    }
+
+    /// Terminals whose agent finished and nobody looked, or is at work and may finish while no
+    /// window is there.
+    pub fn unseen(&self) -> Vec<String> {
+        let open = |s: &Seen| s.mark.is_some_and(|mark| mark == Mark::Done || mark.works());
+        let seen = self.seen.iter().filter(|(_, s)| open(s)).map(|(id, _)| id);
+        let mut all: Vec<String> = seen.chain(&self.before).cloned().collect();
+        all.sort();
+        all
+    }
+
+    /// Those that finished and nobody looked.
+    pub fn done(&self) -> HashSet<String> {
+        self.seen.iter().filter(|(_, s)| s.mark == Some(Mark::Done)).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Of terminals that do not run any more nothing is remembered.
+    pub fn only(&mut self, runs: impl Fn(&str) -> bool) {
+        self.before.retain(|id| runs(id));
     }
 
     pub fn mark(&self, id: &str) -> Option<Mark> {

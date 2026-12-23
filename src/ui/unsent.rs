@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui::{Context, Entity, SharedString, prelude::*};
 use weavr_app_model::questions::State;
+use weavr_app_model::unsent::Begun;
 
 use super::field::{Field, FieldEvent};
 use super::overlay::{About, Overlay};
@@ -17,6 +18,14 @@ pub const PAUSE: Duration = Duration::from_millis(400);
 pub fn file_beside(settings: &Path) -> PathBuf {
     let name = settings.file_stem().unwrap_or_default().to_string_lossy();
     settings.with_file_name(format!("{name}-unsent.json"))
+}
+
+/// Never half a file: another one takes its place.
+pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    let new = file.with_extension("new");
+    file.parent().map(std::fs::create_dir_all).transpose()?;
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, file)
 }
 
 impl Shell {
@@ -56,12 +65,7 @@ impl Shell {
         }
         let file = &self.unsent_file;
         let done = match &text {
-            // Never half a file: another one takes its place.
-            Some(text) => {
-                let new = file.with_extension("new");
-                let folder = file.parent().map(std::fs::create_dir_all).transpose();
-                folder.and_then(|_| std::fs::write(&new, text)).and_then(|()| std::fs::rename(&new, file))
-            }
+            Some(text) => write_whole(file, text),
             None if file.exists() => std::fs::remove_file(file),
             None => Ok(()),
         };
@@ -86,9 +90,29 @@ impl Shell {
         self.save_unsent(cx);
     }
 
-    /// A question arrived at the service.
-    pub fn forget_begun(&mut self, owner: &str, terminal: &str, cx: &mut Context<Self>) {
-        self.unsent.ask(owner, terminal, "");
+    /// A question that somebody began and did not send. One that is on its way is not offered
+    /// again; the file keeps it until it has arrived.
+    pub fn begun(&self, owner: &str, terminal: &str) -> Option<&str> {
+        let kept = self.unsent.asked(owner, terminal)?;
+        let sent = self.on_its_way.iter().any(|q| q.owner == owner && q.terminal == terminal && q.text == kept.trim());
+        (!sent).then_some(kept)
+    }
+
+    /// Something newer may be written there by now: that stays.
+    pub fn has_arrived(&mut self, question: &Begun, cx: &mut Context<Self>) {
+        self.on_its_way.retain(|q| q != question);
+        if self.unsent.asked(&question.owner, &question.terminal).is_some_and(|kept| kept.trim() == question.text) {
+            self.unsent.ask(&question.owner, &question.terminal, "");
+        }
+        self.save_unsent(cx);
+    }
+
+    /// Nothing is lost, unless something newer is written there by now.
+    pub fn did_not_arrive(&mut self, question: &Begun, cx: &mut Context<Self>) {
+        self.on_its_way.retain(|q| q != question);
+        if self.unsent.asked(&question.owner, &question.terminal).is_none() {
+            self.unsent.ask(&question.owner, &question.terminal, &question.text);
+        }
         self.save_unsent(cx);
     }
 }

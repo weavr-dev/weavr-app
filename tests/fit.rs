@@ -212,7 +212,8 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     });
     // Without the card nothing lies over the terminals: that is what is behind the others.
     shell.update(cx, |s, cx| {
-        s.card = None;
+        let all: Vec<_> = s.questions.iter().map(|q| (q.id.clone(), q.updated_ms)).collect();
+        s.later.extend(all);
         cx.notify();
     });
     room.look("terminals", cx);
@@ -332,6 +333,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.notify();
     });
     room.look("widest share", cx);
+    shell.update(cx, |s, cx| {
+        if let Some(Overlay::Share(form)) = &mut s.overlay {
+            form.settle(Some("another team"), &[]);
+        }
+        cx.notify();
+    });
+    room.look("share with nobody", cx);
     assert!(fake.count(|r| matches!(r, Request::Grant { .. })) == 0);
     shell.update_in(cx, |s, window, cx| {
         s.close_overlay(window, cx);

@@ -58,6 +58,8 @@ fn ending_a_program_asks_and_enter_does_not_end_it(cx: &mut TestAppContext) {
     assert_eq!(fake.typed(1), "", "the key was for the question, not for the terminal");
 
     cx.simulate_keystrokes("ctrl-shift-x shift-tab");
+    cx.run_until_parked();
+    read_it();
     press(cx, "enter");
     fake.run(cx);
     assert!(fake.asked.iter().any(|r| matches!(r, Request::Terminate { target } if *target == id(1))));
@@ -236,7 +238,7 @@ fn a_question_is_accepted_from_its_card_and_never_by_a_key_for_the_terminal(cx: 
     assert_eq!(fake.typed(1), "y\r", "the keyboard stays in the terminal");
     assert_eq!(accepts(&fake), 0);
     read_it();
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(accepts(&fake), 1);
     // The card goes, with the button that had the keyboard: the terminal has it again.
@@ -256,7 +258,7 @@ fn a_click_meant_for_what_was_there_before_accepts_nothing(cx: &mut TestAppConte
     read_it();
     fake.question(|q| q["request_id"] = json!("req_2"));
     fake.show(cx);
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(accepts(&fake), 0);
 }
@@ -267,11 +269,11 @@ fn a_question_with_something_missing_cannot_be_accepted(cx: &mut TestAppContext)
         let (mut fake, shell, cx) = at_work(cx);
         fake.question(|q| q[missing] = nothing);
         fake.show(cx);
-        assert!(!click(cx, "Accept"), "{missing}");
+        assert!(!click(cx, "Yes"), "{missing}");
         assert!(click(cx, "Read it"));
         shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Questions(_)))));
         fake.run(cx);
-        assert!(!click(cx, "Accept"), "{missing}");
+        assert!(!click(cx, "Yes"), "{missing}");
         assert!(click(cx, "Later"));
     }
 }
@@ -302,6 +304,8 @@ fn sharing_starts_narrow_and_asks_for_exactly_what_the_window_says(cx: &mut Test
     fake.run(cx);
     shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Share(_)))));
     assert_eq!(fake.count(|r| matches!(r, Request::Grant { .. })), 0, "opening it shares nothing");
+    cx.run_until_parked();
+    read_it();
     assert!(click(cx, "Share"));
     fake.run(cx);
     let grant = fake.asked.iter().find(|r| matches!(r, Request::Grant { .. })).unwrap();
@@ -370,7 +374,7 @@ fn who_waits_is_told_with_its_project(cx: &mut TestAppContext) {
     fake.show(cx);
     shell.read_with(cx, |s, _| {
         let said: Vec<&str> = s.messages.iter().map(|m| m.text.as_ref()).collect();
-        assert_eq!(said, ["importer waits for you · notes", "cart waits for you · shop-web"]);
+        assert_eq!(said, ["importer needs you · notes", "cart needs you · shop-web"]);
     });
     let details = shell.update(cx, |s, cx| s.palette_items("importer", cx)).remove(0).detail;
     assert_eq!(details.as_ref(), "waiting for you · notes");
@@ -425,7 +429,7 @@ fn a_new_app_is_offered_and_opened_only_by_its_button(cx: &mut TestAppContext) {
         }));
         s.app_replaced(BUILD.to_owned(), cx);
     });
-    assert!(!click(cx, "Reopen Weavr"), "the same build again is no news");
+    assert!(!click_seen(cx, "Reopen Weavr"), "the same build again is no news");
 
     shell.update(cx, |s, cx| s.app_replaced("9.9.9+bbbbbbb".into(), cx));
     fake.typed(1);
@@ -434,13 +438,13 @@ fn a_new_app_is_offered_and_opened_only_by_its_button(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!((fake.typed(1).as_str(), started.get()), ("y\r", 0), "the keyboard stays in the terminal");
     assert!(click(cx, "Later"));
-    assert!(!click(cx, "Reopen Weavr"));
+    assert!(!click_seen(cx, "Reopen Weavr"));
 
     shell.update(cx, |s, cx| s.app_replaced("9.9.9+ccccccc".into(), cx));
-    assert!(click(cx, "Reopen Weavr"));
+    assert!(click_seen(cx, "Reopen Weavr"));
     assert_eq!((started.get(), cx.windows().len()), (1, 1), "it did not start: this window stays");
     works.set(true);
-    assert!(click(cx, "Reopen Weavr"));
+    assert!(click_seen(cx, "Reopen Weavr"));
     cx.run_until_parked();
     assert_eq!((started.get(), cx.windows().len()), (2, 0));
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
@@ -580,10 +584,10 @@ fn a_teammates_agent_is_asked_once_and_its_answer_is_told_without_its_words(cx: 
     fake.sent[0]["answer"] = json!("In refunds_v2.");
     fake.show(cx);
     shell.read_with(cx, |s, _| {
-        assert_eq!(s.messages.iter().map(|m| m.text.as_ref()).collect::<Vec<_>>(), ["elif: your question has an answer"]);
+        assert_eq!(s.messages.iter().map(|m| m.text.as_ref()).collect::<Vec<_>>(), ["@elif/payments answered. Click to read."]);
     });
     cx.run_until_parked();
-    let message = cx.debug_bounds("words elif: your question has an answer").unwrap();
+    let message = cx.debug_bounds("words @elif/payments answered. Click to read.").unwrap();
     cx.simulate_click(message.center(), gpui::Modifiers::default());
     fake.run(cx);
     shell.read_with(cx, |s, _| assert!(chosen(s)));
@@ -601,7 +605,7 @@ fn a_question_that_waits_can_be_taken_back(cx: &mut TestAppContext) {
     press(cx, "enter");
     fake.run(cx);
     fake.show(cx);
-    assert!(click(cx, "Take it back"));
+    assert!(click_seen(cx, "Take it back"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::CancelRequest { request_id } if request_id == "req_9")), 1);
     fake.show(cx);
@@ -751,7 +755,7 @@ fn where_no_agent_can_answer_its_owner_writes_the_answer(cx: &mut TestAppContext
     let (mut fake, shell, cx) = at_work(cx);
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
-    assert!(!click(cx, "Accept"));
+    assert!(!click(cx, "Yes"));
     assert!(click(cx, "Write the answer"));
     fake.run(cx);
     read_it();

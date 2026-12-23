@@ -55,6 +55,13 @@ impl Shell {
         }
     }
 
+    /// Closes the window as its own button does; what runs is the service's and goes on.
+    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_settings(cx);
+        self.save_unsent(cx);
+        window.remove_window();
+    }
+
     pub fn load_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.updates.doing.is_none() {
             self.ask_updates(Request::UpdateStatus { look: false }, None, window, cx);
@@ -98,7 +105,7 @@ impl Shell {
         }
         page = page.child(version("updates.app", BUILD, cx));
         if let Some(app) = &self.updates.app {
-            let again = self.reopen_button(cx);
+            let again = self.reopen_button("updates", cx);
             let words = wrap(tf(cx, "updates.app_ready", &[("build", app)])).flex_1();
             page = page.child(div().py(u(8.)).flex().items_center().gap(u(12.)).child(words).children(again));
         }
@@ -159,10 +166,15 @@ impl Shell {
             .child(div().mt(u(10.)).flex().flex_wrap().gap(u(8.)).children(buttons))
     }
 
-    fn reopen_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn reopen_button(&self, place: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.start_again.as_ref()?;
-        let again = button("reopen", t(cx, "updates.reopen"), Kind::Main, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.reopen(window, cx)));
+        let again =
+            button("reopen", t(cx, "updates.reopen"), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {
+                // The line comes by itself, over what somebody was about to click.
+                if place != "band" || this.steady(place) {
+                    this.reopen(window, cx);
+                }
+            }));
         Some(again.into_any_element())
     }
 
@@ -173,7 +185,7 @@ impl Shell {
     /// A calm line over the terminals; it takes no keyboard and hides nothing.
     pub fn draw_new_app(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
-        let again = self.reopen_button(cx)?;
+        let again = self.reopen_button("band", cx)?;
         let later = button("reopen-later", t(cx, "questions.later"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
             this.updates.aside = true;
             cx.notify();

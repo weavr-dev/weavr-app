@@ -15,12 +15,9 @@ pub fn fold(text: &str) -> String {
 }
 
 /// How well one typed word fits: 0 the text starts with it, 1 a word starts with it, 2 it is
-/// inside, 3 its letters come in this order.
+/// inside. Letters that only come in this order are no match: Enter would do what nobody meant.
 fn place(word: &str, text: &str) -> Option<u8> {
-    let Some(at) = text.find(word) else {
-        let mut letters = text.chars();
-        return word.chars().all(|c| letters.any(|l| l == c)).then_some(3);
-    };
+    let at = text.find(word)?;
     if at == 0 {
         return Some(0);
     }
@@ -28,21 +25,22 @@ fn place(word: &str, text: &str) -> Option<u8> {
     Some(if text.match_indices(word).any(|(i, _)| starts(i)) { 1 } else { 2 })
 }
 
-fn score(query: &str, text: &str) -> Option<u8> {
-    let (query, text) = (fold(query), fold(text));
-    // One letter in the right order says nothing about a long text.
-    let word = |w: &str| place(w, &text).filter(|p| *p < 3 || w.chars().count() > 1);
-    query.split_whitespace().map(word).try_fold(0, |worst, p| Some(worst.max(p?)))
+/// How well what was typed fits, less is better: every word of it is in `text`, or is the
+/// beginning of one of the other `words` for the same thing (3). `None`: it does not.
+pub fn score(query: &str, text: &str, words: &str) -> Option<u8> {
+    let (query, text, words) = (fold(query), fold(text), fold(words));
+    let other = |w: &str| words.split_whitespace().any(|word| word.starts_with(w)).then_some(3);
+    query.split_whitespace().map(|w| place(w, &text).or_else(|| other(w))).try_fold(0, |worst, p| Some(worst.max(p?)))
 }
 
-/// Whether every typed word is found in `text`.
-pub fn matches(query: &str, text: &str) -> bool {
-    score(query, text).is_some()
-}
-
-/// The items that match, best first; equal ones keep their order.
-pub fn rank<T>(query: &str, items: impl Iterator<Item = T>, text: impl Fn(&T) -> &str) -> impl Iterator<Item = T> {
-    let mut found: Vec<(u8, T)> = items.filter_map(|i| Some((score(query, text(&i))?, i))).collect();
+/// The items that match, best first; equal ones keep their order. `text` gives what an item is
+/// called, and other words for it.
+pub fn rank<T>(query: &str, items: impl Iterator<Item = T>, text: impl Fn(&T) -> (&str, &str)) -> impl Iterator<Item = T> {
+    let fits = |item: T| {
+        let (name, words) = text(&item);
+        Some((score(query, name, words)?, item))
+    };
+    let mut found: Vec<(u8, T)> = items.filter_map(fits).collect();
     found.sort_by_key(|(score, _)| *score);
     found.into_iter().map(|(_, item)| item)
 }

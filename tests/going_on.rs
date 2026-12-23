@@ -129,7 +129,7 @@ fn several_agents_go_on_at_once(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = after_a_restart(cx, two_agents_and_a_shell());
     assert!(cx.debug_bounds("cut 2 agents were open here.").is_some());
     assert!(again(&fake).is_empty(), "nothing starts by itself");
-    assert!(click(cx, "Continue all"));
+    assert!(click_seen(cx, "Continue all"));
     fake.run(cx);
     assert_eq!(again(&fake), [(id(1), true), (id(2), true)]);
     fake.show(cx);
@@ -240,7 +240,7 @@ fn what_ended_stays_in_the_column(cx: &mut TestAppContext) {
                 Row::Project { project, running, .. } => format!("{} {running}", project.name),
                 Row::Terminal(t) => t.name,
                 Row::Ended(t) => format!("({})", t.name),
-                Row::Child { .. } => String::new(),
+                _ => String::new(),
             };
             s.tree_rows().into_iter().map(one).collect::<Vec<_>>()
         })
@@ -284,7 +284,7 @@ fn closing_an_agent_that_could_go_on_asks_first(cx: &mut TestAppContext) {
     assert!(says(cx, "Close cart?"));
     // The terminal interface puts another tab before it, meanwhile.
     shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs.swap(0, 1));
-    assert!(click(cx, "Close"));
+    assert!(click_seen(cx, "Close"));
     fake.run(cx);
     assert_eq!(tabs(&fake), [id(1)]);
 }

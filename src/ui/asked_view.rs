@@ -1,12 +1,9 @@
 //! One question of this person to a teammate's agent, in the panel of questions.
-use std::time::Instant;
-
 use gpui::{ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*};
 use weavr_app_model::asked::{Asked, By, State};
 use weavr_client::Request;
 
 use super::parts::{Kind, button, small, telling, wrap};
-use super::questions_view::NOT_YET;
 use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
 
@@ -21,7 +18,7 @@ impl Shell {
         format!("{} {} {answer}", tf(cx, "asked.you_asked", &who), a.text)
     }
 
-    pub fn draw_asked(&self, a: &Asked, since: Instant, cx: &mut Context<Self>) -> Div {
+    pub fn draw_asked(&self, a: &Asked, cx: &mut Context<Self>) -> Div {
         let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
         let muted = c(theme(cx).muted);
         let how = self.asked_said(a, cx);
@@ -35,7 +32,7 @@ impl Shell {
         let close = button("later", t(cx, "button.close"), Kind::Plain, cx).track_focus(&self.panel).on_click(cx.listener(
             move |this, _, window, cx| {
                 // It opens by itself after Enter: a second Enter was not meant for this button.
-                if since.elapsed() >= NOT_YET {
+                if this.steady("questions") {
                     this.close_overlay(window, cx);
                 }
             },
@@ -68,7 +65,9 @@ impl Shell {
             let request_id = a.id.clone();
             buttons = buttons.child(button("take-back", t(cx, "asked.take_back"), Kind::Plain, cx).on_click(cx.listener(
                 move |this, _, window, cx| {
-                    this.ask(Request::CancelRequest { request_id: request_id.clone() }, window, cx, |_, _, _, _| {});
+                    if this.steady("questions") {
+                        this.ask(Request::CancelRequest { request_id: request_id.clone() }, window, cx, |_, _, _, _| {});
+                    }
                 },
             )));
         }
@@ -87,6 +86,7 @@ pub fn state(a: &Asked, new: bool, cx: &gpui::App) -> SharedString {
             State::WaitsForOwner => "asked.short_waits_for_owner",
             State::Answered { .. } if new => "asked.short_new",
             State::Answered { .. } => "asked.short_answered",
+            State::Ended("asked.declined") => "asked.short_declined",
             State::Ended("asked.cancelled") => "asked.short_cancelled",
             State::Ended(_) => "asked.short_no_answer",
         },

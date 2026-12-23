@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use crate::team::Theirs;
 use crate::watch::Mark;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub struct Terminal {
     pub about: Option<String>,
     pub started_ms: i64,
     pub agent: Option<String>,
+    /// What it is called after its agent, while nobody gave it a name.
+    pub agent_name: Option<String>,
     pub mark: Option<Mark>,
     pub since: Option<i64>,
     /// What its agent still runs, by name where that is known.
@@ -34,24 +37,54 @@ pub struct Terminal {
     pub tab: Option<usize>,
 }
 
-/// One whose program has ended and whose last screen is still in a tab of the open project.
+impl Terminal {
+    /// `claude (cmd-3)`: with the name that commands and teammates use, where that is another one.
+    pub fn full_name(&self) -> String {
+        match &self.agent_name {
+            Some(name) => format!("{name} ({})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    pub fn short_name(&self) -> &str {
+        self.agent_name.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// One whose program has ended and that still has a tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub id: String,
     pub name: String,
     pub project: String,
-    pub tab: usize,
+    /// The number of its tab, from 0, in the open project.
+    pub tab: Option<usize>,
     pub started_ms: i64,
     /// It ended with the service, not by itself.
     pub left: bool,
+    /// With what code its program ended, if that is known.
+    pub code: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
-    Project { project: Project, running: usize, folded: bool },
+    Project {
+        project: Project,
+        running: usize,
+        folded: bool,
+    },
     Terminal(Terminal),
     Ended(Ended),
-    Child { terminal: String, name: Option<String> },
+    Child {
+        terminal: String,
+        name: Option<String>,
+    },
+    /// The heading over what teammates share.
+    TeamShares {
+        count: usize,
+        folded: bool,
+    },
+    Theirs(Theirs),
 }
 
 impl Row {
@@ -60,6 +93,8 @@ impl Row {
         match self {
             Row::Project { project, .. } => format!("project {}", project.key),
             Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => id.clone(),
+            Row::TeamShares { .. } => "team shares".to_owned(),
+            Row::Theirs(share) => format!("theirs {}", share.id),
             Row::Child { terminal, name } => format!("{terminal} {}", name.as_deref().unwrap_or_default()),
         }
     }
@@ -79,7 +114,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
         let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
         inside.sort_by_key(|t| order(t));
         let mut over: Vec<&Ended> = ended.iter().filter(|t| t.project == project.key).collect();
-        over.sort_by_key(|t| (t.tab, t.started_ms, &t.id));
+        over.sort_by_key(|t| (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id));
         let folded = folded.contains(&project.key);
         out.push(Row::Project { project, running: inside.len(), folded });
         if folded {
@@ -87,7 +122,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
         }
         let mut over = over.into_iter().peekable();
         for t in inside {
-            while let Some(before) = over.next_if(|e| (e.tab, e.started_ms, &e.id) < order(t)) {
+            while let Some(before) = over.next_if(|e| (e.tab.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t)) {
                 out.push(Row::Ended(before.clone()));
             }
             if folded && t.mark != Some(Mark::Waiting) {

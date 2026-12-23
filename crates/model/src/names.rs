@@ -1,0 +1,46 @@
+//! What a terminal is called on the screen. While nobody gave it a name, an agent in it says more
+//! than the shell it was typed into: `claude`, not `cmd-3`. The same rule as in the terminal
+//! interface; commands and teammates keep using the terminal's own name.
+use std::collections::{HashMap, HashSet};
+
+use weavr_types::{Alias, Provider, default_name};
+
+use crate::tree::Terminal;
+
+/// The short name of a tool: its command, or made from its name.
+fn short(tool: &str) -> Option<Alias> {
+    match Provider::ALL.into_iter().find(|p| p.name() == tool) {
+        Some(provider) => Alias::from_text(provider.program()),
+        None => Alias::from_text(&tool.to_lowercase()),
+    }
+}
+
+/// Whether the service gave this name because nobody else did.
+fn given(alias: &str) -> bool {
+    Alias::new(alias).is_ok_and(|a| a.is_numbered(&default_name()))
+}
+
+/// The names after agents, by terminal. One stays with its terminal for as long as the agent
+/// does, and is never the name of another terminal: a command would reach that one.
+pub fn of_agents(before: &HashMap<String, String>, terminals: &[Terminal]) -> HashMap<String, String> {
+    let own: HashSet<&str> = terminals.iter().map(|t| t.name.as_str()).collect();
+    let after = |t: &&Terminal| t.agent.is_some() && given(&t.name);
+    let mut names: HashMap<String, String> = HashMap::new();
+    for terminal in terminals.iter().filter(after) {
+        if let Some(name) = before.get(&terminal.id).filter(|name| !own.contains(name.as_str())) {
+            names.insert(terminal.id.clone(), name.clone());
+        }
+    }
+    let mut taken: HashSet<String> = own.iter().map(|name| (*name).to_owned()).chain(names.values().cloned()).collect();
+    for terminal in terminals.iter().filter(after) {
+        if names.contains_key(&terminal.id) {
+            continue;
+        }
+        if let Some(tool) = terminal.agent.as_deref().and_then(short) {
+            let name = tool.free(|n| taken.contains(n)).to_string();
+            taken.insert(name.clone());
+            names.insert(terminal.id.clone(), name);
+        }
+    }
+    names
+}

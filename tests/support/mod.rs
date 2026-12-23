@@ -40,6 +40,8 @@ pub struct Fake {
     pub unreadable: Option<serde_json::Value>,
     pub look: Look,
     pub asked: Vec<Request>,
+    /// Who is in the team beside Can, who owns it.
+    pub members: Vec<&'static str>,
     pub attached: Vec<Attach>,
     /// What the relay says to everything about teams, instead of an answer.
     pub relay: Option<RelayError>,
@@ -134,7 +136,11 @@ impl Fake {
             },
             Request::TeamMembers { .. } => {
                 let member = |login: &str, role: &str| json!({"login": login, "role": role});
-                Response::Json { value: json!([member("Can", "owner"), member("elif", "member"), member("deniz", "member")]) }
+                let others = self.members.iter().map(|login| member(login, "member"));
+                Response::Json { value: std::iter::once(member("Can", "owner")).chain(others).collect() }
+            }
+            Request::TeamInvite { .. } => {
+                Response::TeamInvited { invite: json!({}), link: "https://weavr.example/join/abc".into() }
             }
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
             Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
@@ -170,6 +176,11 @@ impl Fake {
             "expires_ms": now_ms() + 600_000, "updated_ms": 1});
         change(&mut q);
         self.look.questions = Some(vec![serde_json::from_value(q).unwrap()]);
+    }
+
+    /// What the app has written down.
+    pub fn kept(&self) -> Settings {
+        Settings::read(&std::fs::read_to_string(&self._settings.0).unwrap_or_default())
     }
 
     pub fn log_in(&mut self) {
@@ -258,6 +269,13 @@ pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
     true
 }
 
+/// A click by somebody who has seen what is there now.
+pub fn click_seen(cx: &mut VisualTestContext, label: &str) -> bool {
+    cx.run_until_parked();
+    read_it();
+    click(cx, label)
+}
+
 /// Longer than the time in which the buttons of a new question do nothing.
 pub fn read_it() {
     std::thread::sleep(std::time::Duration::from_millis(550));
@@ -276,7 +294,11 @@ pub fn window(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestC
 }
 
 pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let settings = Settings { language: Some(lang), ..Settings::default() };
+    window_with(Settings { language: Some(lang), ..Settings::default() }, cx)
+}
+
+/// As the app starts with what it wrote down when it was closed.
+pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     let file = std::env::temp_dir().join(format!("weavr-app-test-{}-{:?}.json", std::process::id(), std::thread::current().id()));
     cx.update(|cx| cx.set_global(style_for(&settings, cx.window_appearance())));
     let (link, ends) = Link::pair();
@@ -295,6 +317,7 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
         unreadable: None,
         look: Look { contract: CONTRACT, ..Look::default() },
         asked: Vec::new(),
+        members: vec!["elif", "deniz"],
         attached: Vec::new(),
         relay: None,
         shared: json!([]),
@@ -330,7 +353,7 @@ pub fn at_work_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, 
     at_work_as(lang, cx, |_| {})
 }
 
-fn two_projects(fake: &mut Fake) {
+pub fn two_projects(fake: &mut Fake) {
     let mut api = tab_with(1);
     let left = api.tabs[0].focus;
     let right = api.split(left, SplitDir::SideBySide).unwrap();
