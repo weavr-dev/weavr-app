@@ -3,7 +3,7 @@
 use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 use weavr_app_model::questions::{Question, State};
 use weavr_app_model::time::from_iso;
-use weavr_client::{QuestionWay, Request};
+use weavr_client::{QuestionWait, QuestionWay, Request};
 
 use super::asked_view::{self, part};
 use super::column::ago;
@@ -239,10 +239,12 @@ impl Shell {
             _ => None,
         };
         let below = match &q.state {
-            State::Asked if self.written.contains_key(&q.id) => Some(t(cx, "questions.cannot_take_back")),
+            State::Asked | State::Answering(_) if q.can_be_written() && self.written.contains_key(&q.id) => {
+                Some(t(cx, "questions.cannot_take_back"))
+            }
             State::Asked => Some(way(q, cx)),
             State::Draft(_) => Some(t(cx, "questions.cannot_take_back")),
-            State::Answering(_) if q.queued => Some(t(cx, "questions.queued")),
+            State::Answering(_) if q.queued => Some(t(cx, waits(q.waits))),
             State::Ended(_, why) => why.clone().map(SharedString::from),
             _ => None,
         };
@@ -288,7 +290,7 @@ impl Shell {
             },
         ));
         let mut buttons = div().mt(u(14.)).flex().flex_wrap().gap(u(8.)).child(leave);
-        if q.needs_owner() {
+        if q.needs_owner() || q.is_open() {
             let key = if is_draft { "questions.discard" } else { "questions.decline" };
             buttons =
                 buttons.child(button("no", t(cx, key), Kind::Plain, cx).on_click(cx.listener(move |this, _, window, cx| {
@@ -342,6 +344,19 @@ pub fn title_of(q: &Question, cx: &gpui::App) -> SharedString {
     tf(cx, title, &[("who", &q.from)])
 }
 
+/// What the agent does not have the question for yet.
+fn waits(what: Option<QuestionWait>) -> &'static str {
+    match what {
+        Some(QuestionWait::Busy) => "questions.waits_busy",
+        Some(QuestionWait::NeedsOwner) => "questions.waits_needs_owner",
+        Some(QuestionWait::Typing) => "questions.waits_typing",
+        Some(QuestionWait::OtherQuestion) => "questions.waits_other_question",
+        Some(QuestionWait::Unseen) => "questions.waits_unseen",
+        Some(QuestionWait::Unverified) => "questions.waits_unverified",
+        Some(QuestionWait::Unknown) | None => "questions.queued",
+    }
+}
+
 /// What a yes will do.
 fn way(q: &Question, cx: &gpui::App) -> SharedString {
     let key = match q.way {
@@ -356,6 +371,7 @@ fn way(q: &Question, cx: &gpui::App) -> SharedString {
 fn state(q: &Question, cx: &gpui::App) -> SharedString {
     let key = match &q.state {
         State::Asked => "questions.asked",
+        State::Answering(_) if q.waits.is_some() => "questions.waits",
         State::Answering(_) => "questions.answering",
         State::Draft(_) => "questions.draft",
         State::Sent(_) => "questions.sent",

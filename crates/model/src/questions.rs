@@ -1,5 +1,5 @@
 //! Teammates' questions as the core lists them.
-use weavr_client::{QuestionView, QuestionWay};
+use weavr_client::{QuestionView, QuestionWait, QuestionWay};
 use weavr_types::Stage;
 
 use crate::text::printable;
@@ -33,6 +33,8 @@ pub struct Question {
     pub updated_ms: i64,
     /// Accepted, but the agent is busy or its owner is typing.
     pub queued: bool,
+    /// What it is queued for, if the core says so: the agent does not have it yet.
+    pub waits: Option<QuestionWait>,
     /// Its owner wrote the answer, not an agent.
     pub by_owner: bool,
 }
@@ -62,6 +64,7 @@ fn one(q: &QuestionView) -> Option<Question> {
         expires_ms: q.expires_ms,
         updated_ms: q.updated_ms,
         queued: q.queued,
+        waits: q.waits_for.filter(|_| q.queued && q.status == "running"),
         by_owner: q.source.as_deref() == Some("owner"),
     })
 }
@@ -79,16 +82,21 @@ impl Question {
     /// Whether all is known that a person must see before anything goes out (WR-UI-03).
     fn is_whole(&self) -> bool {
         let said = [&self.id, &self.from, &self.device, &self.terminal, &self.text];
-        self.state == State::Asked && self.way.is_some() && said.iter().all(|s| !s.trim().is_empty()) && self.expires_ms > 0
+        said.iter().all(|s| !s.trim().is_empty()) && self.expires_ms > 0
+    }
+
+    /// Nobody has it yet, no agent and no person: its owner can still say no or answer it.
+    pub fn is_open(&self) -> bool {
+        self.state == State::Asked || self.waits.is_some()
     }
 
     /// An agent can take it now.
     pub fn can_be_accepted(&self) -> bool {
-        self.is_whole() && matches!(self.way, Some(QuestionWay::Live | QuestionWay::Copy))
+        self.state == State::Asked && self.is_whole() && matches!(self.way, Some(QuestionWay::Live | QuestionWay::Copy))
     }
 
     /// Its owner can always write the answer, whether or not an agent could.
     pub fn can_be_written(&self) -> bool {
-        self.is_whole()
+        self.is_whole() && (self.waits.is_some() || self.state == State::Asked && self.way.is_some())
     }
 }

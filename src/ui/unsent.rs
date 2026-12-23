@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{Context, Entity, SharedString, prelude::*};
-use weavr_app_model::questions::State;
 use weavr_app_model::unsent::Begun;
 
 use super::field::{Field, FieldEvent};
@@ -79,7 +78,7 @@ impl Shell {
     /// again for one that was begun in an earlier window.
     pub fn restore_answers(&mut self, cx: &mut Context<Self>) {
         let questions = &self.questions;
-        self.unsent.answers.retain(|id, _| questions.iter().any(|q| q.id == *id && q.state == State::Asked));
+        self.unsent.answers.retain(|id, _| questions.iter().any(|q| q.id == *id && q.is_open()));
         let begun = self.unsent.answers.iter().filter(|(id, _)| !self.written.contains_key(*id));
         let can = |id: &String| questions.iter().any(|q| q.id == *id && q.can_be_written());
         let begun: Vec<_> = begun.filter(|(id, _)| can(id)).map(|(id, text)| (id.clone(), text.clone())).collect();

@@ -752,7 +752,7 @@ impl Shell {
         self.tell_what_became(&list, window, cx);
         self.later.retain(|id, _| list.iter().any(|q| q.id == *id));
         // What somebody is writing outlives a moment in which the service does not say.
-        self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
+        self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.is_open()));
         let shown = match &self.overlay {
             Some(Overlay::Questions(panel)) => panel.chosen.clone(),
             _ => None,
