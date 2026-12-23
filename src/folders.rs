@@ -1,5 +1,8 @@
 //! Folders on this computer: finding a project while its path is typed, and installed tools.
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use weavr_types::Provider;
 
 const MOST: usize = 7;
 
@@ -48,17 +51,18 @@ pub fn start_of(open: Option<&Path>) -> String {
     open.and_then(Path::parent).map(Path::to_path_buf).or_else(home).map(|p| inside(&p)).unwrap_or_default()
 }
 
-/// Whether a program of this name can be started from a shell.
-pub fn installed(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| is_in(&dir, program)))
+/// The file that an installed tool starts from.
+pub fn find(tool: Provider) -> Option<PathBuf> {
+    find_on(&std::env::var_os("PATH")?, tool.program())
 }
 
-fn is_in(dir: &Path, program: &str) -> bool {
-    if cfg!(windows) {
-        ["exe", "cmd", "bat", "com"].iter().any(|end| dir.join(format!("{program}.{end}")).is_file())
-    } else {
-        dir.join(program).is_file()
-    }
+fn find_on(path: &OsStr, program: &str) -> Option<PathBuf> {
+    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    // The command shell would read these in a folder's name as signs of its own.
+    let plain = |dir: &Path| !dir.to_string_lossy().contains(['&', '|', '<', '>', '^', '%', '"']);
+    let folders = std::env::split_paths(path).filter(|dir| dir.is_absolute() && plain(dir));
+    let files = folders.flat_map(|dir| endings.iter().map(move |end| dir.join(format!("{program}{end}"))));
+    files.into_iter().find(|file| file.is_file())
 }
 
 #[cfg(test)]
@@ -101,8 +105,15 @@ mod tests {
     #[test]
     fn a_tool_is_installed_if_its_program_or_script_is_there() {
         let dir = place("tools");
-        std::fs::write(dir.join(if cfg!(windows) { "tool.cmd" } else { "tool" }), "").unwrap();
-        assert!(is_in(&dir, "tool") && !is_in(&dir, "shop"));
+        let odd = dir.join("a & b");
+        std::fs::create_dir_all(&odd).unwrap();
+        let file = |dir: &Path| dir.join(if cfg!(windows) { "tool.cmd" } else { "tool" });
+        for dir in [&odd, &dir] {
+            std::fs::write(file(dir), "").unwrap();
+        }
+        let path = std::env::join_paths([Path::new("."), &odd, &dir]).unwrap();
+        assert_eq!(find_on(&path, "tool"), Some(file(&dir)), "never one from where the shell could misread it");
+        assert_eq!(find_on(&path, "shop"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

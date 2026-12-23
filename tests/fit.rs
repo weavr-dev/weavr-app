@@ -15,8 +15,8 @@ use weavr_app::ui::shell::{Place, Shell, now_ms};
 use weavr_app::ui::style::ui_font;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
-use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, UpdateView};
-use weavr_types::PaneId;
+use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
+use weavr_types::{Continues, PaneId, SessionState};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
@@ -103,11 +103,42 @@ fn every_text_has_the_room_it_needs() {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
             look_at_all(&mut room, size(px(width), px(height)), &mut cx);
+            room.behind.clear();
+            look_after_a_restart(&mut room, size(px(width), px(height)), &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
         }
     }
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// Two agents that ended with the service, side by side: three buttons below each.
+fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+        for (session, how) in fake.look.sessions.drain(..2).zip([Continues::Yes, Continues::Choose]) {
+            let state = SessionState::Lost;
+            let (program, continues) = (Some("claude".into()), Some(how));
+            fake.ended.push(SessionView { state, program, continues, left: true, ..session });
+        }
+    });
+    cx.simulate_resize(window_size);
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    for n in [1, 2] {
+        if fake.attached.iter().any(|a| a.id == id(n)) {
+            end(&fake, n, End::Exited(None));
+        }
+    }
+    fake.run(cx);
+    room.look("two agents can go on", cx);
+    assert!(shell.read_with(cx, |s, _| s.offers()));
+    for n in [1, 2] {
+        shell.update_in(cx, |s, window, cx| s.focus_pane(PaneId(n), window, cx));
+        room.look(&format!("pane {n} can go on"), cx);
+    }
+    fake.ended.truncate(1);
+    shell.update(cx, |s, _| s.settings.not_continued = vec![id(2)]);
+    room.look("one agent can go on", cx);
 }
 
 fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
@@ -144,6 +175,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         available: Some("0.1.0+ccccccc".into()),
         checked_at_ms: now_ms(),
         problem: None,
+        app: None,
     };
     fake.show(cx);
     shell.update(cx, |s, cx| {
@@ -222,6 +254,15 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     room.look("nobody can answer it", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    fake.question(|q| q["way"] = json!("none"));
+    fake.show(cx);
+    room.look("card, no agent open", cx);
+    fake.question(|_| {});
+    fake.show(cx);
+    room.look("card, an agent can take it", cx);
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    room.look("an agent or its owner answers", cx);
     shell.update_in(cx, |s, window, cx| s.write_answer("req_1", window, cx));
     room.look("writing an answer", cx);
     let statuses = ["sending", "delivered", "pending_approval", "answered", "declined", "cancelled", "offline"];

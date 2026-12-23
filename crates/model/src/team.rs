@@ -25,9 +25,14 @@ pub struct Theirs {
 }
 
 impl Theirs {
-    /// Whether this person may ask and somebody is there to answer. The server has the last word.
+    /// Whether this person may ask and the question would arrive. Where no agent is open the
+    /// owner can answer. The server has the last word.
     pub fn can_be_asked(&self) -> bool {
-        self.may_ask && !self.id.is_empty() && !matches!(self.state, "team.state_offline" | "team.state_no_agent")
+        self.may_ask && !self.id.is_empty() && self.state != "team.state_offline"
+    }
+
+    pub fn has_no_agent(&self) -> bool {
+        self.state == "team.state_no_agent"
     }
 }
 

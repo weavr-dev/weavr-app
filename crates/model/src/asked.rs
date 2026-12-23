@@ -40,6 +40,8 @@ pub struct Asked {
     pub text: String,
     pub state: State,
     pub updated_ms: i64,
+    /// It ended and no surface has shown it since; `None` if the service does not say.
+    pub unread: Option<bool>,
 }
 
 impl Asked {
@@ -74,7 +76,8 @@ pub fn one(value: &Value) -> Option<Asked> {
         _ => State::Ended("asked.unknown"),
     };
     let updated_ms = value["updated_ms"].as_i64().unwrap_or(0);
-    Some(Asked { id, owner: text("owner"), terminal: text("alias"), text: text("question"), state, updated_ms })
+    let (owner, terminal, unread) = (text("owner"), text("alias"), value["unread"].as_bool());
+    Some(Asked { id, owner, terminal, text: text("question"), state, updated_ms, unread })
 }
 
 /// As the core orders them: the newest first.

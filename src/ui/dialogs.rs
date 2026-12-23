@@ -100,7 +100,9 @@ impl Shell {
         let about = match &dialog.about {
             About::Ask(share) => {
                 let who = [("who", share.owner.as_str()), ("device", share.device.as_str())];
-                Some(wrap(tf(cx, "asked.about", &who)).mt(u(10.)).line_height(u(18.)).text_color(c(theme(cx).muted)))
+                let nobody = share.has_no_agent().then(|| wrap(tf(cx, "asked.no_agent", &who)).mt(u(6.)));
+                let about = div().mt(u(10.)).line_height(u(18.)).text_color(c(theme(cx).muted));
+                Some(about.child(wrap(tf(cx, "asked.about", &who))).children(nobody))
             }
             _ => None,
         };
@@ -165,6 +167,7 @@ impl Shell {
                     (t(cx, text), command.shortcut())
                 }
                 MenuItem::Open(address) => (tf(cx, "link.open", &[("address", address)]), String::new()),
+                MenuItem::Continue(id) => (self.agent_name(id).into(), String::new()),
                 MenuItem::RenameProject(_) => (t(cx, "project.rename"), String::new()),
                 MenuItem::ForgetProject(_) => (t(cx, "project.forget"), String::new()),
             };

@@ -1,7 +1,7 @@
 //! One terminal: its screen, keyboard, mouse, selection and history.
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
@@ -15,6 +15,7 @@ use weavr_app_model::theme::Theme;
 
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
+use super::shell::notify_if_seen;
 use super::style::{c, mono_font, mono_size, theme};
 use crate::find::{Find, Lit};
 use crate::last_screen;
@@ -59,6 +60,8 @@ pub struct TerminalView {
     /// Text an input method is still composing.
     marked: String,
     wheel: f32,
+    /// When somebody typed here last.
+    typed: Option<Instant>,
     pub find: Option<Find>,
     /// A look at new output for the search is under way.
     looking: bool,
@@ -75,6 +78,17 @@ impl Focusable for TerminalView {
 }
 
 /// Neighbouring cells with one look, drawn as one line of text.
+/// Output is drawn at most this often: a program that prints without a pause must not take the
+/// computer from others.
+pub const DRAW_EVERY: Duration = Duration::from_millis(33);
+/// What comes this soon after a key is the answer to it, and is drawn at once.
+const ECHO_WITHIN: Duration = Duration::from_millis(100);
+
+/// When output of any terminal was drawn last.
+struct LastDrawn(Instant);
+
+impl gpui::Global for LastDrawn {}
+
 struct Piece {
     row: u16,
     col: u16,
@@ -99,15 +113,20 @@ fn colour(t: &Theme, colour: vt100::Color) -> Option<Hsla> {
 impl TerminalView {
     pub fn new(name: SharedString, attachment: Attachment, window: &mut Window, cx: &mut Context<Self>) -> TerminalView {
         let Attachment { screen, send, mut dirty } = attachment;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while dirty.recv().await.is_some() {
-                let told = this.update(cx, |this: &mut TerminalView, cx| {
+                let Ok(wait) = this.update(cx, |this: &mut TerminalView, cx| this.wait_to_draw(cx)) else { return };
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                let told = this.update_in(cx, |this, window, cx| {
+                    cx.set_global(LastDrawn(cx.background_executor().now()));
                     if this.end().is_some() {
                         cx.emit(TerminalEvent::Ended);
                     }
                     this.over_link.clear();
                     this.search_again(cx);
-                    cx.notify();
+                    notify_if_seen(window, cx);
                 });
                 if told.is_err() {
                     return;
@@ -132,6 +151,7 @@ impl TerminalView {
             reporting: None,
             marked: String::new(),
             wheel: 0.,
+            typed: None,
             find: None,
             looking: false,
             over_link: Vec::new(),
@@ -147,9 +167,26 @@ impl TerminalView {
         self.screen.end()
     }
 
+    /// Whether the conversation of the agent that ended here goes on, if the service said so.
+    pub fn continues(&self) -> Option<weavr_types::Continues> {
+        *self.screen.continues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Lines the view is above the newest one.
     pub fn scrolled(&self) -> usize {
         self.screen.parser().screen().scrollback()
+    }
+
+    /// How long new output waits before it is drawn. All terminals wait for the same moment, for
+    /// each time costs as much as drawing the whole window.
+    fn wait_to_draw(&self, cx: &App) -> Duration {
+        let now = cx.background_executor().now();
+        let answers = self.typed.is_some_and(|typed| now.saturating_duration_since(typed) < ECHO_WITHIN);
+        if answers || self.end().is_some() {
+            return Duration::ZERO;
+        }
+        let last = cx.try_global::<LastDrawn>().map(|last| last.0 + DRAW_EVERY);
+        last.map(|next| next.saturating_duration_since(now)).unwrap_or_default()
     }
 
     // ---- find ----
@@ -251,6 +288,7 @@ impl TerminalView {
             return;
         }
         self.selection = None;
+        self.typed = Some(cx.background_executor().now());
         // Whoever types wants to see the answer, also with a search open.
         self.screen.hold(false);
         self.screen.parser().screen_mut().set_scrollback(0);

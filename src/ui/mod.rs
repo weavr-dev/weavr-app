@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod field;
 pub mod find_view;
 pub mod frame;
+pub mod going_on;
 pub mod keys;
 pub mod layouts;
 pub mod mouse;

@@ -9,7 +9,9 @@ use weavr_app::link::{Attach, End, Ends, Link, Look, Send, Update};
 use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
-use weavr_client::{Account, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WorkspaceView};
+use weavr_client::{
+    Account, CONTRACT, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WorkspaceView,
+};
 use weavr_types::{Layout, SessionId, SessionState, SplitDir, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
@@ -30,6 +32,8 @@ pub struct Fake {
     pub revision: u64,
     /// Sessions that ended and whose last screen is there.
     pub ended: Vec<SessionView>,
+    /// The code with which it refuses to start something again or to note that an answer was read.
+    pub refuse: Option<&'static str>,
     pub look: Look,
     pub asked: Vec<Request>,
     pub attached: Vec<Attach>,
@@ -56,9 +60,12 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         started_at_ms: i64::from(n),
         exit_code: None,
         pid: None,
+        unplaced: false,
         description: None,
         program: None,
         args: Vec::new(),
+        continues: None,
+        left: false,
     }
 }
 
@@ -102,6 +109,14 @@ impl Fake {
                 self.look.sessions.push(new.clone());
                 Response::Session { session: Box::new(new) }
             }
+            Request::StartAgain { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::StartAgain { session: ended, .. } => {
+                let there = self.ended.iter().chain(&self.look.sessions).find(|s| s.id == *ended).unwrap();
+                let id = id(100 + self.look.sessions.len() as u8);
+                let new = SessionView { id, state: SessionState::Running, continues: None, left: false, ..there.clone() };
+                self.look.sessions.push(new.clone());
+                Response::Session { session: Box::new(new) }
+            }
             Request::Rename { alias, .. } if alias.contains(' ') => Response::Error { code: "invalid_alias".into() },
             Request::Terminate { .. } | Request::Rename { .. } => {
                 Response::Session { session: Box::new(self.look.sessions[0].clone()) }
@@ -118,6 +133,12 @@ impl Fake {
                 Response::Json { value: json!([member("Can", "owner"), member("elif", "member"), member("deniz", "member")]) }
             }
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
+            Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::Conversation { request_id } => {
+                let sent = self.sent.iter_mut().find(|s| s["request_id"] == request_id.as_str()).unwrap();
+                sent["unread"] = json!(false);
+                Response::Json { value: sent.clone() }
+            }
             Request::AskRemote { owner, alias, text, .. } => {
                 let sent = json!({"request_id": "req_9", "owner": owner, "alias": alias, "question": text, "status": "sending"});
                 self.sent.insert(0, sent.clone());
@@ -263,7 +284,8 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
         layouts: Vec::new(),
         revision: 1,
         ended: Vec::new(),
-        look: Look::default(),
+        refuse: None,
+        look: Look { contract: CONTRACT, ..Look::default() },
         asked: Vec::new(),
         attached: Vec::new(),
         relay: None,
@@ -281,7 +303,15 @@ pub fn at_work(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTest
 
 /// The same, with something else about it before the app looks for the first time.
 pub fn at_work_after(cx: &mut TestAppContext, change: impl FnOnce(&mut Fake)) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let (mut fake, shell, cx) = window_in(Lang::En, cx);
+    at_work_as(Lang::En, cx, change)
+}
+
+pub fn at_work_as(
+    lang: Lang,
+    cx: &mut TestAppContext,
+    change: impl FnOnce(&mut Fake),
+) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = window_in(lang, cx);
     two_projects(&mut fake);
     change(&mut fake);
     fake.show(cx);
@@ -289,10 +319,7 @@ pub fn at_work_after(cx: &mut TestAppContext, change: impl FnOnce(&mut Fake)) ->
 }
 
 pub fn at_work_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let (mut fake, shell, cx) = window_in(lang, cx);
-    two_projects(&mut fake);
-    fake.show(cx);
-    (fake, shell, cx)
+    at_work_as(lang, cx, |_| {})
 }
 
 fn two_projects(fake: &mut Fake) {
@@ -304,6 +331,13 @@ fn two_projects(fake: &mut Fake) {
     fake.project(API, api, 9);
     fake.project(WEB, tab_with(3), 5);
     fake.look.sessions = vec![session(1, "api", API), session(2, "tests", API), session(3, "cart", WEB)];
+}
+
+/// Output of the program in a terminal.
+pub fn piece(fake: &Fake, n: u8, text: &str) {
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
+    attach.screen.feed(text.as_bytes());
+    attach.dirty.send(()).unwrap();
 }
 
 /// The program in a terminal ends, or its view does.

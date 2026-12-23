@@ -10,7 +10,7 @@ use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
 use weavr_app_model::panes;
 use weavr_app_model::watch::Mark;
-use weavr_types::{PaneId, Rect, SplitDir, Tab};
+use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::dialogs::MENU_WIDTH;
 use super::overlay::{MenuItem, Overlay};
@@ -237,7 +237,8 @@ impl Shell {
         let t_ = theme(cx);
         self.open.as_ref()?;
         let Service::Down(trouble, since) = &self.service else {
-            return self.has_new_app().then(|| self.draw_new_app(cx)).flatten();
+            let new = self.has_new_app().then(|| self.draw_new_app(cx)).flatten();
+            return new.or_else(|| self.offers().then(|| self.draw_offer(cx)));
         };
         let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
             0 => t(cx, "service.just_now"),
@@ -398,24 +399,42 @@ impl Shell {
     /// Under the last screen of a program: how it ended, and what can be done now.
     fn draw_ended(&self, id: &str, pane: PaneId, end: End, focused: bool, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
+        let left = self.known.get(id).is_some_and(|s| s.left);
         let (text, again) = match end {
             End::Exited(code) => {
                 let text = match code {
                     Some(code) => tf(cx, "pane.ended_code", &[("code", &code.to_string())]),
+                    None if left => t(cx, "pane.left"),
                     None => t(cx, "pane.ended"),
                 };
                 (text, self.can_start_again(id).then_some("pane.start_again"))
             }
             End::CutOff => (t(cx, "pane.cut_off"), Some("pane.look_again")),
         };
+        let goes_on = self.goes_on(id).filter(|_| end != End::CutOff);
+        let goes_on = goes_on.map(|how| if how == Continues::Choose { "pane.continue_choose" } else { "pane.continue" });
+        // Enter is the first button.
+        let enter = goes_on.or(again).filter(|_| focused).map(|key| tf(cx, "pane.enter_too", &[("what", &t(cx, key))]));
+        let goes_on = goes_on.map(|key| {
+            let id = id.to_owned();
+            button(("continue", pane.0 as usize), t(cx, key), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.focus_pane(pane, window, cx);
+                    this.start_over(&id, true, true, window, cx);
+                },
+            ))
+        });
         let words = div().flex_1().min_w(u(130.)).child(wrap(text));
-        let words = words.children((focused && again.is_some()).then(|| small(cx).child(wrap(t(cx, "pane.enter_too")))));
+        let words = words.children(enter.map(|text| small(cx).child(wrap(text))));
         let again = again.map(|key| {
             let id = id.to_owned();
             button(("again", pane.0 as usize), t(cx, key), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.focus_pane(pane, window, cx);
-                    this.start_again(&id, window, cx);
+                    match end {
+                        End::Exited(_) => this.start_over(&id, false, true, window, cx),
+                        End::CutOff => this.start_again(&id, window, cx),
+                    }
                 },
             ))
         });
@@ -429,7 +448,7 @@ impl Shell {
             .border_t_1()
             .border_color(c(t_.border))
             .child(words)
-            .child(div().flex().flex_wrap().gap(u(8.)).children(again).child(close))
+            .child(div().flex().flex_wrap().gap(u(8.)).children(goes_on).children(again).child(close))
     }
 
     fn draw_header(&self, id: &str, pane: PaneId, focused: bool, cx: &mut Context<Self>) -> Div {
@@ -511,7 +530,7 @@ impl Shell {
 
     /// A place without a terminal: what can be started, and what runs without a place.
     fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
-        let (choices, _) = launch::choices(crate::folders::installed);
+        let (choices, _) = launch::choices(crate::folders::find);
         let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
         let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(6.)));
         if let Some(open) = &self.open {
