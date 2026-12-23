@@ -16,6 +16,7 @@ fn shown(rows: &[Row]) -> Vec<String> {
         Row::Terminal(t) => format!("  {}", t.id),
         Row::Ended(t) => format!("  ({})", t.id),
         Row::Child { name, .. } => format!("    {}", name.as_deref().unwrap_or("?")),
+        other => other.id(),
     };
     rows.iter().map(one).collect()
 }
@@ -45,7 +46,7 @@ fn a_terminal_that_ended_stays_where_it_was() {
         t.tab = Some(tab);
     }
     let b = list.remove(1);
-    let ended = [Ended { id: b.id, name: b.name, project: b.project, tab: 1, started_ms: 2, left: false }];
+    let ended = [Ended { id: b.id, name: b.name, project: b.project, tab: Some(1), started_ms: 2, left: false, code: None }];
     let all = rows(&[project("api")], &list, &ended, &HashSet::new());
     assert_eq!(shown(&all), ["-api", "  a", "  (b)", "  c", "  x"]);
     assert!(matches!(&all[0], Row::Project { running: 3, .. }));

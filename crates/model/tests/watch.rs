@@ -75,3 +75,22 @@ fn an_agent_that_is_gone_is_forgotten() {
     w.observe(1000, vec![]);
     assert_eq!((w.mark("a"), w.agent("a")), (None, None));
 }
+
+/// The window was closed before anybody looked: it is still news to a person, not to the watch.
+#[test]
+fn what_finished_unseen_is_remembered() {
+    let mut w = Watch::default();
+    for (t, stage) in [Stage::Working, Stage::Idle, Stage::Idle].into_iter().enumerate() {
+        w.observe(t as i64, vec![sample("a", stage), sample("b", Stage::Working), sample("c", Stage::Idle)]);
+    }
+    // One that still works may finish while no window is there.
+    assert_eq!(w.unseen(), ["a", "b"]);
+    let mut later = Watch::remembering(w.unseen());
+    assert_eq!(later.unseen(), ["a", "b"], "nothing was seen yet");
+    let news = later.observe(9, vec![sample("a", Stage::Idle), sample("b", Stage::Idle), sample("c", Stage::Idle)]);
+    assert!(news.is_empty(), "it was told then");
+    assert_eq!([later.mark("a"), later.mark("b"), later.mark("c")], [Some(Mark::Done), Some(Mark::Done), None]);
+    assert_eq!(later.since("a"), None);
+    later.looked_at("a");
+    assert_eq!(later.unseen(), ["b"]);
+}

@@ -5,15 +5,17 @@ use gpui::{
     Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window, WindowControlArea,
     div, prelude::*,
 };
+use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
 
 use super::overlay::{Page, project_menu};
-use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, wrap};
+use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, now_ms};
 use super::style::{c, t, tf, theme, u};
+use super::team_shares::GROUP;
 
 /// So many bars fit into the column.
 pub const BARS: usize = 14;
@@ -26,14 +28,22 @@ pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
     match minutes {
         0 => t(cx, "tree.now"),
         1..60 => tf(cx, "tree.minutes", &[("n", &minutes.to_string())]),
-        _ => tf(cx, "tree.hours", &[("n", &(minutes / 60).to_string())]),
+        60..2880 => tf(cx, "tree.hours", &[("n", &(minutes / 60).to_string())]),
+        _ => tf(cx, "tree.days", &[("n", &(minutes / 1440).to_string())]),
     }
 }
 
 impl Shell {
     pub fn tree_rows(&self) -> Vec<Row> {
         let folded: HashSet<String> = self.settings.folded.iter().cloned().collect();
-        tree::rows(&self.projects(), &self.terminals, &self.ended_here(), &folded)
+        let mut rows = tree::rows(&self.projects(), &self.terminals, &self.ended(), &folded);
+        let shares = self.their_shares();
+        if !shares.is_empty() {
+            let folded = folded.contains(GROUP);
+            rows.push(Row::TeamShares { count: shares.len(), folded });
+            rows.extend(shares.iter().filter(|_| !folded).cloned().map(Row::Theirs));
+        }
+        rows
     }
 
     /// The row the keys are on: rows come and go while they rest there.
@@ -52,7 +62,10 @@ impl Shell {
         let rows = self.tree_rows();
         let empty = rows.is_empty();
         let place = self.tree_place(&rows);
-        let list: Vec<_> = rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
+        let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
+        let mut list: Vec<_> =
+            rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
+        let team = list.split_off(own);
         div()
             .w(u(Self::column_width(window)))
             .h_full()
@@ -109,7 +122,8 @@ impl Shell {
                             .mt(u(6.))
                             .text_color(c(t_.muted))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
-                    ),
+                    )
+                    .children(team),
             )
             .child(line(cx))
             .child(self.draw_foot(cx))
@@ -144,13 +158,15 @@ impl Shell {
     /// One bar for each terminal, the most pressing first, `most` at most.
     pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
         let bars: Vec<_> =
-            tree::by_urgency(&self.terminals).into_iter().take(most).map(|t| (t.id.clone(), t.name.clone(), t.mark)).collect();
+            tree::by_urgency(&self.terminals).into_iter().take(most).map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
             div()
                 .id(SharedString::from(format!("bar-{id}")))
+                .debug_selector(|| format!("bar {id}"))
                 .role(Role::Button)
                 .aria_label(format!("{name} {word}"))
+                .tooltip(tip(if word.is_empty() { name } else { format!("{name}: {word}") }))
                 .cursor_pointer()
                 .hover(|d| d.opacity(0.75))
                 .child(bar(mark, cx))
@@ -161,16 +177,26 @@ impl Shell {
     fn draw_counts(&self, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let counts = tree::counts(&self.terminals);
-        let part = |n: usize, key: &str, colour: u32, strong: bool| {
+        let part = |n: usize, key: &'static str, colour: u32, is: fn(Mark) -> bool| {
             (n > 0).then(|| {
-                let weight = if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-                div().text_color(c(colour)).font_weight(weight).child(wrap(tf(cx, key, &[("n", &n.to_string())])))
+                let words = tf(cx, key, &[("n", &n.to_string())]);
+                let weight = if key == "tree.waiting" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+                div()
+                    .id(key)
+                    .role(Role::Button)
+                    .aria_label(words.clone())
+                    .text_color(c(colour))
+                    .font_weight(weight)
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .child(wrap(words))
+                    .on_click(cx.listener(move |this, _, window, cx| this.go_to_next(is, window, cx)))
             })
         };
         let parts = [
-            part(counts.waiting, "tree.waiting", t_.warning, true),
-            part(counts.working, "tree.working", t_.working, false),
-            part(counts.finished, "tree.finished", t_.accent, false),
+            part(counts.waiting, "tree.waiting", t_.warning, |m| m == Mark::Waiting),
+            part(counts.working, "tree.working", t_.working, Mark::works),
+            part(counts.finished, "tree.finished", t_.accent, |m| m == Mark::Done),
         ];
         let quiet = parts.iter().all(Option::is_none) && !self.terminals.is_empty();
         small(cx)
@@ -188,12 +214,14 @@ impl Shell {
     fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t_ = theme(cx);
         let chosen = chosen && self.tree_focus.is_focused(window);
+        // Not the place in the list: rows come and go.
+        let id = SharedString::from(row.id());
         match row {
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
                 div()
-                    .id(("project", index))
+                    .id(id.clone())
                     .role(Role::TreeItem)
                     .aria_label(format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())])))
                     .aria_expanded(!folded)
@@ -210,12 +238,13 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(c(t_.select)))
                     .child(
-                        div().id(("fold", index)).child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted))).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        div()
+                            .id(format!("fold {id}"))
+                            .child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.fold(&key, window, cx);
-                            }),
-                        ),
+                            })),
                     )
                     .child(cut(project.name).flex_1().font_weight(FontWeight::SEMIBOLD).when(!open, |d| d.text_color(c(t_.text))))
                     .when(running > 0, |d| d.child(small(cx).flex_none().child(running.to_string())))
@@ -232,10 +261,12 @@ impl Shell {
                     )
                     .into_any_element()
             }
-            Row::Terminal(terminal) => self.draw_terminal_row(index, terminal, chosen, cx).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(index, ended, chosen, cx).into_any_element(),
+            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, cx).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, cx).into_any_element(),
+            Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).into_any_element(),
+            Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).into_any_element(),
             Row::Child { terminal, name } => small(cx)
-                .id(("child", index))
+                .id((id, index))
                 .role(Role::TreeItem)
                 .aria_label(name.as_ref().map_or_else(|| t(cx, "tree.child"), |n| format!("{n}, {}", t(cx, "tree.child")).into()))
                 .when(chosen, |d| d.aria_active_descendant())
@@ -251,13 +282,14 @@ impl Shell {
         }
     }
 
-    fn draw_terminal_row(&self, index: usize, terminal: Terminal, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_terminal_row(&self, terminal: Terminal, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&terminal.id);
         let open = self.open.as_ref().is_some_and(|o| o.key == terminal.project);
         let pressing = matches!(terminal.mark, Some(Mark::Waiting | Mark::Done));
-        let word = terminal.mark.map_or_else(|| t(cx, "stage.quiet"), |m| t(cx, m.text()));
-        let mut second = word.to_string();
+        let name = terminal.full_name();
+        // A quiet one has nothing to say but what works in it.
+        let mut second = terminal.mark.map(|m| t(cx, m.text()).to_string()).unwrap_or_default();
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
@@ -266,14 +298,14 @@ impl Shell {
             None if open => Some(t(cx, "tree.no_tab")),
             _ => None,
         };
-        let id = terminal.id.clone();
+        let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
-        let state = (agent.is_some() || terminal.mark.is_some()).then(|| second.clone());
+        let state = terminal.mark.is_some().then(|| second.clone());
         let shared = terminal.shared.then(|| t(cx, "share.mark").to_string());
         let tab = place.as_ref().map(ToString::to_string);
-        let said = [Some(terminal.name.clone()), state, agent.clone(), shared, tab];
+        let said = [Some(name.clone()), state, agent.clone(), shared, tab];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        tree_row(("terminal", index), here, chosen, cx)
+        tree_row(terminal.id.clone(), here, chosen, cx)
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
             .child(sign(terminal.mark, 14., cx))
@@ -281,7 +313,7 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(cut(terminal.name).line_height(u(18.)).when(here || pressing, |d| d.font_weight(FontWeight::SEMIBOLD)))
+                    .child(cut(name).line_height(u(18.)).when(here || pressing, |d| d.font_weight(FontWeight::SEMIBOLD)))
                     .when_some(agent, |d, agent| {
                         d.child(
                             small(cx)
@@ -294,12 +326,18 @@ impl Shell {
                                         .when(terminal.mark == Some(Mark::Waiting), |d| d.text_color(c(t_.warning)))
                                         .child(second),
                                 )
-                                .child(cut(format!(" · {agent}"))),
+                                .child(cut(if terminal.mark.is_some() { format!(" · {agent}") } else { agent })),
                         )
                     }),
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
             .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_terminal_menu(&menu_for, ev.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
 
@@ -310,15 +348,19 @@ impl Shell {
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
-    fn draw_ended_row(&self, index: usize, ended: Ended, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_ended_row(&self, ended: Ended, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&ended.id);
-        let word = t(cx, if ended.left { "tree.left" } else { "tree.ended" });
-        let place = self.tab_words(ended.tab, cx);
+        let failed = ended.code.filter(|code| *code != 0 && !ended.left);
+        let word = match failed {
+            Some(code) => tf(cx, "tree.ended_code", &[("code", &code.to_string())]),
+            None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
+        };
+        let place = ended.tab.and_then(|tab| self.tab_words(tab, cx));
         let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone()];
         let said: Vec<SharedString> = said.into_iter().flatten().collect();
-        let id = ended.id;
-        tree_row(("ended", index), here, chosen, cx)
+        let (id, menu_for, ended_id) = (ended.id.clone(), ended.id.clone(), ended.id);
+        tree_row(ended_id, here, chosen, cx)
             .aria_label(said.join(", "))
             .h(u(42.))
             .text_color(c(t_.muted))
@@ -328,9 +370,15 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .child(cut(ended.name).line_height(u(18.)).when(here, |d| d.font_weight(FontWeight::SEMIBOLD)))
-                    .child(small(cx).child(cut(word))),
+                    .child(small(cx).when(failed.is_some(), |d| d.text_color(c(t_.danger))).child(cut(word))),
             )
             .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_terminal_menu(&menu_for, ev.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
 
@@ -368,15 +416,20 @@ impl Shell {
             .flex_none()
             .p(u(6.))
             .when(connected, |d| {
-                let (q, n) = (waiting.to_string(), self.unread.len().to_string());
-                let label = match (waiting, self.unread.len()) {
-                    (0, 0) => t(cx, "questions.title"),
+                // A no is not an answer to read.
+                let answered = |a: &&Asked| matches!(a.state, State::Answered { .. }) && self.unread.contains(&a.id);
+                let answers = self.asked.iter().filter(answered).count();
+                let (q, n) = (waiting.to_string(), answers.to_string());
+                let label = match (waiting, answers) {
+                    (0, 0) if self.unread.is_empty() => t(cx, "questions.title"),
+                    (0, 0) => tf(cx, "asked.ended", &[("n", &self.unread.len().to_string())]),
                     (0, _) => tf(cx, "asked.unread", &[("n", &n)]),
                     (_, 0) => tf(cx, "questions.count", &[("n", &q)]),
                     _ => tf(cx, "asked.both", &[("q", &q), ("n", &n)]),
                 };
                 d.child(
                     self.foot_row("questions", "question", label, cx)
+                        .when(waiting == 0 && answers > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
                         .when(waiting > 0, |d| d.text_color(c(t_.warning)).font_weight(FontWeight::SEMIBOLD))
                         .on_click(cx.listener(|this, _, window, cx| this.run(Command::Questions, window, cx))),
                 )
@@ -392,7 +445,7 @@ impl Shell {
             )
     }
 
-    fn fold(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn fold(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set(window, cx, |s| {
             if s.folded.iter().any(|k| k == key) {
                 s.folded.retain(|k| k != key);
@@ -418,8 +471,13 @@ impl Shell {
                     self.fold(&project.key.clone(), window, cx);
                 }
             }
+            ("left" | "right", Some(Row::TeamShares { folded, .. })) => {
+                if *folded == (ev.keystroke.key == "right") {
+                    self.fold(GROUP, window, cx);
+                }
+            }
             ("left", Some(_)) => {
-                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Project { .. }));
+                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Project { .. } | Row::TeamShares { .. }));
                 self.put_tree_at(up.unwrap_or(0), &rows);
             }
             ("enter", Some(Row::Project { project, .. })) => {
@@ -427,6 +485,8 @@ impl Shell {
                 self.round.end();
                 self.open_project(project.folder.clone(), window, cx);
             }
+            ("enter", Some(Row::TeamShares { .. })) => self.fold(GROUP, window, cx),
+            ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
             (
                 "enter",
                 Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) | Row::Child { terminal: id, .. }),
@@ -444,7 +504,7 @@ impl Shell {
 
 /// One terminal in the tree: `here` has the keyboard in the main area, `chosen` is where the keys
 /// are in the tree.
-fn tree_row(id: (&'static str, usize), here: bool, chosen: bool, cx: &gpui::App) -> Stateful<Div> {
+pub fn tree_row(id: impl Into<gpui::ElementId>, here: bool, chosen: bool, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
     div()
         .id(id)

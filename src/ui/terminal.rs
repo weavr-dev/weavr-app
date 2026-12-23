@@ -17,7 +17,7 @@ use super::keys::{self, Press};
 use super::mouse::{self, Act};
 use super::parts::said;
 use super::shell::notify_if_seen;
-use super::spoken::{Spoken, Told};
+use super::spoken::{Reading, Told};
 use super::style::{c, mono_font, mono_size, theme};
 use crate::find::{Find, Lit};
 use crate::last_screen;
@@ -73,6 +73,7 @@ pub struct TerminalView {
     ended: Option<Instant>,
     /// What a screen reader was told.
     pub told: Told,
+    pub reading: Option<Reading>,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -175,6 +176,7 @@ impl TerminalView {
             over_link: Vec::new(),
             ended: None,
             told: Told::default(),
+            reading: None,
         }
     }
 
@@ -206,12 +208,20 @@ impl TerminalView {
         self.screen.parser().screen().scrollback()
     }
 
+    pub fn version(&self) -> usize {
+        self.screen.version()
+    }
+
+    /// What comes now is likely the answer to a key.
+    pub fn answers(&self, now: Instant) -> bool {
+        self.typed.is_some_and(|typed| now.saturating_duration_since(typed) < ECHO_WITHIN)
+    }
+
     /// How long new output waits before it is drawn. All terminals wait for the same moment, for
     /// each time costs as much as drawing the whole window.
     fn wait_to_draw(&self, cx: &App) -> Duration {
         let now = cx.background_executor().now();
-        let answers = self.typed.is_some_and(|typed| now.saturating_duration_since(typed) < ECHO_WITHIN);
-        if answers || self.end().is_some() {
+        if self.answers(now) || self.end().is_some() {
             return Duration::ZERO;
         }
         let last = cx.try_global::<LastDrawn>().map(|last| last.0 + DRAW_EVERY);
@@ -697,7 +707,7 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (before, during) = (cx.entity(), cx.entity());
         let t = theme(cx);
-        let spoken = window.is_a11y_active().then(|| Spoken::of(self.screen().screen()));
+        let rows = self.rows(window, cx);
         let told = (!self.told.text.is_empty()).then(|| said(div().id("told").absolute().size_0(), self.told.text.clone()));
         let terminal = div()
             .id("terminal")
@@ -742,7 +752,7 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
-            .when_some(spoken, |d, spoken| d.a11y_synthetic_children(|tree| spoken.build(tree)));
+            .when_some(rows, |d, rows| d.a11y_synthetic_children(move |tree| rows.build(tree)));
         div().size_full().child(terminal).children(told)
     }
 }

@@ -163,6 +163,12 @@ impl Shell {
         true
     }
 
+    /// The tabs of the projects that are not open, as the service had them last.
+    pub fn other_layouts(&self) -> impl Iterator<Item = (&String, &Layout)> {
+        let open = self.open.as_ref().map(|open| &open.key);
+        self.stored.iter().filter(move |(key, _)| Some(*key) != open).map(|(key, stored)| (key, &stored.layout))
+    }
+
     /// Asks what is known of the terminals in the open project, also of those that ended.
     pub fn learn_ended(
         &mut self,

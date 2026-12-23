@@ -1,0 +1,162 @@
+//! What teammates share with this person: in the column, one click from a question, and told
+//! once when it is new. Only with an account; local work asks no server (WR-PRD-01).
+use std::time::Duration;
+
+use gpui::{Context, Role, SharedString, Stateful, Window, div, prelude::*};
+use weavr_app_model::team::{Theirs, theirs};
+use weavr_client::{Request, Response};
+
+use super::column::tree_row;
+use super::parts::{cut, icon, small};
+use super::shell::{Shell, in_front};
+use super::style::{c, t, tf, theme, u};
+
+/// How often it is asked while the window can be seen; hidden, a sixth as often.
+pub const SHARES_EVERY: Duration = Duration::from_secs(5);
+const HIDDEN: u32 = 6;
+/// The group's name among the folded projects; no folder is called so.
+pub const GROUP: &str = "team shares";
+
+/// `@elif/payments`, as the terminal interface calls it.
+pub fn target(share: &Theirs) -> String {
+    format!("@{}/{}", share.owner, share.name)
+}
+
+impl Shell {
+    /// Looks from time to time for as long as the window is there.
+    pub fn follow_team_shares(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut turn = 0u32;
+            loop {
+                cx.background_executor().timer(SHARES_EVERY).await;
+                turn = turn.wrapping_add(1);
+                let asked = this.update_in(cx, |this, window, cx| {
+                    if window.is_visible() || turn.is_multiple_of(HIDDEN) {
+                        this.look_at_team_shares(window, cx);
+                        this.look_at_members(window, cx);
+                    }
+                });
+                if asked.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Asks what teammates share, one question at a time. A refusal changes nothing: the
+    /// column's foot says how the connection is.
+    pub fn look_at_team_shares(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.logged_in() {
+            self.desk.theirs = None;
+            return;
+        }
+        if std::mem::replace(&mut self.desk.asking_theirs, true) {
+            return;
+        }
+        let reply = self.link.ask(Request::TeamSessions);
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = reply.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.desk.asking_theirs = false;
+                if let Ok(Ok(Response::Json { value })) = reply
+                    && this.logged_in()
+                {
+                    this.on_team_shares(theirs(&value), window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn on_team_shares(&mut self, list: Vec<Theirs>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.desk.theirs.as_ref() == Some(&list) {
+            return;
+        }
+        // How things were at the start is no news.
+        if let Some(before) = &self.desk.theirs {
+            let new = list.iter().filter(|s| !before.iter().any(|b| b.id == s.id)).map(|s| s.id.clone());
+            self.desk.untold.extend(new.collect::<Vec<_>>());
+        }
+        self.desk.theirs = Some(list);
+        self.tell_team_shares(window, cx);
+        super::shell::notify_if_seen(window, cx);
+    }
+
+    /// Says what is new, once somebody is there to read it.
+    pub fn tell_team_shares(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !in_front(window) || self.desk.untold.is_empty() {
+            return;
+        }
+        let untold = std::mem::take(&mut self.desk.untold);
+        let new: Vec<_> = self.their_shares().iter().filter(|s| untold.contains(&s.id)).cloned().collect();
+        if !self.settings.messages {
+            return;
+        }
+        match new.as_slice() {
+            [] => {}
+            [one] => {
+                let key = if one.may_ask { "told.shared" } else { "told.shared_seen" };
+                let text = tf(cx, key, &[("who", &one.owner), ("name", &one.name)]);
+                self.say(text, one.may_ask.then(|| one.id.clone()), false, cx);
+            }
+            more => self.say(tf(cx, "told.shared_more", &[("n", &more.len().to_string())]), None, false, cx),
+        }
+    }
+
+    pub fn their_shares(&self) -> &[Theirs] {
+        self.desk.theirs.as_deref().unwrap_or_default()
+    }
+
+    /// Opens the question to it, or says why it cannot be asked.
+    pub fn choose_team_share(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(share) = self.their_shares().iter().find(|s| s.id == id).cloned() else { return };
+        self.column_over = false;
+        let whose = target(&share);
+        if share.can_be_asked() {
+            return self.open_ask(share, window, cx);
+        }
+        self.close_overlay(window, cx);
+        let why = if share.may_ask { "asked.is_offline" } else { "asked.only_seen" };
+        self.say(tf(cx, why, &[("target", &whose)]), None, false, cx);
+    }
+
+    pub fn draw_team_group(&self, count: usize, folded: bool, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let t_ = theme(cx);
+        let name = t(cx, "team.shared_with_you");
+        div()
+            .id("team-shares")
+            .role(Role::TreeItem)
+            .aria_label(format!("{name}, {count}"))
+            .aria_expanded(!folded)
+            .when(chosen, |d| d.aria_active_descendant())
+            .mt(u(10.))
+            .h(u(28.))
+            .px(u(8.))
+            .flex()
+            .items_center()
+            .gap(u(7.))
+            .rounded(u(4.))
+            .border_1()
+            .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
+            .cursor_pointer()
+            .hover(|d| d.bg(c(t_.select)))
+            .child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
+            .child(cut(name).flex_1().font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(small(cx).flex_none().child(count.to_string()))
+            .on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx)))
+    }
+
+    /// Somebody else's terminal always says whose it is and where (WR-UI-02).
+    pub fn draw_team_share(&self, share: &Theirs, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let t_ = theme(cx);
+        let state = SharedString::from(format!("{} · {}", t(cx, share.state), share.device));
+        let id = share.id.clone();
+        tree_row(format!("theirs {id}"), false, chosen, cx)
+            .aria_label(format!("{}, {state}", target(share)))
+            .h(u(42.))
+            .child(icon("people", 14., c(t_.muted)))
+            .child(div().flex_1().min_w_0().child(cut(target(share)).line_height(u(18.))).child(small(cx).child(cut(state))))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose_team_share(&id, window, cx)))
+    }
+}

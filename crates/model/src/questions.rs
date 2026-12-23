@@ -18,6 +18,8 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub id: String,
+    /// The share it came by.
+    pub grant_id: String,
     pub from: String,
     pub device: String,
     pub terminal_id: String,
@@ -49,6 +51,7 @@ fn one(q: &QuestionView) -> Option<Question> {
     };
     Some(Question {
         id: q.request_id.clone(),
+        grant_id: q.grant_id.clone(),
         from: printable(&q.from),
         device: printable(&q.from_device),
         terminal_id: q.session_id.clone(),

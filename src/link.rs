@@ -90,6 +90,8 @@ pub struct Screen {
     held: AtomicBool,
     /// Rows that fell off the top of the history while it was followed.
     gone: AtomicUsize,
+    /// Another number whenever its text may be another.
+    version: AtomicUsize,
     /// Whether the conversation of the agent that ended here goes on, once the service said so.
     pub continues: Mutex<Option<Continues>>,
 }
@@ -109,6 +111,7 @@ impl Screen {
             followed: AtomicBool::new(false),
             held: AtomicBool::new(false),
             gone: AtomicUsize::new(0),
+            version: AtomicUsize::new(0),
             continues: Mutex::new(None),
         })
     }
@@ -131,10 +134,19 @@ impl Screen {
         self.gone.load(Relaxed)
     }
 
+    pub fn version(&self) -> usize {
+        self.version.load(Relaxed)
+    }
+
+    pub fn changed(&self) {
+        self.version.fetch_add(1, Relaxed);
+    }
+
     /// Output of the program. A view that was scrolled up stays on its text by itself; one that
     /// is followed does so at the end, too.
     pub fn feed(&self, bytes: &[u8]) {
         let mut parser = self.parser();
+        self.changed();
         if !self.followed.load(Relaxed) {
             return parser.process(bytes);
         }
@@ -163,6 +175,7 @@ impl Screen {
     /// lines above it stay: this comes without a history except for the first time.
     pub fn redraw(&self, bytes: &[u8]) {
         let mut parser = self.parser();
+        self.changed();
         parser.process(b"\x1b[2J\x1b[H");
         parser.process(bytes);
     }

@@ -109,7 +109,7 @@ fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     fake.log_in();
     fake.question(|_| {});
     fake.show(cx);
-    assert!(Said::now(&shell, cx).has(&["elif asks", "Which table holds refunds?"]), "the card");
+    assert!(Said::now(&shell, cx).has(&["Question from @elif", "Which table holds refunds?"]), "the card");
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     assert!(Said::now(&shell, cx).has(&["Which table holds refunds?", "elif", "desk"]));
 
@@ -267,4 +267,64 @@ fn new_rows_are_told_once_the_screen_stands_still(cx: &mut TestAppContext) {
     wait(cx, 1000);
     assert_eq!(shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).told.text.to_string()), "");
     fake.run(cx);
+}
+
+/// Reading a screen for whoever listens costs as much as drawing it: a program that prints all
+/// the time is not read for every frame. A key is seen at once, and the last rows always come.
+#[gpui::test]
+fn a_flood_is_read_a_few_times_a_second(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = at_work(cx);
+    let rows = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        let said = Said::now(shell, cx);
+        let rows = said.nodes().filter(|n| n["aria"]["role"] == "TextRun");
+        rows.filter_map(|n| n["aria"]["value"].as_str()).filter(|row| *row != "\n").collect::<String>()
+    };
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    piece(&fake, 1, "one");
+    assert_eq!(rows(&shell, cx), "one\n");
+    piece(&fake, 1, "\rtwo");
+    wait(cx, 50);
+    assert_eq!(rows(&shell, cx), "one\n", "not for every frame");
+    // Nothing more comes: that draws nothing by itself, but what stands there is read.
+    wait(cx, 300);
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json()).unwrap();
+    assert!(tree.contains("two"), "the last rows");
+    wait(cx, 300);
+    piece(&fake, 1, "\rone");
+    assert_eq!(rows(&shell, cx), "one\n");
+    press(cx, "a");
+    piece(&fake, 1, "\rtwo");
+    assert_eq!(rows(&shell, cx), "two\n", "an answer to a key");
+    // The terminal beside it, without the keyboard, is read more seldom.
+    wait(cx, 1100);
+    piece(&fake, 2, "beside");
+    assert_eq!(rows(&shell, cx), "two\nbeside\n");
+    piece(&fake, 2, "\rgone  ");
+    wait(cx, 400);
+    assert_eq!(rows(&shell, cx), "two\nbeside\n");
+    wait(cx, 700);
+    assert_eq!(rows(&shell, cx), "two\ngone  \n");
+    // Whoever goes there reads what stands there now.
+    piece(&fake, 2, "\rhere  ");
+    wait(cx, 50);
+    assert_eq!(rows(&shell, cx), "two\ngone  \n");
+    shell.update_in(cx, |s, window, cx| s.views[&id(2)].0.read(cx).focus.clone().focus(window, cx));
+    assert_eq!(rows(&shell, cx), "two\nhere  \n");
+}
+
+/// Nobody listens to forty empty rows, and each costs something in every frame.
+#[gpui::test]
+fn empty_rows_below_the_text_are_left_out(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = at_work(cx);
+    piece(&fake, 1, "one\r\n\r\nthree\r\n\r\n");
+    let said = Said::now(&shell, cx);
+    // The cursor is in the fifth; the terminal beside it has the row of its cursor.
+    assert_eq!(said.nodes().filter(|n| n["aria"]["role"] == "TextRun").count(), 5 + 1);
+    piece(&fake, 1, "\x1b[1;1H");
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    let said = Said::now(&shell, cx);
+    assert_eq!(said.nodes().filter(|n| n["aria"]["role"] == "TextRun").count(), 3 + 1);
 }

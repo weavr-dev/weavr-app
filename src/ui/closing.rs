@@ -1,6 +1,7 @@
 //! Closing tabs and panes. What runs goes on; of an agent that ended and could go on with its
 //! conversation, the service forgets how, so that is asked first.
 use gpui::{Context, Window};
+use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
 use weavr_client::SessionView;
 use weavr_types::PaneId;
@@ -119,7 +120,7 @@ impl Shell {
         // Closed by the click before this one, or elsewhere.
         let Some(index) = self.tab_at(spot) else { return };
         let inside = self.inside(spot, part);
-        let running = inside.iter().find_map(|id| self.terminal(id)).map(|t| t.name.clone());
+        let running = inside.iter().find_map(|id| self.terminal(id)).map(|t| t.full_name());
         let Some(open) = &mut self.open else { return };
         match (part, spot.panes.first()) {
             (Part::Pane, Some(pane)) => open.layout.close(*pane),
@@ -135,7 +136,10 @@ impl Shell {
             self.views.remove(&id);
         }
         if let Some(name) = running {
-            self.say(tf(cx, "told.keeps_running", &[("name", &name)]), None, false, cx);
+            let keys = Command::ToggleColumn.shortcut();
+            let seen = self.settings.column && !Self::narrow(window);
+            let key = if seen || keys.is_empty() { "told.keeps_running" } else { "told.keeps_running_hidden" };
+            self.say(tf(cx, key, &[("name", &name), ("keys", &keys)]), None, false, cx);
         }
         self.save_layout(window, cx);
         self.arrange(window, cx);

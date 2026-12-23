@@ -1,6 +1,5 @@
 //! The small windows: new terminal, one field, menu, end.
-use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
-use weavr_app_model::keymap::TABLE;
+use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::launch::Choice;
 
 use super::closing::{Part, Spot};
@@ -71,7 +70,7 @@ impl Shell {
             let label = choice.label.map_or_else(|| t(cx, "new.shell"), SharedString::from);
             let used = self.settings.last_start.as_ref() == Some(&choice.id);
             list = list.child(
-                row(i, at == Some(i), cx)
+                row(("row", i), at == Some(i), cx)
                     .aria_label(label.clone())
                     .h(u(38.))
                     .border_1()
@@ -103,6 +102,9 @@ impl Shell {
         let yes = match &dialog.about {
             About::Project => t(cx, "button.open"),
             About::Ask(_) => t(cx, "asked.send"),
+            About::CreateTeam => t(cx, "team.create_yes"),
+            About::JoinTeam => t(cx, "team.join_yes"),
+            About::Invite => t(cx, "team.invite_yes"),
             _ => t(cx, "button.save"),
         };
         // Before the question leaves this computer: where it goes, and who sees it there.
@@ -112,12 +114,20 @@ impl Shell {
             wrap(words).mt(u(above)).line_height(u(18.)).text_color(c(theme(cx).muted))
         });
         let about = about.collect::<Vec<_>>();
-        let yes =
-            button("finish", yes, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx)));
+        let yes = button("finish", yes, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
+            // A second click on what opened it may be on this button.
+            if this.steady("dialog") {
+                this.finish_dialog(window, cx);
+            }
+        }));
         let no = button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
+        // The titles of these say what is made, not what is typed.
+        let typed = matches!(dialog.about, About::CreateTeam | About::JoinTeam | About::Invite | About::Server);
+        let label = typed.then(|| wrap(dialog.field.read(cx).name.clone()).mb(u(6.)).text_color(c(theme(cx).muted)));
         body(if project || !about.is_empty() { 560. } else { 440. })
             .child(self.draw_title(dialog.title.clone(), cx))
+            .children(label)
             .child(self.draw_field(dialog, cx))
             .children(about)
             .child(buttons().child(no).child(yes))
@@ -150,7 +160,7 @@ impl Shell {
             let parent = folder.parent().map(|p| p.display().to_string()).unwrap_or_default();
             let path = folder.clone();
             found = found.child(
-                row(i, dialog.at == Some(i), cx)
+                row(folder.display().to_string(), dialog.at == Some(i), cx)
                     .aria_label(name.clone())
                     .child(icon("folder", 14., c(t_.muted)))
                     .child(cut(name))
@@ -181,9 +191,14 @@ impl Shell {
         }
         for (i, item) in items.iter().enumerate() {
             let (label, keys) = match item {
-                MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => {
-                    let text = TABLE.iter().find(|e| e.command == *command).map(|e| e.text).unwrap_or_default();
-                    (t(cx, text), command.shortcut())
+                MenuItem::Run(command) | MenuItem::ForTab(command, _) => {
+                    (self.command_words(*command, None, cx), command.shortcut())
+                }
+                MenuItem::For(command, id) => (self.command_words(*command, Some(id), cx), command.shortcut()),
+                MenuItem::StartOver(id, going_on) => {
+                    let ways = self.ways_on(id);
+                    let key = ways.iter().find(|(_, how)| how == going_on).map_or("pane.start_again", |(key, _)| key);
+                    (t(cx, key), String::new())
                 }
                 MenuItem::Open(address) => (tf(cx, "link.open", &[("address", address)]), String::new()),
                 MenuItem::Continue(id) => (self.agent_name(id).into(), String::new()),
@@ -192,7 +207,7 @@ impl Shell {
             };
             let item = item.clone();
             menu = menu.child(
-                row(i, i == chosen, cx)
+                row(("row", i), i == chosen, cx)
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
                     .h(u(28.))
@@ -207,6 +222,9 @@ impl Shell {
     pub fn draw_end(&self, id: &str, name: &str, cx: &mut Context<Self>) -> Div {
         let id = id.to_owned();
         let yes = button("end", t(cx, "end.yes"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            if !this.steady("sure") {
+                return;
+            }
             this.close_overlay(window, cx);
             this.end_program(id.clone(), window, cx);
         }));
@@ -216,6 +234,9 @@ impl Shell {
     pub fn draw_close(&self, spot: &Spot, part: Part, names: &str, cx: &mut Context<Self>) -> Div {
         let spot = spot.clone();
         let yes = button("close", t(cx, "button.close"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            if !this.steady("sure") {
+                return;
+            }
             this.close_overlay(window, cx);
             this.close_now(&spot, part, window, cx);
         }));
@@ -226,6 +247,9 @@ impl Shell {
         let path = path.to_owned();
         let yes =
             button("forget", t(cx, "project.forget"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+                if !this.steady("sure") {
+                    return;
+                }
                 this.close_overlay(window, cx);
                 this.forget_project(path.clone(), window, cx);
             }));
@@ -249,7 +273,7 @@ impl Shell {
 }
 
 /// A choice between a few words side by side.
-pub fn segments<T: Copy + 'static>(
+pub fn segments<T: Clone + 'static>(
     id: &'static str,
     options: Vec<(SharedString, bool, T)>,
     cx: &mut Context<Shell>,
@@ -257,9 +281,14 @@ pub fn segments<T: Copy + 'static>(
 ) -> Div {
     let t_ = theme(cx);
     let mut out = div().flex().flex_wrap().border_1().border_color(c(t_.border)).rounded(u(5.)).overflow_hidden();
-    for (i, (label, chosen, value)) in options.into_iter().enumerate() {
+    let mut seen = Vec::new();
+    for (label, chosen, value) in options {
+        // Not its place: another one can take that between the press and the release.
+        let same = seen.iter().filter(|other| **other == label).count();
+        seen.push(label.clone());
+        let id: ElementId = (SharedString::from(format!("{id} {label}")), same).into();
         let option = div()
-            .id((id, i))
+            .id(id.clone())
             .debug_selector(|| format!("choice {label}"))
             .role(Role::RadioButton)
             .aria_label(label.clone())
@@ -273,8 +302,8 @@ pub fn segments<T: Copy + 'static>(
             .when(chosen, |d| d.bg(c(t_.select)).font_weight(FontWeight::SEMIBOLD))
             .when(!chosen, |d| d.text_color(c(t_.muted)))
             .child(label)
-            .on_click(cx.listener(move |this, _, window, cx| choose(this, value, window, cx)));
-        out = out.child(stop(option, (id, i).into(), cx));
+            .on_click(cx.listener(move |this, _, window, cx| choose(this, value.clone(), window, cx)));
+        out = out.child(stop(option, id, cx));
     }
     out
 }

@@ -13,13 +13,14 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
 use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
+use weavr_app_model::names;
 use weavr_app_model::panes;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
-use weavr_app_model::unsent::Unsent;
+use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
@@ -27,7 +28,9 @@ use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState
 use super::closing::Spot;
 use super::field::Field;
 use super::layouts::Stored;
+use super::left_behind::LookedAt;
 use super::overlay::{Dialog, Overlay};
+use super::steady::Shown;
 use super::style::{REM, Style, t, tf};
 use super::team_view::Desk;
 use super::terminal::{TerminalEvent, TerminalView};
@@ -86,12 +89,16 @@ pub enum Place {
 }
 
 pub struct Shell {
-    link: Link,
+    pub link: Link,
     pub settings: Settings,
-    settings_file: PathBuf,
+    pub settings_file: PathBuf,
     pub service: Service,
     pub look: Look,
     pub watch: Watch,
+    /// Since when things that must be read are on the screen as they are.
+    pub shown: Shown,
+    /// Finished and not looked at, as it was written down last.
+    done: HashSet<String>,
     pub questions: Vec<Question>,
     /// Answers being written, by question. They stay when the panel is closed.
     pub written: HashMap<String, Entity<Field>>,
@@ -129,6 +136,8 @@ pub struct Shell {
     pub find: Option<(String, Entity<Field>)>,
     /// All running terminals.
     pub terminals: Vec<Terminal>,
+    /// Names of terminals after the agents in them.
+    agent_names: HashMap<String, String>,
     pub round: Round,
     pub alone: Option<PaneId>,
     pub overlay: Option<Overlay>,
@@ -158,10 +167,12 @@ pub struct Shell {
     pub known: HashMap<String, SessionView>,
     /// The layouts as the service has them, by project.
     pub stored: HashMap<String, Stored>,
+    /// The other projects as they were when their tabs were asked for.
+    pub looked_at: LookedAt,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
-    /// Since when the card shows its question.
-    pub card: Option<(String, Instant)>,
+    /// Counts the windows over the terminals: which one a click or a reply belongs to.
+    pub opened: u64,
     pub updates: Updates,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
@@ -169,7 +180,13 @@ pub struct Shell {
     pub offering: bool,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
-    going_to: Option<String>,
+    going_to: Option<(String, String)>,
+    /// Questions to teammates that the service has not answered yet.
+    pub on_its_way: Vec<Begun>,
+    /// What was asked to end or to go, by its id: its button is off meanwhile.
+    pub ending: HashSet<String>,
+    /// The header that was pressed last.
+    pub pressed: Option<PaneId>,
 }
 
 pub fn now_ms() -> i64 {
@@ -243,7 +260,7 @@ pub fn notify_if_seen<T: 'static>(window: &Window, cx: &mut Context<T>) {
 }
 
 /// The person has the window before them. A minimised window can still be called active by the toolkit.
-fn in_front(window: &Window) -> bool {
+pub fn in_front(window: &Window) -> bool {
     window.is_visible() && window.is_window_active()
 }
 
@@ -287,6 +304,7 @@ impl Shell {
             }
         })
         .detach();
+        Self::follow_team_shares(window, cx);
         cx.observe_window_activation(window, Self::on_activation).detach();
         // Coming back from the taskbar is not always told as an activation.
         cx.observe_window_visibility(window, |this, _, window, cx| this.on_activation(window, cx)).detach();
@@ -308,6 +326,7 @@ impl Shell {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let unseen = settings.unseen.clone();
         Shell {
             link,
             settings,
@@ -318,7 +337,9 @@ impl Shell {
             settings_file,
             service: Service::Starting,
             look: Look::default(),
-            watch: Watch::default(),
+            watch: Watch::remembering(unseen),
+            shown: Shown::default(),
+            done: HashSet::new(),
             questions: Vec::new(),
             written: HashMap::new(),
             asked: Vec::new(),
@@ -337,6 +358,7 @@ impl Shell {
             views: HashMap::new(),
             find: None,
             terminals: Vec::new(),
+            agent_names: HashMap::new(),
             round: Round::default(),
             alone: None,
             overlay: None,
@@ -356,13 +378,17 @@ impl Shell {
             tab_in_sight: Cell::new(None),
             known: HashMap::new(),
             stored: HashMap::new(),
+            looked_at: LookedAt::default(),
             empty_at: 0,
-            card: None,
+            opened: 0,
             updates: Updates::default(),
             start_again: None,
             offering: false,
             wanted,
             going_to: None,
+            on_its_way: Vec::new(),
+            ending: HashSet::new(),
+            pressed: None,
         }
     }
 
@@ -389,7 +415,12 @@ impl Shell {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
                 if back {
+                    self.looked_at.forget();
+                    let opens = self.next_project().map(|path| workspace_key(&path));
+                    self.look_at_the_others(opens.as_deref(), window, cx);
                     self.come_back(window, cx);
+                } else {
+                    self.look_at_the_others(None, window, cx);
                 }
             }
         }
@@ -414,11 +445,17 @@ impl Shell {
 
     /// What was asked for, what is open, or what was used last; else it asks for a folder.
     pub fn open_something(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.open.as_ref().map(|open| open.path.clone());
-        match self.wanted.take().or(open).or_else(|| self.last_project()) {
+        let next = self.next_project();
+        self.wanted = None;
+        match next {
             Some(path) => self.open_project(path, window, cx),
             None => self.open_first_run(window, cx),
         }
+    }
+
+    fn next_project(&self) -> Option<PathBuf> {
+        let open = self.open.as_ref().map(|open| open.path.clone());
+        self.wanted.clone().or(open).or_else(|| self.last_project())
     }
 
     /// The project of last time, or else the one used last.
@@ -439,15 +476,28 @@ impl Shell {
                 self.tell(&id, news, window, cx);
             }
         }
+        let runs: HashSet<String> = self.terminals.iter().map(|t| t.id.clone()).collect();
+        self.watch.only(|id| runs.contains(id));
+        // At once, for the computer may go off.
+        let done = self.watch.done();
+        if done != self.done {
+            self.done = done;
+            self.save_settings(cx);
+        }
         self.on_questions(window, cx);
         self.on_answers(window, cx);
+        // Later ones come with the time.
+        if self.desk.theirs.is_none() || !self.logged_in() {
+            self.look_at_team_shares(window, cx);
+        }
         self.place_unseen(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
-        let layout = self.open.as_ref().map(|o| &o.layout);
-        self.known.retain(|id, _| running.contains(id.as_str()) || layout.is_some_and(|l| panes::tab_of(l, id).is_some()));
+        let kept: HashSet<String> =
+            self.known.keys().filter(|id| running.contains(id.as_str()) || self.has_a_tab(id)).cloned().collect();
+        self.known.retain(|id, _| kept.contains(id));
     }
 
     /// Builds the list of terminals from the last look and the open layout.
@@ -469,6 +519,7 @@ impl Shell {
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
                 agent: self.watch.agent(&s.id).map(str::to_owned),
+                agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
                 children: self.watch.children(&s.id).iter().map(child_name).collect(),
@@ -476,6 +527,10 @@ impl Shell {
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
             })
             .collect();
+        self.agent_names = names::of_agents(&self.agent_names, &self.terminals);
+        for terminal in &mut self.terminals {
+            terminal.agent_name = self.agent_names.get(&terminal.id).cloned();
+        }
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -524,12 +579,30 @@ impl Shell {
         self.known.get(id).map(|s| s.alias.clone())
     }
 
+    /// What it is called on the screen where there is little room.
+    pub fn shown_name(&self, id: &str) -> Option<String> {
+        self.terminal(id).map(|t| t.short_name().to_owned()).or_else(|| self.terminal_name(id))
+    }
+
+    /// And where there is more.
+    pub fn full_name(&self, id: &str) -> Option<String> {
+        self.terminal(id).map(Terminal::full_name).or_else(|| self.terminal_name(id))
+    }
+
+    /// The words for a command, about this terminal. What has ended keeps nothing running.
+    pub fn command_words(&self, command: Command, about: Option<&str>, cx: &gpui::App) -> SharedString {
+        if command == Command::ClosePane && about.is_some_and(|id| self.has_ended(id)) {
+            return t(cx, "pane.close");
+        }
+        t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
+    }
+
     // ---- telling the person ----
 
     fn tell(&mut self, id: &str, news: News, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminal(id).cloned() else { return };
         let project = self.project_of(&terminal);
-        let values = [("name", terminal.name.as_str()), ("project", project.as_str())];
+        let values = [("name", terminal.short_name()), ("project", project.as_str())];
         let (key, wanted) = match news {
             News::NeedsYou => ("told.waiting", self.settings.tell_waiting),
             News::Finished => ("told.finished", self.settings.tell_finished),
@@ -562,8 +635,12 @@ impl Shell {
         }
     }
 
-    /// Messages and notifications are about a terminal or about a question.
+    /// Messages and notifications are about a terminal, a question or what a teammate shares.
     pub fn open_if_question(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.their_shares().iter().any(|s| s.id == id) {
+            self.choose_team_share(id, window, cx);
+            return true;
+        }
         let is = self.questions.iter().any(|q| q.id == id) || self.asked.iter().any(|a| a.id == id);
         if is {
             self.open_questions(Some(id.to_owned()), window, cx);
@@ -601,7 +678,12 @@ impl Shell {
         for a in news {
             let answered = matches!(a.state, asked::State::Answered { .. });
             // Who, never what (WR-UI-09).
-            let text = tf(cx, if answered { "told.answer" } else { "told.no_answer" }, &[("who", &a.owner)]);
+            let key = match a.state {
+                _ if answered => "told.answer",
+                asked::State::Ended("asked.declined") => "told.said_no",
+                _ => "told.no_answer",
+            };
+            let text = tf(cx, key, &[("who", &a.owner), ("target", &format!("@{}/{}", a.owner, a.terminal))]);
             if !in_front(window) && self.settings.tell_questions {
                 self.notify_windows(&a.id, text, window, cx);
             } else if in_front(window) && self.settings.messages {
@@ -637,16 +719,51 @@ impl Shell {
                 self.notify_windows(&q.id, tf(cx, "told.question", &[("who", &q.from)]), window, cx);
             }
         }
+        self.tell_what_became(&list, window, cx);
         self.later.retain(|id, _| list.iter().any(|q| q.id == *id));
         // What somebody is writing outlives a moment in which the service does not say.
         self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
+        let shown = match &self.overlay {
+            Some(Overlay::Questions(panel)) => panel.chosen.clone(),
+            _ => None,
+        };
+        let as_it_was = |list: &[Question]| list.iter().find(|q| Some(&q.id) == shown.as_ref()).cloned();
+        let changed = as_it_was(&self.questions) != as_it_was(&list);
         self.questions = list;
         if answered {
             self.restore_answers(cx);
         }
-        let first = self.waiting_question().map(|q| q.id.clone());
-        if self.card.as_ref().map(|(id, _)| id) != first.as_ref() {
-            self.card = first.map(|id| (id, Instant::now()));
+        // The keyboard does not stay on a button that is another one now.
+        let writing = self.written.values().any(|field| field.read(cx).focus.is_focused(window));
+        if changed && !writing {
+            window.focus(&self.panel.clone(), cx);
+        }
+    }
+
+    /// The card goes with a yes: that the agent is at it, and that its answer went out, is told.
+    fn tell_what_became(&mut self, list: &[Question], window: &Window, cx: &mut Context<Self>) {
+        use questions::State::{Answering, Asked, Sent};
+        if !in_front(window) || !self.settings.messages {
+            return;
+        }
+        let shown = match &self.overlay {
+            Some(Overlay::Questions(panel)) => panel.chosen.clone(),
+            _ => None,
+        };
+        let mut news = Vec::new();
+        for q in list.iter().filter(|q| Some(&q.id) != shown.as_ref()) {
+            let Some(before) = self.questions.iter().find(|b| b.id == q.id) else { continue };
+            let key = match (&before.state, &q.state) {
+                (Asked, Answering(_)) if q.queued => "told.waits_for_agent",
+                (Asked, Answering(_)) => "told.answering",
+                (Answering(_), Answering(_)) if before.queued && !q.queued => "told.answering",
+                (Asked | Answering(_), Sent(_)) if !q.by_owner => "told.answer_went",
+                _ => continue,
+            };
+            news.push((q.id.clone(), tf(cx, key, &[("who", &q.from)])));
+        }
+        for (id, text) in news {
+            self.say(text, Some(id), false, cx);
         }
     }
 
@@ -697,6 +814,29 @@ impl Shell {
         });
     }
 
+    /// Ends or removes one of several, once: until it is refused its button stays off.
+    pub fn end_one(
+        &mut self,
+        id: &str,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
+        if !self.ending.insert(id.to_owned()) {
+            return;
+        }
+        let id = id.to_owned();
+        self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
+            Ok(_) => then(this, window, cx),
+            Err(code) => {
+                this.ending.remove(&id);
+                this.say_refusal(&code, cx);
+            }
+        });
+        cx.notify();
+    }
+
     /// Sends a request; `Err` holds the code of the refusal.
     pub fn try_ask(
         &mut self,
@@ -740,11 +880,18 @@ impl Shell {
         if self.opening.as_ref() == Some(&key) {
             return;
         }
-        self.opening = Some(key);
-        self.load_layout(path, window, cx, |this, found, window, cx| {
+        // A terminal of another project was to be shown: that is over.
+        self.going_to.take_if(|(project, _)| *project != key);
+        self.opening = Some(key.clone());
+        self.load_layout(path, window, cx, move |this, found, window, cx| {
+            // Another project was chosen after this one.
+            if this.opening.as_ref() != Some(&key) {
+                return;
+            }
             this.opening = None;
+            let going_to = this.going_to.take().map(|(_, id)| id);
             match found {
-                Ok((path, layout)) => this.on_opened(path, layout, window, cx),
+                Ok((path, layout)) => this.on_opened(path, layout, going_to, window, cx),
                 Err(code) => {
                     this.say_refusal(&code, cx);
                     this.arrange(window, cx);
@@ -756,14 +903,26 @@ impl Shell {
         });
     }
 
-    fn on_opened(&mut self, path: PathBuf, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_opened(
+        &mut self,
+        path: PathBuf,
+        layout: Layout,
+        going_to: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = workspace_key(&path);
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;
         self.open = Some(Open { path, key, layout });
-        if let Some(id) = self.going_to.take() {
-            self.show_here(&id);
+        if let Some(id) = going_to {
+            // What ended may have lost its tab in the terminal interface; it gets no new one.
+            if self.terminal(&id).is_some() || self.has_a_tab(&id) {
+                self.show_here(&id);
+            } else {
+                self.say(t(cx, "told.gone"), None, true, cx);
+            }
         }
         self.offer_to_go_on();
         self.place_unseen(window, cx);
@@ -840,6 +999,7 @@ impl Shell {
             cx.dismiss_system_notification(&id).detach();
         }
         self.read_answer(window, cx);
+        self.tell_team_shares(window, cx);
         self.refresh(window);
         if matches!(self.service, Service::Up) {
             self.look_at_layout(window, cx);
@@ -896,7 +1056,8 @@ impl Shell {
             .open
             .as_ref()
             .is_some_and(|o| terminal.as_ref().is_some_and(|t| o.key == t.project) || panes::tab_of(&o.layout, id).is_some());
-        if terminal.is_none() && !here {
+        let folder = terminal.map(|t| t.folder).or_else(|| self.folder_of_ended(id));
+        if folder.is_none() && !here {
             return self.say(t(cx, "told.gone"), None, true, cx);
         }
         self.column_over = false;
@@ -905,9 +1066,9 @@ impl Shell {
             self.save_layout(window, cx);
             self.arrange(window, cx);
             self.focus_terminal(window, cx);
-        } else if let Some(terminal) = terminal {
-            self.going_to = Some(id.to_owned());
-            self.open_project(terminal.folder, window, cx);
+        } else if let Some(folder) = folder {
+            self.going_to = Some((workspace_key(&folder), id.to_owned()));
+            self.open_project(folder, window, cx);
         }
     }
 
@@ -927,6 +1088,16 @@ impl Shell {
         match self.round.next(self.current().as_deref(), &list) {
             Step::Go(id) | Step::Back(id) => self.go_to(&id, window, cx),
             Step::Nothing => self.say(t(cx, "told.nothing_waits"), None, false, cx),
+        }
+    }
+
+    /// To the next terminal after this one whose agent is in such a state.
+    pub fn go_to_next(&mut self, is: fn(Mark) -> bool, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<&String> = self.terminals.iter().filter(|t| t.mark.is_some_and(is)).map(|t| &t.id).collect();
+        let current = self.current();
+        let next = ids.iter().position(|id| Some(*id) == current.as_ref()).map_or(0, |at| at + 1);
+        if let Some(id) = ids.get(next).or(ids.first()).map(|id| id.to_string()) {
+            self.go_to(&id, window, cx);
         }
     }
 
@@ -1065,9 +1236,8 @@ impl Shell {
     // ---- settings ----
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
-        let saved = self.settings_file.parent().map(std::fs::create_dir_all).transpose();
-        let saved = saved.and_then(|_| std::fs::write(&self.settings_file, self.settings.write()));
-        if saved.is_err() {
+        self.settings.unseen = self.watch.unseen();
+        if super::unsent::write_whole(&self.settings_file, &self.settings.write()).is_err() {
             self.say(t(cx, "told.not_saved"), None, true, cx);
         }
     }
@@ -1415,6 +1585,13 @@ fn sample(agent: &StageView) -> Sample {
     Sample { id: agent.session_id.clone(), agent: agent.name.clone(), stage: agent.stage, background: agent.background.clone() }
 }
 
+/// The one chosen in the settings, else the one asked for (`WEAVR_LANG`, as for the commands),
+/// else that of the system.
+pub fn language(settings: &Settings, wanted: Option<&str>, system: &str) -> Lang {
+    let wanted = wanted.filter(|name| !name.is_empty());
+    settings.language.unwrap_or_else(|| Lang::from_system(wanted.unwrap_or(system)))
+}
+
 pub fn style_for(settings: &Settings, appearance: gpui::WindowAppearance) -> Style {
     use gpui::WindowAppearance::{Dark, VibrantDark};
     let dark = match settings.look {
@@ -1422,7 +1599,7 @@ pub fn style_for(settings: &Settings, appearance: gpui::WindowAppearance) -> Sty
         Colours::Dark => true,
         Colours::Light => false,
     };
-    let lang = settings.language.unwrap_or_else(|| Lang::from_system(&sys_locale::get_locale().unwrap_or_default()));
+    let lang = language(settings, std::env::var("WEAVR_LANG").ok().as_deref(), &sys_locale::get_locale().unwrap_or_default());
     Style::new(dark, lang, settings.text_size)
 }
 

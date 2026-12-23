@@ -1,7 +1,6 @@
 //! What lies over the terminals: one thing at a time. Esc closes it and gives the keyboard
 //! back to the terminal. Opening something here never ends, shares or sends anything.
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, point, prelude::*, px};
 use weavr_app_model::asked;
@@ -11,7 +10,8 @@ use weavr_app_model::panes::names_after_tab;
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
-use weavr_app_model::tree::Row;
+use weavr_app_model::tree::{Ended, Row, Terminal};
+use weavr_app_model::unsent::Begun;
 use weavr_client::{Request, Response};
 
 use super::closing::{Part, Spot};
@@ -20,6 +20,7 @@ use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT};
 use super::stops::Stops;
 use super::style::{t, tf};
+use super::team_view::Invite;
 use crate::folders;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub enum MenuItem {
     /// A web address in a terminal.
     Open(String),
     /// An agent that ended and takes up its conversation.
+    /// One that ended: with its conversation, or anew.
+    StartOver(String, bool),
     Continue(String),
 }
 
@@ -68,7 +71,7 @@ pub enum About {
 }
 
 impl About {
-    /// Dialogs that were opened from the Team page and go back to it.
+    /// Dialogs of the Team page. A question can be asked from elsewhere too.
     fn of_team(&self) -> bool {
         matches!(self, About::CreateTeam | About::JoinTeam | About::Invite | About::Server | About::Ask(_))
     }
@@ -78,12 +81,30 @@ pub struct Dialog {
     pub about: About,
     pub title: SharedString,
     pub field: Entity<Field>,
+    /// What was in the field when it opened.
+    begun: String,
     pub wrong: Option<SharedString>,
     /// It was sent and nothing came back yet: Enter again must not do it twice.
     pub sent: bool,
     /// Folders that fit what is typed, and the chosen one.
     pub found: Vec<PathBuf>,
     pub at: Option<usize>,
+    /// It was opened from the settings and goes back there.
+    from_settings: bool,
+}
+
+impl Dialog {
+    fn goes_to_team(&self) -> bool {
+        self.about.of_team() && (self.from_settings || !matches!(self.about, About::Ask(_)))
+    }
+}
+
+/// What was sent from a dialog. Its reply may come when that one is closed and another is open.
+#[derive(Default)]
+struct Sent {
+    window: u64,
+    title: SharedString,
+    of_team: bool,
 }
 
 pub struct NewTerminal {
@@ -97,8 +118,6 @@ pub struct NewTerminal {
 
 pub struct QuestionsPanel {
     pub chosen: Option<String>,
-    /// When the chosen question came on the screen: its buttons work a moment later.
-    pub since: Instant,
 }
 
 pub enum Overlay {
@@ -137,6 +156,7 @@ impl Shell {
     /// Puts `overlay` over the terminals, with the keyboard on its first part.
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Some(overlay);
+        self.opened += 1;
         cx.global::<Stops>().to_top();
         window.focus(&self.panel.clone(), cx);
         cx.notify();
@@ -150,7 +170,7 @@ impl Shell {
     /// Esc and Cancel: back to where it was opened from.
     pub fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let of_team = match &self.overlay {
-            Some(Overlay::Dialog(dialog)) => dialog.about.of_team(),
+            Some(Overlay::Dialog(dialog)) => dialog.goes_to_team(),
             Some(Overlay::LogOut) => true,
             _ => false,
         };
@@ -174,6 +194,7 @@ impl Shell {
         .detach();
         let focus = field.read(cx).focus.clone();
         let tab = self.open.as_ref().and_then(|open| self.spot_of_tab(open.layout.active_tab));
+        self.opened += 1;
         self.overlay = Some(Overlay::Palette(Palette::new(field, self.current(), tab)));
         window.focus(&focus, cx);
         cx.notify();
@@ -192,7 +213,14 @@ impl Shell {
 
     pub fn open_terminal_menu(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let mut commands = vec![Command::Paste, Command::Find, Command::SplitRight, Command::SplitBelow, Command::Alone];
-        if self.terminal(id).is_some() {
+        // A terminal of another project, or without a tab, has no pane to do these in.
+        let has_pane = self.spot_of(id).is_some();
+        if !has_pane {
+            commands = vec![Command::RenameTerminal, Command::Describe, Command::Share, Command::EndProgram];
+            if self.terminal(id).is_none() {
+                return;
+            }
+        } else if self.terminal(id).is_some() {
             commands.extend([
                 Command::RenameTerminal,
                 Command::Describe,
@@ -207,8 +235,9 @@ impl Shell {
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
         let place = commands.iter().position(|command| *command == Command::SplitRight).unwrap_or(0);
         let mut items: Vec<_> = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned())).collect();
+        items.splice(0..0, self.ways_on(id).into_iter().map(|(_, how)| MenuItem::StartOver(id.to_owned(), how)));
         items.splice(place..place, links.into_iter().map(MenuItem::Open));
-        let title = self.terminal_name(id).unwrap_or_default().into();
+        let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
     }
 
@@ -225,8 +254,11 @@ impl Shell {
         let field = cx.new(|cx| Field::new(t(cx, label), t(cx, hint), text, mono, cx));
         self.hear_field(&field, window, cx);
         let focus = field.read(cx).focus.clone();
+        let from_settings = matches!(self.overlay, Some(Overlay::Settings(_)));
+        let (wrong, sent, found, at) = (None, false, Vec::new(), None);
+        self.opened += 1;
         self.overlay =
-            Some(Overlay::Dialog(Dialog { about, title, field, wrong: None, sent: false, found: Vec::new(), at: None }));
+            Some(Overlay::Dialog(Dialog { about, title, field, begun: text.to_owned(), wrong, sent, found, at, from_settings }));
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -239,12 +271,14 @@ impl Shell {
         let focus = field.read(cx).focus.clone();
         self.first = Some(Dialog {
             about: About::Project,
+            begun: start.clone(),
             title: SharedString::default(),
             field,
             wrong: None,
             sent: false,
             found: Vec::new(),
             at: None,
+            from_settings: false,
         });
         window.focus(&focus, cx);
         cx.notify();
@@ -302,7 +336,7 @@ impl Shell {
 
     pub fn open_describe(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminal(id).cloned() else { return };
-        let title = tf(cx, "describe.title", &[("name", &terminal.name)]);
+        let title = tf(cx, "describe.title", &[("name", &terminal.full_name())]);
         let text = terminal.about.unwrap_or_default();
         self.open_dialog(About::Describe(terminal.id), title, ("describe.label", "describe.hint"), &text, window, cx);
     }
@@ -322,7 +356,7 @@ impl Shell {
 
     pub fn open_end(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminal(id) else { return };
-        let (id, name) = (terminal.id.clone(), terminal.name.clone());
+        let (id, name) = (terminal.id.clone(), terminal.full_name());
         self.open_overlay(Overlay::End { id, name }, window, cx);
     }
 
@@ -335,7 +369,7 @@ impl Shell {
     }
 
     pub fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_dialog(About::Invite, t(cx, "team.invite"), ("team.invite_label", "team.invite_label"), "", window, cx);
+        self.open_dialog(About::Invite, t(cx, "team.invite"), ("team.invite_label", ""), "", window, cx);
     }
 
     pub fn open_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -353,7 +387,7 @@ impl Shell {
     pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
         let title = if share.has_no_agent() { "asked.owner_title" } else { "asked.ask_title" };
         let title = tf(cx, title, &[("who", &share.owner), ("terminal", &share.name)]);
-        let begun = self.unsent.asked(&share.owner, &share.id).unwrap_or_default().to_owned();
+        let begun = self.begun(&share.owner, &share.id).unwrap_or_default().to_owned();
         self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), &begun, window, cx);
         if let Some(field) = self.dialog_mut().map(|dialog| dialog.field.clone()) {
             self.hear_unsent(&field, cx);
@@ -369,7 +403,7 @@ impl Shell {
             .or_else(|| self.questions.last().map(|q| q.id.clone()).or(self.asked.first().map(|a| a.id.clone())));
         // A field that was opened and left empty does not stand in the way of a yes.
         self.written.retain(|_, field| !field.read(cx).text().trim().is_empty());
-        self.open_overlay(Overlay::Questions(QuestionsPanel { chosen, since: Instant::now() }), window, cx);
+        self.open_overlay(Overlay::Questions(QuestionsPanel { chosen }), window, cx);
         self.read_answer(window, cx);
     }
 
@@ -456,6 +490,9 @@ impl Shell {
         if let Some(Row::Project { project, .. }) = rows.get(self.tree_place(&rows)) {
             let at = point(px(40.), px(TITLE_HEIGHT * 2.));
             self.open_menu(project_menu(&project.folder), at, window, cx);
+        } else if let Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. })) = rows.get(self.tree_place(&rows)) {
+            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
+            self.open_terminal_menu(id, at, window, cx);
         } else if in_terminal && let Some(id) = self.current() {
             let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
             self.open_terminal_menu(&id, at, window, cx);
@@ -500,6 +537,12 @@ impl Shell {
             return true;
         }
         match &self.overlay {
+            // Held down since the window before this one: it was not meant here.
+            Some(Overlay::Palette(_) | Overlay::New(_) | Overlay::Dialog(_) | Overlay::Menu { .. })
+                if key == "enter" && ev.is_held =>
+            {
+                true
+            }
             Some(Overlay::Palette(_)) => self.palette_key(key, window, cx),
             Some(Overlay::New(_)) => self.new_terminal_key(key, window, cx),
             Some(Overlay::Dialog(_)) => self.dialog_key(key, window, cx),
@@ -576,6 +619,7 @@ impl Shell {
             MenuItem::For(command, id) => self.run_for(command, &id, window, cx),
             MenuItem::ForTab(command, spot) => self.run_for_tab(command, spot, window, cx),
             MenuItem::Open(address) => self.open_link(&address, cx),
+            MenuItem::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
             MenuItem::RenameProject(path) => {
                 let name = self.project_called(&path);
@@ -629,6 +673,12 @@ impl Shell {
                 dialog.field.clone().update(cx, |f, cx| f.set(&folders::inside(&folder), cx));
             }
             ("enter", _) if dialog.field.read(cx).focus.is_focused(window) => {
+                // A question from before is back in the field: this may be the Enter that opened it.
+                let unread = matches!(dialog.about, About::Ask(_)) && dialog.field.read(cx).text() == dialog.begun;
+                if unread && !self.steady("dialog") {
+                    return true;
+                }
+                let Some(dialog) = self.dialog_mut() else { return true };
                 if let Some(folder) = dialog.at.and_then(|i| dialog.found.get(i)).cloned() {
                     dialog.field.clone().update(cx, |f, cx| f.set(&folder.display().to_string(), cx));
                 }
@@ -698,62 +748,90 @@ impl Shell {
                 Request::TeamInvite { team, login: (!login.is_empty()).then(|| login.to_owned()), expires_in_secs: None }
             }
         };
+        let mut sent = Sent { window: self.opened, ..Sent::default() };
         if let Some(dialog) = self.dialog_mut() {
             dialog.sent = true;
+            (sent.title, sent.of_team) = (dialog.title.clone(), dialog.about.of_team());
         }
         let asks = match &request {
-            Request::AskRemote { owner, session_id, .. } => Some((owner.clone(), session_id.clone())),
+            Request::AskRemote { owner, session_id, text, .. } => {
+                Some(Begun { owner: owner.clone(), terminal: session_id.clone(), text: text.clone() })
+            }
+            _ => None,
+        };
+        self.on_its_way.extend(asks.clone());
+        let invited = match &request {
+            Request::TeamInvite { login, .. } => login.clone(),
             _ => None,
         };
         let joins = matches!(request, Request::TeamJoin { .. });
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
-            Ok(reply) if let Some((owner, terminal)) = &asks => {
+            Ok(reply) if let Some(question) = &asks => {
                 let new = match &reply {
                     Response::Json { value } => asked::one(value),
                     _ => None,
                 };
                 let Some(new) = new else {
                     // It may have been sent: only the person sends it again.
-                    return this.dialog_failed(super::shell::refusal("no_answer", cx), cx);
+                    this.did_not_arrive(question, cx);
+                    return this.dialog_failed(&sent, "no_answer", cx);
                 };
-                this.forget_begun(owner, terminal, cx);
+                this.has_arrived(question, cx);
                 let id = new.id.clone();
                 this.asked.retain(|a| a.id != id);
                 this.asked.insert(0, new);
                 // It may have been closed meanwhile: then nothing opens by itself.
-                if this.dialog_mut().is_some_and(|d| d.sent && matches!(d.about, About::Ask(_))) {
+                if this.dialog_of(&sent).is_some() {
                     this.open_questions(Some(id), window, cx);
                 }
             }
             Ok(reply) => {
                 // Another window may be open by now: it stays.
-                let of_team = this.dialog_mut().filter(|d| d.sent).map(|d| d.about.of_team());
-                if of_team.is_some() {
+                if this.dialog_of(&sent).is_some() {
                     this.leave_overlay(window, cx);
                 }
                 if let Response::TeamInvited { link, .. } = reply {
-                    this.desk.invite = Some(printable(&link));
+                    this.desk.invite = Some(Invite { link: printable(&link), login: invited });
                 }
                 if joins {
                     this.say(t(cx, "team.joined"), None, false, cx);
                 }
-                if of_team == Some(true) {
+                if sent.of_team {
                     this.load_team(window, cx);
                 }
             }
-            Err(code) => this.dialog_failed(super::shell::refusal(&code, cx), cx),
+            Err(code) => {
+                if let Some(question) = &asks {
+                    this.did_not_arrive(question, cx);
+                }
+                this.dialog_failed(&sent, &code, cx);
+            }
         });
     }
 
+    /// The very window it was sent from, if that is still open.
+    fn dialog_of(&mut self, sent: &Sent) -> Option<&mut Dialog> {
+        match &mut self.overlay {
+            Some(Overlay::Dialog(dialog)) if self.opened == sent.window => Some(dialog),
+            _ => None,
+        }
+    }
+
     /// The dialog stays, with the reason; when it was closed meanwhile, that is said.
-    fn dialog_failed(&mut self, why: SharedString, cx: &mut Context<Self>) {
-        match self.dialog_mut().filter(|dialog| dialog.sent) {
+    fn dialog_failed(&mut self, sent: &Sent, code: &str, cx: &mut Context<Self>) {
+        let why = super::shell::refusal(code, cx);
+        match self.dialog_of(sent) {
             Some(dialog) => {
                 dialog.wrong = Some(why);
                 dialog.sent = false;
             }
-            None => self.say(why, None, true, cx),
+            None => self.say_about(&sent.title, why, cx),
         }
+    }
+
+    /// A refusal of something whose window is gone.
+    pub fn say_about(&mut self, what: &str, why: SharedString, cx: &mut Context<Self>) {
+        self.say(tf(cx, "told.about", &[("what", what), ("why", &why)]), None, true, cx);
     }
 
     /// The system's own window for choosing a folder.

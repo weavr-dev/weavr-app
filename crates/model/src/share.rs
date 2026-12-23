@@ -32,7 +32,14 @@ pub struct Form {
     /// The narrowest first.
     pub places: Vec<What>,
     pub place: usize,
-    chosen: Option<Who>,
+    /// With whom, exactly as it is shown.
+    who: Option<Who>,
+    /// Who was chosen is not there any more, and nobody took their place.
+    pub gone: bool,
+    /// The team it was filled in for.
+    pub team: Option<String>,
+    /// Counts the changes that the person did not make.
+    pub moved: u32,
     pub length: usize,
     /// They may put questions to the agent, not only see what it does.
     pub asks: bool,
@@ -44,21 +51,38 @@ pub struct Form {
 
 impl Form {
     pub fn new(places: Vec<What>) -> Form {
-        Form { places, place: 0, chosen: None, length: 0, asks: true, automatic: false, busy: false }
+        let (who, team, gone) = (None, None, false);
+        Form { places, place: 0, who, gone, team, moved: 0, length: 0, asks: true, automatic: false, busy: false }
     }
 
     pub fn choose(&mut self, who: Who) {
-        self.chosen = Some(who);
+        self.who = Some(who);
+        self.gone = false;
     }
 
-    /// With whom: who was chosen, or the first teammate. Everyone only if a person chose that,
-    /// and nobody who has left the team meanwhile.
-    pub fn who(&self, teammates: &[String]) -> Option<Who> {
-        let kept = self.chosen.clone().filter(|who| match who {
-            Who::One(login) => teammates.contains(login),
-            Who::Everyone => true,
-        });
-        kept.or_else(|| teammates.first().cloned().map(Who::One))
+    pub fn who(&self) -> Option<&Who> {
+        self.who.as_ref()
+    }
+
+    /// The active team and who is in it, as known now. The first teammate is suggested once; from
+    /// then on only a person puts somebody in the place of another. Everyone is never suggested.
+    pub fn settle(&mut self, team: Option<&str>, teammates: &[String]) {
+        let before = (self.who.clone(), self.gone);
+        let other_team = self.team.is_some() && self.team.as_deref() != team;
+        let left = matches!(&self.who, Some(Who::One(login)) if !teammates.contains(login));
+        if other_team || left {
+            self.who = None;
+            self.gone = true;
+        }
+        if team.is_some() {
+            self.team = team.map(str::to_owned);
+        }
+        if self.who.is_none() && !self.gone {
+            self.who = teammates.first().cloned().map(Who::One);
+        }
+        if before != (self.who.clone(), self.gone) {
+            self.moved += 1;
+        }
     }
 
     pub fn what(&self) -> Option<&What> {
@@ -79,13 +103,13 @@ impl Form {
     }
 
     /// What a wide choice means, as texts of the catalog.
-    pub fn means(&self, who: Option<&Who>) -> Vec<&'static str> {
+    pub fn means(&self) -> Vec<&'static str> {
         let place = match self.what() {
             Some(What::Project { .. }) => Some("share.means_project"),
             Some(What::Computer) => Some("share.means_computer"),
             _ => None,
         };
-        let everyone = (who == Some(&Who::Everyone)).then_some("share.means_everyone");
+        let everyone = (self.who == Some(Who::Everyone)).then_some("share.means_everyone");
         let automatic = (self.mode() == ApprovalMode::AutoAccept).then_some("share.means_auto");
         [place, everyone, automatic].into_iter().flatten().collect()
     }

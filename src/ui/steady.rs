@@ -1,0 +1,75 @@
+//! Buttons do nothing for a moment after what they are about came or changed: a click or key may
+//! have been meant for what was in their place before.
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use weavr_client::RemoteStatus;
+
+use super::overlay::{Overlay, Page};
+use super::shell::Shell;
+
+pub const NOT_YET: Duration = Duration::from_millis(500);
+
+/// What a person sees in the places where a click cannot be taken back, and since when.
+#[derive(Default)]
+pub struct Shown(HashMap<&'static str, (String, Instant)>);
+
+impl Shell {
+    /// Everything in such a place that did not change by the person's own hand.
+    fn shown_now(&self) -> HashMap<&'static str, String> {
+        let mut now = HashMap::new();
+        let held = || self.shares.all().iter().map(|g| g.id.as_str()).collect::<Vec<_>>();
+        let window = self.opened;
+        match &self.overlay {
+            Some(Overlay::Share(form)) => {
+                let team = self.desk.team().map(|team| &team.id);
+                now.insert("share", format!("{window} {team:?} {} {:?}", form.moved, held()));
+            }
+            Some(Overlay::End { .. } | Overlay::Close { .. } | Overlay::Forget { .. } | Overlay::LogOut) => {
+                now.insert("sure", window.to_string());
+            }
+            Some(Overlay::Dialog(_)) => {
+                now.insert("dialog", window.to_string());
+            }
+            // Whatever is above a button of the page moves it.
+            Some(Overlay::Settings(Page::Team)) => {
+                now.insert("team", format!("{} {:?}", self.desk.as_drawn(), held()));
+            }
+            Some(Overlay::Settings(Page::Remote)) => {
+                let remote = self.look.remote.as_ref();
+                let browsers = |r: &RemoteStatus| r.browsers.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+                now.insert("remote", format!("{:?}", remote.map(|r| (r.on, browsers(r)))));
+            }
+            Some(Overlay::Questions(panel)) => {
+                let question = self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref());
+                let asked = self.asked.iter().find(|a| Some(&a.id) == panel.chosen.as_ref());
+                let writes = question.is_some_and(|q| self.written.contains_key(&q.id));
+                now.insert("questions", format!("{window} {question:?} {writes} {asked:?}"));
+            }
+            _ => {}
+        }
+        if let Some(question) = self.waiting_question().filter(|_| self.overlay.is_none()) {
+            now.insert("card", format!("{question:?}"));
+        }
+        let offered = if self.offers() { self.left_here().len() } else { 0 };
+        now.insert("band", format!("{} {offered}", self.has_new_app()));
+        now
+    }
+
+    /// With every frame: what is in it is what a person can have seen.
+    pub fn note_what_is_shown(&mut self) {
+        let now = self.shown_now();
+        self.shown.0.retain(|place, _| now.contains_key(place));
+        for (place, what) in now {
+            if self.shown.0.get(place).is_none_or(|(before, _)| *before != what) {
+                self.shown.0.insert(place, (what, Instant::now()));
+            }
+        }
+    }
+
+    /// Whether a click in this place was meant for what is there.
+    pub fn steady(&self, place: &str) -> bool {
+        let shown = self.shown.0.get(place);
+        shown.is_some_and(|(what, since)| since.elapsed() >= NOT_YET && self.shown_now().get(place) == Some(what))
+    }
+}

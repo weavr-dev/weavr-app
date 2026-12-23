@@ -42,7 +42,7 @@ fn an_answer_that_came_while_the_app_was_closed_is_new_until_it_is_shown(cx: &mu
     assert!(cx.debug_bounds("cut Questions: 1 · answers: 1").is_some());
     shell.update_in(cx, |s, window, cx| s.open_questions(None, window, cx));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("cut new answer").is_some());
+    assert!(cx.debug_bounds("words new answer").is_some());
     fake.look.questions = Some(Vec::new());
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
@@ -132,7 +132,7 @@ fn the_owner_can_answer_also_where_an_agent_could(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     fake.question(|_| {});
     fake.show(cx);
-    assert!(cx.debug_bounds("button Accept").is_some());
+    assert!(cx.debug_bounds("button Yes").is_some());
     assert!(click(cx, "Write the answer"));
     fake.run(cx);
     cx.run_until_parked();
@@ -145,7 +145,7 @@ fn the_owner_can_answer_also_where_an_agent_could(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("button Send the answer").is_none());
     read_it();
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);
 }
@@ -155,7 +155,7 @@ fn where_no_agent_is_open_the_owner_can_only_write(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = at_work(cx);
     fake.question(|q| q["way"] = json!("none"));
     fake.show(cx);
-    assert!(cx.debug_bounds("button Accept").is_none());
+    assert!(cx.debug_bounds("button Yes").is_none());
     assert!(cx.debug_bounds("button Write the answer").is_some());
 }
 
@@ -187,7 +187,7 @@ fn a_teammates_plain_shell_can_be_asked_and_it_is_said_who_answers(cx: &mut Test
     fake.run(cx);
     assert!(click(cx, "Ask its owner"));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("words Ask elif about b").is_some());
-    let note = "words No agent is open there now. elif sees your question and can answer it, or open an agent.";
+    assert!(cx.debug_bounds("words Ask @elif about b").is_some());
+    let note = "words No agent is open there now. @elif sees your question and can answer it, or open an agent.";
     assert!(cx.debug_bounds(note).is_some());
 }

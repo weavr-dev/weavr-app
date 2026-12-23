@@ -37,6 +37,7 @@ const TAB: f32 = 200.;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_what_is_shown();
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));
@@ -220,17 +221,27 @@ impl Shell {
         let t_ = theme(cx);
         // The most pressing of the tab's panes.
         let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
-        let name = panes::shown_name(tab, |id| self.terminal_name(id));
+        let name = panes::shown_name(tab, |id| self.shown_name(id));
         let said = match mark {
             Some(mark) => format!("{name}, {}", t(cx, mark.text())),
             None => name.clone(),
         };
-        let close = icon_button(("close-tab", i), "close", t(cx, "cmd.close_tab"), cx)
+        // The tab itself, wherever it is when it is clicked.
+        let number = panes::panes(tab).first().map_or(i, |(pane, _)| pane.0 as usize);
+        let (Some(to_show), Some(to_close), Some(to_ask)) = (self.spot_of_tab(i), self.spot_of_tab(i), self.spot_of_tab(i))
+        else {
+            return div().id(("tab", number));
+        };
+        let close = icon_button(("close-tab", number), "close", t(cx, "cmd.close_tab"), cx)
             .size(u(18.))
+            .debug_selector(|| format!("close tab {i}"))
             .when(!active, |d| d.invisible().group_hover("tab", |d| d.visible()))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.close_tab(i, window, cx);
+                // The second click of two is on the tab that came to this place.
+                if ev.click_count() != 2 {
+                    this.close_tab_of(to_close.clone(), window, cx);
+                }
             }));
         let ribbon = div()
             .absolute()
@@ -242,7 +253,7 @@ impl Shell {
             .child(div().w(relative(0.58)).h_full().bg(c(t_.accent)))
             .child(div().flex_1().h_full().bg(c(t_.working)));
         div()
-            .id(("tab", i))
+            .id(("tab", number))
             .role(Role::Tab)
             .aria_selected(active)
             .aria_label(said)
@@ -261,12 +272,17 @@ impl Shell {
             .child(cut(name).debug_selector(|| format!("tab {i}")))
             .when(with_close, |d| d.child(close))
             .when(active, |d| d.child(ribbon))
-            .on_click(cx.listener(move |this, _, window, cx| this.go_to_tab(i, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(index) = this.tab_at(&to_show) {
+                    this.go_to_tab(index, window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.go_to_tab(i, window, cx);
-                    let Some(spot) = this.spot_of_tab(i) else { return };
+                    let spot = to_ask.clone();
+                    let Some(index) = this.tab_at(&spot) else { return };
+                    this.go_to_tab(index, window, cx);
                     let items = [Command::RenameTab, Command::CloseTab].map(|command| MenuItem::ForTab(command, spot.clone()));
                     this.open_menu(items.to_vec(), ev.position, window, cx);
                 }),
@@ -496,6 +512,7 @@ impl Shell {
         let goes_on = goes_on.map(|how| if how == Continues::Choose { "pane.continue_choose" } else { "pane.continue" });
         // Enter is the first button.
         let enter = goes_on.or(again).filter(|_| focused).map(|key| tf(cx, "pane.enter_too", &[("what", &t(cx, key))]));
+        let two_ways = (goes_on.is_some() && again.is_some()).then(|| t(cx, "pane.two_ways"));
         let goes_on = goes_on.map(|key| {
             let id = id.to_owned();
             button(("continue", pane.0 as usize), t(cx, key), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
@@ -505,7 +522,7 @@ impl Shell {
                 },
             ))
         });
-        let spoken = [Some(text.clone()), enter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let spoken = [Some(text.clone()), two_ways.clone(), enter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let words = div().flex_1().min_w(u(130.)).child(wrap(text));
         let words = words.children(enter.map(|text| small(cx).child(wrap(text))));
         let again = again.map(|key| {
@@ -532,6 +549,7 @@ impl Shell {
             .border_color(c(t_.border))
             .child(words)
             .child(div().flex().flex_wrap().gap(u(8.)).children(goes_on).children(again).child(close))
+            .children(two_ways.map(|text| small(cx).w_full().child(wrap(text))))
     }
 
     fn draw_header(&self, id: &str, pane: PaneId, focused: bool, cx: &mut Context<Self>) -> Div {
@@ -539,7 +557,8 @@ impl Shell {
         let terminal = self.terminal(id).cloned();
         let mark = terminal.as_ref().and_then(|t| t.mark);
         let waiting = mark == Some(Mark::Waiting);
-        let name = self.terminal_name(id).unwrap_or_default();
+        let name = self.full_name(id).unwrap_or_default();
+        let header_of = id.to_owned();
         let shared = terminal.as_ref().is_some_and(|t| t.shared);
         let (agent, about) = terminal.map_or((None, None), |t| (t.agent, t.about));
         let rest = [agent, about].into_iter().flatten().collect::<Vec<_>>().join(" — ");
@@ -569,7 +588,7 @@ impl Shell {
             tools.push(mark.into_any_element());
         }
         if focused {
-            if let Some(home) = self.round.home().and_then(|home| self.terminal_name(home)) {
+            if let Some(home) = self.round.home().and_then(|home| self.shown_name(home)) {
                 let back = button("back", tf(cx, "pane.back_to", &[("name", &home)]), Kind::Plain, cx).h(u(22.)).px(u(8.));
                 tools.push(back.on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx))).into_any_element());
             }
@@ -579,11 +598,18 @@ impl Shell {
             let menu = icon_button("more", "menu", t(cx, "pane.menu"), cx).on_click(cx.listener(
                 move |this, ev: &ClickEvent, window, cx| this.open_terminal_menu(&menu_for, ev.position(), window, cx),
             ));
-            let close = icon_button("close-pane", "close", t(cx, "cmd.close_pane"), cx)
-                .on_click(cx.listener(|this, _, window, cx| this.run(Command::ClosePane, window, cx)));
+            let to_close = id.to_owned();
+            let close = icon_button(("close-pane", pane.0 as usize), "close", t(cx, "cmd.close_pane"), cx);
+            let close = close.on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                // The second click of two is on the pane that came to this place.
+                if ev.click_count() != 2 {
+                    this.close_pane_of(&to_close, window, cx);
+                }
+            }));
             tools.extend([split, menu, close].map(IntoElement::into_any_element));
         }
         div()
+            .debug_selector(|| format!("header {id}"))
             .h(u(HEADER))
             .flex_none()
             .pl(u(12.))
@@ -599,16 +625,32 @@ impl Shell {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.focus_pane(pane, window, cx);
-                    if ev.click_count == 2 {
+                    let before = this.pressed.replace(pane);
+                    if ev.click_count == 2 && before == Some(pane) {
                         this.run(Command::Alone, window, cx);
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_terminal_menu(&header_of, ev.position, window, cx);
                 }),
             )
             .child(sign(mark, 14., cx))
             .child(cut(name).flex_none().max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
             .children(stage)
             .child(cut(rest).flex_1().text_color(c(t_.muted)))
-            .children(tools)
+            .child(
+                // Two clicks on a button are not two on the header.
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .children(tools)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+            )
     }
 
     /// A place without a terminal: what can be started, and what runs without a place.
@@ -629,13 +671,13 @@ impl Shell {
         if !hidden.is_empty() {
             list = list.child(div().mt(u(18.)).mb(u(4.)).text_color(c(theme(cx).muted)).child(wrap(t(cx, "empty.running"))));
         }
-        for (i, terminal) in hidden.into_iter().enumerate() {
-            let id = terminal.id;
+        for terminal in hidden {
+            let id = terminal.id.clone();
             list = list.child(
-                super::palette::row(100 + i, false, cx)
-                    .aria_label(terminal.name.clone())
+                super::palette::row(id.clone(), false, cx)
+                    .aria_label(terminal.full_name())
                     .child(sign(terminal.mark, 14., cx))
-                    .child(cut(terminal.name).flex_1())
+                    .child(cut(terminal.full_name()).flex_1())
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx))),
             );
         }

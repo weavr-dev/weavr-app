@@ -1,11 +1,13 @@
 //! Starts the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
+use weavr_app::door;
 use weavr_app::folders;
 use weavr_app::link::{Link, serve};
 use weavr_app::program::{Program, build_of, told_version};
@@ -26,11 +28,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let program = Program::this()?;
     let paths = StatePaths::resolve()?;
+    let folder = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_default().display().to_string();
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    // Before the settings are read: a window that closes may still write them.
+    let (knocks, mut knocked) = tokio::sync::mpsc::unbounded_channel();
+    let Some(door) = runtime.block_on(door::enter(&paths.root, &folder, &knocks))? else { return Ok(()) };
     let settings_file = paths.root.join("app.json");
     let settings = Settings::read(&std::fs::read_to_string(&settings_file).unwrap_or_default());
     // `weavr-app <folder>` opens that project.
-    let wanted = std::env::args_os().nth(1).map(PathBuf::from).and_then(|p| folders::project(&p.display().to_string()));
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let wanted = folders::project(&folder);
+    let root = paths.root.clone();
+    let handle = runtime.handle().clone();
     let (link, ends) = Link::pair();
     let updates = serve(runtime.handle(), paths, ends);
     gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
@@ -55,12 +63,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cx.spawn(async move |cx| match opened.await {
             Ok(window) => {
                 let start = program.clone();
+                let door = RefCell::new(Some(door));
+                // The new window can come in only once this one has let go.
+                let start_again = move || {
+                    drop(door.take());
+                    let started = start.start().is_ok();
+                    if !started {
+                        let _in_runtime = handle.enter();
+                        door.replace(door::first(&root, &knocks).ok().flatten());
+                    }
+                    started
+                };
                 cx.update(|cx| {
                     cx.on_system_notification_response(move |response, cx| {
                         let _ = window.update(cx, |shell, window, cx| shell.on_notification(&response.tag, window, cx));
                     });
-                    let _ = window.update(cx, |shell, _, _| shell.start_again = Some(Rc::new(move || start.start().is_ok())));
+                    let _ = window.update(cx, |shell, _, _| shell.start_again = Some(Rc::new(start_again)));
                 });
+                cx.spawn(async move |cx| {
+                    while let Some(knock) = knocked.recv().await {
+                        let in_front = window.update(cx, |shell, window, cx| {
+                            window.activate_window();
+                            if let Some(project) = folders::project(&knock.folder) {
+                                shell.open_project(project, window, cx);
+                            }
+                        });
+                        if in_front.is_ok() {
+                            let _ = knock.done.send(());
+                        }
+                    }
+                })
+                .detach();
                 look_around(window, program, cx).await;
             }
             Err(_) => cx.update(|cx| cx.quit()),

@@ -133,6 +133,37 @@ impl Command {
         matches!(self, Command::RenameTab | Command::CloseTab)
     }
 
+    /// Other words for it, as people type them into the command list: a text of the catalog.
+    pub fn words(self) -> Option<&'static str> {
+        use Command::*;
+        Some(match self {
+            NextWaiting => "words.attention",
+            NewTerminal => "words.new_terminal",
+            NewShellTab => "words.new_tab",
+            SplitRight => "words.split_right",
+            SplitBelow => "words.split_below",
+            Alone => "words.alone",
+            RenameTerminal | RenameTab => "words.rename",
+            Describe => "words.describe",
+            Share => "words.share",
+            ClosePane | CloseTab => "words.close",
+            CloseEndedTabs => "words.close_ended",
+            EndProgram => "words.end",
+            ContinueAll => "words.continue",
+            Questions => "words.questions",
+            OpenProject => "words.project",
+            Settings => "words.settings",
+            ToggleColumn | FocusTree => "words.column",
+            CutBrowsers => "words.cut",
+            Find => "words.find",
+            Copy => "words.copy",
+            Paste => "words.paste",
+            LargerText | SmallerText => "words.font",
+            Grow(_) => "words.grow",
+            Commands | NextTab | PreviousTab | GoToTab(_) | Focus(_) => return None,
+        })
+    }
+
     pub const ALL: &[Command] = &[
         Command::Commands,
         Command::NextWaiting,

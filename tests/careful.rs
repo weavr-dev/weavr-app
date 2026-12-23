@@ -78,9 +78,9 @@ fn without_an_answer_it_can_be_tried_again_too(cx: &mut TestAppContext) {
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     read_it();
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     silent(&mut fake, |r| matches!(r, Request::InboxAccept { .. }), cx);
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);
 }
@@ -191,7 +191,7 @@ fn a_project_is_taken_off_the_list_only_after_a_question(cx: &mut TestAppContext
     assert_eq!(forgotten(&fake), 0);
     shell.update_in(cx, choose);
     press(cx, "enter");
-    assert!(click(cx, "Take it off the list"));
+    assert!(click_seen(cx, "Take it off the list"));
     fake.look.workspaces.retain(|w| w.path != std::path::Path::new(API));
     fake.run(cx);
     fake.show(cx);
@@ -216,7 +216,7 @@ fn a_message_does_not_cover_the_answer_buttons(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let message = cx.debug_bounds(format!("words {text}").leak()).unwrap();
         assert!(message.left() >= px(0.) && message.right() <= px(width), "{width}: {message:?}");
-        for button in ["button Accept", "button Decline"] {
+        for button in ["button Yes", "button No"] {
             let button = cx.debug_bounds(button).unwrap();
             assert!(!message.intersects(&button), "{width}: {message:?} {button:?}");
         }
@@ -231,10 +231,10 @@ fn a_question_is_answered_once(cx: &mut TestAppContext) {
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     read_it();
-    double(cx, "Accept");
+    double(cx, "Yes");
     fake.run(cx);
     // The list the service sends next may be from before.
-    assert!(click(cx, "Accept"));
+    assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);
 }

@@ -9,7 +9,7 @@ use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, icon, said, small, wrap};
 use super::questions_view::left;
-use super::shell::{Shell, now_ms};
+use super::shell::{Shell, now_ms, refusal};
 use super::style::{c, t, tf, theme, u};
 use crate::shares::{Place, may_ask, place};
 
@@ -23,6 +23,7 @@ impl Shell {
         places.extend(project.map(|p| What::Project { folder: p.folder, name: p.name }));
         places.push(What::Computer);
         self.open_overlay(Overlay::Share(Form::new(places)), window, cx);
+        self.settle_share();
         self.load_team(window, cx);
     }
 
@@ -33,12 +34,37 @@ impl Shell {
         cx.notify();
     }
 
-    fn share_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whoever was shown and is not there any more is not replaced by somebody else.
+    pub fn settle_share(&mut self) {
         let teammates = self.teammates();
-        let team = self.desk.team().map(|t| t.id.clone());
+        let team = self.desk.team().map(|team| team.id.clone());
+        if let Some(Overlay::Share(form)) = &mut self.overlay {
+            form.settle(team.as_deref(), &teammates);
+        }
+    }
+
+    /// What must be put right before it can be shared.
+    fn why_not(&self, form: &Form, cx: &gpui::App) -> Option<SharedString> {
+        match (form.who(), form.what()) {
+            _ if form.gone => Some(t(cx, "share.gone")),
+            (None, _) => Some(t(cx, if self.desk.loading { "team.loading" } else { "share.alone" })),
+            (_, Some(What::Terminal { id, .. })) if self.terminal(id).is_none() => Some(t(cx, "told.gone")),
+            _ => None,
+        }
+    }
+
+    /// Grants what `shown` says: the form as it was drawn with the button that was pressed.
+    fn share_now(&mut self, shown: &Form, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_share();
+        let same = matches!(&self.overlay, Some(Overlay::Share(form)) if form == shown);
+        if !same || !self.steady("share") || self.why_not(shown, cx).is_some() {
+            return cx.notify();
+        }
+        let everyone = tf(cx, "share.everyone", &[("team", self.desk.team().map_or("", |t| &t.name))]);
         let Some(Overlay::Share(form)) = &mut self.overlay else { return };
-        let (Some(who), Some(what), false) = (form.who(&teammates), form.what().cloned(), form.busy) else { return };
+        let (Some(who), Some(what), false) = (shown.who().cloned(), shown.what().cloned(), form.busy) else { return };
         form.busy = true;
+        let whom = who_words(&who, &everyone);
         let (what, name) = match what {
             What::Terminal { id, name } => (ShareWhat::Session(id), name.into()),
             What::Project { folder, name } => (ShareWhat::Workspace(folder), SharedString::from(name)),
@@ -50,32 +76,41 @@ impl Shell {
                 Who::Everyone => None,
             },
             what,
-            capabilities: form.capabilities(),
-            duration_secs: form.seconds(),
-            mode: form.mode(),
-            team,
+            capabilities: shown.capabilities(),
+            duration_secs: shown.seconds(),
+            mode: shown.mode(),
+            team: shown.team.clone(),
         };
+        let number = self.opened;
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
             // Not one that was opened for something else meanwhile.
-            let open = matches!(&this.overlay, Some(Overlay::Share(form)) if form.busy);
+            let open = this.opened == number && matches!(&this.overlay, Some(Overlay::Share(_)));
             match reply {
                 Ok(_) => {
                     if open {
                         this.close_overlay(window, cx);
                     }
-                    this.say(tf(cx, "share.done", &[("name", &name)]), None, false, cx);
+                    this.say(tf(cx, "share.done", &[("name", &name), ("who", &whom)]), None, false, cx);
                 }
-                Err(code) => {
+                Err(code) if open => {
                     this.change_form(cx, |f| f.busy = false);
                     this.say_refusal(&code, cx);
+                }
+                Err(code) => {
+                    let title = tf(cx, "share.title", &[("name", &name)]);
+                    this.say_about(&format!("{title} ({whom})"), refusal(&code, cx), cx);
                 }
             }
         });
     }
 
     fn end_share(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let request = Request::Revoke { grant_id: id, capability: None };
-        self.ask(request, window, cx, |this, _, _, cx| this.say(t(cx, "share.ended"), None, false, cx));
+        // The list may have moved up to where the button of another one was.
+        if !self.steady("share") && !self.steady("team") {
+            return;
+        }
+        let request = Request::Revoke { grant_id: id.clone(), capability: None };
+        self.end_one(&id, request, window, cx, |this, _, cx| this.say(t(cx, "share.ended"), None, false, cx));
     }
 
     pub fn draw_share(&self, form: &Form, cx: &mut Context<Self>) -> Div {
@@ -98,20 +133,20 @@ impl Shell {
             return body.child(wrap(why).line_height(u(19.))).child(buttons.child(to_team));
         };
         let teammates = self.teammates();
-        let who = form.who(&teammates);
+        let who = form.who().cloned();
         let everyone = tf(cx, "share.everyone", &[("team", &team.name)]);
 
         // Many people do not fit in one line of words: they wrap.
         let mut people: Vec<_> = teammates
             .iter()
-            .enumerate()
-            .map(|(i, login)| (format!("@{login}").into(), who == Some(Who::One(login.clone())), i))
+            .map(|login| Who::One(login.clone()))
+            .map(|one| (one.clone(), who.as_ref() == Some(&one)))
+            .map(|(one, chosen)| (who_words(&one, &everyone), chosen, one))
             .collect();
-        people.push((everyone.clone(), who == Some(Who::Everyone), usize::MAX));
-        let people = segments("who", people, cx, |this, i, _, cx| {
-            let who = this.teammates().get(i).cloned().map_or(Who::Everyone, Who::One);
-            this.change_form(cx, |f| f.choose(who));
-        });
+        people.push((everyone.clone(), who == Some(Who::Everyone), Who::Everyone));
+        let people = segments("who", people, cx, |this, who, _, cx| this.change_form(cx, |f| f.choose(who)));
+        let nobody = form.gone.then(|| small(cx).mt(u(4.)).child(wrap(t(cx, "share.nobody"))));
+        let people = div().child(div().flex().child(people)).children(nobody);
         let places = form.places.iter().enumerate().map(|(i, what)| (what_words(what, cx), form.place == i, i)).collect();
         let places = segments("what", places, cx, |this, i, _, cx| this.change_form(cx, |f| f.place = i));
         let lengths = LENGTHS.iter().enumerate().map(|(i, (_, key))| (t(cx, key), form.length == i, i)).collect();
@@ -128,22 +163,22 @@ impl Shell {
             .child(choice("share.length", lengths, cx))
             .child(choice("share.may", may, cx))
             .children(form.asks.then(|| choice("share.accept", accept, cx)));
-        let Some(who) = who else {
-            let alone = wrap(t(cx, "share.alone")).mt(u(14.)).line_height(u(19.));
-            return body.child(alone).child(buttons);
+        let why = self.why_not(form, cx);
+        let (Some(who), None) = (who, why.clone()) else {
+            let why = why.unwrap_or_default();
+            let words = said(div().id("why-not").mt(u(14.)), why.clone()).child(wrap(why).line_height(u(19.)));
+            return body.child(words).child(buttons);
         };
-        let who_said = match &who {
-            Who::One(login) => format!("@{login}").into(),
-            Who::Everyone => everyone,
-        };
+        let who_said = who_words(&who, &everyone);
+        let shown = form.clone();
         let share = button("share-now", t(cx, "share.now"), Kind::Main, cx)
             .when(form.busy, |d| d.opacity(0.5))
-            .on_click(cx.listener(|this, _, window, cx| this.share_now(window, cx)));
-        body.child(self.draw_preview(form, &who, &who_said, cx)).child(buttons.child(share))
+            .on_click(cx.listener(move |this, _, window, cx| this.share_now(&shown, window, cx)));
+        body.child(self.draw_preview(form, &who_said, cx)).child(buttons.child(share))
     }
 
     /// What they will be able to do, what not, and until when: read before anything is saved.
-    fn draw_preview(&self, form: &Form, who: &Who, name: &str, cx: &Context<Self>) -> Stateful<Div> {
+    fn draw_preview(&self, form: &Form, name: &str, cx: &Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         // The same words for a screen reader, again when a choice changes them.
         let words = std::cell::RefCell::new(Vec::<SharedString>::new());
@@ -151,16 +186,24 @@ impl Shell {
             words.borrow_mut().push(text.clone());
             wrap(text)
         };
+        let place = form.what().map(|what| what_words(what, cx)).unwrap_or_default();
         let item = |picture, colour, key: &str| {
             let sign = icon(picture, 12., c(colour));
-            div().mt(u(3.)).flex().items_center().gap(u(8.)).child(sign).child(wrap(t(cx, key)).flex_1())
+            div()
+                .mt(u(3.))
+                .flex()
+                .gap(u(8.))
+                .child(div().pt(u(3.)).child(sign))
+                .child(wrap(tf(cx, key, &[("name", &place)])).flex_1())
         };
         let heading = |text: SharedString| wrap(text).font_weight(FontWeight::SEMIBOLD);
         let mut out = div().mt(u(16.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).line_height(u(18.));
-        out = out.child(heading(tf(cx, "share.can", &[("who", name)]))).child(item("sign-done", t_.accent, "share.can_see"));
-        out = out.children(form.asks.then(|| item("sign-done", t_.accent, "share.can_ask")));
-        out = out.child(heading(t(cx, "share.cannot")).mt(u(9.)));
-        out = out.children((!form.asks).then(|| item("close", t_.muted, "share.can_ask")));
+        let sees = if matches!(form.what(), Some(What::Terminal { .. })) { "share.can_see" } else { "share.can_see_all" };
+        let asks = if form.automatic { "share.can_ask_alone" } else { "share.can_ask" };
+        out = out.child(heading(tf(cx, "share.can", &[("who", name)]))).child(item("sign-done", t_.accent, sees));
+        out = out.children(form.asks.then(|| item("sign-done", t_.accent, asks)));
+        out = out.child(heading(tf(cx, "share.cannot", &[("who", name)])).mt(u(9.)));
+        out = out.children((!form.asks).then(|| item("close", t_.muted, "share.cannot_ask")));
         out = out.child(item("close", t_.muted, "share.not_watch"));
         let length = LENGTHS.get(form.length).map(|(_, key)| t(cx, key)).unwrap_or_default();
         let until = match form.seconds() {
@@ -168,7 +211,7 @@ impl Shell {
             None => t(cx, "share.until_ended"),
         };
         out = out.child(wrap(until).mt(u(9.)));
-        let wide = form.means(Some(who)).into_iter().map(|key| t(cx, key));
+        let wide = form.means().into_iter().map(|key| t(cx, key));
         for text in self.asks_nobody(form, cx).into_iter().chain(wide) {
             let sign = div().pt(u(2.)).child(icon("sign-waiting", 14., c(t_.warning)));
             out = out.child(div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1()));
@@ -200,7 +243,7 @@ impl Shell {
     pub fn draw_held(&self, held: &[Held], cx: &mut Context<Self>) -> Vec<Div> {
         let t_ = theme(cx);
         let mut out = Vec::new();
-        for (i, g) in held.iter().enumerate() {
+        for g in held {
             let team = weavr_app_model::text::printable(&g.team);
             let who: SharedString = match &g.grantee {
                 Some(login) => format!("@{}", weavr_app_model::text::printable(login)).into(),
@@ -219,7 +262,8 @@ impl Shell {
             };
             let may = t(cx, if may_ask(g) { "share.may_ask" } else { "share.may_see" });
             let id = g.id.clone();
-            let end = button(("end-share", i), t(cx, "share.end"), Kind::Danger, cx)
+            let end = button(format!("end-share {id}"), t(cx, "share.end"), Kind::Danger, cx)
+                .when(self.ending.contains(&id), |d| d.opacity(0.5))
                 .h(u(26.))
                 .on_click(cx.listener(move |this, _, window, cx| this.end_share(id.clone(), window, cx)));
             let words = div()
@@ -231,6 +275,13 @@ impl Shell {
             out.push(row.child(icon("shared", 14., c(t_.accent))).child(words).child(end));
         }
         out
+    }
+}
+
+fn who_words(who: &Who, everyone: &SharedString) -> SharedString {
+    match who {
+        Who::One(login) => format!("@{login}").into(),
+        Who::Everyone => everyone.clone(),
     }
 }
 
