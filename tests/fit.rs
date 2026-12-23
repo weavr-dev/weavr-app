@@ -349,9 +349,15 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(code, cx);
     }
-    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
+    shell.update_in(cx, |s, window, cx| {
+        let id = s.terminals[0].id.clone();
+        s.open_share(&id, window, cx);
+    });
     fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Share(_)))));
     room.look("share", cx);
+    let whole = Texts::new(room.lang).with("share.this_project", &[("name", "shop-api")]);
+    room.whole("share", format!("choice {whole}"), &whole, cx);
     // The widest share there is: it has the longest warnings.
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {
