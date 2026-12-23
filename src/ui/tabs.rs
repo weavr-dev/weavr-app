@@ -82,7 +82,7 @@ impl Shell {
             cut(name.clone()).flex_1().into_any_element()
         };
 
-        let back = if active { t_.screen } else { t_.raised };
+        let back = if active { t_.screen } else { t_.tab };
         let ribbon = div()
             .absolute()
             .left(u(6.))
@@ -109,7 +109,10 @@ impl Shell {
             .children(mark.map(|mark| sign(Some(mark), 12., cx)))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .when(active, |d| d.child(ribbon))
-            .when(pointed, |d| d.child(self.draw_tab_close(i, number, spot, back, cx)));
+            // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
+            .when(pointed || window.is_a11y_active(), |d| {
+                d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))
+            });
         div()
             .id(("tab", number))
             .role(Role::Tab)

@@ -7,6 +7,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::places::USUAL_COLUMN;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
@@ -118,7 +119,7 @@ impl Shell {
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
                     ),
             )
-            .child(self.draw_find(cx))
+            .child(self.draw_find(width, cx))
             .child(self.draw_weave(bars, cx).mx(u(SIDE)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
             .child(
@@ -220,7 +221,7 @@ impl Shell {
         part.when(!folded, |d| d.h(u(self.shares_height(window)))).child(heading).when(!folded, |d| d.child(list).child(edge))
     }
 
-    fn draw_find(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_find(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let keys = if self.settings.f1 { "F1" } else { "Ctrl+Shift+P" };
         div()
@@ -242,7 +243,8 @@ impl Shell {
             .hover(|d| d.bg(c(t_.select)))
             .child(icon("find", 14., c(t_.muted)))
             .child(cut(t(cx, "palette.hint")).flex_1())
-            .child(small(cx).flex_none().child(keys))
+            // In a narrow column the words need the room.
+            .when(width >= USUAL_COLUMN, |d| d.child(small(cx).flex_none().child(keys)))
             .on_click(cx.listener(|this, _, window, cx| this.run(Command::Commands, window, cx)))
     }
 
@@ -428,6 +430,7 @@ impl Shell {
                     .when_some(agent, |d, agent| {
                         d.child(
                             small(cx)
+                                .when(here, |d| d.text_color(c(t_.text)))
                                 .flex()
                                 .whitespace_nowrap()
                                 .overflow_hidden()
@@ -442,7 +445,7 @@ impl Shell {
                     }),
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
-            .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .children(place.map(|place| small(cx).flex_none().when(here, |d| d.text_color(c(t_.text))).child(wrap(place))))
             .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
@@ -468,7 +471,7 @@ impl Shell {
         tree_row(ended_id, here, chosen, cx)
             .aria_label(said.join(", "))
             .h(u(42.))
-            .text_color(c(t_.muted))
+            .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(thing.as_ref(), &ended.project), |d| d.opacity(0.4))
             .child(icon("sign-quiet", 14., c(t_.muted)))
             .child(badge(&id, None, cx))
@@ -477,7 +480,12 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .child(cut(ended.name).line_height(u(18.)).when(here, |d| d.font_weight(FontWeight::SEMIBOLD)))
-                    .child(small(cx).when(failed.is_some(), |d| d.text_color(c(t_.danger))).child(cut(word))),
+                    .child(
+                        small(cx)
+                            .when(failed.is_some(), |d| d.text_color(c(t_.danger)))
+                            .when(here, |d| d.text_color(c(t_.text)))
+                            .child(cut(word)),
+                    ),
             )
             .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
             .on_mouse_down(

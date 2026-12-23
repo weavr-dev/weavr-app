@@ -194,8 +194,6 @@ fn the_narrowest_column_has_room_for_its_words() {
         room.look("logged in", cx);
         problems.append(&mut room.problems);
     }
-    // What the field is for is told in full where it leads to.
-    problems.retain(|problem| !problem.contains("palette.hint is cut"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

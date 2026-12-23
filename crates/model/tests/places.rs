@@ -55,6 +55,7 @@ fn team_shares_never_push_the_terminals_out() {
     assert_eq!(shares_height(Some(900), 600.), 600. - LEAST_TREE);
     // Hardly any height: half each.
     assert_eq!(shares_height(Some(300), 120.), 60.);
+    assert_eq!(shares_height(None, 185.), LEAST_SHARES);
 }
 
 /// It rests at both ends, so that the beginning and the end can be read.

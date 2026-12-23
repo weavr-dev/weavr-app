@@ -5,7 +5,9 @@
 pub const TAB: f32 = 176.;
 pub const LEAST_TAB: f32 = 116.;
 
-pub const LEAST_COLUMN: f32 = 200.;
+pub const LEAST_COLUMN: f32 = 212.;
+/// In a window that is not wide.
+pub const USUAL_COLUMN: f32 = 232.;
 pub const MOST_COLUMN: f32 = 480.;
 /// What is always left for the terminals.
 pub const LEAST_MAIN: f32 = 480.;
@@ -26,7 +28,7 @@ pub fn tab_width(room: f32, count: usize) -> f32 {
 /// The width of the left column in a window of this width; `None` while nobody chose one.
 /// `over`: it lies over the terminals and takes no room from them.
 pub fn column_width(kept: Option<u16>, window: f32, over: bool) -> f32 {
-    let usual = if window < 1100. { 232. } else { 268. };
+    let usual = if window < 1100. { USUAL_COLUMN } else { 268. };
     let rest = if over { LEAST_BESIDE } else { LEAST_MAIN };
     let most = (window - rest).clamp(LEAST_COLUMN, MOST_COLUMN);
     kept.map_or(usual, |kept| f32::from(kept).clamp(LEAST_COLUMN, most))
@@ -35,7 +37,7 @@ pub fn column_width(kept: Option<u16>, window: f32, over: bool) -> f32 {
 /// The height of the team's part, when it shares `room` with the list of terminals.
 pub fn shares_height(kept: Option<u16>, room: f32) -> f32 {
     if room < LEAST_SHARES + LEAST_TREE {
-        return room / 2.;
+        return LEAST_SHARES.min(room / 2.);
     }
     kept.map_or((room * 0.34).min(160.), f32::from).clamp(LEAST_SHARES, room - LEAST_TREE)
 }

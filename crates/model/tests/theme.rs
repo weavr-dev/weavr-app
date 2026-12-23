@@ -32,6 +32,9 @@ fn the_chosen_row_and_tab_stand_out() {
         }
         let (chosen, hovered) = (contrast(theme.chosen, theme.base), contrast(theme.select, theme.base));
         assert!(chosen > hovered, "{}: more than what the pointer is on: {chosen:.2}, {hovered:.2}", theme.name);
+        // On it everything that is not coloured has the colour of the text.
+        let (quiet, front) = (contrast(theme.muted, theme.tab), contrast(theme.tab, theme.screen));
+        assert!(quiet >= 4.5 && front >= 1.2, "{}: a tab behind: {quiet:.2}, {front:.2}", theme.name);
         assert!(contrast(theme.accent, theme.base) >= 3.0 && contrast(theme.accent, theme.chosen) >= 3.0);
     }
 }
