@@ -8,14 +8,13 @@ use super::style::{c, t, tf, theme, u};
 use super::terminal::TerminalView;
 
 impl Shell {
-    /// Opens the field over the terminal in use, or goes back to it.
-    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = self.current().and_then(|id| Some((id.clone(), self.views.get(&id)?.0.clone())));
-        let Some((id, view)) = view else {
+    /// Opens the field over a terminal, or goes back to it.
+    pub fn open_find(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) else {
             self.say(t(cx, "find.no_terminal"), None, false, cx);
             return self.focus_terminal(window, cx);
         };
-        if let Some((_, field)) = self.find.clone().filter(|(of, _)| *of == id && view.read(cx).find.is_some()) {
+        if let Some((_, field)) = self.find.clone().filter(|(of, _)| of == id && view.read(cx).find.is_some()) {
             field.update(cx, |field, cx| field.select_all(cx));
             return window.focus(&field.read(cx).focus.clone(), cx);
         }
@@ -29,7 +28,7 @@ impl Shell {
         })
         .detach();
         window.focus(&field.read(cx).focus.clone(), cx);
-        self.find = Some((id, field));
+        self.find = Some((id.to_owned(), field));
         cx.notify();
     }
 

@@ -24,6 +24,7 @@ use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
 
+use super::closing::Spot;
 use super::field::Field;
 use super::layouts::Stored;
 use super::overlay::{Dialog, Overlay};
@@ -145,6 +146,8 @@ pub struct Shell {
     /// The folder field of the first run.
     pub first: Option<Dialog>,
     pub tree_at: usize,
+    /// What that row is for.
+    pub tree_on: Option<String>,
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
     pub drag: Option<SplitHandle>,
@@ -346,6 +349,7 @@ impl Shell {
             panel: cx.focus_handle().tab_index(0).tab_stop(true),
             first: None,
             tree_at: 0,
+            tree_on: None,
             column_over: false,
             drag: None,
             tabs: ScrollHandle::new(),
@@ -805,7 +809,11 @@ impl Shell {
                 cx.notify();
             }
             TerminalEvent::TextSize(by) => self.grow_text(*by, cx),
-            TerminalEvent::Menu(at) => self.open_terminal_menu(id, *at, window, cx),
+            TerminalEvent::Menu(at) => {
+                // The menu takes the keyboard before the terminal can say that it had it.
+                self.on_terminal(id, &TerminalEvent::Focused, window, cx);
+                self.open_terminal_menu(id, *at, window, cx);
+            }
             TerminalEvent::Open(address) => self.open_link(address, cx),
             TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
             TerminalEvent::Typed => self.watch.looked_at(id),
@@ -1211,28 +1219,26 @@ impl Shell {
         }
         self.overlay = None;
         cx.notify();
+        if command.is_for_terminal()
+            && let Some(id) = self.current()
+        {
+            return self.run_for(command, &id, window, cx);
+        }
         match command {
             Command::Commands => self.open_palette(window, cx),
             Command::NextWaiting => self.next_waiting(window, cx),
             Command::NewTerminal => self.open_new_terminal(Place::Tab, window, cx),
             Command::NewShellTab => self.start(shell_choice(), Place::Tab, window, cx),
-            Command::SplitRight => self.start(shell_choice(), Place::Right, window, cx),
-            Command::SplitBelow => self.start(shell_choice(), Place::Below, window, cx),
-            Command::Alone => {
-                let focus = self.open.as_ref().and_then(|o| o.layout.active()).map(|tab| tab.focus);
-                self.alone = if self.alone.is_some() { None } else { focus };
-                self.arrange(window, cx);
+            // In a pane without a terminal.
+            Command::ClosePane => self.close_pane(window, cx),
+            Command::Find => {
+                self.say(t(cx, "find.no_terminal"), None, false, cx);
                 self.focus_terminal(window, cx);
             }
-            Command::RenameTerminal => self.open_rename(window, cx),
-            Command::Describe => self.open_describe(window, cx),
-            Command::Share => self.open_share(window, cx),
-            Command::ClosePane => self.close_pane(window, cx),
-            Command::EndProgram => self.open_end(window, cx),
-            Command::RenameTab => self.open_rename_tab(window, cx),
-            Command::CloseTab => {
-                if let Some(index) = self.open.as_ref().map(|o| o.layout.active_tab) {
-                    self.close_tab(index, window, cx);
+            Command::RenameTab | Command::CloseTab => {
+                let tab = self.open.as_ref().map(|open| open.layout.active_tab);
+                if let Some(spot) = tab.and_then(|index| self.spot_of_tab(index)) {
+                    self.run_for_tab(command, spot, window, cx);
                 }
             }
             Command::CloseEndedTabs => self.close_ended_tabs(window, cx),
@@ -1257,7 +1263,7 @@ impl Shell {
                     Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => Some(id) == here.as_ref(),
                     _ => false,
                 });
-                self.tree_at = at.unwrap_or(0);
+                self.put_tree_at(at.unwrap_or(0), &self.tree_rows());
                 window.focus(&self.tree_focus.clone(), cx);
             }
             Command::ToggleColumn => {
@@ -1272,10 +1278,28 @@ impl Shell {
             Command::Questions => self.open_questions(None, window, cx),
             Command::CutBrowsers => self.cut_browsers(window, cx),
             Command::Settings => self.open_settings(window, cx),
-            Command::Find => self.open_find(window, cx),
+            Command::LargerText => self.grow_text(1, cx),
+            Command::SmallerText => self.grow_text(-1, cx),
+            _ => {}
+        }
+    }
+
+    /// Does something to one terminal: that one, whatever has the keyboard or is in front by now.
+    pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy);
+        if needs_it_running && self.terminal(id).is_none() {
+            self.say(t(cx, "told.gone"), None, true, cx);
+            return self.focus_terminal(window, cx);
+        }
+        match command {
+            Command::RenameTerminal => self.open_rename(id, window, cx),
+            Command::Describe => self.open_describe(id, window, cx),
+            Command::Share => self.open_share(id, window, cx),
+            Command::EndProgram => self.open_end(id, window, cx),
+            Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::Find => self.open_find(id, window, cx),
             Command::Copy | Command::Paste => {
-                let view = self.current().and_then(|id| self.views.get(&id)).map(|(v, _)| v.clone());
-                if let Some(view) = view {
+                if let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) {
                     view.update(cx, |v, cx| {
                         if command == Command::Paste {
                             v.paste(cx);
@@ -1286,8 +1310,27 @@ impl Shell {
                 }
                 self.focus_terminal(window, cx);
             }
-            Command::LargerText => self.grow_text(1, cx),
-            Command::SmallerText => self.grow_text(-1, cx),
+            Command::SplitRight | Command::SplitBelow | Command::Alone => {
+                let Some(spot) = self.spot_of(id).filter(|spot| self.to_front(spot)) else { return };
+                match command {
+                    Command::SplitRight => self.start(shell_choice(), Place::Right, window, cx),
+                    Command::SplitBelow => self.start(shell_choice(), Place::Below, window, cx),
+                    _ => {
+                        self.alone = if self.alone.is_some() { None } else { spot.pane() };
+                        self.arrange(window, cx);
+                        self.focus_terminal(window, cx);
+                    }
+                }
+            }
+            _ => self.run(command, window, cx),
+        }
+    }
+
+    pub fn run_for_tab(&mut self, command: Command, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        if command == Command::RenameTab {
+            self.open_rename_tab(spot, window, cx);
+        } else {
+            self.close_tab_of(spot, window, cx);
         }
     }
 

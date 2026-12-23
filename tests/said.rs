@@ -100,7 +100,7 @@ fn a_list_below_a_field_says_what_is_chosen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    shell.update_in(cx, |s, window, cx| s.open_end(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::EndProgram, window, cx));
     let said = Said::now(&shell, cx);
     let window = said.nodes().find(|n| n["aria"]["role"] == "Dialog").map(Said::label).unwrap_or_default();
     assert!(window.contains("api") && window.len() > 40, "title and what it does: {window}");
@@ -113,7 +113,7 @@ fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     assert!(Said::now(&shell, cx).has(&["Which table holds refunds?", "elif", "desk"]));
 
-    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {

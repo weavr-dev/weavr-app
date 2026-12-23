@@ -266,7 +266,9 @@ impl Shell {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.go_to_tab(i, window, cx);
-                    this.open_menu([Command::RenameTab, Command::CloseTab].map(MenuItem::Run).to_vec(), ev.position, window, cx);
+                    let Some(spot) = this.spot_of_tab(i) else { return };
+                    let items = [Command::RenameTab, Command::CloseTab].map(|command| MenuItem::ForTab(command, spot.clone()));
+                    this.open_menu(items.to_vec(), ev.position, window, cx);
                 }),
             )
     }
@@ -734,7 +736,7 @@ impl Shell {
         match overlay {
             Overlay::Palette(_) => title("cmd.commands"),
             Overlay::New(_) => (tf(cx, "new.title", &[("project", &self.project_name())]), t(cx, "new.account")),
-            Overlay::Menu { .. } => title("pane.menu"),
+            Overlay::Menu { title, .. } => (title.clone(), t(cx, "pane.menu")),
             Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
             Overlay::Close { names, .. } => (tf(cx, "close.title", &[("name", names)]), t(cx, "close.what")),
@@ -777,15 +779,16 @@ impl Shell {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)
             }
-            Overlay::Menu { items, at, chosen } => {
+            Overlay::Menu { title, items, at, chosen } => {
                 scrim = false;
                 // It opens inside the window whatever was clicked.
                 let length = |v: f32| px(v * Self::scale(window));
-                let height = length(items.len() as f32 * 28. + 10.).min(size.height - px(8.));
+                let height = length((items.len() + usize::from(!title.is_empty())) as f32 * 28. + 10.).min(size.height - px(8.));
                 let left = at.x.min(size.width - length(MENU_WIDTH + 8.)).max(px(4.));
                 let top = at.y.min(size.height - height - px(4.)).max(px(4.));
-                let menu =
-                    named(over(self.draw_menu(items, *chosen, cx).max_h(height), cx)).track_focus(&self.panel).role(Role::Menu);
+                let menu = named(over(self.draw_menu(title, items, *chosen, cx).max_h(height), cx))
+                    .track_focus(&self.panel)
+                    .role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
             Overlay::Questions(panel) => {

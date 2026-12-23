@@ -171,13 +171,17 @@ impl Shell {
             .children((!dialog.found.is_empty()).then(|| found.child(hints(&["hint.choose", "hint.open"], cx))))
     }
 
-    pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn draw_menu(&self, title: &SharedString, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         // A long one in a small window is scrolled.
         let scroll = cx.global::<Stops>().scroll.clone();
         let mut menu = div().id("menu").w(u(MENU_WIDTH)).p(u(4.)).overflow_y_scroll().track_scroll(&scroll);
+        if !title.is_empty() {
+            let name = cut(title.clone()).font_weight(FontWeight::SEMIBOLD);
+            menu = menu.child(div().h(u(28.)).flex_none().px(u(12.)).flex().items_center().child(name));
+        }
         for (i, item) in items.iter().enumerate() {
             let (label, keys) = match item {
-                MenuItem::Run(command) => {
+                MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => {
                     let text = TABLE.iter().find(|e| e.command == *command).map(|e| e.text).unwrap_or_default();
                     (t(cx, text), command.shortcut())
                 }

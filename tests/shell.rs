@@ -13,6 +13,7 @@ use weavr_app::link::{End, Trouble, Update};
 use weavr_app::program::BUILD;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Service, Shell, now_ms};
+use weavr_app_model::keymap::Command;
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
 use weavr_types::{ApprovalMode, Capability, Layout, SessionState, SplitDir, workspace_key};
 
@@ -782,7 +783,7 @@ fn where_no_agent_can_answer_its_owner_writes_the_answer(cx: &mut TestAppContext
 fn the_tab_that_is_renamed_is_the_one_that_was_chosen(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     let titles = |fake: &Fake| fake.layout(API).tabs.iter().map(|t| t.title.clone()).collect::<Vec<_>>();
-    shell.update_in(cx, |s, window, cx| s.open_rename_tab(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::RenameTab, window, cx));
     cx.simulate_input("checkout");
     let theirs = &mut fake.layouts[0].1;
     theirs.new_tab("theirs");
@@ -797,7 +798,7 @@ fn the_tab_that_is_renamed_is_the_one_that_was_chosen(cx: &mut TestAppContext) {
     // It was closed there: nothing else gets the name, and that is said.
     shell.update_in(cx, |s, window, cx| {
         s.go_to_tab(1, window, cx);
-        s.open_rename_tab(window, cx);
+        s.run(Command::RenameTab, window, cx);
     });
     fake.run(cx);
     cx.simulate_input("!");

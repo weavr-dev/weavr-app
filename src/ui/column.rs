@@ -36,11 +36,23 @@ impl Shell {
         tree::rows(&self.projects(), &self.terminals, &self.ended_here(), &folded)
     }
 
+    /// The row the keys are on: rows come and go while they rest there.
+    pub fn tree_place(&self, rows: &[Row]) -> usize {
+        let same = self.tree_on.as_ref().and_then(|on| rows.iter().position(|row| row.id() == *on));
+        same.unwrap_or(self.tree_at).min(rows.len().saturating_sub(1))
+    }
+
+    pub fn put_tree_at(&mut self, at: usize, rows: &[Row]) {
+        self.tree_at = at;
+        self.tree_on = rows.get(at).map(Row::id);
+    }
+
     pub fn draw_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let rows = self.tree_rows();
         let empty = rows.is_empty();
-        let list: Vec<_> = rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, window, cx)).collect();
+        let place = self.tree_place(&rows);
+        let list: Vec<_> = rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
         div()
             .w(u(Self::column_width(window)))
             .h_full()
@@ -173,9 +185,9 @@ impl Shell {
             .when(quiet, |d| d.child(wrap(t(cx, "tree.quiet"))))
     }
 
-    fn draw_row(&self, index: usize, row: Row, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t_ = theme(cx);
-        let chosen = self.tree_focus.is_focused(window) && self.tree_at == index;
+        let chosen = chosen && self.tree_focus.is_focused(window);
         match row {
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
@@ -394,20 +406,21 @@ impl Shell {
     pub fn tree_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let rows = self.tree_rows();
         let last = rows.len().saturating_sub(1);
-        self.tree_at = self.tree_at.min(last);
-        match (ev.keystroke.key.as_str(), rows.get(self.tree_at)) {
-            ("up", _) => self.tree_at = self.tree_at.saturating_sub(1),
-            ("down", _) => self.tree_at = (self.tree_at + 1).min(last),
-            ("home", _) => self.tree_at = 0,
-            ("end", _) => self.tree_at = last,
+        let at = self.tree_place(&rows);
+        self.put_tree_at(at, &rows);
+        match (ev.keystroke.key.as_str(), rows.get(at)) {
+            ("up", _) => self.put_tree_at(at.saturating_sub(1), &rows),
+            ("down", _) => self.put_tree_at((at + 1).min(last), &rows),
+            ("home", _) => self.put_tree_at(0, &rows),
+            ("end", _) => self.put_tree_at(last, &rows),
             ("left" | "right", Some(Row::Project { project, folded, .. })) => {
                 if *folded == (ev.keystroke.key == "right") {
                     self.fold(&project.key.clone(), window, cx);
                 }
             }
             ("left", Some(_)) => {
-                let up = rows[..self.tree_at].iter().rposition(|r| matches!(r, Row::Project { .. }));
-                self.tree_at = up.unwrap_or(0);
+                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Project { .. }));
+                self.put_tree_at(up.unwrap_or(0), &rows);
             }
             ("enter", Some(Row::Project { project, .. })) => {
                 self.column_over = false;

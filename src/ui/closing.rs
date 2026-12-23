@@ -18,6 +18,12 @@ pub struct Spot {
     panes: Vec<PaneId>,
 }
 
+impl Spot {
+    pub fn pane(&self) -> Option<PaneId> {
+        self.panes.first().copied()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Tab,
@@ -38,11 +44,45 @@ impl Shell {
         spot.panes.iter().find_map(has)
     }
 
+    pub fn spot_of_focus(&self) -> Option<Spot> {
+        let open = self.open.as_ref()?;
+        Some(Spot { project: open.key.clone(), panes: vec![open.layout.active()?.focus] })
+    }
+
+    /// Where a terminal is in the open project.
+    pub fn spot_of(&self, id: &str) -> Option<Spot> {
+        let open = self.open.as_ref()?;
+        Some(Spot { project: open.key.clone(), panes: vec![panes::tab_of(&open.layout, id)?.1] })
+    }
+
+    /// Gives the focus to a pane, wherever its tab is now; `false` if it is gone.
+    pub fn to_front(&mut self, spot: &Spot) -> bool {
+        let (Some(index), Some(pane)) = (self.tab_at(spot), spot.panes.first().copied()) else { return false };
+        if self.alone.is_some_and(|alone| alone != pane) {
+            self.alone = None;
+        }
+        if let Some(open) = &mut self.open {
+            open.layout.active_tab = index;
+            open.layout.tabs[index].focus = pane;
+        }
+        true
+    }
+
+    /// The pane with the focus.
     pub fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = &self.open else { return };
-        let Some(pane) = open.layout.active().map(|tab| tab.focus) else { return };
-        let spot = Spot { project: open.key.clone(), panes: vec![pane] };
-        self.close(spot, Part::Pane, false, window, cx);
+        if let Some(spot) = self.spot_of_focus() {
+            self.close(spot, Part::Pane, false, window, cx);
+        }
+    }
+
+    pub fn close_pane_of(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(spot) = self.spot_of(id) {
+            self.close(spot, Part::Pane, false, window, cx);
+        }
+    }
+
+    pub fn close_tab_of(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(spot, Part::Tab, false, window, cx);
     }
 
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

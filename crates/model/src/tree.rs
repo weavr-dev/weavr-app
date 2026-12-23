@@ -54,6 +54,17 @@ pub enum Row {
     Child { terminal: String, name: Option<String> },
 }
 
+impl Row {
+    /// The same for the same thing, wherever its row is.
+    pub fn id(&self) -> String {
+        match self {
+            Row::Project { project, .. } => format!("project {}", project.key),
+            Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => id.clone(),
+            Row::Child { terminal, name } => format!("{terminal} {}", name.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
 /// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
 pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folded: &HashSet<String>) -> Vec<Row> {
     let mut all = projects.to_vec();
