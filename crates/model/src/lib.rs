@@ -5,6 +5,7 @@ pub mod keymap;
 pub mod launch;
 pub mod names;
 pub mod panes;
+pub mod program_icon;
 pub mod questions;
 pub mod round;
 pub mod search;
