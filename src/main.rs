@@ -1,0 +1,107 @@
+//! Starts the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
+use weavr_app::folders;
+use weavr_app::link::{Link, serve};
+use weavr_app::program::{Program, build_of, told_version};
+use weavr_app::text_scale::text_scale;
+use weavr_app::ui::shell::{Shell, style_for};
+use weavr_app::ui::style::Assets;
+use weavr_app_model::settings::Settings;
+use weavr_client::StatePaths;
+
+const APP_ID: &str = "dev.weavr.app";
+
+/// How often the app looks whether an update replaced it and whether Windows' text size changed.
+const LOOK_AROUND: Duration = Duration::from_secs(5);
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if told_version(std::env::args_os().nth(1).as_deref()) {
+        return Ok(());
+    }
+    let program = Program::this()?;
+    let paths = StatePaths::resolve()?;
+    let settings_file = paths.root.join("app.json");
+    let settings = Settings::read(&std::fs::read_to_string(&settings_file).unwrap_or_default());
+    // `weavr-app <folder>` opens that project.
+    let wanted = std::env::args_os().nth(1).map(PathBuf::from).and_then(|p| folders::project(&p.display().to_string()));
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let (link, ends) = Link::pair();
+    let updates = serve(runtime.handle(), paths, ends);
+    gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
+        cx.set_app_identity(APP_ID, "Weavr");
+        cx.set_global(style_for(&settings, cx.window_appearance()));
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let options = WindowOptions {
+            window_bounds: Some(place(&settings, cx)),
+            titlebar: Some(TitlebarOptions { title: Some("Weavr".into()), appears_transparent: true, ..Default::default() }),
+            window_min_size: Some(size(px(640.), px(420.))),
+            app_id: Some(APP_ID.into()),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, |window, cx| {
+            cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx))
+        });
+        cx.spawn(async move |cx| match opened.await {
+            Ok(window) => {
+                let start = program.clone();
+                cx.update(|cx| {
+                    cx.on_system_notification_response(move |response, cx| {
+                        let _ = window.update(cx, |shell, window, cx| shell.on_notification(&response.tag, window, cx));
+                    });
+                    let _ = window.update(cx, |shell, _, _| shell.start_again = Some(Rc::new(move || start.start().is_ok())));
+                });
+                look_around(window, program, cx).await;
+            }
+            Err(_) => cx.update(|cx| cx.quit()),
+        })
+        .detach();
+        cx.activate(true);
+    });
+    // The terminals go on in the service; only this window's connections end.
+    runtime.shutdown_background();
+    Ok(())
+}
+
+async fn look_around(window: WindowHandle<Shell>, mut program: Program, cx: &mut AsyncApp) {
+    loop {
+        let seen = cx.background_executor().spawn(async move {
+            let build = program.replaced(build_of);
+            (program, build, text_scale())
+        });
+        let (kept, build, scale) = seen.await;
+        program = kept;
+        let told = window.update(cx, |shell, window, cx| {
+            shell.follow_text_scale(scale, window, cx);
+            if let Some(build) = build {
+                shell.app_replaced(build, cx);
+            }
+        });
+        if told.is_err() {
+            return;
+        }
+        cx.background_executor().timer(LOOK_AROUND).await;
+    }
+}
+
+/// Where the window was last time, if that is still on a screen.
+fn place(settings: &Settings, cx: &App) -> WindowBounds {
+    let p = |v: i32| px(v as f32);
+    if let Some((left, top, width, height, maximised)) = settings.window {
+        let bounds = Bounds::new(point(p(left), p(top)), size(p(width), p(height)));
+        if cx.displays().iter().any(|d| d.bounds().contains(&bounds.center())) {
+            return if maximised { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+        }
+    }
+    WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))
+}

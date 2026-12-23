@@ -1,0 +1,503 @@
+//! The window with a made-up service behind it: what keys and clicks ask for, and what is
+//! never asked for.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::TestAppContext;
+use serde_json::json;
+use support::*;
+use weavr_app::link::{Trouble, Update};
+use weavr_app::program::BUILD;
+use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::shell::{Place, Service, Shell, now_ms};
+use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
+use weavr_types::{ApprovalMode, Capability, Layout, SplitDir, workspace_key};
+
+#[gpui::test]
+fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let shown: Vec<_> = fake.attached.iter().map(|a| a.id.clone()).collect();
+    assert_eq!(shown, [id(1), id(2)]);
+    cx.simulate_input("dir");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(fake.typed(1), "dir\r");
+    assert_eq!(fake.typed(2), "");
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(1))));
+}
+
+#[gpui::test]
+fn closing_a_pane_leaves_its_program_running(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
+    assert_eq!(fake.layout(API).tabs[0].focus, weavr_app_model::panes::tab_of(fake.layout(API), &id(2)).unwrap().1);
+    assert!(weavr_app_model::panes::tab_of(fake.layout(API), &id(1)).is_none());
+    shell.read_with(cx, |s, _| {
+        assert_eq!(s.current(), Some(id(2)));
+        assert!(s.messages[0].text.contains("api keeps running"));
+    });
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(2), "x");
+}
+
+#[gpui::test]
+fn ending_a_program_asks_and_enter_does_not_end_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-x");
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_some()));
+    // The keyboard is on Cancel.
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
+    assert_eq!(fake.typed(1), "", "the key was for the question, not for the terminal");
+
+    cx.simulate_keystrokes("ctrl-shift-x shift-tab");
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::Terminate { target } if *target == id(1))));
+}
+
+#[gpui::test]
+fn a_split_and_a_new_tab_are_saved_in_the_shared_layout(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-e");
+    fake.run(cx);
+    assert_eq!(weavr_app_model::panes::terminals_in(&fake.layout(API).tabs[0]).len(), 3);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs.len(), 2);
+    assert_eq!(fake.layout(API).active_tab, 1);
+    cx.simulate_keystrokes("ctrl-1");
+    fake.run(cx);
+    assert_eq!(fake.layout(API).active_tab, 0);
+}
+
+#[gpui::test]
+fn the_list_of_new_terminals_starts_by_number(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-n");
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::StartSession { .. })), 0);
+    cx.simulate_keystrokes("1");
+    fake.run(cx);
+    assert!(matches!(
+        fake.asked.iter().rev().find(|r| matches!(r, Request::StartSession { .. })),
+        Some(Request::StartSession { program: None, .. })
+    ));
+    shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().unwrap().layout.tabs.len(), 2));
+}
+
+#[gpui::test]
+fn a_refused_name_keeps_the_dialog_with_the_reason(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-r ctrl-a");
+    cx.simulate_input("two words");
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    shell.update(cx, |s, _| assert!(s.dialog_mut().unwrap().wrong.is_some()));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("backend");
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::Rename { alias, .. } if alias == "backend")));
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
+    assert_eq!(fake.typed(1), "");
+}
+
+#[gpui::test]
+fn the_round_goes_to_who_waits_and_comes_back(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "working"), (3, "working")]);
+    fake.show(cx);
+    fake.stage(&[(1, "working"), (3, "waiting")]);
+    fake.show(cx);
+    cx.simulate_keystrokes("ctrl-shift-g");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(3))));
+    // Looking at it does not answer it: it still waits, and the round is over.
+    cx.simulate_keystrokes("ctrl-shift-g");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(1))));
+}
+
+#[gpui::test]
+fn without_the_service_nothing_is_typed_and_the_screen_stays(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    cx.simulate_input("rm");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(fake.typed(1), "");
+    shell.read_with(cx, |s, _| {
+        assert!(matches!(s.service, Service::Down(Trouble::Lost, Some(_))));
+        assert!(s.has_band() && !s.views.is_empty());
+    });
+    fake.attached.clear();
+    fake.show(cx);
+    cx.simulate_input("ls");
+    assert_eq!(fake.typed(1), "ls", "it is attached again");
+}
+
+#[gpui::test]
+fn the_first_run_opens_a_folder_that_is_there(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = window(cx);
+    fake.show(cx);
+    shell.read_with(cx, |s, _| assert!(s.first.is_some() && s.open.is_none()));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("C:\\no\\such\\folder");
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    shell.update(cx, |s, _| assert!(s.dialog_mut().unwrap().wrong.is_some()));
+    let there = std::env::temp_dir();
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&there.display().to_string());
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().map(|o| o.key.clone()), Some(workspace_key(&there))));
+}
+
+#[gpui::test]
+fn the_command_list_runs_a_command_by_a_part_of_its_name(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("f1");
+    cx.simulate_input("cart");
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(3))));
+    cx.simulate_keystrokes("f1");
+    cx.simulate_input("pane alone");
+    cx.simulate_keystrokes("enter");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(s.alone.is_some() && s.overlay.is_none()));
+    assert_eq!(fake.typed(3), "");
+}
+
+#[gpui::test]
+fn the_tree_is_used_with_arrows_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_keystrokes("ctrl-shift-l down enter");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(2))));
+    cx.simulate_keystrokes("ctrl-shift-l escape");
+    cx.simulate_input("y");
+    assert_eq!(fake.typed(2), "y");
+}
+
+#[gpui::test]
+fn a_program_starts_in_the_empty_pane_that_was_clicked(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = window(cx);
+    let mut layout = Layout::new(None);
+    let left = layout.tabs[0].focus;
+    let right = layout.split(left, SplitDir::SideBySide).unwrap();
+    layout.tabs[0].focus = right;
+    fake.project(API, layout, 1);
+    fake.show(cx);
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.start_empty(0, Place::Pane(left), window, cx)));
+    fake.run(cx);
+    let at = |fake: &Fake| weavr_app_model::panes::tab_of(fake.layout(API), &id(100)).map(|(_, pane)| pane);
+    assert_eq!(at(&fake), Some(left));
+}
+
+#[gpui::test]
+fn after_a_failed_opening_the_keyboard_still_works(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    fake.updates.send(Update::Look(Box::new(fake.look.clone()))).unwrap();
+    cx.run_until_parked();
+    let (_, answer) = fake.ends.asks.try_recv().unwrap();
+    answer.send(Err("cut".into())).unwrap();
+    fake.run(cx);
+    cx.simulate_keystrokes("f1");
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_some()));
+}
+
+fn accepts(fake: &Fake) -> usize {
+    fake.count(|r| matches!(r, Request::InboxAccept { .. }))
+}
+
+/// WR-UI-03: only with who, from where, for what, until when, and who answers.
+#[gpui::test]
+fn a_question_is_accepted_from_its_card_and_never_by_a_key_for_the_terminal(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    fake.log_in();
+    fake.question(|_| {});
+    fake.show(cx);
+    fake.typed(1);
+    cx.simulate_input("y");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "y\r", "the keyboard stays in the terminal");
+    assert_eq!(accepts(&fake), 0);
+    read_it();
+    assert!(click(cx, "Accept"));
+    fake.run(cx);
+    assert_eq!(accepts(&fake), 1);
+    // The card goes, with the button that had the keyboard: the terminal has it again.
+    fake.look.questions = Some(json!([]));
+    fake.show(cx);
+    press(cx, "x");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "x");
+}
+
+#[gpui::test]
+fn a_click_meant_for_what_was_there_before_accepts_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    fake.question(|_| {});
+    fake.show(cx);
+    // The question changed under the card: its half second starts again.
+    read_it();
+    fake.question(|q| q["request_id"] = json!("req_2"));
+    fake.show(cx);
+    assert!(click(cx, "Accept"));
+    fake.run(cx);
+    assert_eq!(accepts(&fake), 0);
+}
+
+#[gpui::test]
+fn a_question_with_something_missing_cannot_be_accepted(cx: &mut TestAppContext) {
+    for missing in ["from_device", "expires_ms", "way"] {
+        let (mut fake, shell, cx) = at_work(cx);
+        fake.question(|q| q[missing] = serde_json::Value::Null);
+        fake.show(cx);
+        assert!(!click(cx, "Accept"), "{missing}");
+        assert!(click(cx, "Read it"));
+        shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Questions(_)))));
+        fake.run(cx);
+        assert!(!click(cx, "Accept"), "{missing}");
+        assert!(click(cx, "Later"));
+    }
+}
+
+#[gpui::test]
+fn an_answer_is_read_before_it_is_sent(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    fake.question(|q| {
+        q["status"] = json!("draft");
+        q["draft"] = json!("In refunds.");
+    });
+    fake.show(cx);
+    assert!(!click(cx, "Send the answer"), "not from the small card");
+    assert!(click(cx, "Read it"));
+    fake.run(cx);
+    read_it();
+    assert!(click(cx, "Send the answer"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::InboxRelease { text: None, .. })), 1);
+}
+
+#[gpui::test]
+fn sharing_starts_narrow_and_asks_for_exactly_what_the_window_says(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in();
+    fake.show(cx);
+    cx.simulate_keystrokes("ctrl-shift-s");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Share(_)))));
+    assert_eq!(fake.count(|r| matches!(r, Request::Grant { .. })), 0, "opening it shares nothing");
+    assert!(click(cx, "Share"));
+    fake.run(cx);
+    let grant = fake.asked.iter().find(|r| matches!(r, Request::Grant { .. })).unwrap();
+    let expected = Request::Grant {
+        grantee: Some("elif".into()),
+        what: ShareWhat::Session(id(1)),
+        capabilities: vec![Capability::Discover, Capability::Status, Capability::Ask],
+        duration_secs: Some(3600),
+        mode: ApprovalMode::Manual,
+        team: Some("team_1".into()),
+    };
+    assert_eq!(grant, &expected);
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
+}
+
+#[gpui::test]
+fn without_an_account_no_server_is_asked_for_anything(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for page in [Page::Team, Page::Remote] {
+        cx.update(|window, cx| shell.update(cx, |s, cx| s.open_settings_page(page, window, cx)));
+        fake.run(cx);
+    }
+    cx.simulate_keystrokes("escape ctrl-shift-s");
+    fake.run(cx);
+    assert!(!click(cx, "Share"));
+    assert_eq!(fake.count(|r| matches!(r, Request::Teams | Request::Grant { .. } | Request::LoginStart { .. })), 0);
+}
+
+#[gpui::test]
+fn a_server_that_does_not_answer_is_said_on_the_page(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in();
+    fake.relay = Some(RelayError::Unreachable("no route".into()));
+    fake.show(cx);
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.open_settings_page(Page::Team, window, cx)));
+    fake.run(cx);
+    shell.read_with(cx, |s, _| {
+        assert!(s.desk.trouble.as_ref().unwrap().contains("did not answer"));
+        assert!(!s.desk.loading);
+    });
+}
+
+#[gpui::test]
+fn logging_out_asks_first(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in();
+    fake.show(cx);
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.open_settings_page(Page::Team, window, cx)));
+    fake.run(cx);
+    assert!(click(cx, "Log out"));
+    fake.run(cx);
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::Logout)), 0, "the keyboard is on Cancel");
+    shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Settings(Page::Team)))));
+}
+
+/// Names only: the terminal and its folder, also where nobody opened the project before.
+#[gpui::test]
+fn who_waits_is_told_with_its_project(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.look.sessions.push(session(4, "importer", "C:\\code\\notes"));
+    fake.stage(&[(3, "working"), (4, "working")]);
+    fake.show(cx);
+    fake.stage(&[(3, "waiting"), (4, "waiting")]);
+    fake.show(cx);
+    shell.read_with(cx, |s, _| {
+        let said: Vec<&str> = s.messages.iter().map(|m| m.text.as_ref()).collect();
+        assert_eq!(said, ["importer waits for you · notes", "cart waits for you · shop-web"]);
+    });
+    let details = shell.update(cx, |s, cx| s.palette_items("importer", cx)).remove(0).detail;
+    assert_eq!(details.as_ref(), "waiting for you · notes");
+}
+
+#[gpui::test]
+fn a_newer_version_is_installed_only_when_somebody_says_so(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = UpdateView { automatic: false, running: "0.1.0+aaaaaaa".into(), ..UpdateView::default() };
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
+    fake.run(cx);
+    assert!(matches!(fake.asked.last(), Some(Request::UpdateStatus { look: false })), "opening the page asks nobody outside");
+
+    fake.newer.available = Some("0.1.0+bbbbbbb".into());
+    fake.newer.checked_at_ms = now_ms();
+    assert!(click(cx, "Look now"));
+    fake.run(cx);
+    assert!(matches!(fake.asked.last(), Some(Request::UpdateStatus { look: true })));
+    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 0);
+    assert!(click(cx, "Install now"));
+    fake.newer.available = None;
+    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 1);
+    // The service names only its own versions, and installing renews the app as well: it can
+    // be asked for although the service is up to date.
+    assert!(click(cx, "Install now"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 2);
+}
+
+/// A copy that Weavr does not renew itself has nothing to switch or to look for.
+#[gpui::test]
+fn a_copy_built_by_hand_is_not_offered_updates(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer.problem = Some("update_not_a_release".into());
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
+    fake.run(cx);
+    assert!(!click(cx, "Look now"));
+}
+
+#[gpui::test]
+fn a_new_app_is_offered_and_opened_only_by_its_button(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let started = Rc::new(Cell::new(0));
+    let works = Rc::new(Cell::new(false));
+    let (count, good) = (started.clone(), works.clone());
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(Rc::new(move || {
+            count.set(count.get() + 1);
+            good.get()
+        }));
+        s.app_replaced(BUILD.to_owned(), cx);
+    });
+    assert!(!click(cx, "Reopen Weavr"), "the same build again is no news");
+
+    shell.update(cx, |s, cx| s.app_replaced("9.9.9+bbbbbbb".into(), cx));
+    fake.typed(1);
+    cx.simulate_input("y");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!((fake.typed(1).as_str(), started.get()), ("y\r", 0), "the keyboard stays in the terminal");
+    assert!(click(cx, "Later"));
+    assert!(!click(cx, "Reopen Weavr"));
+
+    shell.update(cx, |s, cx| s.app_replaced("9.9.9+ccccccc".into(), cx));
+    assert!(click(cx, "Reopen Weavr"));
+    assert_eq!((started.get(), cx.windows().len()), (1, 1), "it did not start: this window stays");
+    works.set(true);
+    assert!(click(cx, "Reopen Weavr"));
+    cx.run_until_parked();
+    assert_eq!((started.get(), cx.windows().len()), (2, 0));
+    assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
+}
+
+#[gpui::test]
+fn a_missing_folder_or_program_is_said_in_words(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    for code in ["folder_missing", "program_missing", "revoked", "expired", "no_grant", "voided"] {
+        shell.update(cx, |s, cx| s.say_refusal(code, cx));
+        shell.read_with(cx, |s, _| assert!(!s.messages[0].text.contains(code), "{}", s.messages[0].text));
+    }
+}
+
+/// Nobody should press what lies behind an open window.
+#[gpui::test]
+fn the_keyboard_stays_in_the_open_window(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let started = Rc::new(Cell::new(0));
+    let count = started.clone();
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(Rc::new(move || {
+            count.set(count.get() + 1);
+            false
+        }));
+        s.app_replaced("9.9.9+bbbbbbb".into(), cx);
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::About, window, cx));
+    fake.run(cx);
+    for key in ["shift-tab", "shift-tab", "tab", "tab", "tab"] {
+        press(cx, key);
+        press(cx, "enter");
+        assert_eq!(started.get(), 0, "after {key}");
+    }
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Alerts, window, cx));
+    fake.run(cx);
+    let before = shell.read_with(cx, |s, _| s.settings.messages);
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert_ne!(
+        shell.read_with(cx, |s, _| s.settings.messages),
+        before,
+        "the last switch of the page comes before the first part"
+    );
+}
+
+/// Another build alone is no reason to say anything: app and service are released apart.
+#[gpui::test]
+fn an_older_service_is_said_once_and_on_the_page(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let told = |s: &Shell| s.messages.iter().filter(|m| m.text.contains("older")).count();
+    assert_eq!(shell.read_with(cx, |s, _| told(s)), 0);
+    fake.look.older = true;
+    fake.show(cx);
+    fake.look.sessions.pop();
+    fake.show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| told(s)), 1);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
+    fake.run(cx);
+    assert!(cx.debug_bounds("words The local service that runs is older than this app: some things may not work yet. A newer one is used the next time the service starts.").is_some());
+}

@@ -1,0 +1,16 @@
+//! What the Weavr app decides without a window. Nothing here draws, waits or talks to the core,
+//! so all of it is tested quickly.
+pub mod keymap;
+pub mod launch;
+pub mod panes;
+pub mod questions;
+pub mod round;
+pub mod search;
+pub mod settings;
+pub mod share;
+pub mod team;
+pub mod text;
+pub mod theme;
+pub mod time;
+pub mod tree;
+pub mod watch;

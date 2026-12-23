@@ -1,0 +1,72 @@
+# Tests the app and builds the release zip as an artifact of the run. It publishes nothing.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # No separate runtime to install. For every step, so that nothing is built twice.
+  RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format and lints
+        run: |
+          cargo fmt --check -p weavr-app -p weavr-app-model
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The test against a real core says that it was skipped: there is no core here.
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Installer
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-install.ps1
+
+      - name: Release build
+        run: cargo build --release --locked
+
+      - name: The program names its build, through a pipe and without a window
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          said=$(timeout 20 target/release/weavr-app.exe --version | tr -d '\r')
+          echo "$said"
+          [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
+
+      - name: Release zip
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="weavr-app-$version-$(echo "$GITHUB_SHA" | cut -c1-7)-windows-x86_64.zip"
+          mkdir -p out
+          # Only the program: this is what a running Weavr renews itself from.
+          (cd target/release && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/out/$name" weavr-app.exe)
+          (cd out && sha256sum "$name" > "$name.sha256")
+          python packaging/third_party.py out/THIRD-PARTY.txt Cargo.toml
+          cp LICENSE NOTICE out/
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weavr-app-windows
+          path: out/
+          if-no-files-found: error

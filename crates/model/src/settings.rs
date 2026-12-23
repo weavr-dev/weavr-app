@@ -1,0 +1,103 @@
+//! What a person chose for the app on this computer. A file of the app's own: the terminal
+//! interface keeps its choices in another one.
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::text::Lang;
+
+pub const SMALLEST_TEXT: u8 = 9;
+pub const LARGEST_TEXT: u8 = 28;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// As Windows is set.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Settings {
+    pub look: Look,
+    /// `None`: as Windows.
+    pub language: Option<Lang>,
+    pub text_size: u8,
+    /// Whether the left column is shown.
+    pub column: bool,
+    /// Whether F1 opens the command list; otherwise the program in the terminal gets it.
+    pub f1: bool,
+    /// Windows notifications while the window is not in front.
+    pub tell_waiting: bool,
+    pub tell_questions: bool,
+    pub tell_finished: bool,
+    /// Lines inside the window.
+    pub messages: bool,
+    /// What `New terminal` started last.
+    pub last_start: Option<String>,
+    /// The project that was open.
+    pub project: Option<String>,
+    /// Projects folded in the tree, by key.
+    pub folded: Vec<String>,
+    /// Left, top, width, height, and whether the window was maximised.
+    pub window: Option<(i32, i32, i32, i32, bool)>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            look: Look::System,
+            language: None,
+            text_size: 13,
+            column: true,
+            f1: true,
+            tell_waiting: true,
+            tell_questions: true,
+            tell_finished: false,
+            messages: true,
+            last_start: None,
+            project: None,
+            folded: Vec::new(),
+            window: None,
+        }
+    }
+}
+
+fn take<T: DeserializeOwned>(from: &mut Map<String, Value>, name: &str, into: &mut T) {
+    if let Some(value) = from.remove(name).and_then(|v| serde_json::from_value(v).ok()) {
+        *into = value;
+    }
+}
+
+impl Settings {
+    /// Reads the file's text; what is missing or broken gets its default, the rest is kept.
+    pub fn read(text: &str) -> Settings {
+        let mut from: Map<String, Value> = serde_json::from_str(text).unwrap_or_default();
+        let mut s = Settings::default();
+        take(&mut from, "look", &mut s.look);
+        take(&mut from, "language", &mut s.language);
+        take(&mut from, "text_size", &mut s.text_size);
+        take(&mut from, "column", &mut s.column);
+        take(&mut from, "f1", &mut s.f1);
+        take(&mut from, "tell_waiting", &mut s.tell_waiting);
+        take(&mut from, "tell_questions", &mut s.tell_questions);
+        take(&mut from, "tell_finished", &mut s.tell_finished);
+        take(&mut from, "messages", &mut s.messages);
+        take(&mut from, "last_start", &mut s.last_start);
+        take(&mut from, "project", &mut s.project);
+        take(&mut from, "folded", &mut s.folded);
+        take(&mut from, "window", &mut s.window);
+        s.grow_text(0);
+        s
+    }
+
+    pub fn write(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    pub fn grow_text(&mut self, by: i8) {
+        self.text_size = self.text_size.saturating_add_signed(by).clamp(SMALLEST_TEXT, LARGEST_TEXT);
+    }
+}

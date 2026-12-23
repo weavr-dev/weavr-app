@@ -1,0 +1,563 @@
+//! One terminal: its screen, keyboard, mouse, selection and history.
+use std::ops::Range;
+use std::sync::Arc;
+
+use gpui::{
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, ScrollDelta,
+    ScrollEvent, SharedString, Size, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point,
+    prelude::*, px, size,
+};
+use tokio::sync::mpsc::UnboundedSender;
+use vt100::MouseProtocolMode;
+use weavr_app_model::theme::Theme;
+
+use super::keys::{self, Press};
+use super::mouse::{self, Act};
+use super::style::{c, mono_font, mono_size, theme};
+use crate::link::{Attachment, End, Screen, Send, cells};
+
+const PADDING: Pixels = px(10.);
+
+/// Row and column.
+type Cell = (u16, u16);
+
+pub enum TerminalEvent {
+    /// The keyboard came here.
+    Focused,
+    /// The wheel was turned with Ctrl held.
+    TextSize(i8),
+    Menu(Point<Pixels>),
+    /// Something was typed.
+    Typed,
+    /// Enter was pressed after the program had ended.
+    Again,
+    Ended,
+}
+
+pub struct TerminalView {
+    pub focus: FocusHandle,
+    /// What a screen reader calls it.
+    pub name: SharedString,
+    /// Keys are not passed on: the service is not there.
+    pub frozen: bool,
+    screen: Arc<Screen>,
+    send: UnboundedSender<Send>,
+    /// Columns and rows that fit.
+    grid: (u16, u16),
+    bounds: Bounds<Pixels>,
+    cell: Size<Pixels>,
+    selection: Option<(Cell, Cell)>,
+    selecting: bool,
+    /// The program gets the mouse until the button is let go; the last cell told.
+    reporting: Option<Cell>,
+    /// Text an input method is still composing.
+    marked: String,
+    wheel: f32,
+}
+
+impl EventEmitter<TerminalEvent> for TerminalView {}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// Neighbouring cells with one look, drawn as one line of text.
+struct Piece {
+    row: u16,
+    col: u16,
+    width: u16,
+    text: String,
+    fg: Hsla,
+    bg: Option<Hsla>,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+/// `None` is the terminal's own colour.
+fn colour(t: &Theme, colour: vt100::Color) -> Option<Hsla> {
+    match colour {
+        vt100::Color::Default => None,
+        vt100::Color::Idx(i) => Some(c(t.indexed(i))),
+        vt100::Color::Rgb(r, g, b) => Some(c(u32::from_be_bytes([0, r, g, b]))),
+    }
+}
+
+impl TerminalView {
+    pub fn new(name: SharedString, attachment: Attachment, window: &mut Window, cx: &mut Context<Self>) -> TerminalView {
+        let Attachment { screen, send, mut dirty } = attachment;
+        cx.spawn(async move |this, cx| {
+            while dirty.recv().await.is_some() {
+                let told = this.update(cx, |this: &mut TerminalView, cx| {
+                    if this.end().is_some() {
+                        cx.emit(TerminalEvent::Ended);
+                    }
+                    cx.notify();
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, |_, _, cx| cx.emit(TerminalEvent::Focused)).detach();
+        TerminalView {
+            focus,
+            name,
+            frozen: false,
+            screen,
+            send,
+            // Not known before the first layout; `fit` then tells it.
+            grid: (0, 0),
+            bounds: Bounds::default(),
+            cell: size(px(8.), px(19.)),
+            selection: None,
+            selecting: false,
+            reporting: None,
+            marked: String::new(),
+            wheel: 0.,
+        }
+    }
+
+    pub fn end(&self) -> Option<End> {
+        self.screen.end()
+    }
+
+    /// Lines the view is above the newest one.
+    pub fn scrolled(&self) -> usize {
+        self.screen.parser().screen().scrollback()
+    }
+
+    fn input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if bytes.is_empty() || self.frozen {
+            return;
+        }
+        if self.end().is_some() {
+            if bytes == b"\r" {
+                cx.emit(TerminalEvent::Again);
+            }
+            return;
+        }
+        self.selection = None;
+        self.screen.parser().screen_mut().set_scrollback(0);
+        let _ = self.send.send(Send::Input(bytes));
+        cx.emit(TerminalEvent::Typed);
+        cx.notify();
+    }
+
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        // An escape in the pasted text must not end the bracket early.
+        let text = text.replace("\r\n", "\r").replace('\n', "\r").replace('\x1b', "");
+        let bracketed = self.screen.parser().screen().bracketed_paste();
+        let text = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text };
+        self.input(text.into_bytes(), cx);
+    }
+
+    /// Copies the selection; `false` if there is none.
+    pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((from, to)) = self.selected() else { return false };
+        let text = self.screen.parser().screen().contents_between(from.0, from.1, to.0, to.1 + 1);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.selection = None;
+        cx.notify();
+        true
+    }
+
+    fn selected(&self) -> Option<(Cell, Cell)> {
+        self.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) })
+    }
+
+    fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let app_cursor = self.screen.parser().screen().application_cursor();
+        match keys::press(ev, app_cursor, self.selection.is_some()) {
+            Press::Text => return,
+            Press::Bytes(bytes) => self.input(bytes, cx),
+            Press::Copy => {
+                self.copy(cx);
+            }
+            Press::Paste => self.paste(cx),
+        }
+        // Handled: Windows must not make a character of it as well.
+        cx.stop_propagation();
+    }
+
+    fn cell_at(&self, at: Point<Pixels>) -> Cell {
+        let col = ((at.x - self.bounds.left()) / self.cell.width).max(0.) as u16;
+        let row = ((at.y - self.bounds.top()) / self.cell.height).max(0.) as u16;
+        (row.min(self.grid.1.saturating_sub(1)), col.min(self.grid.0.saturating_sub(1)))
+    }
+
+    /// Tells the program about the mouse if it asked for it.
+    fn report(&mut self, act: Act, at: Cell) -> bool {
+        let bytes = {
+            let parser = self.screen.parser();
+            let screen = parser.screen();
+            mouse::report(screen.mouse_protocol_mode(), screen.mouse_protocol_encoding(), act, at.0, at.1)
+        };
+        let Some(bytes) = bytes.filter(|_| !self.frozen && self.end().is_none()) else { return false };
+        self.send.send(Send::Input(bytes)).is_ok()
+    }
+
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let at = self.cell_at(ev.position);
+        cx.notify();
+        // Shift keeps the mouse for selecting.
+        if !ev.modifiers.shift && self.report(Act::Press, at) {
+            self.selection = None;
+            self.reporting = Some(at);
+            return;
+        }
+        self.selecting = true;
+        self.selection = Some(match ev.click_count {
+            2 => self.word_at(at),
+            n if n > 2 => ((at.0, 0), (at.0, self.grid.0.saturating_sub(1))),
+            _ => (at, at),
+        });
+    }
+
+    fn word_at(&self, at: Cell) -> (Cell, Cell) {
+        let parser = self.screen.parser();
+        let filled = |col: u16| {
+            let cell = parser.screen().cell(at.0, col);
+            cell.is_some_and(|c| c.is_wide_continuation() || !c.contents().trim().is_empty())
+        };
+        if !filled(at.1) {
+            return (at, at);
+        }
+        let start = (0..=at.1).rev().take_while(|c| filled(*c)).last().unwrap_or(at.1);
+        let end = (at.1..self.grid.0).take_while(|c| filled(*c)).last().unwrap_or(at.1);
+        ((at.0, start), (at.0, end))
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let at = self.cell_at(ev.position);
+        if let Some(last) = self.reporting {
+            if last != at {
+                self.reporting = Some(at);
+                self.report(Act::Drag, at);
+            }
+        } else if self.selecting
+            && ev.position != self.bounds.origin
+            && let Some((_, head)) = &mut self.selection
+        {
+            *head = at;
+            cx.notify();
+        }
+    }
+
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reporting.take().is_some() {
+            let at = self.cell_at(ev.position);
+            self.report(Act::Release, at);
+        }
+        self.selecting = false;
+        // A plain click selects nothing.
+        if ev.click_count == 1 && self.selection.is_some_and(|(a, b)| a == b) {
+            self.selection = None;
+            cx.notify();
+        }
+    }
+
+    fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.wheel += match ev.delta {
+            ScrollDelta::Lines(d) => d.y,
+            ScrollDelta::Pixels(d) => d.y / self.cell.height,
+        };
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        if lines == 0. {
+            return;
+        }
+        if ev.modifiers.control {
+            cx.emit(TerminalEvent::TextSize(if lines > 0. { 1 } else { -1 }));
+            return;
+        }
+        let at = self.cell_at(ev.position);
+        let act = if lines > 0. { Act::WheelUp } else { Act::WheelDown };
+        if !ev.modifiers.shift && self.screen.parser().screen().mouse_protocol_mode() != MouseProtocolMode::None {
+            for _ in 0..lines.abs().min(20.) as usize {
+                self.report(act, at);
+            }
+            return;
+        }
+        let mut parser = self.screen.parser();
+        let screen = parser.screen_mut();
+        if screen.alternate_screen() {
+            // A full-screen program has no history of ours: the wheel is its arrow keys.
+            let arrow: &[u8] = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
+            drop(parser);
+            if !self.frozen {
+                let _ = self.send.send(Send::Input(arrow.repeat(lines.abs() as usize)));
+            }
+            return;
+        }
+        let now = screen.scrollback() as f32;
+        screen.set_scrollback((now + lines).max(0.) as usize);
+        drop(parser);
+        self.selection = None;
+        cx.notify();
+    }
+
+    /// Tells the terminal its new size when what fits has changed.
+    fn fit(&mut self, bounds: Bounds<Pixels>, cell: Size<Pixels>) {
+        self.bounds = bounds;
+        self.cell = cell;
+        let cols = (bounds.size.width / cell.width).floor().clamp(2., 1000.) as u16;
+        let rows = (bounds.size.height / cell.height).floor().clamp(1., 1000.) as u16;
+        if self.grid != (cols, rows) {
+            self.grid = (cols, rows);
+            self.selection = None;
+            self.screen.parser().screen_mut().set_size(cells(rows), cells(cols));
+            let _ = self.send.send(Send::Resize(cols, rows));
+        }
+    }
+
+    fn pieces(&self, t: &Theme) -> (Vec<Piece>, Option<Cell>) {
+        self.screen.drawn();
+        let parser = self.screen.parser();
+        let screen = parser.screen();
+        let (cols, rows) = self.grid;
+        let mut out: Vec<Piece> = Vec::new();
+        for row in 0..rows {
+            let mut open = false;
+            for col in 0..cols {
+                let Some(cell) = screen.cell(row, col) else { break };
+                if cell.is_wide_continuation() {
+                    open = false;
+                    continue;
+                }
+                let mut fg = colour(t, cell.fgcolor()).unwrap_or(c(t.text));
+                let mut bg = colour(t, cell.bgcolor());
+                if cell.inverse() {
+                    (fg, bg) = (bg.unwrap_or(c(t.screen)), Some(fg));
+                }
+                if cell.dim() {
+                    fg.a = 0.7;
+                }
+                let blank = !cell.has_contents();
+                if blank && bg.is_none() && !cell.underline() {
+                    open = false;
+                    continue;
+                }
+                let wide = cell.is_wide();
+                let text = if blank { " " } else { cell.contents() };
+                let look = (fg, bg, cell.bold(), cell.italic(), cell.underline());
+                if open
+                    && !wide
+                    && let Some(p) = out.last_mut()
+                    && (p.fg, p.bg, p.bold, p.italic, p.underline) == look
+                {
+                    p.text.push_str(text);
+                    p.width += 1;
+                    continue;
+                }
+                let (fg, bg, bold, italic, underline) = look;
+                out.push(Piece {
+                    row,
+                    col,
+                    width: if wide { 2 } else { 1 },
+                    text: text.to_owned(),
+                    fg,
+                    bg,
+                    bold,
+                    italic,
+                    underline,
+                });
+                open = !wide;
+            }
+        }
+        let shown = !screen.hide_cursor() && screen.scrollback() == 0 && self.end().is_none();
+        (out, shown.then(|| screen.cursor_position()))
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let t = theme(cx);
+        let font_size = mono_size(cx);
+        let at = |row: u16, col: u16| {
+            point(bounds.left() + self.cell.width * f32::from(col), bounds.top() + self.cell.height * f32::from(row))
+        };
+        let area = |row, col, width: u16| Bounds::new(at(row, col), size(self.cell.width * f32::from(width), self.cell.height));
+        let (pieces, cursor) = self.pieces(&t);
+        for p in &pieces {
+            if let Some(bg) = p.bg {
+                window.paint_quad(fill(area(p.row, p.col, p.width), bg));
+            }
+        }
+        if let Some((from, to)) = self.selected() {
+            for row in from.0..=to.0 {
+                let left = if row == from.0 { from.1 } else { 0 };
+                let right = if row == to.0 { to.1 + 1 } else { self.grid.0 };
+                window.paint_quad(fill(area(row, left, right.saturating_sub(left)), c(t.accent).opacity(0.28)));
+            }
+        }
+        let focused = self.focus.is_focused(window) && window.is_window_active();
+        let mut under = None;
+        if let Some((row, col)) = cursor.filter(|(r, col)| *r < self.grid.1 && *col < self.grid.0) {
+            let block = area(row, col, 1);
+            if focused {
+                window.paint_quad(fill(block, c(t.accent)));
+                under = Some((row, col));
+            } else {
+                window.paint_quad(gpui::outline(block, c(t.muted), gpui::BorderStyle::Solid));
+            }
+        }
+        for p in pieces {
+            let run = TextRun {
+                len: p.text.len(),
+                font: mono_font(p.bold, p.italic),
+                color: p.fg,
+                background_color: None,
+                underline: p.underline.then_some(UnderlineStyle { color: Some(p.fg), thickness: px(1.), wavy: false }),
+                strikethrough: None,
+            };
+            let count = p.text.chars().count();
+            // The letter under a full cursor is drawn in the colour made for that background.
+            let letter = under
+                .filter(|(r, col)| p.width as usize == count && *r == p.row && (p.col..p.col + p.width).contains(col))
+                .and_then(|(_, col)| p.text.char_indices().nth(usize::from(col - p.col)))
+                .map(|(i, ch)| (i, ch.len_utf8()));
+            let runs = match letter {
+                Some((start, len)) => {
+                    let part = |len, color| TextRun { len, color, ..run.clone() };
+                    let parts = [part(start, p.fg), part(len, c(t.on_fill)), part(p.text.len() - start - len, p.fg)];
+                    parts.into_iter().filter(|r| r.len > 0).collect()
+                }
+                None => vec![run],
+            };
+            let forced = (usize::from(p.width) == count).then_some(self.cell.width);
+            let line = window.text_system().shape_line(p.text.into(), font_size, &runs, forced);
+            let _ = line.paint(at(p.row, p.col), self.cell.height, TextAlign::Left, None, window, cx);
+        }
+        if !self.marked.is_empty()
+            && let Some((row, col)) = cursor
+        {
+            let run = TextRun {
+                len: self.marked.len(),
+                font: mono_font(false, false),
+                color: c(t.text),
+                background_color: Some(c(t.select)),
+                underline: Some(UnderlineStyle { color: Some(c(t.text)), thickness: px(1.), wavy: false }),
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(self.marked.clone().into(), font_size, &[run], None);
+            let _ = line.paint(at(row, col), self.cell.height, TextAlign::Left, None, window, cx);
+        }
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (before, during) = (cx.entity(), cx.entity());
+        let t = theme(cx);
+        div()
+            .id("terminal")
+            .role(Role::Terminal)
+            .aria_label(self.name.clone())
+            .size_full()
+            .p(PADDING)
+            .bg(c(t.screen))
+            .when(self.frozen, |d| d.opacity(0.65))
+            .track_focus(&self.focus)
+            .cursor_text()
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    if !this.copy(cx) {
+                        window.focus(&this.focus, cx);
+                        cx.emit(TerminalEvent::Menu(ev.position));
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_scroll(cx.listener(Self::scroll))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let font_size = mono_size(cx);
+                        let text = window.text_system();
+                        let id = text.resolve_font(&mono_font(false, false));
+                        let width = text.ch_advance(id, font_size).unwrap_or(px(8.));
+                        let height = (font_size * 1.46).round();
+                        before.update(cx, |t, _| t.fit(bounds, size(width, height)));
+                    },
+                    move |bounds, (), window, cx| {
+                        let focus = during.read(cx).focus.clone();
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, during.clone()), cx);
+                        during.update(cx, |t, cx| t.paint(bounds, window, cx));
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+/// Text that Windows made: letters, AltGr characters, dead keys, input methods, dictation.
+impl EntityInputHandler for TerminalView {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        Some(UTF16Selection { range: 0..0, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.marked.clear();
+    }
+
+    fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked.clear();
+        self.input(text.as_bytes().to_vec(), cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = text.to_owned();
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let (row, col) = self.screen.parser().screen().cursor_position();
+        let origin = point(bounds.left() + self.cell.width * f32::from(col), bounds.top() + self.cell.height * f32::from(row));
+        Some(Bounds::new(origin, self.cell))
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
+    }
+}

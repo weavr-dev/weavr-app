@@ -1,0 +1,8 @@
+//! Weavr's desktop app. `link` speaks with the local service, `ui` draws; what can be decided
+//! without either is in `weavr-app-model`.
+pub mod folders;
+pub mod link;
+pub mod program;
+pub mod shares;
+pub mod text_scale;
+pub mod ui;

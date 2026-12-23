@@ -1,0 +1,61 @@
+[workspace]
+members = ["crates/model"]
+exclude = ["core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/weavr-dev/weavr-app"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The only two crates of the core this app may use (tests/standards.rs). core/README.md
+# says which commit the copy is of.
+weavr-types = { path = "core/crates/types" }
+weavr-client = { path = "core/crates/client" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[package]
+name = "weavr-app"
+description = "The desktop app of Weavr: terminals and coding agents of all your projects in one window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+default-run = "weavr-app"
+
+[dependencies]
+# Before version 1 every release may break; moving to another one is a change of its own.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+serde_json.workspace = true
+sys-locale = "0.3"
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "macros"] }
+vt100 = "0.18"
+weavr-app-model = { path = "crates/model" }
+weavr-client.workspace = true
+weavr-types.workspace = true
+
+# Only the text size a person set in Windows; gpui builds the same version already.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["UI_ViewManagement"] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[profile.release]
+strip = true

@@ -1,0 +1,140 @@
+//! Colours, texts and sizes for everything that is drawn, from one place.
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use gpui::{
+    App, AssetSource, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Global, Hsla, Pixels, Rems, SharedString, px, rgb,
+};
+use weavr_app_model::text::{Lang, Texts};
+use weavr_app_model::theme::{self, Theme};
+
+/// Words of the interface; Windows 10 has only the second.
+pub const UI_FONT: &str = "Segoe UI Variable Text";
+pub const UI_FALLBACK: &str = "Segoe UI";
+pub const TITLE_FONT: &str = "Segoe UI Variable Display";
+pub const MONO: &str = "Cascadia Mono";
+pub const MONO_FALLBACK: &str = "Consolas";
+
+/// The length `u(1.)` stands for this many parts of what the window calls a rem.
+pub const REM: f32 = 16.;
+
+/// A length in pixels as drawn; it grows with the text size a person set in Windows.
+pub fn u(length: f32) -> Rems {
+    gpui::rems(length / REM)
+}
+
+pub struct Style {
+    pub theme: Theme,
+    pub texts: Rc<Texts>,
+    pub text_size: u8,
+    /// Windows' text size, 1 as drawn.
+    pub scale: f32,
+}
+
+impl Global for Style {}
+
+impl Style {
+    pub fn new(dark: bool, lang: Lang, text_size: u8) -> Style {
+        Style { theme: if dark { theme::DARK } else { theme::LIGHT }, texts: Rc::new(Texts::new(lang)), text_size, scale: 1. }
+    }
+}
+
+/// The size of the text in terminals.
+pub fn mono_size(cx: &App) -> Pixels {
+    let style = cx.global::<Style>();
+    px(f32::from(style.text_size) * style.scale)
+}
+
+pub fn theme(cx: &App) -> Theme {
+    cx.global::<Style>().theme
+}
+
+pub fn c(rgb_value: u32) -> Hsla {
+    rgb(rgb_value).into()
+}
+
+/// The text called `key` in the chosen language.
+pub fn t(cx: &App, key: &str) -> SharedString {
+    cx.global::<Style>().texts.get(key).into()
+}
+
+pub fn tf(cx: &App, key: &str, values: &[(&str, &str)]) -> SharedString {
+    cx.global::<Style>().texts.with(key, values).into()
+}
+
+pub fn ui_font(weight: FontWeight) -> Font {
+    Font {
+        family: UI_FONT.into(),
+        features: FontFeatures::default(),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![UI_FALLBACK.into()])),
+        weight,
+        style: FontStyle::Normal,
+    }
+}
+
+pub fn mono_font(bold: bool, italic: bool) -> Font {
+    Font {
+        family: MONO.into(),
+        // Joined signs would break the grid.
+        features: FontFeatures::disable_ligatures(),
+        // Named before the system's own choice, which draws a check mark as a colour picture.
+        fallbacks: Some(FontFallbacks::from_fonts(vec![MONO_FALLBACK.into(), "Segoe UI Symbol".into()])),
+        weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
+        style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+    }
+}
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[$(($name, include_bytes!(concat!("../../assets/icons/", $name, ".svg")))),*];
+    };
+}
+
+icons!(
+    "sign-waiting",
+    "sign-working",
+    "sign-done",
+    "sign-quiet",
+    "sign-background",
+    "bar-waiting",
+    "bar-working",
+    "bar-done",
+    "bar-quiet",
+    "close",
+    "split",
+    "plus",
+    "find",
+    "settings",
+    "right",
+    "down",
+    "column",
+    "folder",
+    "people",
+    "question",
+    "shared",
+    "browser",
+    "back",
+    "terminal",
+    "menu",
+    "win-min",
+    "win-max",
+    "win-restore",
+    "win-close",
+    "mark-a",
+    "mark-b",
+    "switch-on",
+    "switch-off",
+);
+
+/// The icons, which are part of the program.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS.iter().map(|(name, _)| SharedString::from(*name)).collect())
+    }
+}

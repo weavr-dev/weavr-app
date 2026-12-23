@@ -1,0 +1,191 @@
+//! Every command and its keys, once. Shortcuts, the command list, menus and tooltips read this
+//! table, so they cannot disagree.
+//!
+//! A key taken here is taken from the program in the terminal. So: `Ctrl+Shift` with a letter,
+//! `Ctrl` with a digit, Tab or comma, `Ctrl+Alt` with an arrow, and F1, which can be given back.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Command {
+    Commands,
+    NextWaiting,
+    NewTerminal,
+    NewShellTab,
+    SplitRight,
+    SplitBelow,
+    Alone,
+    RenameTerminal,
+    Describe,
+    Share,
+    ClosePane,
+    EndProgram,
+    RenameTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    GoToTab(u8),
+    Focus(Side),
+    Grow(Side),
+    FocusTree,
+    ToggleColumn,
+    OpenProject,
+    Questions,
+    CutBrowsers,
+    Settings,
+    Copy,
+    Paste,
+    LargerText,
+    SmallerText,
+}
+
+/// What must be there for a command to make sense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    Nothing,
+    Project,
+    /// A pane with a running terminal.
+    Terminal,
+}
+
+pub struct Entry {
+    pub command: Command,
+    pub keys: &'static [&'static str],
+    /// Its words in the catalog.
+    pub text: &'static str,
+    pub needs: Needs,
+}
+
+const fn entry(command: Command, keys: &'static [&'static str], text: &'static str, needs: Needs) -> Entry {
+    Entry { command, keys, text, needs }
+}
+
+/// In the order of the command list.
+pub const TABLE: &[Entry] = &[
+    entry(Command::NextWaiting, &["Ctrl+Shift+G"], "cmd.next_waiting", Needs::Nothing),
+    entry(Command::NewTerminal, &["Ctrl+Shift+N"], "cmd.new_terminal", Needs::Project),
+    entry(Command::NewShellTab, &["Ctrl+Shift+T"], "cmd.new_shell_tab", Needs::Project),
+    entry(Command::SplitRight, &["Ctrl+Shift+D"], "cmd.split_right", Needs::Terminal),
+    entry(Command::SplitBelow, &["Ctrl+Shift+E"], "cmd.split_below", Needs::Terminal),
+    entry(Command::Alone, &["Ctrl+Shift+Z"], "cmd.alone", Needs::Terminal),
+    entry(Command::RenameTerminal, &["Ctrl+Shift+R"], "cmd.rename_terminal", Needs::Terminal),
+    entry(Command::Describe, &[], "cmd.describe", Needs::Terminal),
+    entry(Command::Share, &["Ctrl+Shift+S"], "cmd.share", Needs::Terminal),
+    entry(Command::ClosePane, &["Ctrl+Shift+W"], "cmd.close_pane", Needs::Project),
+    entry(Command::EndProgram, &["Ctrl+Shift+X"], "cmd.end_program", Needs::Terminal),
+    entry(Command::OpenProject, &["Ctrl+Shift+O"], "cmd.open_project", Needs::Nothing),
+    entry(Command::RenameTab, &[], "cmd.rename_tab", Needs::Project),
+    entry(Command::CloseTab, &[], "cmd.close_tab", Needs::Project),
+    entry(Command::NextTab, &["Ctrl+Tab"], "cmd.next_tab", Needs::Project),
+    entry(Command::PreviousTab, &["Ctrl+Shift+Tab"], "cmd.previous_tab", Needs::Project),
+    entry(Command::Questions, &["Ctrl+Shift+Q"], "cmd.questions", Needs::Nothing),
+    entry(Command::Settings, &["Ctrl+,"], "cmd.settings", Needs::Nothing),
+    entry(Command::ToggleColumn, &["Ctrl+Shift+B"], "cmd.toggle_column", Needs::Nothing),
+    entry(Command::FocusTree, &["Ctrl+Shift+L"], "cmd.focus_tree", Needs::Nothing),
+    entry(Command::CutBrowsers, &["Ctrl+Shift+K"], "cmd.cut_browsers", Needs::Nothing),
+    entry(Command::Copy, &["Ctrl+Shift+C"], "cmd.copy", Needs::Terminal),
+    entry(Command::Paste, &["Ctrl+Shift+V"], "cmd.paste", Needs::Terminal),
+    entry(Command::LargerText, &[], "cmd.larger_text", Needs::Nothing),
+    entry(Command::SmallerText, &[], "cmd.smaller_text", Needs::Nothing),
+    entry(Command::Focus(Side::Left), &["Ctrl+Alt+Left"], "cmd.focus_left", Needs::Project),
+    entry(Command::Focus(Side::Right), &["Ctrl+Alt+Right"], "cmd.focus_right", Needs::Project),
+    entry(Command::Focus(Side::Up), &["Ctrl+Alt+Up"], "cmd.focus_up", Needs::Project),
+    entry(Command::Focus(Side::Down), &["Ctrl+Alt+Down"], "cmd.focus_down", Needs::Project),
+    entry(Command::Grow(Side::Left), &["Ctrl+Alt+Shift+Left"], "cmd.narrower", Needs::Project),
+    entry(Command::Grow(Side::Right), &["Ctrl+Alt+Shift+Right"], "cmd.wider", Needs::Project),
+    entry(Command::Grow(Side::Up), &["Ctrl+Alt+Shift+Up"], "cmd.lower", Needs::Project),
+    entry(Command::Grow(Side::Down), &["Ctrl+Alt+Shift+Down"], "cmd.higher", Needs::Project),
+    entry(Command::Commands, &["F1", "Ctrl+Shift+P"], "cmd.commands", Needs::Nothing),
+    entry(Command::GoToTab(0), &["Ctrl+1"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(1), &["Ctrl+2"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(2), &["Ctrl+3"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(3), &["Ctrl+4"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(4), &["Ctrl+5"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(5), &["Ctrl+6"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(6), &["Ctrl+7"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(7), &["Ctrl+8"], "cmd.go_to_tab", Needs::Project),
+    entry(Command::GoToTab(8), &["Ctrl+9"], "cmd.go_to_tab", Needs::Project),
+];
+
+impl Command {
+    pub const ALL: &[Command] = &[
+        Command::Commands,
+        Command::NextWaiting,
+        Command::NewTerminal,
+        Command::NewShellTab,
+        Command::SplitRight,
+        Command::SplitBelow,
+        Command::Alone,
+        Command::RenameTerminal,
+        Command::Describe,
+        Command::Share,
+        Command::ClosePane,
+        Command::EndProgram,
+        Command::RenameTab,
+        Command::CloseTab,
+        Command::NextTab,
+        Command::PreviousTab,
+        Command::GoToTab(0),
+        Command::Focus(Side::Left),
+        Command::Focus(Side::Right),
+        Command::Focus(Side::Up),
+        Command::Focus(Side::Down),
+        Command::Grow(Side::Left),
+        Command::Grow(Side::Right),
+        Command::Grow(Side::Up),
+        Command::Grow(Side::Down),
+        Command::FocusTree,
+        Command::ToggleColumn,
+        Command::OpenProject,
+        Command::Questions,
+        Command::CutBrowsers,
+        Command::Settings,
+        Command::Copy,
+        Command::Paste,
+        Command::LargerText,
+        Command::SmallerText,
+    ];
+
+    /// Its main shortcut as people read it, arrows as arrows. Empty when it has none.
+    pub fn shortcut(self) -> String {
+        let keys = TABLE.iter().find(|e| e.command == self).and_then(|e| e.keys.first());
+        let mut shown = (*keys.unwrap_or(&"")).to_owned();
+        for (name, arrow) in [("Left", "←"), ("Right", "→"), ("Up", "↑"), ("Down", "↓")] {
+            if let Some(start) = shown.strip_suffix(name) {
+                shown = format!("{start}{arrow}");
+            }
+        }
+        shown
+    }
+}
+
+/// A key press, with the key's name in lower case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chord<'a> {
+    pub key: &'a str,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// The command of a key press; `None` means it belongs to the program in the terminal.
+pub fn command_for(chord: &Chord<'_>, f1: bool) -> Option<Command> {
+    if chord.key == "f1" && !f1 {
+        return None;
+    }
+    let mut name = String::new();
+    for (held, part) in [(chord.ctrl, "Ctrl+"), (chord.alt, "Alt+"), (chord.shift, "Shift+")] {
+        if held {
+            name.push_str(part);
+        }
+    }
+    name.push_str(chord.key);
+    let hit = TABLE.iter().find(|e| e.keys.iter().any(|k| k.eq_ignore_ascii_case(&name)));
+    hit.map(|e| e.command)
+}

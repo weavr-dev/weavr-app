@@ -1,0 +1,652 @@
+//! The whole window, drawn: title bar with tabs, panes with their headers, and what lies over
+//! them. The terminals keep their size whatever is opened.
+use std::collections::HashMap;
+
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, SharedString,
+    Stateful, Window, WindowControlArea, deferred, div, prelude::*, px, relative,
+};
+use weavr_app_model::keymap::Command;
+use weavr_app_model::launch;
+use weavr_app_model::panes;
+use weavr_app_model::watch::Mark;
+use weavr_types::{PaneId, Rect, SplitDir, Tab};
+
+use super::dialogs::MENU_WIDTH;
+use super::overlay::{MenuItem, Overlay};
+use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, wrap};
+use super::shell::{BAND_HEIGHT, Service, Shell, TITLE_HEIGHT, at};
+use super::stops::Stops;
+use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
+use crate::link::{End, Trouble};
+
+const HEADER: f32 = 32.;
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t_ = theme(cx);
+        let beside = self.column_beside(window);
+        let column = beside.then(|| self.draw_column(window, cx));
+        let over = (!beside && self.column_over).then(|| {
+            let column = self.draw_column(window, cx);
+            let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
+                this.column_over = false;
+                cx.notify();
+            });
+            deferred(div().absolute().left_0().top_0().bottom_0().occlude().child(column).on_mouse_down_out(away))
+        });
+        let bar = self.draw_bar(window, cx);
+        let band = self.draw_band(cx);
+        let main = self.draw_main(window, cx);
+        // Over a window that is open: what it did is said there.
+        let messages =
+            self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
+        let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        div()
+            .id("window")
+            .role(Role::Group)
+            .size_full()
+            .flex()
+            .bg(c(t_.base))
+            .text_color(c(t_.text))
+            .font(ui_font(FontWeight::NORMAL))
+            .text_size(u(13.))
+            .line_height(u(18.))
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_key))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                if this.drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                    this.drag_to(ev.position, window, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if this.drag.take().is_some() {
+                        this.save_layout(window, cx);
+                    }
+                }),
+            )
+            .children(column)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(bar)
+                    .children(band)
+                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main)),
+            )
+            .children(over)
+            .children(messages)
+            .children(overlay)
+    }
+}
+
+impl Shell {
+    // ---- title bar ----
+
+    fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        // The glance at everything goes on without the column.
+        let narrow = (!self.column_beside(window)).then(|| {
+            let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
+            div().flex_none().pl(u(12.)).pr(u(8.)).flex().items_center().gap(u(10.)).child(show).child(self.draw_weave(cx))
+        });
+        let new = self.open.is_some().then(|| {
+            div()
+                .id("new")
+                .role(Role::Button)
+                .aria_label(t(cx, "cmd.new_terminal"))
+                .flex_none()
+                .px(u(12.))
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .text_color(c(t_.muted))
+                .cursor_pointer()
+                .hover(|d| d.text_color(c(t_.text)).bg(c(t_.select)))
+                .child(icon("plus", 14., c(t_.muted)))
+                .child(wrap(t(cx, "tab.new")))
+                .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
+        });
+        let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
+        div()
+            .h(u(TITLE_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_stretch()
+            .bg(c(t_.base))
+            .border_b_1()
+            .border_color(c(t_.line))
+            .children(narrow)
+            .children(self.draw_tabs(cx))
+            .children(new)
+            .child(div().flex_1().min_w(u(24.)).window_control_area(WindowControlArea::Drag))
+            .children(self.draw_browser_marker(window, cx))
+            .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
+            .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
+            .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
+    }
+
+    fn draw_tabs(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let Some(open) = &self.open else { return Vec::new() };
+        open.layout.tabs.iter().enumerate().map(|(i, tab)| self.draw_tab(i, tab, i == open.layout.active_tab, cx)).collect()
+    }
+
+    fn draw_tab(&self, i: usize, tab: &Tab, active: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        // The most pressing of the tab's panes.
+        let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
+        let name = panes::shown_name(tab, |id| self.terminal_name(id));
+        let said = match mark {
+            Some(mark) => format!("{name}, {}", t(cx, mark.text())),
+            None => name.clone(),
+        };
+        let close = icon_button(("close-tab", i), "close", t(cx, "cmd.close_tab"), cx)
+            .size(u(18.))
+            .when(!active, |d| d.invisible().group_hover("tab", |d| d.visible()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_tab(i, window, cx);
+            }));
+        let ribbon = div()
+            .absolute()
+            .left(u(10.))
+            .right(u(10.))
+            .bottom_0()
+            .h(u(3.))
+            .flex()
+            .child(div().w(relative(0.58)).h_full().bg(c(t_.accent)))
+            .child(div().flex_1().h_full().bg(c(t_.working)));
+        div()
+            .id(("tab", i))
+            .role(Role::Tab)
+            .aria_selected(active)
+            .aria_label(said)
+            .group("tab")
+            .relative()
+            .min_w_0()
+            .max_w(u(200.))
+            .pl(u(14.))
+            .pr(u(6.))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .cursor_pointer()
+            .text_color(c(if active { t_.text } else { t_.muted }))
+            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .hover(|d| d.text_color(c(t_.text)))
+            .children(mark.map(|mark| sign(Some(mark), 12., cx)))
+            .child(cut(name))
+            .child(close)
+            .when(active, |d| d.child(ribbon))
+            .on_click(cx.listener(move |this, _, window, cx| this.go_to_tab(i, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.go_to_tab(i, window, cx);
+                    this.open_menu([Command::RenameTab, Command::CloseTab].map(MenuItem::Run).to_vec(), ev.position, window, cx);
+                }),
+            )
+    }
+
+    /// While a browser is connected, that is always on the screen and one action ends it.
+    fn draw_browser_marker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let t_ = theme(cx);
+        let connected = &self.remote()?.connected;
+        let first = connected.first()?;
+        let text = match (Self::width(window) < 1100., connected.len() - 1) {
+            (true, _) => t(cx, "remote.marker_short"),
+            (_, 0) => tf(cx, "remote.marker", &[("name", &first.label)]),
+            (_, n) => tf(cx, "remote.marker_more", &[("name", &first.label), ("n", &n.to_string())]),
+        };
+        let cut_off = button("cut-off", t(cx, "remote.cut_off"), Kind::Danger, cx)
+            .h(u(24.))
+            .on_click(cx.listener(|this, _, window, cx| this.cut_browsers(window, cx)));
+        let marker = div().flex_none().px(u(8.)).flex().items_center().gap(u(8.)).text_color(c(t_.danger));
+        Some(marker.font_weight(FontWeight::SEMIBOLD).child(icon("browser", 14., c(t_.danger))).child(text).child(cut_off))
+    }
+
+    // ---- the service ----
+
+    fn draw_band(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let t_ = theme(cx);
+        self.open.as_ref()?;
+        let Service::Down(trouble, since) = &self.service else {
+            return self.has_new_app().then(|| self.draw_new_app(cx)).flatten();
+        };
+        let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
+            0 => t(cx, "service.just_now"),
+            n => tf(cx, "service.old", &[("n", &n.to_string())]),
+        };
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(cut(trouble_words(trouble, cx).0).font_weight(FontWeight::SEMIBOLD))
+            .child(cut(old).text_color(c(t_.muted)));
+        let again =
+            button("try", t(cx, "service.try_now"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| this.try_again(cx)));
+        let band = div().h(u(BAND_HEIGHT)).flex_none().px(u(16.)).flex().items_center().gap(u(12.)).bg(c(t_.raised));
+        Some(
+            band.border_b_2().border_color(c(t_.danger)).child(icon("sign-waiting", 18., c(t_.danger))).child(words).child(again),
+        )
+    }
+
+    // ---- the main area ----
+
+    fn draw_main(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.open.is_some() {
+            return self.draw_panes(window, cx);
+        }
+        let muted = c(theme(cx).muted);
+        let inner = match (&self.service, &self.first) {
+            (Service::Down(trouble, _), _) => {
+                let (title, what) = trouble_words(trouble, cx);
+                let again = button("again", t(cx, "service.try_again"), Kind::Main, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.try_again(cx)));
+                div()
+                    .w(u(460.))
+                    .max_w_full()
+                    .child(icon("sign-waiting", 32., c(theme(cx).danger)))
+                    .child(headline(title).mt(u(16.)).mb(u(6.)))
+                    .child(div().text_size(u(14.)).line_height(u(21.)).mb(u(20.)).child(what))
+                    .child(div().flex().child(again))
+            }
+            (Service::Up, Some(first)) => {
+                let open = button("open", t(cx, "button.open"), Kind::Main, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx)));
+                div()
+                    .w(u(460.))
+                    .max_w_full()
+                    .child(logo(112., cx))
+                    .child(headline(t(cx, "first.title")).mt(u(22.)).mb(u(6.)))
+                    .child(
+                        div().text_size(u(14.)).line_height(u(21.)).mb(u(20.)).text_color(muted).child(wrap(t(cx, "first.what"))),
+                    )
+                    .child(self.draw_field(first, cx))
+                    .child(div().mt(u(12.)).flex().child(open))
+                    .child(small(cx).mt(u(20.)).child(wrap(t(cx, "first.no_account"))))
+            }
+            _ => div().text_color(muted).child(wrap(t(cx, "service.starting"))),
+        };
+        div().size_full().bg(c(theme(cx).screen)).flex().items_center().justify_center().child(inner)
+    }
+
+    fn draw_panes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else {
+            return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, cx));
+        };
+        let content: HashMap<PaneId, Option<String>> =
+            panes::panes(tab).into_iter().map(|(p, id)| (p, id.map(str::to_owned))).collect();
+        let mut out = div().size_full().relative();
+        for (pane, rect) in self.places(window) {
+            let id = content.get(&pane).cloned().flatten();
+            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, cx));
+        }
+        if self.alone.is_none() {
+            for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
+                out = out.child(self.draw_border(i, dir, line, tab.clone(), cx));
+            }
+        }
+        out
+    }
+
+    /// A line of one pixel, with more room to take hold of it.
+    fn draw_border(&self, i: usize, dir: SplitDir, line: Rect, tab: Tab, cx: &mut Context<Self>) -> Stateful<Div> {
+        let middle = (line.x + line.width / 2, line.y + line.height / 2);
+        let place = at(line);
+        let grip = div().id(("border", i)).absolute().occlude().flex().items_center().justify_center();
+        let (grip, thin) = match dir {
+            SplitDir::SideBySide => (
+                grip.left(place.left() - px(3.)).top(place.top()).w(px(7.)).h(place.size.height).cursor_col_resize(),
+                div().w(px(1.)).h_full(),
+            ),
+            SplitDir::Stacked => (
+                grip.left(place.left()).top(place.top() - px(3.)).h(px(7.)).w(place.size.width).cursor_row_resize(),
+                div().h(px(1.)).w_full(),
+            ),
+        };
+        grip.child(thin.bg(c(theme(cx).line))).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                this.drag = panes::border_near(&tab, this.panes_area(window), middle.0, middle.1, 2);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    fn draw_pane(&self, pane: PaneId, rect: Rect, id: Option<String>, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        let place = at(rect);
+        // The id keeps apart what has the same name in two panes.
+        let frame = div()
+            .id(("pane", pane.0 as usize))
+            .absolute()
+            .left(place.left())
+            .top(place.top())
+            .w(place.size.width)
+            .h(place.size.height)
+            .flex()
+            .flex_col()
+            .bg(c(t_.screen));
+        let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
+        let (Some(id), Some(view)) = (id, view) else {
+            // The keyboard goes where the mouse was pressed; only that list shows a chosen row.
+            let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
+            return frame.on_mouse_down(MouseButton::Left, press).child(self.draw_empty(Some(pane), focused, cx));
+        };
+        let end = view.read(cx).end().filter(|_| matches!(self.service, Service::Up));
+        let scrolled = view.read(cx).scrolled();
+        let above = (scrolled > 0).then(|| {
+            let label = small(cx).absolute().right(u(12.)).bottom(u(8.)).px(u(8.)).py(u(3.)).bg(c(t_.raised));
+            label.border_1().border_color(c(t_.border)).rounded(u(4.)).child(tf(
+                cx,
+                "pane.scrolled",
+                &[("n", &scrolled.to_string())],
+            ))
+        });
+        let ended = end.map(|end| {
+            let text = match end {
+                End::Exited(Some(code)) => tf(cx, "pane.ended_code", &[("code", &code.to_string())]),
+                End::Exited(None) => t(cx, "pane.ended"),
+                End::CutOff => t(cx, "pane.cut_off"),
+            };
+            div().flex_none().px(u(12.)).py(u(8.)).bg(c(t_.raised)).border_t_1().border_color(c(t_.border)).child(text)
+        });
+        frame
+            .child(self.draw_header(&id, pane, focused, cx))
+            .child(div().flex_1().min_h_0().relative().child(view).children(above))
+            .children(ended)
+    }
+
+    fn draw_header(&self, id: &str, pane: PaneId, focused: bool, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let terminal = self.terminal(id).cloned();
+        let mark = terminal.as_ref().and_then(|t| t.mark);
+        let waiting = mark == Some(Mark::Waiting);
+        let name = self.terminal_name(id).unwrap_or_default();
+        let shared = terminal.as_ref().is_some_and(|t| t.shared);
+        let (agent, about) = terminal.map_or((None, None), |t| (t.agent, t.about));
+        let rest = [agent, about].into_iter().flatten().collect::<Vec<_>>().join(" — ");
+        let edge = match (waiting, focused) {
+            (true, _) => t_.warning,
+            (_, true) => t_.accent,
+            _ => t_.line,
+        };
+        let stage = mark.map(|mark| {
+            div().flex_none().text_color(c(if waiting { t_.warning } else { t_.muted })).child(wrap(t(cx, mark.text())))
+        });
+        let mut tools: Vec<AnyElement> = Vec::new();
+        if self.alone.is_some() {
+            let alone = small(cx).id("not-alone").flex_none().cursor_pointer().child(wrap(t(cx, "pane.alone")));
+            tools
+                .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
+        }
+        if shared {
+            // Always on the screen while teammates may reach it; a click shows with whom, and ends it.
+            let mark = small(cx).id("shared").role(Role::Button).aria_label(t(cx, "cmd.share")).flex_none().flex().items_center();
+            let mark =
+                mark.gap(u(5.)).px(u(6.)).cursor_pointer().text_color(c(t_.accent)).child(icon("shared", 14., c(t_.accent)));
+            let mark = mark.child(wrap(t(cx, "share.mark"))).on_click(cx.listener(move |this, _, window, cx| {
+                this.focus_pane(pane, window, cx);
+                this.run(Command::Share, window, cx);
+            }));
+            tools.push(mark.into_any_element());
+        }
+        if focused {
+            if let Some(home) = self.round.home().and_then(|home| self.terminal_name(home)) {
+                let back = button("back", tf(cx, "pane.back_to", &[("name", &home)]), Kind::Plain, cx).h(u(22.)).px(u(8.));
+                tools.push(back.on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx))).into_any_element());
+            }
+            let menu_for = id.to_owned();
+            let split = icon_button("split", "split", t(cx, "cmd.split_right"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.run(Command::SplitRight, window, cx)));
+            let menu = icon_button("more", "menu", t(cx, "pane.menu"), cx).on_click(cx.listener(
+                move |this, ev: &ClickEvent, window, cx| this.open_terminal_menu(&menu_for, ev.position(), window, cx),
+            ));
+            let close = icon_button("close-pane", "close", t(cx, "cmd.close_pane"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.run(Command::ClosePane, window, cx)));
+            tools.extend([split, menu, close].map(IntoElement::into_any_element));
+        }
+        div()
+            .h(u(HEADER))
+            .flex_none()
+            .pl(u(12.))
+            .pr(u(6.))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .bg(c(t_.base))
+            .border_color(c(edge))
+            .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
+            .text_color(c(if focused { t_.text } else { t_.muted }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_pane(pane, window, cx);
+                    if ev.click_count == 2 {
+                        this.run(Command::Alone, window, cx);
+                    }
+                }),
+            )
+            .child(sign(mark, 14., cx))
+            .child(cut(name).flex_none().max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
+            .children(stage)
+            .child(cut(rest).flex_1().text_color(c(t_.muted)))
+            .children(tools)
+    }
+
+    /// A place without a terminal: what can be started, and what runs without a place.
+    fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
+        let (choices, _) = launch::choices(crate::folders::installed);
+        let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
+        let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(14.)));
+        let place = pane.map_or(super::shell::Place::Tab, super::shell::Place::Pane);
+        list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), cx));
+        let hidden: Vec<_> = self.terminals.iter().filter(|x| x.project == key && x.tab.is_none()).cloned().collect();
+        if !hidden.is_empty() {
+            list = list.child(div().mt(u(18.)).mb(u(4.)).text_color(c(theme(cx).muted)).child(wrap(t(cx, "empty.running"))));
+        }
+        for (i, terminal) in hidden.into_iter().enumerate() {
+            let id = terminal.id;
+            list = list.child(
+                super::palette::row(100 + i, false, cx)
+                    .aria_label(terminal.name.clone())
+                    .child(sign(terminal.mark, 14., cx))
+                    .child(cut(terminal.name).flex_1())
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx))),
+            );
+        }
+        if let Some(pane) = pane {
+            let close = button("close-empty", t(cx, "button.close"), Kind::Plain, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.focus_pane(pane, window, cx);
+                    this.close_pane(window, cx);
+                },
+            ));
+            list = list.child(div().mt(u(14.)).flex().child(close));
+        }
+        div().size_full().flex().items_center().justify_center().child(list)
+    }
+
+    // ---- over the terminals ----
+
+    fn draw_messages(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let card = if self.overlay.is_some() { None } else { self.draw_card(cx) };
+        if card.is_none() && self.messages.is_empty() {
+            return None;
+        }
+        let top = TITLE_HEIGHT + if self.has_band() { BAND_HEIGHT } else { 0. } + HEADER + 12.;
+        let out = div().absolute().right(u(12.));
+        let out = if self.overlay.is_some() { out.bottom(u(12.)) } else { out.top(u(top)) };
+        let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        out = out.children(card.map(|card| {
+            let room = Self::height(window) - top - 12.;
+            over(card, cx)
+                .max_h(u(room.max(120.)))
+                .max_w(u(Self::width(window) - 24.))
+                .overflow_y_scroll()
+                .track_scroll(&cx.global::<Stops>().scroll)
+        }));
+        for message in &self.messages {
+            out = out.child(self.draw_message(message, cx));
+        }
+        Some(out)
+    }
+
+    fn draw_message(&self, m: &super::shell::Message, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        let (id, about) = (m.serial(), m.about.clone());
+        let picture = match (&about, m.failure) {
+            (_, true) => Some(icon("sign-waiting", 14., c(t_.danger))),
+            (Some(about), _) => self.terminal(about).map(|x| sign(x.mark, 14., cx)),
+            _ => None,
+        };
+        let away = icon_button(("dismiss", id as usize), "close", t(cx, "button.close"), cx).on_click(cx.listener(
+            move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.dismiss(id, cx);
+            },
+        ));
+        div()
+            .id(("message", id as usize))
+            .role(Role::Status)
+            .aria_label(m.text.clone())
+            .occlude()
+            .max_w(u(460.))
+            .min_h(u(36.))
+            .pl(u(12.))
+            .pr(u(6.))
+            .py(u(6.))
+            .flex()
+            .items_center()
+            .gap(u(9.))
+            .bg(c(t_.raised))
+            .border_1()
+            .border_color(c(if m.failure { t_.danger } else { t_.border }))
+            .rounded(u(8.))
+            .children(picture)
+            .child(wrap(m.text.clone()))
+            .child(away)
+            .when_some(about, |d, about| {
+                d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss(id, cx);
+                    this.choose(&about, window, cx);
+                }))
+            })
+    }
+
+    fn draw_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let t_ = theme(cx);
+        let size = window.viewport_size();
+        let mut scrim = true;
+        // What does not fit under the title bar is scrolled to.
+        let overlay = self.overlay.as_ref()?;
+        let scroll = cx.global::<Stops>().scroll.clone();
+        let high = |from: f32, inner: Stateful<Div>| {
+            let inner = inner.max_h(u(Self::height(window) - TITLE_HEIGHT - from - 8.)).overflow_y_scroll();
+            // The settings scroll inside, beside their list of pages.
+            let inner = inner.when(!matches!(overlay, Overlay::Settings(_)), |d| d.track_scroll(&scroll));
+            high(from).child(inner.max_w(u(Self::width(window) - 16.)))
+        };
+        let inner = match overlay {
+            Overlay::Palette(palette) => high(20., over(self.draw_palette(palette, window, cx), cx)),
+            Overlay::New(new) => high(40., over(self.draw_new_terminal(new, cx), cx).track_focus(&self.panel)),
+            Overlay::Dialog(dialog) => high(40., over(self.draw_dialog(dialog, cx), cx)),
+            Overlay::End { id, name } => high(40., over(self.draw_end(id, name, cx), cx)),
+            Overlay::Share(form) => high(24., over(self.draw_share(form, cx), cx).track_focus(&self.panel)),
+            Overlay::LogOut => high(40., over(self.draw_log_out(cx), cx)),
+            Overlay::Settings(page) => {
+                let settings = over(self.draw_settings(*page, window, cx), cx);
+                div().absolute().inset_0().flex().items_center().justify_center().child(settings)
+            }
+            Overlay::Menu { items, at, chosen } => {
+                scrim = false;
+                // It opens inside the window whatever was clicked.
+                let length = |v: f32| px(v * Self::scale(window));
+                let height = length(items.len() as f32 * 28. + 10.);
+                let left = at.x.min(size.width - length(MENU_WIDTH + 8.)).max(px(4.));
+                let top = at.y.min(size.height - height - px(4.)).max(px(4.));
+                let menu = over(self.draw_menu(items, *chosen, cx), cx).track_focus(&self.panel);
+                div().absolute().left(left).top(top).child(menu)
+            }
+            Overlay::Questions(panel) => {
+                scrim = false;
+                let panel = over(self.draw_questions(panel, cx), cx).size_full().rounded(u(0.));
+                div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(420.)).max_w_full().child(panel)
+            }
+        };
+        let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);
+        Some(
+            div()
+                .id("overlay")
+                .absolute()
+                .inset_0()
+                // The title bar stays reachable: the marker of a connected browser is there.
+                .when(scrim, |d| d.top(u(TITLE_HEIGHT)).occlude().child(shade))
+                .child(inner.track_focus(&self.over))
+                .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx))),
+        )
+    }
+}
+
+/// In the middle, this far below the title bar.
+fn high(from: f32) -> Div {
+    div().absolute().inset_0().pt(u(from)).flex().justify_center().items_start()
+}
+
+/// A surface over the terminals. Clicks on it do not reach what is behind.
+fn over(child: Div, cx: &gpui::App) -> Stateful<Div> {
+    let t_ = theme(cx);
+    div()
+        .id("over")
+        .debug_selector(|| "over".to_owned())
+        .role(Role::Dialog)
+        .occlude()
+        .bg(c(t_.raised))
+        .border_1()
+        .border_color(c(t_.border))
+        .rounded(u(8.))
+        .overflow_hidden()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(child)
+}
+
+fn headline(text: SharedString) -> Div {
+    let mut font = ui_font(FontWeight::SEMIBOLD);
+    font.family = TITLE_FONT.into();
+    div().font(font).text_size(u(24.)).line_height(u(32.)).child(text)
+}
+
+fn control(id: &'static str, picture: &'static str, area: WindowControlArea, name: &str, cx: &gpui::App) -> Stateful<Div> {
+    let t_ = theme(cx);
+    let hover = if id == "close-window" { 0xC42B1C } else { t_.select };
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(t(cx, name))
+        .w(u(46.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(|d| d.bg(c(hover)))
+        .window_control_area(area)
+        .child(icon(picture, 10., c(t_.text)))
+}
+
+/// What is wrong with the service, and what to do.
+fn trouble_words(trouble: &Trouble, cx: &gpui::App) -> (SharedString, SharedString) {
+    match trouble {
+        Trouble::NoCore => (t(cx, "service.no_core"), t(cx, "service.no_core_what")),
+        Trouble::NotStarted(why) => (t(cx, "service.not_started"), tf(cx, "service.not_started_what", &[("why", why)])),
+        Trouble::Incompatible(version) => {
+            (t(cx, "service.incompatible"), tf(cx, "service.incompatible_what", &[("version", version)]))
+        }
+        Trouble::Lost => (t(cx, "service.lost"), t(cx, "service.lost_what")),
+    }
+}

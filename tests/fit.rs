@@ -1,0 +1,231 @@
+//! Every window in both languages, with the fonts of this computer: no text leaves its window,
+//! no label is cut and every button can be reached, also with larger text in Windows.
+#![cfg(windows)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use std::collections::HashMap;
+
+use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
+use serde_json::json;
+use support::*;
+use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
+use weavr_app::ui::shell::{Place, Shell, now_ms};
+use weavr_app::ui::style::ui_font;
+use weavr_app_model::text::{Lang, Texts};
+use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, UpdateView};
+
+type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
+
+const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+
+const WINDOWS: [(&str, Open); 13] = [
+    ("nothing", |s, window, cx| s.close_overlay(window, cx)),
+    ("commands", |s, window, cx| s.open_palette(window, cx)),
+    ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
+    ("rename", |s, window, cx| s.open_rename(window, cx)),
+    ("describe", |s, window, cx| s.open_describe(window, cx)),
+    ("project", |s, window, cx| s.open_project_field(window, cx)),
+    ("end", |s, window, cx| s.open_end(window, cx)),
+    ("create team", |s, window, cx| s.open_create_team(window, cx)),
+    ("join team", |s, window, cx| s.open_join_team(window, cx)),
+    ("invite", |s, window, cx| s.open_invite(window, cx)),
+    ("server", |s, window, cx| s.open_server(window, cx)),
+    ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
+    ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
+];
+
+struct Room {
+    lang: Lang,
+    scale: f32,
+    problems: Vec<String>,
+    /// Where the texts are that lie behind every window.
+    behind: HashMap<&'static str, Bounds<Pixels>>,
+}
+
+impl Room {
+    /// Looks at every text of the catalog that is on the screen now.
+    fn look(&mut self, place: &str, cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        let whole = cx.update(|window, _| Bounds { origin: Default::default(), size: window.viewport_size() });
+        let over = cx.debug_bounds("over");
+        // Its foot is inside the window: what is longer can be scrolled to.
+        if let Some(over) = over
+            && (over.bottom() > whole.bottom() || over.right() > whole.right() || over.left() < px(0.))
+        {
+            self.tell(place, &format!("the window itself: {over:?}"));
+        }
+        let texts = Texts::new(self.lang);
+        for key in texts.keys() {
+            let text = texts.get(key);
+            for how in ["button", "choice", "words", "cut"] {
+                let selector: &'static str = format!("{how} {text}").leak();
+                let Some(b) = cx.debug_bounds(selector) else { continue };
+                if over.is_none() {
+                    self.behind.insert(selector, b);
+                } else if self.behind.get(selector) == Some(&b) {
+                    continue;
+                }
+                let inside = over.filter(|o| o.contains(&b.origin)).unwrap_or(whole);
+                if b.right() > inside.right() + px(0.5) || b.size.width <= px(0.) {
+                    self.tell(place, &format!("{how} {key} leaves it by {:?}", b.right() - inside.right()));
+                }
+                let needs = self.width(&text, cx);
+                if how == "cut" && needs > b.size.width + px(1.) {
+                    self.tell(place, &format!("{key} is cut: {needs:?} in {:?}", b.size.width));
+                }
+            }
+        }
+    }
+
+    fn width(&self, text: &str, cx: &mut VisualTestContext) -> Pixels {
+        let run = gpui::TextRun { len: text.len(), font: ui_font(Default::default()), ..Default::default() };
+        cx.update(|window, _| window.text_system().shape_line(text.to_owned().into(), px(13. * self.scale), &[run], None).width)
+    }
+
+    fn tell(&mut self, place: &str, what: &str) {
+        self.problems.push(format!("{:?} x{} {place}: {what}", self.lang, self.scale));
+    }
+}
+
+#[test]
+fn every_text_has_the_room_it_needs() {
+    // Not the headless platform: its letters are all equally wide.
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, width, height) in
+            [(1., 1440., 900.), (1., 1000., 700.), (1.25, 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.)]
+        {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_at_all(&mut room, size(px(width), px(height)), &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    {
+        let (mut fake, shell, cx) = window_in(room.lang, cx);
+        cx.simulate_resize(window_size);
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        fake.show(cx);
+        room.look("first run", cx);
+        for page in [Page::Team, Page::Remote] {
+            shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+            fake.run(cx);
+            room.look(&format!("without an account, {page:?}"), cx);
+        }
+    }
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(window_size);
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    fake.log_in();
+    let label = "Firefox on Windows, at home".to_owned();
+    fake.look.older = true;
+    fake.look.remote = Some(RemoteStatus {
+        on: true,
+        connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1 }],
+        browsers: vec![RemoteBrowser { id: "b1".into(), label, paired_at_ms: 1, last_used_at_ms: 1 }],
+        ..RemoteStatus::default()
+    });
+    fake.question(|q| q["question"] = json!("Which table holds refunds, and may I add a column to it? ".repeat(3)));
+    fake.newer = UpdateView {
+        automatic: true,
+        running: "0.1.0+aaaaaaa".into(),
+        installed: Some("0.1.0+bbbbbbb".into()),
+        available: Some("0.1.0+ccccccc".into()),
+        checked_at_ms: now_ms(),
+        problem: None,
+    };
+    fake.show(cx);
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(std::rc::Rc::new(|| false));
+        s.app_replaced("9.9.9+bbbbbbb".into(), cx);
+    });
+    // Without the card nothing lies over the terminals: that is what is behind the others.
+    shell.update(cx, |s, cx| {
+        s.card = None;
+        cx.notify();
+    });
+    room.look("terminals", cx);
+    // Seen once; it lies beside the other windows, not in them.
+    shell.update(cx, |s, _| s.messages.clear());
+    fake.show(cx);
+    for (name, open) in WINDOWS {
+        shell.update_in(cx, open);
+        fake.run(cx);
+        room.look(name, cx);
+    }
+    // Opened in the farthest corner: a menu comes back into the window by itself.
+    let corner = point(px(5000.), px(5000.));
+    shell.update_in(cx, |s, window, cx| {
+        let id = s.terminals[0].id.clone();
+        s.open_terminal_menu(&id, corner, window, cx);
+    });
+    room.look("menu of a terminal", cx);
+    shell.update_in(cx, |s, window, cx| {
+        let project = std::path::PathBuf::from("C:/code/shop-api");
+        s.open_menu(vec![MenuItem::RenameProject(project.clone()), MenuItem::ForgetProject(project)], corner, window, cx);
+    });
+    room.look("menu of a project", cx);
+    for page in PAGES {
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+        fake.run(cx);
+        room.look(&format!("{page:?}"), cx);
+    }
+    for code in ["update_not_writable", "update_broken", "update_managed"] {
+        fake.newer.problem = Some(code.into());
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
+        fake.run(cx);
+        room.look(code, cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    fake.run(cx);
+    room.look("share", cx);
+    // The widest share there is: it has the longest warnings.
+    shell.update(cx, |s, cx| {
+        if let Some(Overlay::Share(form)) = &mut s.overlay {
+            form.choose(weavr_app_model::share::Who::Everyone);
+            form.place = form.places.len() - 1;
+            form.length = weavr_app_model::share::LENGTHS.len() - 1;
+            form.automatic = true;
+        }
+        cx.notify();
+    });
+    room.look("widest share", cx);
+    assert!(fake.count(|r| matches!(r, Request::Grant { .. })) == 0);
+    shell.update_in(cx, |s, window, cx| {
+        s.close_overlay(window, cx);
+        s.say_refusal("update_not_writable", cx);
+    });
+    room.look("message", cx);
+}
+
+/// With large text the buttons are below what is seen. Nobody shares without seeing the button.
+#[gpui::test]
+fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(1.5, window, cx));
+    fake.log_in();
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    fake.run(cx);
+    let seen = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let (over, share) = (cx.debug_bounds("over").unwrap(), cx.debug_bounds("button Share").unwrap());
+        share.bottom() <= over.bottom() && share.top() >= over.top()
+    };
+    assert!(!seen(cx), "it opens at its top");
+    press(cx, "shift-tab");
+    assert!(seen(cx), "the last part has the keyboard");
+    press(cx, "pageup");
+    assert!(!seen(cx), "it can be read again without moving the keyboard");
+    press(cx, "pagedown");
+    assert!(seen(cx));
+}

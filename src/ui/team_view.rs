@@ -1,0 +1,360 @@
+//! The account and the team: a page of the settings. Nothing here is needed for local work
+//! (WR-PRD-01), and nothing is asked of the server before a person opens this page or shares.
+use std::time::Duration;
+
+use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
+use weavr_app_model::text::printable;
+use weavr_client::{LinkState, Request, Response};
+
+use super::column::ago;
+use super::overlay::{Overlay, Page};
+use super::parts::{Kind, button, cut, icon, small, wrap};
+use super::settings_view::note;
+use super::shell::{Shell, now_ms, refusal};
+use super::style::{c, mono_font, t, tf, theme, u};
+
+/// Where an account lives unless another server is named.
+const SERVER: &str = "https://app.weavr.dev";
+
+/// A login that waits for its owner to confirm the code in a browser.
+pub struct Login {
+    pub code: String,
+    pub address: String,
+}
+
+/// What is known of the account's teams. It is what the server said at `seen_ms`.
+#[derive(Default)]
+pub struct Desk {
+    server: Option<String>,
+    pub login: Option<Login>,
+    /// The number of the login that is waited for; the wait for any other ends.
+    waits: u64,
+    teams: Vec<Team>,
+    active: Option<String>,
+    members: Vec<(String, &'static str)>,
+    theirs: Vec<Theirs>,
+    seen_ms: Option<i64>,
+    pub loading: bool,
+    pub trouble: Option<SharedString>,
+    /// The link of an invite that was just made.
+    pub invite: Option<String>,
+}
+
+impl Desk {
+    /// The team one works with here; in a single one that is it.
+    pub fn team(&self) -> Option<&Team> {
+        let active = self.teams.iter().find(|t| Some(&t.id) == self.active.as_ref());
+        active.or_else(|| self.teams.first().filter(|_| self.teams.len() == 1))
+    }
+
+    /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).
+    pub fn server(&self) -> String {
+        let named = || std::env::var("WEAVR_SERVER").ok().filter(|s| !s.is_empty());
+        self.server.clone().or_else(named).unwrap_or_else(|| SERVER.to_owned())
+    }
+
+    pub fn use_server(&mut self, typed: &str) {
+        let typed = typed.trim().trim_end_matches('/');
+        let whole = if typed.contains("://") { typed.to_owned() } else { format!("https://{typed}") };
+        self.server = (!typed.is_empty()).then_some(whole);
+    }
+}
+
+impl Shell {
+    /// Whether this computer has an account that still works.
+    pub fn logged_in(&self) -> bool {
+        self.look.account.is_some() && !matches!(self.look.link, Some(LinkState::Removed | LinkState::CredentialMissing))
+    }
+
+    /// Everybody else in the team.
+    pub fn teammates(&self) -> Vec<String> {
+        let me = self.look.account.as_ref().map(|a| a.login.to_lowercase());
+        let others = self.desk.members.iter().map(|(login, _)| login);
+        others.filter(|login| Some(login.to_lowercase()) != me).cloned().collect()
+    }
+
+    /// Asks the server for the teams, then for the members of the active one and what is shared.
+    pub fn load_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.logged_in() || self.desk.loading {
+            return;
+        }
+        self.desk.loading = true;
+        self.desk.trouble = None;
+        self.try_ask(Request::Teams, window, cx, |this, reply, window, cx| {
+            match reply {
+                Ok(Response::Teams { teams: list, active }) => {
+                    this.desk.teams = teams(&list);
+                    this.desk.active = active;
+                }
+                Ok(_) => {}
+                Err(code) => return this.team_trouble(&code, cx),
+            }
+            let Some(team) = this.desk.team().map(|t| t.id.clone()) else {
+                this.desk.members.clear();
+                return this.team_seen();
+            };
+            this.try_ask(Request::TeamMembers { team }, window, cx, |this, reply, window, cx| {
+                match reply {
+                    Ok(Response::Json { value }) => this.desk.members = members(&value),
+                    Ok(_) => {}
+                    Err(code) => return this.team_trouble(&code, cx),
+                }
+                this.try_ask(Request::TeamSessions, window, cx, |this, reply, _, cx| match reply {
+                    Ok(Response::Json { value }) => {
+                        this.desk.theirs = theirs(&value);
+                        this.team_seen();
+                    }
+                    Ok(_) => this.team_seen(),
+                    Err(code) => this.team_trouble(&code, cx),
+                });
+            });
+        });
+        cx.notify();
+    }
+
+    fn team_seen(&mut self) {
+        self.desk.loading = false;
+        self.desk.seen_ms = Some(now_ms());
+    }
+
+    fn team_trouble(&mut self, code: &str, cx: &mut Context<Self>) {
+        self.desk.loading = false;
+        self.desk.trouble = Some(refusal(code, cx));
+    }
+
+    // ---- logging in and out ----
+
+    fn log_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into());
+        let request = Request::LoginStart { server: self.desk.server(), name, dev: None, replace_removed: true };
+        self.desk.trouble = None;
+        self.desk.waits += 1;
+        let number = self.desk.waits;
+        self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
+            Ok(Response::LoginStarted { login, user_code, verification_uri }) if this.desk.waits == number => {
+                this.desk.login = Some(Login { code: printable(&user_code), address: printable(&verification_uri) });
+                this.open_address(cx);
+                this.wait_for_login(login, number, 1000, window, cx);
+            }
+            Ok(_) => {}
+            Err(code) => this.team_trouble(&code, cx),
+        });
+    }
+
+    fn open_address(&mut self, cx: &mut Context<Self>) {
+        let Some(address) = self.desk.login.as_ref().map(|l| l.address.clone()) else { return };
+        if safe_address(&address) {
+            cx.open_url(&address);
+        } else {
+            self.desk.trouble = Some(t(cx, "team.unsafe_address"));
+        }
+    }
+
+    /// Asks again and again whether the code was confirmed, until it was or nobody waits.
+    fn wait_for_login(&mut self, login: String, number: u64, after_ms: u64, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(after_ms.clamp(500, 30_000))).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.desk.waits != number {
+                    return;
+                }
+                let request = Request::LoginWait { login: login.clone() };
+                this.try_ask(request, window, cx, move |this, reply, window, cx| {
+                    if this.desk.waits != number {
+                        return;
+                    }
+                    match reply {
+                        Ok(Response::LoginWaiting { again_in_ms }) => this.wait_for_login(login, number, again_in_ms, window, cx),
+                        Ok(Response::LoggedIn { account }) => {
+                            this.desk = Desk { server: this.desk.server.take(), waits: number, ..Desk::default() };
+                            this.look.account = Some(*account);
+                            this.look.link = Some(LinkState::Connecting);
+                            this.load_team(window, cx);
+                        }
+                        Ok(_) => this.desk.login = None,
+                        Err(code) => {
+                            this.desk.login = None;
+                            this.team_trouble(&code, cx);
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        self.desk.waits += 1;
+        self.desk.login = None;
+        cx.notify();
+    }
+
+    fn log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_page(Page::Team, window, cx);
+        self.ask(Request::Logout, window, cx, |this, reply, _, cx| {
+            this.desk = Desk { server: this.desk.server.take(), waits: this.desk.waits + 1, ..Desk::default() };
+            this.look.account = None;
+            let told = !matches!(reply, Response::LoggedOut { relay: Some(_) });
+            let key = if told { "team.logged_out" } else { "team.logged_out_only_here" };
+            this.say(t(cx, key), None, !told, cx);
+        });
+    }
+
+    pub fn draw_log_out(&self, cx: &mut Context<Self>) -> Div {
+        let yes = button("log-out-yes", t(cx, "team.log_out"), Kind::Danger, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.log_out(window, cx)));
+        self.draw_sure(t(cx, "team.log_out_title"), t(cx, "team.log_out_what"), yes, cx)
+    }
+
+    // ---- the page ----
+
+    fn copy_button(&self, id: &'static str, label: &str, text: String, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        button(id, t(cx, label), Kind::Plain, cx).on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            this.say(t(cx, "team.copied"), None, false, cx);
+        }))
+    }
+
+    fn act_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        kind: Kind,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> AnyElement {
+        button(id, t(cx, label), kind, cx)
+            .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
+            .into_any_element()
+    }
+
+    pub fn draw_team(&self, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let trouble = self.desk.trouble.clone().map(|text| {
+            let sign = div().pt(u(1.)).child(icon("sign-waiting", 14., c(t_.danger)));
+            div().py(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1().line_height(u(18.)))
+        });
+        let page = div().children(trouble);
+        if let Some(login) = &self.desk.login {
+            return page.child(self.draw_login(login, cx));
+        }
+        let lost = match self.look.link {
+            Some(LinkState::Removed) => Some("team.removed"),
+            Some(LinkState::CredentialMissing) => Some("team.no_credential"),
+            _ => None,
+        };
+        let Some(account) = self.look.account.clone().filter(|_| lost.is_none()) else {
+            let log_in = self.act_button("log-in", "team.log_in", Kind::Main, cx, Self::log_in);
+            let other = self.act_button("other-server", "team.other_server", Kind::Plain, cx, Self::open_server);
+            let server = self.desk.server();
+            let server = server.strip_prefix("https://").unwrap_or(&server);
+            return page
+                .child(note(t(cx, lost.unwrap_or("team.about")), cx))
+                .child(div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(log_in).child(other))
+                .child(small(cx).mt(u(10.)).child(format!("{}: {server}", t(cx, "team.server"))));
+        };
+        let who = [("login", account.login.as_str()), ("device", account.device_name.as_str())];
+        let mut page = page.child(note(tf(cx, "team.logged_in_as", &who), cx));
+        if let Some(LinkState::Disconnected { .. }) = self.look.link {
+            page = page.child(note(t(cx, "team.is_offline"), cx));
+        }
+        page = page.child(self.draw_team_itself(cx));
+        let theirs: Vec<_> = self.desk.theirs.iter().enumerate().map(|(i, s)| self.draw_theirs(i, s, cx)).collect();
+        let held = self.draw_held(self.shares.all(), cx);
+        let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));
+        page = page.child(heading("team.you_share", cx)).children(none(held.is_empty(), "team.nothing_yours", cx)).children(held);
+        if self.desk.team().is_some() {
+            let empty = none(theirs.is_empty() && !self.desk.loading, "team.nothing_shared", cx);
+            page = page.child(heading("team.shared_with_you", cx)).children(empty).children(theirs);
+        }
+        let seen = match self.desk.seen_ms {
+            _ if self.desk.loading => t(cx, "team.loading"),
+            Some(ms) => tf(cx, "team.seen", &[("when", &ago(ms, now_ms(), cx))]),
+            None => SharedString::default(),
+        };
+        let reload = self.act_button("reload", "team.reload", Kind::Plain, cx, Self::load_team);
+        let log_out = self.act_button("log-out", "team.log_out", Kind::Plain, cx, |this, window, cx| {
+            this.open_overlay(Overlay::LogOut, window, cx);
+        });
+        let foot = div().mt(u(18.)).flex().flex_wrap().items_center().gap(u(8.)).child(small(cx).flex_1().child(seen));
+        page.child(foot.child(reload).child(log_out))
+    }
+
+    fn draw_login(&self, login: &Login, cx: &mut Context<Self>) -> Div {
+        let what = tf(cx, "team.code_what", &[("address", &login.address)]);
+        let code = div().font(mono_font(true, false)).text_size(u(26.)).line_height(u(36.)).child(login.code.clone());
+        let open = self.act_button("open-page", "team.open_page", Kind::Main, cx, |this, _, cx| this.open_address(cx));
+        let copy = self.copy_button("copy-code", "team.copy_code", login.code.clone(), cx);
+        let stop = self.act_button("stop", "team.stop", Kind::Plain, cx, |this, _, cx| this.stop_waiting(cx));
+        div()
+            .child(note(what, cx))
+            .child(div().mt(u(4.)).p(u(14.)).bg(c(theme(cx).screen)).rounded(u(5.)).child(code))
+            .child(note(t(cx, "team.code_wait"), cx))
+            .child(div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(open).child(copy).child(stop))
+    }
+
+    fn draw_team_itself(&self, cx: &mut Context<Self>) -> Div {
+        let create = self.act_button("create-team", "team.create", Kind::Plain, cx, Self::open_create_team);
+        let join = self.act_button("join-team", "team.join", Kind::Plain, cx, Self::open_join_team);
+        let mut actions = vec![create, join];
+        let mut out = div();
+        let team = self.desk.team();
+        match team {
+            Some(team) => {
+                out = out.child(heading_text(team.name.clone().into(), cx));
+                for (login, role) in &self.desk.members {
+                    let row = div().h(u(28.)).flex().items_center().gap(u(10.)).child(cut(format!("@{login}")).flex_1());
+                    out = out.child(row.child(small(cx).flex_none().child(wrap(t(cx, role)))));
+                }
+                if team.invites {
+                    actions.insert(0, self.act_button("invite", "team.invite", Kind::Plain, cx, Self::open_invite));
+                }
+            }
+            None if self.desk.seen_ms.is_none() => return out,
+            None => {
+                let key = if self.desk.teams.is_empty() { "team.none" } else { "team.choose" };
+                out = out.child(note(t(cx, key), cx));
+            }
+        }
+        for (i, other) in self.desk.teams.iter().filter(|x| Some(&x.id) != team.map(|t| &t.id)).enumerate() {
+            let id = other.id.clone();
+            let take = self.act_button(("use-team", i), "team.use", Kind::Plain, cx, move |this, window, cx| {
+                this.ask(Request::TeamUse { team: id.clone() }, window, cx, |this, _, window, cx| this.load_team(window, cx));
+            });
+            out = out.child(div().py(u(5.)).flex().items_center().child(cut(other.name.clone()).flex_1()).child(take));
+        }
+        if let Some(link) = &self.desk.invite {
+            let copy = self.copy_button("copy-link", "team.copy_link", link.clone(), cx);
+            let words = div().flex_1().min_w_0().child(wrap(t(cx, "team.invited"))).child(small(cx).child(cut(link.clone())));
+            let row = div().mt(u(8.)).p(u(12.)).bg(c(theme(cx).screen)).rounded(u(5.)).flex().items_center().gap(u(12.));
+            out = out.child(row.child(words).child(copy));
+        }
+        out.child(div().mt(u(10.)).flex().flex_wrap().gap(u(8.)).children(actions))
+    }
+
+    /// Somebody else's terminal always says whose it is and where (WR-UI-02).
+    fn draw_theirs(&self, i: usize, share: &Theirs, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let what = small(cx).child(cut(format!("{} · {}", share.device, t(cx, share.state))));
+        let words = div().flex_1().min_w_0().child(cut(format!("@{} · {}", share.owner, share.name))).child(what);
+        let copy = share.ask_command().map(|command| {
+            button(("copy-ask", i), t(cx, "team.copy_ask"), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                    this.say(t(cx, "team.copied"), None, false, cx);
+                },
+            ))
+        });
+        let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
+        row.child(icon("terminal", 14., c(t_.muted))).child(words).children(copy)
+    }
+}
+
+fn heading(key: &str, cx: &gpui::App) -> Div {
+    heading_text(t(cx, key), cx)
+}
+
+fn heading_text(text: SharedString, _: &gpui::App) -> Div {
+    div().mt(u(18.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(text)
+}

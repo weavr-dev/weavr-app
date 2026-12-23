@@ -1,0 +1,10 @@
+Weavr App
+Copyright 2026 The Weavr authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The logo and the icons in assets/ were drawn for Weavr. No font is part of this repository or of
+the program: the app uses fonts that come with Windows.
+
+The program contains Rust crates under licences of their own. packaging/third_party.py writes
+their names, versions and licence texts into THIRD-PARTY.txt, which is delivered with the program.

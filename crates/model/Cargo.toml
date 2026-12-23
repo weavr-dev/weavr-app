@@ -1,0 +1,16 @@
+[package]
+name = "weavr-app-model"
+description = "What the Weavr app decides without a window: texts, colours, shortcuts, the tree, the round"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+weavr-types.workspace = true
+
+[lints]
+workspace = true

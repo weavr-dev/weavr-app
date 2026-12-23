@@ -1,0 +1,252 @@
+//! Teammates' questions: the card over the terminals and the panel. Nothing here takes the
+//! keyboard by itself, and yes is said only where everything is shown (WR-UI-03).
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use weavr_app_model::questions::{Question, State, Way};
+use weavr_client::Request;
+
+use super::overlay::{Overlay, QuestionsPanel};
+use super::parts::{Kind, button, cut, icon, line, small, wrap};
+use super::shell::{Shell, now_ms};
+use super::style::{c, t, tf, theme, u};
+
+/// Buttons do nothing this long after a question appears: a click or key may have been meant
+/// for what was there before.
+const NOT_YET: Duration = Duration::from_millis(500);
+/// Longer questions are read in the panel before they are answered.
+const CARD_LETTERS: usize = 240;
+const CARD_LINES: usize = 5;
+
+impl Shell {
+    pub fn questions_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(Overlay::Questions(panel)) = &mut self.overlay else { return false };
+        let at = self.questions.iter().position(|q| Some(&q.id) == panel.chosen.as_ref());
+        let next = match (key, at) {
+            ("up", Some(at)) => at.saturating_sub(1),
+            ("down", Some(at)) => (at + 1).min(self.questions.len() - 1),
+            ("up" | "down", None) => 0,
+            _ => return false,
+        };
+        *panel = QuestionsPanel { chosen: self.questions.get(next).map(|q| q.id.clone()), since: Instant::now() };
+        cx.notify();
+        true
+    }
+
+    /// Leaves a question for later; it stays in the panel.
+    fn put_aside(&mut self, id: &str, updated: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.later.insert(id.to_owned(), updated);
+        self.card = self.waiting_question().map(|q| (q.id.clone(), Instant::now()));
+        if self.overlay.is_some() {
+            self.close_overlay(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Says yes or no, unless the question has just appeared or is another one by now.
+    fn decide(&mut self, since: Instant, seen: &Question, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        let same = self.questions.iter().any(|q| q == seen);
+        if since.elapsed() >= NOT_YET && same {
+            self.ask(request, window, cx, |_, _, _, _| {});
+        }
+    }
+
+    /// Who, from which computer, for which terminal, may do what, until when.
+    fn draw_facts(&self, q: &Question, cx: &Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let project = self.terminal(&q.terminal_id).map(|x| self.project_of(x));
+        let known = |s: &str| if s.trim().is_empty() { t(cx, "questions.unknown") } else { SharedString::from(s.to_owned()) };
+        let terminal = match &project {
+            Some(project) => tf(cx, "questions.in", &[("terminal", &q.terminal), ("project", project)]),
+            None => known(&q.terminal),
+        };
+        let ends = if q.expires_ms > 0 { left(q.expires_ms - now_ms(), cx) } else { t(cx, "questions.unknown") };
+        let mut facts = small(cx).text_color(c(t_.text));
+        for (key, value) in [
+            ("questions.from", known(&q.from)),
+            ("questions.device", known(&q.device)),
+            ("questions.for", terminal),
+            ("questions.may", t(cx, "questions.ask_agent")),
+            ("questions.ends", ends),
+        ] {
+            let name = div().w(u(84.)).flex_none().text_color(c(t_.muted)).child(wrap(t(cx, key)));
+            facts = facts.child(div().flex().line_height(u(19.)).child(name).child(cut(value).flex_1()));
+        }
+        facts
+    }
+
+    fn draw_text(&self, text: SharedString, cx: &Context<Self>) -> Div {
+        div().my(u(12.)).pl(u(12.)).border_l_2().border_color(c(theme(cx).border)).line_height(u(20.)).child(text)
+    }
+
+    /// Small, at the top right, never with the keyboard. None of its buttons is suggested.
+    pub fn draw_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let t_ = theme(cx);
+        let (_, since) = self.card.clone()?;
+        let q = self.waiting_question()?.clone();
+        let waiting = self.questions.iter().filter(|q| q.needs_owner()).count();
+        let title = if q.state == State::Asked { "questions.question_from" } else { "questions.answer_for" };
+        let short = q.text.chars().count() <= CARD_LETTERS && q.text.lines().count() <= CARD_LINES;
+        let can_accept = short && q.can_be_accepted();
+        let text = if short { q.text.clone() } else { q.text.chars().take(CARD_LETTERS).collect::<String>() + "…" };
+        let (later, no, yes, read) = (q.clone(), q.clone(), q.clone(), q.id.clone());
+
+        let mut buttons = div().mt(u(13.)).flex().flex_wrap().gap(u(8.)).child(
+            card_button("card-later", "questions.later", cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.put_aside(&later.id, later.updated_ms, window, cx))),
+        );
+        if q.state == State::Asked {
+            buttons = buttons.child(card_button("card-decline", "questions.decline", cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.decide(since, &no, Request::InboxDecline { request_id: no.id.clone() }, window, cx);
+                },
+            )));
+        }
+        buttons = buttons.child(if can_accept {
+            card_button("card-accept", "questions.accept", cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.decide(since, &yes, Request::InboxAccept { request_id: yes.id.clone() }, window, cx);
+            }))
+        } else {
+            card_button("card-read", "questions.read", cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(read.clone()), window, cx)))
+        });
+
+        let head = div().flex().items_center().gap(u(8.)).mb(u(10.)).child(icon("question", 16., c(t_.warning)));
+        let head = head.child(cut(tf(cx, title, &[("who", &q.from)])).flex_1().font_weight(FontWeight::SEMIBOLD));
+        let more =
+            (waiting > 1).then(|| small(cx).flex_none().child(wrap(tf(cx, "questions.of", &[("n", &waiting.to_string())]))));
+        let card = div().w(u(380.)).max_w_full().px(u(16.)).py(u(14.)).child(head.children(more)).child(self.draw_facts(&q, cx));
+        let consequence = can_accept.then(|| small(cx).child(wrap(way(&q, cx))));
+        Some(card.child(self.draw_text(text.into(), cx)).children(consequence).child(buttons))
+    }
+
+    pub fn draw_questions(&self, panel: &QuestionsPanel, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let mut list = div().id("questions-list").max_h(u(200.)).overflow_y_scroll().flex_none();
+        for (i, q) in self.questions.iter().enumerate() {
+            let id = q.id.clone();
+            let word = state(q, cx);
+            list = list.child(
+                super::palette::row(i, Some(&q.id) == panel.chosen.as_ref(), cx)
+                    .aria_label(format!("{} {} {word}", q.from, q.terminal))
+                    .child(icon("question", 14., c(if q.needs_owner() { t_.warning } else { t_.muted })))
+                    .child(cut(format!("{} · {}", q.from, q.terminal)).flex_none().max_w(u(200.)))
+                    .child(cut(word).flex_1().text_color(c(t_.muted)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(id.clone()), window, cx))),
+            );
+        }
+        let out = div().size_full().px(u(20.)).py(u(16.)).flex().flex_col().child(self.draw_title(t(cx, "questions.title"), cx));
+        match self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref()) {
+            Some(q) => out.child(list).child(line(cx).my(u(12.))).child(self.draw_question(q, panel.since, cx)),
+            None => {
+                let none = wrap(t(cx, "questions.none")).flex_1().line_height(u(19.)).text_color(c(t_.muted));
+                out.child(list).child(none).child(div().flex().child(div().flex_1()).child(self.draw_cancel(cx)))
+            }
+        }
+    }
+
+    fn draw_question(&self, q: &Question, since: Instant, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let (later, no, yes) = (q.clone(), q.clone(), q.clone());
+        let is_draft = matches!(q.state, State::Draft(_));
+        let answer = match &q.state {
+            State::Draft(text) | State::Sent(text) if !text.is_empty() => Some(text.clone()),
+            _ => None,
+        };
+        let below = match &q.state {
+            State::Asked => Some(way(q, cx)),
+            State::Draft(_) => Some(t(cx, "questions.cannot_take_back")),
+            State::Answering(_) if q.queued => Some(t(cx, "questions.queued")),
+            State::Ended(_, why) => why.clone().map(SharedString::from),
+            _ => None,
+        };
+        let mut content = div()
+            .id("question")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(self.draw_facts(q, cx))
+            .child(self.draw_text(q.text.clone().into(), cx));
+        if let Some(answer) = answer {
+            content = content
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "questions.answer"))))
+                .child(self.draw_text(answer.into(), cx));
+        }
+        content = content.children(below.map(|text| wrap(text).line_height(u(18.)).text_color(c(t_.muted))));
+
+        // The keyboard starts on the button that changes nothing.
+        let leave = t(cx, if q.needs_owner() { "questions.later" } else { "button.close" });
+        let leave = button("later", leave, Kind::Plain, cx)
+            .track_focus(&self.panel)
+            .on_click(cx.listener(move |this, _, window, cx| this.put_aside(&later.id, later.updated_ms, window, cx)));
+        let mut buttons = div().mt(u(14.)).flex().flex_wrap().gap(u(8.)).child(leave);
+        if q.needs_owner() {
+            let key = if is_draft { "questions.discard" } else { "questions.decline" };
+            buttons =
+                buttons.child(button("no", t(cx, key), Kind::Plain, cx).on_click(cx.listener(move |this, _, window, cx| {
+                    let request_id = no.id.clone();
+                    let request =
+                        if is_draft { Request::InboxDiscard { request_id } } else { Request::InboxDecline { request_id } };
+                    this.decide(since, &no, request, window, cx);
+                })));
+        }
+        buttons = buttons.child(div().flex_1());
+        if is_draft || q.can_be_accepted() {
+            let key = if is_draft { "questions.send" } else { "questions.accept" };
+            buttons =
+                buttons.child(button("yes", t(cx, key), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {
+                    let request_id = yes.id.clone();
+                    let request = if is_draft {
+                        Request::InboxRelease { request_id, text: None }
+                    } else {
+                        Request::InboxAccept { request_id }
+                    };
+                    this.decide(since, &yes, request, window, cx);
+                })));
+        }
+        div().flex_1().min_h_0().flex().flex_col().child(content).child(buttons)
+    }
+}
+
+fn card_button(id: &'static str, key: &str, cx: &gpui::App) -> gpui::Stateful<Div> {
+    button(id, t(cx, key), Kind::Plain, cx)
+}
+
+/// What a yes will do.
+fn way(q: &Question, cx: &gpui::App) -> SharedString {
+    let key = match q.way {
+        Way::Live => "questions.way_live",
+        Way::Copy => "questions.way_copy",
+        Way::None => "questions.way_none",
+    };
+    tf(cx, key, &[("terminal", &q.terminal), ("who", &q.from)])
+}
+
+fn state(q: &Question, cx: &gpui::App) -> SharedString {
+    let key = match &q.state {
+        State::Asked => "questions.asked",
+        State::Answering(_) => "questions.answering",
+        State::Draft(_) => "questions.draft",
+        State::Sent(_) => "questions.sent",
+        State::Ended(how, _) => match how.as_str() {
+            "declined" => "questions.declined",
+            "discarded" => "questions.discarded",
+            "expired" => "questions.expired",
+            "cancelled" => "questions.cancelled",
+            "revoked" => "questions.revoked",
+            _ => "questions.failed",
+        },
+    };
+    t(cx, key)
+}
+
+/// How long something still lasts.
+pub fn left(ms: i64, cx: &gpui::App) -> SharedString {
+    let minutes = ms.max(0) / 60_000;
+    match minutes {
+        0 => t(cx, "questions.soon"),
+        1..120 => tf(cx, "questions.in_minutes", &[("n", &minutes.to_string())]),
+        120..2880 => tf(cx, "questions.in_hours", &[("n", &(minutes / 60).to_string())]),
+        _ => tf(cx, "questions.in_days", &[("n", &(minutes / 1440).to_string())]),
+    }
+}

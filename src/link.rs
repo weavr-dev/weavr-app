@@ -1,0 +1,493 @@
+//! The app's side of the local channel. The calls need a Tokio reactor and the interface has an
+//! executor of its own, so everything here runs on a small runtime; the interface sees only
+//! channels and shared screens. In tests the other ends of the channels are the service.
+use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot};
+use weavr_client::{
+    Account, AttachEvent, ConnectError, Connection, Held, LinkState, RemoteStatus, Request, Response, SessionView, StatePaths,
+    WorkspaceView, connect, connect_or_start, held_grants, load_account,
+};
+
+/// Lines kept above the screen of a terminal.
+const HISTORY: usize = 10_000;
+/// How often the service is asked how things are.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How often a lost service is looked for.
+pub const RETRY_EVERY: Duration = Duration::from_secs(4);
+
+/// What the app shows, as one look found it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Look {
+    pub sessions: Vec<SessionView>,
+    pub workspaces: Vec<WorkspaceView>,
+    /// As the service words them; `None` if it does not know the request.
+    pub agents: Option<Value>,
+    pub questions: Option<Value>,
+    pub remote: Option<RemoteStatus>,
+    pub link: Option<LinkState>,
+    /// `None`: local use (WR-PRD-01).
+    pub account: Option<Account>,
+    /// What this computer shares.
+    pub shares: Vec<Held>,
+    /// The running service may lack something this app asks for.
+    pub older: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trouble {
+    /// The program of the service was not found next to the app.
+    NoCore,
+    /// It was started and did not answer.
+    NotStarted(String),
+    /// It speaks another version of the local protocol.
+    Incompatible(String),
+    /// It answered before and does not any more.
+    Lost,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    Starting,
+    Down(Trouble),
+    Look(Box<Look>),
+}
+
+/// A request and where its answer goes.
+pub type Ask = (Request, oneshot::Sender<Result<Response, String>>);
+
+/// What a view sends to its terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Send {
+    Input(Vec<u8>),
+    Resize(u16, u16),
+}
+
+/// A terminal's screen, written by the runtime and read by the interface.
+pub struct Screen {
+    parser: Mutex<vt100::Parser>,
+    /// A repaint was asked for and has not been drawn: much output asks only once a frame.
+    asked: AtomicBool,
+    /// The service cut the view, or the program ended.
+    pub ended: Mutex<Option<End>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Exited(Option<i32>),
+    CutOff,
+}
+
+impl Screen {
+    pub fn new() -> Arc<Screen> {
+        Arc::new(Screen {
+            parser: Mutex::new(vt100::Parser::new(cells(24), cells(80), HISTORY)),
+            asked: AtomicBool::new(false),
+            ended: Mutex::new(None),
+        })
+    }
+
+    pub fn parser(&self) -> MutexGuard<'_, vt100::Parser> {
+        self.parser.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Call it before reading the screen for a frame.
+    pub fn drawn(&self) {
+        self.asked.store(false, Relaxed);
+    }
+
+    pub fn end(&self) -> Option<End> {
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub fn cells(n: u16) -> NonZeroU16 {
+    NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN)
+}
+
+/// One attached view.
+pub struct Attachment {
+    pub screen: Arc<Screen>,
+    pub send: mpsc::UnboundedSender<Send>,
+    /// Something changed on the screen.
+    pub dirty: mpsc::UnboundedReceiver<()>,
+}
+
+/// What asks the runtime to attach a view.
+pub struct Attach {
+    pub id: String,
+    pub screen: Arc<Screen>,
+    pub from_view: mpsc::UnboundedReceiver<Send>,
+    pub dirty: mpsc::UnboundedSender<()>,
+}
+
+/// The interface's ends of the channels.
+#[derive(Clone)]
+pub struct Link {
+    asks: mpsc::UnboundedSender<Ask>,
+    attaches: mpsc::UnboundedSender<Attach>,
+    wake: mpsc::UnboundedSender<()>,
+}
+
+/// The service's ends.
+pub struct Ends {
+    pub asks: mpsc::UnboundedReceiver<Ask>,
+    pub attaches: mpsc::UnboundedReceiver<Attach>,
+    pub wake: mpsc::UnboundedReceiver<()>,
+}
+
+impl Link {
+    pub fn pair() -> (Link, Ends) {
+        let (asks, asks_rx) = mpsc::unbounded_channel();
+        let (attaches, attaches_rx) = mpsc::unbounded_channel();
+        let (wake, wake_rx) = mpsc::unbounded_channel();
+        (Link { asks, attaches, wake }, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx })
+    }
+
+    /// Sends a request; the answer arrives in the receiver, in the order of asking.
+    pub fn ask(&self, request: Request) -> oneshot::Receiver<Result<Response, String>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.asks.send((request, tx));
+        rx
+    }
+
+    pub fn attach(&self, id: &str) -> Attachment {
+        let screen = Screen::new();
+        let (send, from_view) = mpsc::unbounded_channel();
+        let (dirty_tx, dirty) = mpsc::unbounded_channel();
+        let _ = self.attaches.send(Attach { id: id.to_owned(), screen: screen.clone(), from_view, dirty: dirty_tx });
+        Attachment { screen, send, dirty }
+    }
+
+    /// Looks now instead of at the next second; starts the service if it is not there.
+    pub fn look_now(&self) {
+        let _ = self.wake.send(());
+    }
+}
+
+/// Serves the interface until it is gone. Returns at once.
+pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::UnboundedReceiver<Update> {
+    let (updates, out) = mpsc::unbounded_channel();
+    let Ends { mut asks, mut attaches, wake } = ends;
+    let times = Arc::new(AtomicU64::new(0));
+    runtime.spawn(watch(paths.clone(), wake, updates, times.clone()));
+    let (far, far_asks) = mpsc::unbounded_channel();
+    let (near, near_asks) = mpsc::unbounded_channel();
+    runtime.spawn(answer_all(paths.clone(), near_asks, times.clone()));
+    runtime.spawn(answer_all(paths.clone(), far_asks, times.clone()));
+    let (updating, update_asks) = mpsc::unbounded_channel();
+    runtime.spawn(answer_all(paths.clone(), update_asks, times));
+    runtime.spawn(async move {
+        while let Some(ask) = asks.recv().await {
+            let line = match &ask.0 {
+                // As long as a download takes: not even the team waits for that.
+                Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => &updating,
+                far_one if goes_far(far_one) => &far,
+                _ => &near,
+            };
+            let _ = line.send(ask);
+        }
+    });
+    let handle = runtime.clone();
+    runtime.spawn(async move {
+        while let Some(attach) = attaches.recv().await {
+            handle.spawn(show(paths.clone(), attach));
+        }
+    });
+    out
+}
+
+/// Requests for which the service asks its server. They can take a minute, and nothing local
+/// waits for them: they have a connection of their own.
+fn goes_far(request: &Request) -> bool {
+    use Request::*;
+    matches!(
+        request,
+        LoginStart { .. }
+            | LoginWait { .. }
+            | Logout
+            | AccountCheck
+            | Devices
+            | DeviceFind { .. }
+            | DeviceRename { .. }
+            | DeviceRemove { .. }
+            | Teams
+            | TeamFind { .. }
+            | TeamMembers { .. }
+            | TeamInvites { .. }
+            | TeamSessions
+            | TeamCreate { .. }
+            | TeamUse { .. }
+            | TeamJoin { .. }
+            | TeamInvite { .. }
+            | TeamUninvite { .. }
+            | TeamRole { .. }
+            | TeamRemove { .. }
+            | TeamLeave { .. }
+            | TeamTransfer { .. }
+            | TeamRename { .. }
+            | TeamDelete { .. }
+            | Grants
+            | Grant { .. }
+            | Revoke { .. }
+            | RevokeSession { .. }
+            | InboxAccept { .. }
+            | InboxDecline { .. }
+            | InboxRelease { .. }
+            | InboxDiscard { .. }
+    )
+}
+
+async fn answer_all(paths: StatePaths, mut asks: mpsc::UnboundedReceiver<Ask>, times: Arc<AtomicU64>) {
+    let mut open = None;
+    let mut of = 0;
+    while let Some((request, reply)) = asks.recv().await {
+        // A connection to the service of an earlier time is not worth trying.
+        let now = times.load(Relaxed);
+        if std::mem::replace(&mut of, now) != now {
+            open = None;
+        }
+        let _ = reply.send(answer(&paths, &mut open, request).await);
+    }
+}
+
+async fn answer(paths: &StatePaths, open: &mut Option<Connection>, request: Request) -> Result<Response, String> {
+    if open.is_none() {
+        *open = Some(connect(paths).await.map_err(|e| e.to_string())?);
+    }
+    let Some(conn) = open else { return Err(String::new()) };
+    // Not sent again after an error: the service may have done it already.
+    let reply = conn.call(request).await;
+    if reply.is_err() {
+        *open = None;
+    }
+    reply.map_err(|e| e.to_string())
+}
+
+async fn start(paths: &StatePaths) -> Result<Connection, Trouble> {
+    let app = std::env::current_exe().map_err(|e| Trouble::NotStarted(e.to_string()))?;
+    connect_or_start(paths, &app).await.map_err(trouble)
+}
+
+fn trouble(e: ConnectError) -> Trouble {
+    match e {
+        ConnectError::Incompatible { daemon_version } => Trouble::Incompatible(daemon_version),
+        ConnectError::ServiceMissing => Trouble::NoCore,
+        other => Trouble::NotStarted(other.to_string()),
+    }
+}
+
+/// Which looks the interface hears about: a change, and it again as often as the watch of the
+/// agents wants to see it before it believes it; a quiet service wakes nobody after that.
+#[derive(Default)]
+struct Told {
+    last: Option<Look>,
+    times: u8,
+}
+
+impl Told {
+    fn is_news(&mut self, look: &Look) -> bool {
+        if self.last.as_ref() != Some(look) {
+            self.last = Some(look.clone());
+            self.times = 0;
+        }
+        self.times = self.times.saturating_add(1);
+        self.times <= weavr_app_model::watch::SURE
+    }
+}
+
+async fn watch(
+    paths: StatePaths,
+    mut wake: mpsc::UnboundedReceiver<()>,
+    updates: mpsc::UnboundedSender<Update>,
+    times: Arc<AtomicU64>,
+) {
+    let mut may_start = true;
+    let mut was_up = false;
+    let mut told = Told::default();
+    let mut unknown = Unknown::default();
+    loop {
+        // A service that was stopped on purpose is not started again behind its owner's back:
+        // only at the beginning, and when the person asks.
+        let opened = if std::mem::take(&mut may_start) {
+            let _ = updates.send(Update::Starting);
+            start(&paths).await
+        } else {
+            connect(&paths).await.map_err(|e| match e {
+                ConnectError::Incompatible { .. } => trouble(e),
+                _ if was_up => Trouble::Lost,
+                other => trouble(other),
+            })
+        };
+        match opened {
+            Ok(mut conn) => {
+                was_up = true;
+                times.fetch_add(1, Relaxed);
+                while let Ok(look) = look(&paths, &mut conn, &mut unknown).await {
+                    if told.is_news(&look) && updates.send(Update::Look(Box::new(look))).is_err() {
+                        return;
+                    }
+                    if let Ok(None) = tokio::time::timeout(LOOK_EVERY, wake.recv()).await {
+                        return;
+                    }
+                }
+                told = Told::default();
+                unknown = Unknown::default();
+                if updates.send(Update::Down(Trouble::Lost)).is_err() {
+                    return;
+                }
+            }
+            Err(trouble) => {
+                if updates.send(Update::Down(trouble)).is_err() {
+                    return;
+                }
+            }
+        }
+        match tokio::time::timeout(RETRY_EVERY, wake.recv()).await {
+            Ok(Some(())) => may_start = true,
+            Ok(None) => return,
+            Err(_) => {}
+        }
+    }
+}
+
+/// Requests an older service does not know; they are not asked again.
+#[derive(Default)]
+struct Unknown {
+    agents: bool,
+    questions: bool,
+    remote: bool,
+    shares: bool,
+}
+
+async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) -> Result<Look, ConnectError> {
+    let mut look = Look { older: conn.is_older(), ..Look::default() };
+    if let Response::Sessions { sessions } = conn.call(Request::ListSessions).await? {
+        look.sessions = sessions;
+    }
+    if let Response::Workspaces { workspaces } = conn.call(Request::ListWorkspaces).await? {
+        look.workspaces = workspaces;
+    }
+    let old = |r: &Response| matches!(r, Response::Error { code } if code == "invalid_request" || code == "unsupported_request");
+    if !unknown.agents {
+        let reply = conn.call(Request::AgentStages).await?;
+        unknown.agents = old(&reply);
+        if let Response::Json { value } = reply {
+            look.agents = Some(value);
+        }
+    }
+    if !unknown.questions {
+        let reply = conn.call(Request::OpenQuestions).await?;
+        unknown.questions = old(&reply);
+        if let Response::Json { value } = reply {
+            look.questions = Some(value);
+        }
+    }
+    if !unknown.remote {
+        let reply = conn.call(Request::RemoteStatus {}).await?;
+        unknown.remote = old(&reply);
+        if let Response::Remote(status) = reply {
+            look.remote = Some(*status);
+        }
+    }
+    if let Response::Link { state } = conn.call(Request::LinkStatus).await? {
+        look.link = Some(state);
+    }
+    look.account = load_account(paths);
+    if !unknown.shares {
+        let reply = conn.call(Request::SharesHere).await?;
+        unknown.shares = old(&reply);
+        if let Response::Shares { shares } = reply {
+            look.shares = shares;
+        }
+    }
+    if unknown.shares {
+        // The same list as an older service wrote it: a share never goes unmarked.
+        look.shares = held_grants(paths);
+    }
+    Ok(look)
+}
+
+/// Shows one terminal until its view or its program is gone.
+async fn show(paths: StatePaths, attach: Attach) {
+    let screen = attach.screen.clone();
+    let dirty = attach.dirty.clone();
+    let end = stream(paths, attach).await.unwrap_or(End::CutOff);
+    *screen.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(end);
+    let _ = dirty.send(());
+}
+
+async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::error::Error + std::marker::Send + Sync>> {
+    let Attach { id, screen, mut from_view, dirty } = attach;
+    // Attaching gives the terminal the size of the view, so wait for the first layout to tell
+    // the real one: a made-up size would make its program draw everything anew.
+    let (cols, rows) = loop {
+        match from_view.recv().await {
+            Some(Send::Resize(cols, rows)) => break (cols, rows),
+            Some(Send::Input(_)) => {}
+            None => return Ok(End::CutOff),
+        }
+    };
+    let (_, mut reader, mut writer) = connect(&paths).await?.attach(&id, cols, rows).await?.into_split();
+    // Reading must not be interrupted halfway, so writing has a task of its own. It ends with
+    // the view, and closes the connection.
+    let writing = tokio::spawn(async move {
+        while let Some(message) = from_view.recv().await {
+            let sent = match message {
+                Send::Input(bytes) => writer.send_input(&bytes).await,
+                Send::Resize(cols, rows) => writer.resize(cols, rows).await,
+            };
+            if sent.is_err() {
+                return;
+            }
+        }
+    });
+    let end = loop {
+        if writing.is_finished() {
+            break End::CutOff;
+        }
+        match reader.next_event().await? {
+            AttachEvent::Snapshot(bytes) => {
+                // It can come again at any time, and always draws the whole screen.
+                let mut parser = screen.parser();
+                parser.process(b"\x1b[2J\x1b[H");
+                parser.process(&bytes);
+            }
+            AttachEvent::Output(bytes) => screen.parser().process(&bytes),
+            AttachEvent::Resized { cols, rows, .. } => screen.parser().screen_mut().set_size(cells(rows), cells(cols)),
+            AttachEvent::Ended { exit_code } => break End::Exited(exit_code),
+        }
+        if !screen.asked.swap(true, Relaxed) && dirty.send(()).is_err() {
+            break End::CutOff;
+        }
+    };
+    writing.abort();
+    Ok(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_needs_the_server_does_not_hold_up_local_work() {
+        assert!(goes_far(&Request::Teams) && goes_far(&Request::Logout));
+        assert!(!goes_far(&Request::ListSessions) && !goes_far(&Request::RemoteSet { on: false }));
+    }
+
+    #[test]
+    fn a_change_is_told_until_the_watch_believes_it_and_then_not_again() {
+        let mut told = Told::default();
+        let quiet = Look::default();
+        let mut agents = quiet.clone();
+        agents.agents = Some(serde_json::json!([{"stage": "idle"}]));
+        let heard = |told: &mut Told, look: &Look| (0..5).filter(|_| told.is_news(look)).count();
+        assert_eq!(heard(&mut told, &quiet), usize::from(weavr_app_model::watch::SURE));
+        assert_eq!(heard(&mut told, &agents), usize::from(weavr_app_model::watch::SURE));
+    }
+}

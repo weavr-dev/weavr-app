@@ -1,0 +1,241 @@
+//! The command list: goes to any terminal or project and runs any command by a part of its
+//! name. Commands that share, end or answer only open the place where that is decided.
+use std::path::PathBuf;
+
+use gpui::{Context, Div, Entity, Role, ScrollHandle, SharedString, Window, div, prelude::*};
+use weavr_app_model::keymap::{Command, TABLE};
+use weavr_app_model::search;
+use weavr_app_model::tree;
+use weavr_app_model::watch::Mark;
+
+use super::field::Field;
+use super::overlay::Overlay;
+use super::parts::{cut, icon, line, sign, small, wrap};
+use super::shell::Shell;
+use super::style::{c, t, theme, u};
+
+pub struct Palette {
+    pub field: Entity<Field>,
+    pub at: usize,
+    pub scroll: ScrollHandle,
+}
+
+impl Palette {
+    pub fn new(field: Entity<Field>) -> Palette {
+        Palette { field, at: 0, scroll: ScrollHandle::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    Go(String),
+    Run(Command),
+    Open(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub group: &'static str,
+    pub label: SharedString,
+    pub detail: SharedString,
+    pub keys: String,
+    /// The sign of a terminal's agent.
+    pub mark: Option<Option<Mark>>,
+    pub act: Act,
+    /// What is searched.
+    text: String,
+}
+
+impl Shell {
+    pub fn palette_items(&self, query: &str, cx: &gpui::App) -> Vec<Item> {
+        let mut items = Vec::new();
+        for terminal in tree::by_urgency(&self.terminals) {
+            let word = terminal.mark.map(|m| t(cx, m.text()).to_string());
+            let parts = [word, Some(self.project_of(terminal)), terminal.about.clone()];
+            let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            items.push(Item {
+                group: "palette.go",
+                text: format!("{} {detail} {}", terminal.name, terminal.agent.as_deref().unwrap_or_default()),
+                label: terminal.name.clone().into(),
+                detail: detail.into(),
+                keys: String::new(),
+                mark: Some(terminal.mark),
+                act: Act::Go(terminal.id.clone()),
+            });
+        }
+        for entry in TABLE.iter().filter(|e| self.possible(e.command)) {
+            if matches!(entry.command, Command::GoToTab(_) | Command::Commands) {
+                continue;
+            }
+            let label = t(cx, entry.text);
+            items.push(Item {
+                group: "palette.do",
+                text: label.to_string(),
+                label,
+                detail: SharedString::default(),
+                keys: entry.command.shortcut(),
+                mark: None,
+                act: Act::Run(entry.command),
+            });
+        }
+        for project in self.projects().iter().filter(|p| self.open.as_ref().is_none_or(|o| o.key != p.key)) {
+            let folder = project.folder.display().to_string();
+            items.push(Item {
+                group: "palette.open",
+                text: format!("{} {folder}", project.name),
+                label: project.name.clone().into(),
+                detail: folder.into(),
+                keys: String::new(),
+                mark: None,
+                act: Act::Open(project.folder.clone()),
+            });
+        }
+        if query.trim().is_empty() {
+            return items;
+        }
+        search::rank(query, items.into_iter(), |i| i.text.as_str()).collect()
+    }
+
+    fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(window, cx);
+        match act {
+            Act::Go(id) => self.choose(&id, window, cx),
+            Act::Run(command) => self.run(command, window, cx),
+            Act::Open(path) => {
+                self.round.end();
+                self.open_project(path, window, cx);
+            }
+        }
+    }
+
+    pub fn palette_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Overlay::Palette(palette)) = &self.overlay else { return false };
+        let items = self.palette_items(palette.field.read(cx).text(), cx);
+        let last = items.len().saturating_sub(1);
+        let Some(Overlay::Palette(palette)) = &mut self.overlay else { return false };
+        match key {
+            "up" => palette.at = palette.at.saturating_sub(1),
+            "down" => palette.at = (palette.at + 1).min(last),
+            "pageup" => palette.at = palette.at.saturating_sub(10),
+            "pagedown" => palette.at = (palette.at + 10).min(last),
+            "tab" => return true,
+            "enter" => {
+                if let Some(item) = items.get(palette.at) {
+                    self.act(item.act.clone(), window, cx);
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        let headings = palette.field.read(cx).text().trim().is_empty();
+        palette.scroll.scroll_to_item(if headings { row_of(&items, palette.at) } else { palette.at });
+        cx.notify();
+        true
+    }
+
+    pub fn draw_palette(&self, palette: &Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let query = palette.field.read(cx).text().to_owned();
+        let items = self.palette_items(&query, cx);
+        let searching = !query.trim().is_empty();
+        let height = (Self::height(window) - 190.).clamp(120., 470.);
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if !searching && (i == 0 || items[i - 1].group != item.group) {
+                rows.push(small(cx).px(u(12.)).pt(u(8.)).pb(u(3.)).child(wrap(t(cx, item.group))).into_any_element());
+            }
+            let act = item.act.clone();
+            let picture = match (&item.act, item.mark) {
+                (_, Some(mark)) => sign(mark, 14., cx),
+                (Act::Run(command), _) => icon(picture(*command), 14., c(t_.muted)),
+                _ => icon("folder", 14., c(t_.muted)),
+            };
+            rows.push(
+                row(i, i == palette.at, cx)
+                    .aria_label(item.label.clone())
+                    .aria_keyshortcuts(item.keys.clone())
+                    .child(picture)
+                    .child(cut(item.label.clone()).flex_none().max_w(u(380.)))
+                    .child(cut(item.detail.clone()).flex_1().text_color(c(t_.muted)))
+                    .child(small(cx).flex_none().child(item.keys.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+                    .into_any_element(),
+            );
+        }
+        let nothing =
+            items.is_empty().then(|| div().px(u(12.)).py(u(10.)).text_color(c(t_.muted)).child(wrap(t(cx, "palette.nothing"))));
+        div()
+            .w(u(660_f32.min(Self::width(window) - 32.)))
+            .p(u(6.))
+            .child(
+                div()
+                    .h(u(42.))
+                    .px(u(12.))
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .text_size(u(15.))
+                    .child(icon("find", 16., c(t_.muted)))
+                    .child(palette.field.clone()),
+            )
+            .child(line(cx).mx(u(6.)).mb(u(4.)))
+            .child(
+                div()
+                    .id("palette-list")
+                    .role(Role::ListBox)
+                    .max_h(u(height))
+                    .overflow_y_scroll()
+                    .track_scroll(&palette.scroll)
+                    .children(rows)
+                    .children(nothing),
+            )
+            .child(hints(&["hint.choose", "hint.do", "hint.close"], cx))
+    }
+}
+
+/// The number of the drawn row that shows item `at`; every group has a heading above it.
+fn row_of(items: &[Item], at: usize) -> usize {
+    let before = items.iter().take(at + 1).zip(items.iter().skip(1).take(at));
+    at + 1 + before.filter(|(a, b)| a.group != b.group).count()
+}
+
+fn picture(command: Command) -> &'static str {
+    match command {
+        Command::NewTerminal | Command::NewShellTab => "plus",
+        Command::SplitRight | Command::SplitBelow | Command::Alone => "split",
+        Command::Share => "shared",
+        Command::OpenProject => "folder",
+        Command::Questions => "question",
+        Command::Settings => "settings",
+        Command::ToggleColumn | Command::FocusTree => "column",
+        Command::CutBrowsers => "browser",
+        Command::ClosePane | Command::CloseTab | Command::EndProgram => "close",
+        _ => "right",
+    }
+}
+
+/// A row of a list that can be chosen.
+pub fn row(index: usize, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let t_ = theme(cx);
+    div()
+        .id(("row", index))
+        .role(Role::ListBoxOption)
+        .aria_selected(chosen)
+        .relative()
+        .h(u(32.))
+        .flex_none()
+        .px(u(12.))
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .rounded(u(4.))
+        .cursor_pointer()
+        .hover(|d| d.bg(c(t_.select)))
+        .when(chosen, |d| d.bg(c(t_.select)).child(div().absolute().left_0().top(u(5.)).bottom(u(5.)).w(u(3.)).bg(c(t_.accent))))
+}
+
+/// The keys that work here, small, at the bottom of a list.
+pub fn hints(keys: &[&str], cx: &gpui::App) -> Div {
+    let words: Vec<_> = keys.iter().map(|k| div().child(wrap(t(cx, k)))).collect();
+    small(cx).px(u(12.)).pt(u(8.)).pb(u(4.)).flex().flex_wrap().gap(u(14.)).children(words)
+}

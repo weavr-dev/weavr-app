@@ -1,0 +1,225 @@
+//! The small windows: new terminal, one field, menu, end.
+use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
+use weavr_app_model::keymap::TABLE;
+use weavr_app_model::launch::Choice;
+
+use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
+use super::palette::{hints, row};
+use super::parts::{Kind, button, cut, icon, icon_button, small, wrap};
+use super::shell::{Place, Shell};
+use super::stops::stop;
+use super::style::{c, t, tf, theme, u};
+
+/// The body of a small window of this width.
+/// Wide enough for the longest command and its keys, in every language (`tests/fit.rs`).
+pub const MENU_WIDTH: f32 = 380.;
+
+fn body(width: f32) -> Div {
+    div().w(u(width)).max_w_full().px(u(18.)).py(u(16.))
+}
+
+fn buttons() -> Div {
+    div().mt(u(16.)).flex().flex_wrap().justify_end().gap(u(8.))
+}
+
+impl Shell {
+    /// The first line of a small window: its title and the cross.
+    pub fn draw_title(&self, title: SharedString, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(u(12.))
+            .mb(u(12.))
+            .child(wrap(title).flex_1().text_size(u(16.)).line_height(u(22.)).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                icon_button("close-overlay", "close", t(cx, "button.close"), cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx))),
+            )
+    }
+
+    pub fn draw_new_terminal(&self, new: &NewTerminal, cx: &mut Context<Self>) -> Div {
+        let title = tf(cx, "new.title", &[("project", &self.project_name())]);
+        let places = [(Place::Tab, "new.tab"), (Place::Right, "new.right"), (Place::Below, "new.below")];
+        let places = places.map(|(place, key)| (t(cx, key), new.place == place, place)).to_vec();
+        let missing = (!new.missing.is_empty())
+            .then(|| small(cx).mt(u(10.)).child(wrap(tf(cx, "new.missing", &[("names", &new.missing.join(", "))]))));
+        let places = self.can_split().then(|| {
+            let choice = segments("where", places, cx, |this, place, _, cx| {
+                if let Some(Overlay::New(new)) = &mut this.overlay {
+                    new.place = place;
+                }
+                cx.notify();
+            });
+            let word = div().text_color(c(theme(cx).muted)).child(wrap(t(cx, "new.where")));
+            div().mt(u(14.)).flex().items_center().gap(u(12.)).child(word).child(choice)
+        });
+        body(480.)
+            .child(self.draw_title(title, cx))
+            .child(self.draw_choices(&new.choices, Some(new.at), None, cx))
+            .children(missing)
+            .children(places)
+            .child(small(cx).mt(u(14.)).child(wrap(t(cx, "new.account"))))
+            .child(hints(&["hint.digits", "hint.choose", "hint.where", "hint.start", "hint.close"], cx).px_0())
+    }
+
+    /// What can be started, by number: in `place`, or where the open list says.
+    pub fn draw_choices(&self, choices: &[Choice], at: Option<usize>, place: Option<Place>, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let mut list = div().flex().flex_col();
+        for (i, choice) in choices.iter().enumerate() {
+            let label = choice.label.map_or_else(|| t(cx, "new.shell"), SharedString::from);
+            let used = self.settings.last_start.as_ref() == Some(&choice.id);
+            list = list.child(
+                row(i, at == Some(i), cx)
+                    .aria_label(label.clone())
+                    .h(u(38.))
+                    .border_1()
+                    .border_color(c(t_.line))
+                    .rounded(u(0.))
+                    .when(i > 0, |d| d.mt(u(-1.)))
+                    .child(small(cx).w(u(14.)).flex_none().child((i + 1).to_string()))
+                    .child(cut(label).flex_1())
+                    .when(used, |d| d.child(small(cx).flex_none().child(wrap(t(cx, "new.last")))))
+                    .on_click(cx.listener(move |this, _, window, cx| match place {
+                        Some(place) => this.start_empty(i, place, window, cx),
+                        None => this.start_from_list(i, window, cx),
+                    })),
+            );
+        }
+        list
+    }
+
+    pub fn draw_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> Div {
+        let project = dialog.about == About::Project;
+        let yes = t(cx, if project { "button.open" } else { "button.save" });
+        let yes =
+            button("finish", yes, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx)));
+        let no = button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
+        body(if project { 560. } else { 440. })
+            .child(self.draw_title(dialog.title.clone(), cx))
+            .child(self.draw_field(dialog, cx))
+            .child(buttons().child(no).child(yes))
+    }
+
+    /// The field with its Browse button, the folders that fit, and what was wrong.
+    pub fn draw_field(&self, dialog: &Dialog, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let edge = if dialog.wrong.is_some() { t_.danger } else { t_.accent };
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .h(u(34.))
+            .px(u(10.))
+            .flex()
+            .items_center()
+            .bg(c(t_.screen))
+            .border_1()
+            .border_color(c(edge))
+            .rounded(u(5.))
+            .child(dialog.field.clone());
+        let browse = (dialog.about == About::Project).then(|| {
+            button("browse", t(cx, "button.browse"), Kind::Plain, cx)
+                .h(u(34.))
+                .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx)))
+        });
+        let mut found = div().mt(u(8.)).p(u(4.)).border_1().border_color(c(t_.line)).rounded(u(5.));
+        for (i, folder) in dialog.found.iter().enumerate() {
+            let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let parent = folder.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            let path = folder.clone();
+            found = found.child(
+                row(i, dialog.at == Some(i), cx)
+                    .aria_label(name.clone())
+                    .child(icon("folder", 14., c(t_.muted)))
+                    .child(cut(name))
+                    .child(cut(parent).flex_1().text_color(c(t_.muted)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_found(path.clone(), window, cx))),
+            );
+        }
+        div()
+            .child(div().flex().gap(u(8.)).child(field).children(browse))
+            .children(dialog.wrong.clone().map(|wrong| wrap(wrong).mt(u(8.)).text_color(c(t_.danger))))
+            .children((!dialog.found.is_empty()).then_some(found))
+    }
+
+    pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Div {
+        let mut menu = div().w(u(MENU_WIDTH)).p(u(4.));
+        for (i, item) in items.iter().enumerate() {
+            let (label, keys) = match item {
+                MenuItem::Run(command) => {
+                    let text = TABLE.iter().find(|e| e.command == *command).map(|e| e.text).unwrap_or_default();
+                    (t(cx, text), command.shortcut())
+                }
+                MenuItem::RenameProject(_) => (t(cx, "project.rename"), String::new()),
+                MenuItem::ForgetProject(_) => (t(cx, "project.forget"), String::new()),
+            };
+            let item = item.clone();
+            menu = menu.child(
+                row(i, i == chosen, cx)
+                    .role(Role::MenuItem)
+                    .aria_label(label.clone())
+                    .h(u(28.))
+                    .child(cut(label).flex_1())
+                    .child(small(cx).flex_none().child(keys))
+                    .on_click(cx.listener(move |this, _, window, cx| this.run_menu_item(item.clone(), window, cx))),
+            );
+        }
+        menu
+    }
+
+    pub fn draw_end(&self, id: &str, name: &str, cx: &mut Context<Self>) -> Div {
+        let id = id.to_owned();
+        let yes = button("end", t(cx, "end.yes"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            this.close_overlay(window, cx);
+            this.end_program(id.clone(), window, cx);
+        }));
+        self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
+    }
+
+    /// A question before something that cannot be undone. The keyboard is on Cancel.
+    pub fn draw_sure(&self, title: SharedString, what: SharedString, yes: Stateful<Div>, cx: &mut Context<Self>) -> Div {
+        body(440.)
+            .child(self.draw_title(title, cx))
+            .child(wrap(what).line_height(u(19.)))
+            .child(buttons().child(yes).child(self.draw_cancel(cx)))
+    }
+
+    /// The button that has the keyboard when a question is asked.
+    pub fn draw_cancel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)
+            .track_focus(&self.panel)
+            .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)))
+    }
+}
+
+/// A choice between a few words side by side.
+pub fn segments<T: Copy + 'static>(
+    id: &'static str,
+    options: Vec<(SharedString, bool, T)>,
+    cx: &mut Context<Shell>,
+    choose: impl Fn(&mut Shell, T, &mut Window, &mut Context<Shell>) + Copy + 'static,
+) -> Div {
+    let t_ = theme(cx);
+    let mut out = div().flex().flex_wrap().border_1().border_color(c(t_.border)).rounded(u(5.)).overflow_hidden();
+    for (i, (label, chosen, value)) in options.into_iter().enumerate() {
+        let option = div()
+            .id((id, i))
+            .debug_selector(|| format!("choice {label}"))
+            .role(Role::RadioButton)
+            .aria_label(label.clone())
+            .aria_selected(chosen)
+            .px(u(12.))
+            .py(u(5.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.text)))
+            .cursor_pointer()
+            .when(chosen, |d| d.bg(c(t_.select)).font_weight(FontWeight::SEMIBOLD))
+            .when(!chosen, |d| d.text_color(c(t_.muted)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| choose(this, value, window, cx)));
+        out = out.child(stop(option, (id, i).into(), cx));
+    }
+    out
+}

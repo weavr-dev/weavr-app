@@ -1,0 +1,280 @@
+//! Settings: every change is seen at once and kept. Team and remote access live here too.
+use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, svg};
+use weavr_app_model::keymap::{Command, Side, TABLE};
+use weavr_app_model::settings::{Look, Settings};
+use weavr_app_model::text::Lang;
+use weavr_client::{LinkState, PairState, RemoteBrowser, Request, Response};
+
+use super::column::ago;
+use super::dialogs::segments;
+use super::overlay::{Overlay, Page};
+use super::parts::{Kind, button, cut, icon_button, small, wrap};
+use super::shell::{Shell, now_ms};
+use super::stops::{Stops, stop};
+use super::style::{c, mono_font, t, tf, theme, u};
+use crate::program::BUILD;
+
+const PAGES: &[(Page, &str)] = &[
+    (Page::Look, "settings.look"),
+    (Page::Alerts, "settings.alerts"),
+    (Page::Keyboard, "settings.keyboard"),
+    (Page::Team, "settings.team"),
+    (Page::Remote, "settings.remote"),
+    (Page::Updates, "settings.updates"),
+    (Page::About, "settings.about"),
+];
+
+type Flag = fn(&mut Settings) -> &mut bool;
+
+impl Shell {
+    /// Up and down change the page while the list of pages has the keyboard.
+    pub fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Overlay::Settings(page)) = &mut self.overlay else { return false };
+        if !self.panel.is_focused(window) {
+            return false;
+        }
+        let at = PAGES.iter().position(|(p, _)| p == page).unwrap_or(0);
+        let next = match key {
+            "up" => at.saturating_sub(1),
+            "down" => (at + 1).min(PAGES.len() - 1),
+            _ => return false,
+        };
+        *page = PAGES[next].0;
+        let page = *page;
+        cx.global::<Stops>().to_top();
+        self.load_page(page, window, cx);
+        cx.notify();
+        true
+    }
+
+    pub fn draw_settings(&self, page: Page, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let mut pages = div()
+            .id("pages")
+            .role(Role::TabList)
+            .aria_label(t(cx, "cmd.settings"))
+            .track_focus(&self.panel)
+            .w(u(if Self::width(window) < 760. { 172. } else { 186. }))
+            .h_full()
+            .flex_none()
+            .px(u(8.))
+            .py(u(14.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.accent)))
+            .child(
+                div()
+                    .px(u(10.))
+                    .mb(u(12.))
+                    .text_size(u(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(wrap(t(cx, "cmd.settings"))),
+            );
+        let mut title = SharedString::default();
+        for (i, (this_page, key)) in PAGES.iter().enumerate() {
+            let (this_page, chosen, label) = (*this_page, *this_page == page, t(cx, key));
+            if chosen {
+                title = label.clone();
+            }
+            pages = pages.child(
+                super::palette::row(i, chosen, cx)
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .px(u(10.))
+                    .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(cut(label))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_settings_page(this_page, window, cx))),
+            );
+        }
+        let body = match page {
+            Page::Look => self.draw_look(cx),
+            Page::Alerts => self.draw_alerts(cx),
+            Page::Keyboard => self.draw_keyboard(cx),
+            Page::Team => self.draw_team(cx),
+            Page::Remote => self.draw_remote(cx),
+            Page::Updates => self.draw_updates(cx),
+            Page::About => self.draw_about(cx),
+        };
+        let close = icon_button("close-settings", "close", t(cx, "button.close"), cx)
+            .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)));
+        let head = div().flex_none().pt(u(14.)).pb(u(6.)).pl(u(24.)).pr(u(14.)).flex().items_center();
+        let head = head.child(div().flex_1().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child(title)).child(close);
+        let content = div()
+            .id(("page", page as usize))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&cx.global::<Stops>().scroll)
+            .px(u(24.))
+            .pb(u(18.))
+            .child(body);
+        div()
+            .w(u(780_f32.min(Self::width(window) - 32.)))
+            .h(u(540_f32.min(Self::height(window) - 90.)))
+            .flex()
+            .child(pages)
+            .child(div().w(u(1.)).h_full().flex_none().bg(c(t_.line)))
+            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(head).child(content))
+    }
+
+    fn draw_look(&self, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let look = [(Look::System, "look.windows"), (Look::Dark, "look.dark"), (Look::Light, "look.light")];
+        let look = look.map(|(v, key)| (t(cx, key), s.look == v, v)).to_vec();
+        let lang = [(None, "look.windows"), (Some(Lang::En), "look.english"), (Some(Lang::Tr), "look.turkish")];
+        let lang = lang.map(|(v, key)| (t(cx, key), s.language == v, v)).to_vec();
+        let sizes = vec![("−".into(), false, -1), (s.text_size.to_string().into(), true, 0), ("+".into(), false, 1)];
+        let look = segments("look", look, cx, |this, v, window, cx| this.set(window, cx, |s| s.look = v));
+        let lang = segments("lang", lang, cx, |this, v, window, cx| this.set(window, cx, |s| s.language = v));
+        let sizes = segments("size", sizes, cx, |this, by, window, cx| this.set(window, cx, |s| s.grow_text(by)));
+        div()
+            .child(setting("look.colours", "look.colours_hint", look, cx))
+            .child(setting("look.language", "", lang, cx))
+            .child(setting("look.size", "look.size_hint", sizes, cx))
+            .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
+            .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
+    }
+
+    fn draw_alerts(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .child(note(t(cx, "alerts.when"), cx))
+            .child(self.flag("waiting", "alerts.waiting", "", |s| &mut s.tell_waiting, cx))
+            .child(self.flag("asked", "alerts.questions", "", |s| &mut s.tell_questions, cx))
+            .child(self.flag("finished", "alerts.finished", "", |s| &mut s.tell_finished, cx))
+            .child(self.flag("messages", "alerts.messages", "alerts.messages_hint", |s| &mut s.messages, cx))
+            .child(note(t(cx, "alerts.never"), cx))
+    }
+
+    fn draw_keyboard(&self, cx: &mut Context<Self>) -> Div {
+        let mut list = div().child(note(t(cx, "keyboard.note"), cx));
+        for entry in TABLE.iter().filter(|e| !e.keys.is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
+            let keys = match entry.command {
+                Command::GoToTab(_) => "Ctrl+1 – 9".to_owned(),
+                Command::Focus(Side::Left | Side::Right | Side::Up | Side::Down) | Command::Grow(_) => entry.command.shortcut(),
+                _ => entry.keys.join(", "),
+            };
+            let row = div().min_h(u(28.)).py(u(4.)).flex().items_center().gap(u(12.));
+            list = list.child(row.child(wrap(t(cx, entry.text)).flex_1()).child(small(cx).flex_none().child(keys)));
+        }
+        list
+    }
+
+    fn draw_remote(&self, cx: &mut Context<Self>) -> Div {
+        let Some(remote) = self.look.remote.clone() else { return div().child(note(t(cx, "remote.too_old"), cx)) };
+        let on = remote.on;
+        let logged_in = !matches!(self.look.link, None | Some(LinkState::Local));
+        let switch = switch("remote", on, t(cx, "remote.title"), cx).on_click(cx.listener(move |this, _, window, cx| {
+            if on {
+                this.cut_browsers(window, cx);
+            } else {
+                this.ask(Request::RemoteSet { on: true }, window, cx, |_, _, _, _| {});
+            }
+        }));
+        let page = div().child(setting("remote.title", "remote.what", switch, cx));
+        if !on {
+            return page.children((!logged_in).then(|| note(t(cx, "remote.needs_account"), cx)));
+        }
+        let mut page =
+            page.child(div().mt(u(14.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "remote.browsers"))));
+        for (i, browser) in remote.browsers.iter().enumerate() {
+            let connected = remote.connected.iter().any(|b| b.browser_id == browser.id);
+            page = page.child(self.draw_browser(i, browser, connected, cx));
+        }
+        if remote.browsers.is_empty() {
+            page = page.child(note(t(cx, "remote.no_browser"), cx));
+        }
+        let pair = button("pair", t(cx, "remote.pair"), Kind::Plain, cx).on_click(cx.listener(|this, _, window, cx| {
+            this.ask(Request::RemotePair, window, cx, |this, reply, _, cx| {
+                if let Response::RemoteCode { code, offer, .. } = reply {
+                    this.code = Some((code.0, offer));
+                    cx.notify();
+                }
+            });
+        }));
+        page = page.child(div().mt(u(12.)).flex().child(pair));
+        page.children(self.code_shown().map(|code| {
+            let code = div().font(mono_font(true, false)).text_size(u(20.)).line_height(u(28.)).child(code);
+            div()
+                .mt(u(12.))
+                .p(u(14.))
+                .bg(c(theme(cx).screen))
+                .rounded(u(5.))
+                .child(code)
+                .child(note(t(cx, "remote.code_what"), cx))
+        }))
+    }
+
+    fn draw_browser(&self, i: usize, browser: &RemoteBrowser, connected: bool, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let id = browser.id.clone();
+        let when = if connected {
+            t(cx, "remote.connected_now")
+        } else {
+            tf(cx, "remote.last_used", &[("when", &ago(browser.last_used_at_ms, now_ms(), cx))])
+        };
+        let forget = button(("forget", i), t(cx, "remote.forget"), Kind::Plain, cx).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                this.ask(Request::RemoteForget { browser: id.clone() }, window, cx, |_, _, _, _| {});
+            },
+        ));
+        let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
+        let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(when);
+        div().py(u(8.)).flex().items_center().gap(u(12.)).border_b_1().border_color(c(t_.line)).child(words).child(forget)
+    }
+
+    /// The code for a new browser, while it can still be used.
+    fn code_shown(&self) -> Option<String> {
+        let (code, offer) = self.code.as_ref()?;
+        let remote = self.look.remote.as_ref().filter(|r| r.on)?;
+        // The status of a moment ago is still about the code before.
+        let good = remote.offer < *offer || (remote.offer == *offer && matches!(remote.pairing, PairState::Waiting { .. }));
+        good.then(|| code.clone())
+    }
+
+    fn draw_about(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .child(div().pt(u(6.)).child(wrap(tf(cx, "about.version", &[("version", BUILD)]))))
+            .child(note(t(cx, "about.keeps_running"), cx))
+            .child(note(t(cx, "about.licence"), cx))
+    }
+
+    fn flag(&self, id: &'static str, label: &str, hint: &str, flag: Flag, cx: &mut Context<Self>) -> Div {
+        let on = *flag(&mut self.settings.clone());
+        let switch = switch(id, on, t(cx, label), cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.set(window, cx, |s| *flag(s) = !on)));
+        setting(label, hint, switch, cx)
+    }
+}
+
+pub fn setting(label: &str, hint: &str, control: impl IntoElement, cx: &gpui::App) -> Div {
+    let words = div().flex_1().min_w_0().child(wrap(t(cx, label)).line_height(u(18.)));
+    let words = if hint.is_empty() { words } else { words.child(small(cx).child(wrap(t(cx, hint)))) };
+    div().py(u(10.)).border_b_1().border_color(c(theme(cx).line)).flex().items_center().gap(u(16.)).child(words).child(control)
+}
+
+pub fn note(text: SharedString, cx: &gpui::App) -> Div {
+    wrap(text).py(u(8.)).line_height(u(18.)).text_color(c(theme(cx).muted))
+}
+
+pub fn switch(id: &'static str, on: bool, name: SharedString, cx: &gpui::App) -> Stateful<Div> {
+    let t_ = theme(cx);
+    let picture = svg().path(if on { "switch-on" } else { "switch-off" }).w(u(34.)).h(u(18.));
+    let switch = div()
+        .id(id)
+        .role(Role::Switch)
+        .aria_label(name)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .p(u(3.))
+        .rounded(u(4.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(|d| d.border_color(c(t_.text)))
+        .cursor_pointer()
+        .child(small(cx).flex_none().child(wrap(t(cx, if on { "switch.on" } else { "switch.off" }))))
+        .child(picture.text_color(c(if on { t_.accent } else { t_.border })));
+    stop(switch, id.into(), cx)
+}

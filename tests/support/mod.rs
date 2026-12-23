@@ -1,0 +1,245 @@
+//! A made-up service behind a window, for the tests of the window.
+#![allow(dead_code)]
+use std::path::PathBuf;
+
+use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
+use serde_json::json;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use weavr_app::link::{Attach, Ends, Link, Look, Send, Update};
+use weavr_app::ui::shell::{Shell, now_ms, style_for};
+use weavr_app_model::settings::Settings;
+use weavr_app_model::text::Lang;
+use weavr_client::{Account, LinkState, RelayError, Request, Response, SessionView, UpdateView, WorkspaceView};
+use weavr_types::{Layout, SessionId, SessionState, SplitDir, workspace_key};
+
+pub struct Fake {
+    pub ends: Ends,
+    pub updates: UnboundedSender<Update>,
+    pub layouts: Vec<(PathBuf, Layout)>,
+    pub look: Look,
+    pub asked: Vec<Request>,
+    pub attached: Vec<Attach>,
+    /// What the relay says to everything about teams, instead of an answer.
+    pub relay: Option<RelayError>,
+    /// What it knows of newer versions.
+    pub newer: UpdateView,
+}
+
+pub fn id(n: u8) -> String {
+    format!("ses_{n:032x}")
+}
+
+pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
+    SessionView {
+        id: id(n),
+        alias: alias.into(),
+        workspace: project.into(),
+        state: SessionState::Running,
+        started_at_ms: i64::from(n),
+        exit_code: None,
+        pid: None,
+        description: None,
+    }
+}
+
+impl Fake {
+    pub fn project(&mut self, path: &str, layout: Layout, used: i64) {
+        self.look.workspaces.push(WorkspaceView {
+            path: path.into(),
+            title: None,
+            tabs: 1,
+            sessions_running: 0,
+            updated_at_ms: used,
+        });
+        self.layouts.push((path.into(), layout));
+    }
+
+    pub fn reply(&mut self, request: &Request) -> Response {
+        let find = |path: &PathBuf| workspace_key(path);
+        match request {
+            Request::OpenWorkspace { path, .. } => {
+                let at = self.layouts.iter().position(|(p, _)| find(p) == find(path));
+                let at = at.unwrap_or_else(|| {
+                    self.layouts.push((path.clone(), Layout::new(None)));
+                    self.layouts.len() - 1
+                });
+                let (path, layout) = self.layouts[at].clone();
+                Response::Workspace { path, layout: Box::new(layout), sessions: Vec::new() }
+            }
+            Request::SaveLayout { path, layout } => {
+                let at = self.layouts.iter().position(|(p, _)| find(p) == find(path)).unwrap();
+                self.layouts[at].1 = layout.clone();
+                Response::Saved
+            }
+            Request::StartSession { alias, cwd, .. } => {
+                let n = 100 + self.look.sessions.len() as u8;
+                let new = session(n, alias.as_deref().unwrap_or("cmd"), &cwd.display().to_string());
+                self.look.sessions.push(new.clone());
+                Response::Session { session: Box::new(new) }
+            }
+            Request::Rename { alias, .. } if alias.contains(' ') => Response::Error { code: "invalid_alias".into() },
+            Request::Terminate { .. } | Request::Rename { .. } => {
+                Response::Session { session: Box::new(self.look.sessions[0].clone()) }
+            }
+            Request::Teams => match &self.relay {
+                Some(error) => Response::RelayRefused { error: error.clone() },
+                None => Response::Teams {
+                    teams: vec![json!({"id": "team_1", "name": "Shop", "role": "owner"})],
+                    active: Some("team_1".into()),
+                },
+            },
+            Request::TeamMembers { .. } => {
+                let member = |login: &str, role: &str| json!({"login": login, "role": role});
+                Response::Json { value: json!([member("Can", "owner"), member("elif", "member"), member("deniz", "member")]) }
+            }
+            Request::TeamSessions => Response::Json { value: json!([]) },
+            Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
+                Response::Update(Box::new(self.newer.clone()))
+            }
+            Request::Logout => Response::LoggedOut { relay: None },
+            _ => Response::Saved,
+        }
+    }
+
+    /// Logged in as Can, with a question that the core describes like this.
+    pub fn question(&mut self, change: impl FnOnce(&mut serde_json::Value)) {
+        let mut q = json!({"request_id": "req_1", "from": "elif", "from_device": "desk", "session_id": id(1), "alias": "api",
+            "question": "Which table holds refunds?", "status": "delivered", "way": "live",
+            "expires_ms": now_ms() + 600_000, "updated_ms": 1});
+        change(&mut q);
+        self.look.questions = Some(json!([q]));
+    }
+
+    pub fn log_in(&mut self) {
+        let text = |s: &str| s.to_owned();
+        self.look.link = Some(LinkState::Connected { since_ms: 1 });
+        self.look.account = Some(Account {
+            server: text("https://weavr.example"),
+            account_id: text("acc_1"),
+            login: text("can"),
+            device_id: text("dev_1"),
+            device_name: text("desk"),
+            team: None,
+        });
+    }
+
+    /// Answers until nothing is asked any more.
+    pub fn run(&mut self, cx: &mut VisualTestContext) {
+        loop {
+            cx.run_until_parked();
+            while let Ok(attach) = self.ends.attaches.try_recv() {
+                self.attached.push(attach);
+            }
+            let Ok((request, answer)) = self.ends.asks.try_recv() else { return };
+            let reply = self.reply(&request);
+            self.asked.push(request);
+            let _ = answer.send(Ok(reply));
+        }
+    }
+
+    /// The service was looked at as often as the watch wants before it believes a change.
+    pub fn show(&mut self, cx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            self.updates.send(Update::Look(Box::new(self.look.clone()))).unwrap();
+            self.run(cx);
+        }
+    }
+
+    pub fn stage(&mut self, stages: &[(u8, &str)]) {
+        let one = |(n, stage): &(u8, &str)| json!({"session_id": id(*n), "name": "Agent", "stage": stage, "background": []});
+        self.look.agents = Some(stages.iter().map(one).collect());
+    }
+
+    /// What was typed into a terminal since the last call.
+    pub fn typed(&mut self, n: u8) -> String {
+        let mut out = Vec::new();
+        for attach in self.attached.iter_mut().filter(|a| a.id == id(n)) {
+            while let Ok(message) = attach.from_view.try_recv() {
+                if let Send::Input(bytes) = message {
+                    out.extend(bytes);
+                }
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    pub fn count(&self, what: fn(&Request) -> bool) -> usize {
+        self.asked.iter().filter(|r| what(r)).count()
+    }
+
+    pub fn layout(&self, path: &str) -> &Layout {
+        &self.layouts.iter().find(|(p, _)| p == &PathBuf::from(path)).unwrap().1
+    }
+}
+
+/// Presses and lets go: a button acts when the key comes up.
+pub fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+}
+
+/// Clicks a button by its words; `false` if there is none.
+pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
+    cx.run_until_parked();
+    let selector: &'static str = format!("button {label}").leak();
+    let Some(bounds) = cx.debug_bounds(selector) else { return false };
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    true
+}
+
+/// Longer than the time in which the buttons of a new question do nothing.
+pub fn read_it() {
+    std::thread::sleep(std::time::Duration::from_millis(550));
+}
+
+pub const API: &str = "C:\\code\\shop-api";
+pub const WEB: &str = "C:\\code\\shop-web";
+
+pub fn tab_with(n: u8) -> Layout {
+    Layout::new(Some(SessionId::parse(&id(n)).unwrap()))
+}
+
+/// A window on a service with nothing in it yet.
+pub fn window(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    window_in(Lang::En, cx)
+}
+
+pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let settings = Settings { language: Some(lang), ..Settings::default() };
+    let file = std::env::temp_dir().join(format!("weavr-app-test-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+    cx.update(|cx| cx.set_global(style_for(&settings, cx.window_appearance())));
+    let (link, ends) = Link::pair();
+    let (updates, from_service) = unbounded_channel();
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(link, from_service, file, settings, None, window, cx));
+    cx.update(|window, _| window.activate_window());
+    let fake = Fake {
+        ends,
+        updates,
+        layouts: Vec::new(),
+        look: Look::default(),
+        asked: Vec::new(),
+        attached: Vec::new(),
+        relay: None,
+        newer: UpdateView::default(),
+    };
+    (fake, shell, cx)
+}
+
+/// Two projects: api (1) and tests (2) side by side in shop-api, cart (3) in shop-web.
+pub fn at_work(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    at_work_in(Lang::En, cx)
+}
+
+pub fn at_work_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = window_in(lang, cx);
+    let mut api = tab_with(1);
+    let left = api.tabs[0].focus;
+    let right = api.split(left, SplitDir::SideBySide).unwrap();
+    api.assign(right, SessionId::parse(&id(2)).unwrap());
+    api.tabs[0].focus = left;
+    fake.project(API, api, 9);
+    fake.project(WEB, tab_with(3), 5);
+    fake.look.sessions = vec![session(1, "api", API), session(2, "tests", API), session(3, "cart", WEB)];
+    fake.show(cx);
+    (fake, shell, cx)
+}
