@@ -107,6 +107,7 @@ icons!(
     "settings",
     "right",
     "down",
+    "up",
     "column",
     "folder",
     "people",

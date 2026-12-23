@@ -2,7 +2,7 @@
 //! executor of its own, so everything here runs on a small runtime; the interface sees only
 //! channels and shared screens. In tests the other ends of the channels are the service.
 use std::num::NonZeroU16;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -77,6 +77,12 @@ pub struct Screen {
     asked: AtomicBool,
     /// The service cut the view, or the program ended.
     pub ended: Mutex<Option<End>>,
+    /// Somebody searches it: the view stays on its text, and rows that fall off are counted.
+    followed: AtomicBool,
+    /// The view stays where it is, also at the end.
+    held: AtomicBool,
+    /// Rows that fell off the top of the history while it was followed.
+    gone: AtomicUsize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +97,64 @@ impl Screen {
             parser: Mutex::new(vt100::Parser::new(cells(24), cells(80), HISTORY)),
             asked: AtomicBool::new(false),
             ended: Mutex::new(None),
+            followed: AtomicBool::new(false),
+            held: AtomicBool::new(false),
+            gone: AtomicUsize::new(0),
         })
     }
 
     pub fn parser(&self) -> MutexGuard<'_, vt100::Parser> {
         self.parser.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn follow(&self, on: bool) {
+        self.followed.store(on, Relaxed);
+        self.hold(on);
+    }
+
+    /// Whether output leaves the view on its text, or the newest line stays in sight.
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, Relaxed);
+    }
+
+    pub fn gone(&self) -> usize {
+        self.gone.load(Relaxed)
+    }
+
+    /// Output of the program. A view that was scrolled up stays on its text by itself; one that
+    /// is followed does so at the end, too.
+    pub fn feed(&self, bytes: &[u8]) {
+        let mut parser = self.parser();
+        if !self.followed.load(Relaxed) {
+            return parser.process(bytes);
+        }
+        let screen = parser.screen_mut();
+        let (before, up) = (screen.scrollback_len(), screen.scrollback());
+        let program = screen.alternate_screen();
+        // A full history does not grow, but a view one line up counts the lines that pass.
+        let count = before > 0 && before + bytes.len() >= screen.scrollback_capacity();
+        if count {
+            screen.set_scrollback(1);
+        }
+        parser.process(bytes);
+        let screen = parser.screen_mut();
+        if screen.alternate_screen() != program {
+            // Another screen, with a history of its own.
+            return screen.set_scrollback(0);
+        }
+        let after = screen.scrollback_len();
+        let moved = if count { screen.scrollback().saturating_sub(1) } else { after.saturating_sub(before) };
+        self.gone.fetch_add((before + moved).saturating_sub(after), Relaxed);
+        let at_the_end = up == 0 && !self.held.load(Relaxed);
+        screen.set_scrollback(if at_the_end { 0 } else { up + moved });
+    }
+
+    /// The whole screen as the service has it, after output that did not reach this view. The
+    /// lines above it stay: this comes without a history except for the first time.
+    pub fn redraw(&self, bytes: &[u8]) {
+        let mut parser = self.parser();
+        parser.process(b"\x1b[2J\x1b[H");
+        parser.process(bytes);
     }
 
     /// Call it before reading the screen for a frame.
@@ -481,12 +540,9 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
         }
         match reader.next_event().await? {
             AttachEvent::Snapshot(bytes) => {
-                // It can come again at any time, and always draws the whole screen.
-                let mut parser = screen.parser();
-                parser.process(b"\x1b[2J\x1b[H");
-                parser.process(&bytes);
+                screen.redraw(&bytes);
             }
-            AttachEvent::Output(bytes) => screen.parser().process(&bytes),
+            AttachEvent::Output(bytes) => screen.feed(&bytes),
             AttachEvent::Resized { cols, rows, .. } => screen.parser().screen_mut().set_size(cells(rows), cells(cols)),
             AttachEvent::Ended { exit_code } => break End::Exited(exit_code),
         }
@@ -501,6 +557,54 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every line of the terminal that is not empty, the oldest first.
+    fn all_lines(screen: &Screen) -> Vec<String> {
+        let mut parser = screen.parser();
+        let screen = parser.screen_mut();
+        let mut all = Vec::new();
+        for up in (1..=screen.scrollback_len()).rev() {
+            screen.set_scrollback(up);
+            all.extend(screen.rows(0, 80).next());
+        }
+        screen.set_scrollback(0);
+        all.extend(screen.rows(0, 80));
+        all.retain(|row| !row.is_empty());
+        all
+    }
+
+    fn printed(lines: std::ops::RangeInclusive<u32>) -> String {
+        lines.map(|n| format!("line {n}\r\n")).collect()
+    }
+
+    /// After a browser changed the size: the same screen again. No line is lost or there twice.
+    #[test]
+    fn a_redraw_of_the_same_screen_changes_nothing() {
+        let screen = Screen::new();
+        screen.feed(printed(1..=60).as_bytes());
+        let now = screen.parser().screen().contents_formatted();
+        screen.redraw(now.as_bytes());
+        screen.feed(b"line 61\r\n");
+        assert_eq!(all_lines(&screen), (1..=61).map(|n| format!("line {n}")).collect::<Vec<_>>());
+    }
+
+    /// After a view was left out of some output, the redraw brings the screen alone. The history
+    /// stays; the page that was in sight and what followed it are missing, as in the terminal
+    /// interface. The app cannot know which of them the service still has.
+    #[test]
+    fn a_redraw_after_missed_output_keeps_the_history() {
+        let screen = Screen::new();
+        screen.feed(printed(1..=60).as_bytes());
+        let above = screen.parser().screen().scrollback_len();
+        let service = Screen::new();
+        service.feed(printed(1..=200).as_bytes());
+        let mut now = "\x1b[?1049l\x1b[H\x1b[J".to_owned();
+        now.push_str(&service.parser().screen().contents_formatted());
+        screen.redraw(now.as_bytes());
+        let lines = all_lines(&screen);
+        let expected = (1..=above).chain(178..=200).map(|n| format!("line {n}"));
+        assert_eq!(lines, expected.collect::<Vec<_>>());
+    }
 
     #[test]
     fn what_needs_the_server_does_not_hold_up_local_work() {

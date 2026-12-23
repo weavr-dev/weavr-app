@@ -9,12 +9,14 @@ use std::collections::HashMap;
 use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
 use serde_json::json;
 use support::*;
+use weavr_app::link::End;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms};
 use weavr_app::ui::style::ui_font;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, UpdateView};
+use weavr_types::PaneId;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
@@ -154,6 +156,46 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.notify();
     });
     room.look("terminals", cx);
+    let long = format!("https://example.com/{}", "orders/".repeat(20));
+    let (path, layout) = shell.update_in(cx, |s, window, cx| {
+        s.open_link(&long, cx);
+        s.open_menu(vec![MenuItem::Open(long)], gpui::point(px(300.), px(100.)), window, cx);
+        let open = s.open.as_mut().unwrap();
+        let was = (open.path.clone(), open.layout.clone());
+        open.path = r"C:\code\a-customer-with-a-long-name\warehouse\services\shop-api".into();
+        open.layout.new_tab("2");
+        was
+    });
+    room.look("the menu of a web address", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("a list in the second tab, and a message", cx);
+    shell.update_in(cx, |s, window, cx| {
+        let open = s.open.as_mut().unwrap();
+        (open.path, open.layout) = (path, layout);
+        s.messages.clear();
+        s.arrange(window, cx);
+        s.focus_terminal(window, cx);
+    });
+    // An older service cannot say what a program was started with.
+    let older = std::mem::take(&mut fake.look.older);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.focus_pane(PaneId(2), window, cx));
+    for how in [End::CutOff, End::Exited(None), End::Exited(Some(-1_073_741_510))] {
+        end(&fake, 2, how);
+        room.look(&format!("{how:?}"), cx);
+        let again = if how == End::CutOff { "pane.look_again" } else { "pane.start_again" };
+        let button = format!("button {}", Texts::new(room.lang).get(again)).leak();
+        assert!(cx.debug_bounds(button).is_some(), "{how:?} at {window_size:?}");
+    }
+    shell.update_in(cx, |s, window, cx| s.open_find(window, cx));
+    cx.simulate_input("nowhere");
+    room.look("find", cx);
+    press(cx, "escape");
+    fake.look.older = older;
+    // It runs again: its Close must not be taken for that of a window over it.
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(2)).unwrap();
+    *attach.screen.ended.lock().unwrap() = None;
+    attach.dirty.send(()).unwrap();
     // Seen once; it lies beside the other windows, not in them.
     shell.update(cx, |s, _| s.messages.clear());
     fake.show(cx);

@@ -27,6 +27,17 @@ fn look(update: &Update) -> Option<Look> {
     }
 }
 
+/// Stops the service also when the test fails before it does.
+struct Stop(StatePaths);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        let paths = self.0.clone();
+        let stop = move || tokio::runtime::Runtime::new().map(|now| now.block_on(async { shutdown(&paths).await.is_ok() }));
+        let _ = std::thread::spawn(stop).join();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     if std::env::var_os("WEAVR_CORE").is_none() {
@@ -37,6 +48,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     let root = std::env::temp_dir().join(format!("weavr-app-service-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
     let (link, ends) = Link::pair();
     let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
     until(&mut updates, look).await;
@@ -70,6 +82,16 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     .await
     .expect("it did not end");
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
+
+    // A layout that somebody else changed meanwhile is refused, by the word that the app knows.
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    layout.tabs[0].title = Some("checkout".into());
+    let save = |revision| Request::SaveLayout { path: root.clone(), layout: (*layout).clone(), revision: Some(revision) };
+    let Response::LayoutSaved { revision: next } = link.ask(save(revision)).await.unwrap().unwrap() else { panic!("no") };
+    assert_ne!(next, revision);
+    let refused = link.ask(save(revision)).await.unwrap().unwrap();
+    assert_eq!(refused, Response::Error { code: "layout_changed".into() });
 
     // Its last screen is still there for a window that is opened later, in a pane of another size.
     let mut later = link.attach(&session.id);

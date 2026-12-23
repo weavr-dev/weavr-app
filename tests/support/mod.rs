@@ -5,14 +5,24 @@ use std::path::PathBuf;
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use weavr_app::link::{Attach, Ends, Link, Look, Send, Update};
+use weavr_app::link::{Attach, End, Ends, Link, Look, Send, Update};
 use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{Account, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WorkspaceView};
 use weavr_types::{Layout, SessionId, SessionState, SplitDir, workspace_key};
 
+/// The file the app keeps its settings in, gone with the test.
+pub struct Leftover(PathBuf);
+
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub struct Fake {
+    _settings: Leftover,
     pub ends: Ends,
     pub updates: UnboundedSender<Update>,
     pub layouts: Vec<(PathBuf, Layout)>,
@@ -244,9 +254,10 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
     cx.update(|cx| cx.set_global(style_for(&settings, cx.window_appearance())));
     let (link, ends) = Link::pair();
     let (updates, from_service) = unbounded_channel();
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(link, from_service, file, settings, None, window, cx));
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(link, from_service, file.clone(), settings, None, window, cx));
     cx.update(|window, _| window.activate_window());
     let fake = Fake {
+        _settings: Leftover(file),
         ends,
         updates,
         layouts: Vec::new(),
@@ -293,4 +304,12 @@ fn two_projects(fake: &mut Fake) {
     fake.project(API, api, 9);
     fake.project(WEB, tab_with(3), 5);
     fake.look.sessions = vec![session(1, "api", API), session(2, "tests", API), session(3, "cart", WEB)];
+}
+
+/// The program in a terminal ends, or its view does.
+pub fn end(fake: &Fake, n: u8, how: End) {
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
+    attach.screen.parser().process(b"3 tests failed");
+    *attach.screen.ended.lock().unwrap() = Some(how);
+    attach.dirty.send(()).unwrap();
 }

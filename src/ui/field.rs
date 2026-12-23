@@ -56,6 +56,11 @@ impl Field {
         &self.text
     }
 
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.anchor = 0;
+        self.go(self.text.len(), true, cx);
+    }
+
     pub fn set(&mut self, text: &str, cx: &mut Context<Self>) {
         self.text = text.to_owned();
         self.anchor = text.len();
@@ -127,9 +132,7 @@ impl Field {
             ("delete", false) => self.replace(self.head..self.after(self.head), "", cx),
             ("delete", true) => self.replace(self.head..self.word_after(self.head), "", cx),
             ("a", true) => {
-                self.anchor = 0;
-                self.head = self.text.len();
-                cx.notify();
+                self.select_all(cx);
             }
             ("c" | "x", true) => {
                 if !selected.is_empty() {

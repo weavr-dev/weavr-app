@@ -102,7 +102,7 @@ try {
     Install-It
     Check "service, command and app are installed together" ((Test-Holds "weavr-core" "weavr-core 1.0.0") -and (Test-Holds "weavr" "weavr 1.0.0") -and (Test-Holds "weavr-app" "weavr-app 1.0.0"))
     Check "it is in the Start menu and among the apps" ((Test-Path "$menu\Weavr.lnk") -and (Get-Entry) -eq "1.0.0")
-    Check "it says how to open it, and readably" ($said -match "Weavr\s*$" -and $said -match "Start menu|Ba.lat men" -and $said -cnotmatch "\\u[0-9a-f]{4}|\{0\}")
+    Check "it says how to open it, and readably" ($said -match "(terminal|weavr yaz)\.\s*$" -and ([regex]::Matches($said, "done\.|tamam\.")).Count -eq 1 -and $said -match "Start menu|Ba.lat men" -and $said -cnotmatch "\\u[0-9a-f]{4}|\{0\}")
     Check "PATH got one more place and kept the rest as written" ((Get-TestPath) -eq "%USERPROFILE%\tools;$dir")
 
     $running = @("weavr-core", "weavr-app" | ForEach-Object { Start-Process "$dir\$_.exe" "-t 127.0.0.1" -WindowStyle Hidden -PassThru })

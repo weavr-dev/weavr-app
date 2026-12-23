@@ -87,7 +87,9 @@ try {
     # ---- the service and the command ----
 
     # Theirs is the only place that knows how; if it fails, it says why and this ends.
-    & ([scriptblock]::Create([IO.File]::ReadAllText("$tmp\install.ps1")))
+    # Its last line says to run the command in a terminal; this script ends with its own.
+    & ([scriptblock]::Create([IO.File]::ReadAllText("$tmp\install.ps1"))) 6>&1 |
+        Where-Object { "$_" -notmatch ": weavr$" } | ForEach-Object { Write-Host $_ }
 
     # ---- the app beside them ----
 
@@ -135,5 +137,5 @@ $key.Close()
 if (Get-ChildItem -LiteralPath $dir -Filter "weavr-app.old-*.exe") {
     Say "the app that is open goes on with the version before; it offers to reopen." "a\u00e7\u0131k olan uygulama \u00f6nceki s\u00fcr\u00fcmle s\u00fcr\u00fcyor; yeniden a\u00e7may\u0131 kendisi \u00f6nerir."
 }
-Say "the app {0} is installed. Open it from the Start menu: Weavr" "uygulama {0} kuruldu. Ba\u015flat men\u00fcs\u00fcnden a\u00e7: Weavr" $m.version
+Say "done. Open Weavr from the Start menu, or run weavr in a new terminal." "tamam. Weavr'\u0131 Ba\u015flat men\u00fcs\u00fcnden a\u00e7 ya da yeni bir terminalde weavr yaz."
 }

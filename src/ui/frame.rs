@@ -14,6 +14,7 @@ use weavr_types::{PaneId, Rect, SplitDir, Tab};
 
 use super::dialogs::MENU_WIDTH;
 use super::overlay::{MenuItem, Overlay};
+use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, wrap};
 use super::shell::{BAND_HEIGHT, Service, Shell, TITLE_HEIGHT, at};
 use super::stops::Stops;
@@ -53,7 +54,16 @@ impl Render for Shell {
             .text_size(u(13.))
             .line_height(u(18.))
             .track_focus(&self.focus)
+            // The window itself can have the keyboard, but a press on an empty place does not give it:
+            // moving the window by its title must not take the keyboard from a terminal.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .capture_key_down(cx.listener(Self::on_key))
+            .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
+                let ctrl = ev.modifiers.control && this.overlay.is_none();
+                for (view, _) in this.views.values() {
+                    view.update(cx, |view, cx| view.look_over(window.mouse_position(), ctrl, cx));
+                }
+            }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                 if this.drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                     this.drag_to(ev.position, window, cx);
@@ -83,6 +93,16 @@ impl Render for Shell {
             .children(messages)
             .children(overlay)
     }
+}
+
+/// The height of a row in a list.
+const FOLDER_HEIGHT: f32 = 32.;
+
+pub struct FirstPage {
+    above: f32,
+    with_logo: bool,
+    /// How many of the folders found have room.
+    pub folders: usize,
 }
 
 impl Shell {
@@ -243,6 +263,9 @@ impl Shell {
             return self.draw_panes(window, cx);
         }
         let muted = c(theme(cx).muted);
+        // The page of the first run keeps its place while folders are found below its field.
+        let first = matches!((&self.service, &self.first), (Service::Up, Some(_)));
+        let FirstPage { above, with_logo, .. } = Self::first_page(window);
         let inner = match (&self.service, &self.first) {
             (Service::Down(trouble, _), _) => {
                 let (title, what) = trouble_words(trouble, cx);
@@ -262,8 +285,8 @@ impl Shell {
                 div()
                     .w(u(460.))
                     .max_w_full()
-                    .child(logo(112., cx))
-                    .child(headline(t(cx, "first.title")).mt(u(22.)).mb(u(6.)))
+                    .children(with_logo.then(|| logo(112., cx).mb(u(22.))))
+                    .child(headline(t(cx, "first.title")).mb(u(6.)))
                     .child(
                         div().text_size(u(14.)).line_height(u(21.)).mb(u(20.)).text_color(muted).child(wrap(t(cx, "first.what"))),
                     )
@@ -273,7 +296,21 @@ impl Shell {
             }
             _ => div().text_color(muted).child(wrap(t(cx, "service.starting"))),
         };
-        div().size_full().bg(c(theme(cx).screen)).flex().items_center().justify_center().child(inner)
+        let page = div().size_full().bg(c(theme(cx).screen)).flex().justify_center();
+        match first {
+            true => page.items_start().pt(u(above)).child(inner),
+            false => page.items_center().child(inner),
+        }
+    }
+
+    /// How the page of the first run uses the height there is.
+    pub fn first_page(window: &Window) -> FirstPage {
+        let height = Self::height(window) - TITLE_HEIGHT;
+        let with_logo = height >= 600.;
+        // Everything but the folders, with a line that says what is wrong.
+        let rest = if with_logo { 390. } else { 305. };
+        let above = ((height - 380.) / 2.).min(height - rest - 5. * FOLDER_HEIGHT).max(16.);
+        FirstPage { above, with_logo, folders: ((height - above - rest) / FOLDER_HEIGHT).max(1.) as usize }
     }
 
     fn draw_panes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -349,10 +386,12 @@ impl Shell {
                 &[("n", &scrolled.to_string())],
             ))
         });
+        let find = self.draw_find_bar(&id, &view, cx);
+        let find = find.map(|bar| div().absolute().top(u(8.)).left(u(8.)).right(u(8.)).flex().justify_end().child(bar));
         let ended = end.map(|end| self.draw_ended(&id, pane, end, focused, cx));
         frame
             .child(self.draw_header(&id, pane, focused, cx))
-            .child(div().flex_1().min_h_0().relative().child(view).children(above))
+            .child(div().flex_1().min_h_0().relative().child(view).children(above).children(find))
             .children(ended)
     }
 
@@ -390,7 +429,7 @@ impl Shell {
             .border_t_1()
             .border_color(c(t_.border))
             .child(words)
-            .child(div().flex().gap(u(8.)).children(again).child(close))
+            .child(div().flex().flex_wrap().gap(u(8.)).children(again).child(close))
     }
 
     fn draw_header(&self, id: &str, pane: PaneId, focused: bool, cx: &mut Context<Self>) -> Div {
@@ -474,9 +513,16 @@ impl Shell {
     fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
         let (choices, _) = launch::choices(crate::folders::installed);
         let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
-        let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(14.)));
+        let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(6.)));
+        if let Some(open) = &self.open {
+            let place = tf(cx, "empty.where", &[("folder", &open.path.display().to_string())]);
+            let account = t(cx, "new.account");
+            let words = wrap(format!("{place} {account}")).mb(u(14.)).line_height(u(18.));
+            list = list.child(words.text_color(c(theme(cx).muted)));
+        }
         let place = pane.map_or(super::shell::Place::Tab, super::shell::Place::Pane);
         list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), cx));
+        list = list.children(focused.then(|| hints(&["hint.digits", "hint.choose", "hint.start"], cx).px_0()));
         let hidden: Vec<_> = self.terminals.iter().filter(|x| x.project == key && x.tab.is_none()).cloned().collect();
         if !hidden.is_empty() {
             list = list.child(div().mt(u(18.)).mb(u(4.)).text_color(c(theme(cx).muted)).child(wrap(t(cx, "empty.running"))));
@@ -492,12 +538,11 @@ impl Shell {
             );
         }
         if let Some(pane) = pane {
-            let close = button("close-empty", t(cx, "button.close"), Kind::Plain, cx).on_click(cx.listener(
-                move |this, _, window, cx| {
+            let close =
+                button("close-empty", t(cx, "empty.close"), Kind::Plain, cx).on_click(cx.listener(move |this, _, window, cx| {
                     this.focus_pane(pane, window, cx);
                     this.close_pane(window, cx);
-                },
-            ));
+                }));
             list = list.child(div().mt(u(14.)).flex().child(close));
         }
         div().size_full().flex().items_center().justify_center().child(list)
@@ -511,6 +556,7 @@ impl Shell {
             return None;
         }
         let top = TITLE_HEIGHT + if self.has_band() { BAND_HEIGHT } else { 0. } + HEADER + 12.;
+        let top = if self.find.is_some() { top + 40. } else { top };
         let out = div().absolute().right(u(12.));
         let out = if self.overlay.is_some() { out.bottom(u(12.)) } else { out.top(u(top)) };
         let mut out = out.flex().flex_col().items_end().gap(u(8.));

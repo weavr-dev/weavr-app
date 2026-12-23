@@ -100,6 +100,8 @@ pub struct Shell {
     /// A project being opened, so that a second click does not open it twice.
     opening: Option<String>,
     pub views: HashMap<String, (Entity<TerminalView>, Subscription)>,
+    /// The terminal that is searched, and the field.
+    pub find: Option<(String, Entity<Field>)>,
     /// All running terminals.
     pub terminals: Vec<Terminal>,
     pub round: Round,
@@ -262,6 +264,7 @@ impl Shell {
             open: None,
             opening: None,
             views: HashMap::new(),
+            find: None,
             terminals: Vec::new(),
             round: Round::default(),
             alone: None,
@@ -670,6 +673,11 @@ impl Shell {
                 cx.subscribe_in(&view, window, move |this, _, event, window, cx| this.on_terminal(&about, event, window, cx));
             self.views.insert(id, (view, heard));
         }
+        // A search ends with the view it was in.
+        let searched = |id: &String| self.views.get(id).is_some_and(|(view, _)| view.read(cx).find.is_some());
+        if self.find.as_ref().is_some_and(|(id, _)| !searched(id)) {
+            self.find = None;
+        }
         self.refresh(window);
         cx.notify();
     }
@@ -687,6 +695,8 @@ impl Shell {
             }
             TerminalEvent::TextSize(by) => self.grow_text(*by, cx),
             TerminalEvent::Menu(at) => self.open_terminal_menu(id, *at, window, cx),
+            TerminalEvent::Open(address) => self.open_link(address, cx),
+            TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
             TerminalEvent::Typed => self.watch.looked_at(id),
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
@@ -1121,6 +1131,7 @@ impl Shell {
             Command::Questions => self.open_questions(None, window, cx),
             Command::CutBrowsers => self.cut_browsers(window, cx),
             Command::Settings => self.open_settings(window, cx),
+            Command::Find => self.open_find(window, cx),
             Command::Copy | Command::Paste => {
                 let view = self.current().and_then(|id| self.views.get(&id)).map(|(v, _)| v.clone());
                 if let Some(view) = view {
