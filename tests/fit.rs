@@ -9,12 +9,15 @@ use std::collections::HashMap;
 use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
 use serde_json::json;
 use support::*;
+use weavr_app::door::Shut;
 use weavr_app::link::End;
 use weavr_app::ui::closing::Part;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
-use weavr_app::ui::shell::{Place, Shell, now_ms};
+use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
+use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
@@ -125,6 +128,7 @@ fn every_text_has_the_room_it_needs() {
             look_at_all(&mut room, size(px(width), px(height)), &mut cx);
             room.behind.clear();
             look_after_a_restart(&mut room, size(px(width), px(height)), &mut cx);
+            look_at_shut(&mut room, &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
         }
@@ -148,11 +152,13 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
     for n in [1, 2] {
         if fake.attached.iter().any(|a| a.id == id(n)) {
-            end(&fake, n, End::Exited(None));
+            had_ended(&fake, n, "", End::Exited(None));
         }
     }
     fake.run(cx);
     room.look("two agents can go on", cx);
+    let gone: &'static str = format!("words {}", Texts::new(room.lang).get("pane.no_screen")).leak();
+    assert!(cx.debug_bounds(gone).is_some());
     assert!(shell.read_with(cx, |s, _| s.offers()));
     let words = Texts::new(room.lang).with("offer.several", &[("n", "2")]);
     room.whole("two agents can go on", format!("cut {words}"), &words, cx);
@@ -164,6 +170,25 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
     fake.ended.truncate(1);
     shell.update(cx, |s, _| s.settings.not_continued = vec![id(2)]);
     room.look("one agent can go on", cx);
+}
+
+/// The window that says why there is no other: its size is fixed, so all of it is seen at once.
+fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
+    let folder = std::path::PathBuf::from("C:/Users/Elif Yildirim/AppData/Local/weavr/weavr/data".replace('/', "\\"));
+    for shut in [Shut::NoAnswer, Shut::NotAllowed, Shut::Folder(folder, std::io::ErrorKind::PermissionDenied.into())] {
+        let scale = room.scale;
+        let settings = Settings { language: Some(room.lang), ..Settings::default() };
+        cx.update(|cx| cx.set_global(style_for(&settings, cx.window_appearance())));
+        let (_, cx) = cx.add_window_view(|window, cx| ShutView::new(&Words::of(&shut), scale, window, cx));
+        cx.simulate_resize(ShutView::size(scale));
+        cx.simulate_accessibility_activation();
+        room.look(&format!("{shut:?}"), cx);
+        let (words, seen) = (cx.debug_bounds("shut words").unwrap(), cx.debug_bounds("shut seen").unwrap());
+        if words.bottom() > seen.bottom() || words.right() > seen.right() {
+            room.tell(&format!("{shut:?}"), &format!("{words:?} in {seen:?}"));
+        }
+        assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("button.close")).leak()).is_some());
+    }
 }
 
 fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
@@ -312,6 +337,11 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
+        if page == Page::Updates {
+            assert!(click(cx, &Texts::new(room.lang).get("updates.look")));
+            fake.run(cx);
+            room.look("a look for updates", cx);
+        }
     }
     for code in ["update_not_writable", "update_broken", "update_managed"] {
         fake.newer.problem = Some(code.into());

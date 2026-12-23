@@ -198,6 +198,13 @@ impl TerminalView {
         self.screen.end()
     }
 
+    /// Whether the service has no last screen of it, and nothing is seen here either.
+    pub fn lost(&self) -> bool {
+        let parser = self.screen.parser();
+        let screen = parser.screen();
+        self.screen.lost() && screen.scrollback_len() == 0 && screen.contents().trim().is_empty()
+    }
+
     /// Whether the conversation of the agent that ended here goes on, if the service said so.
     pub fn continues(&self) -> Option<weavr_types::Continues> {
         *self.screen.continues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -160,8 +160,10 @@ impl Fake {
                 self.sent[0]["status"] = json!("cancelled");
                 Response::Json { value: self.sent[0].clone() }
             }
+            // What could be installed is only in the answer to a look.
+            Request::UpdateStatus { look: true } => Response::Update(Box::new(self.newer.clone())),
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
-                Response::Update(Box::new(self.newer.clone()))
+                Response::Update(Box::new(UpdateView { available: None, ..self.newer.clone() }))
             }
             Request::Logout => Response::LoggedOut { relay: None },
             _ => Response::Saved,
@@ -375,6 +377,14 @@ pub fn piece(fake: &Fake, n: u8, text: &str) {
 pub fn end(fake: &Fake, n: u8, how: End) {
     let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
     attach.screen.parser().process(b"3 tests failed");
+    *attach.screen.ended.lock().unwrap() = Some(how);
+    attach.dirty.send(()).unwrap();
+}
+
+/// It had ended before: the service sends the last screen, and nothing at all if it has none.
+pub fn had_ended(fake: &Fake, n: u8, last_screen: &str, how: End) {
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
+    attach.screen.redraw(last_screen.as_bytes());
     *attach.screen.ended.lock().unwrap() = Some(how);
     attach.dirty.send(()).unwrap();
 }

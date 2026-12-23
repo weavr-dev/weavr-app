@@ -17,6 +17,7 @@ pub mod questions_view;
 pub mod settings_view;
 pub mod share_view;
 pub mod shell;
+pub mod shut_view;
 pub mod spoken;
 pub mod steady;
 pub mod stops;

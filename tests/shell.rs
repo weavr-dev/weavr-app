@@ -406,6 +406,39 @@ fn a_newer_version_is_installed_only_when_somebody_says_so(cx: &mut TestAppConte
     assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 2);
 }
 
+/// What a look found is told once; the service does not say it again when the page is opened later.
+#[gpui::test]
+fn what_a_look_found_is_still_there_when_the_page_is_opened_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let open = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| {
+            s.close_overlay(window, cx);
+            s.open_settings_page(Page::Updates, window, cx);
+        });
+        fake.run(cx);
+        cx.run_until_parked();
+        cx.debug_bounds("words There is a newer local service: 0.1.0+bbbbbbb").is_some()
+    };
+    fake.newer = UpdateView {
+        running: "0.1.0+aaaaaaa".into(),
+        available: Some("0.1.0+bbbbbbb".into()),
+        checked_at_ms: now_ms(),
+        ..UpdateView::default()
+    };
+    assert!(!open(&mut fake, cx));
+    assert!(click(cx, "Look now"));
+    fake.run(cx);
+    assert!(open(&mut fake, cx), "it is not up to date");
+    // The service looked again by itself, or it is installed: then that counts.
+    fake.newer.checked_at_ms += 1;
+    assert!(!open(&mut fake, cx));
+    assert!(click(cx, "Look now"));
+    fake.run(cx);
+    assert!(open(&mut fake, cx));
+    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    assert!(!open(&mut fake, cx));
+}
+
 /// A copy that Weavr does not renew itself has nothing to switch or to look for.
 #[gpui::test]
 fn a_copy_built_by_hand_is_not_offered_updates(cx: &mut TestAppContext) {

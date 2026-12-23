@@ -87,6 +87,8 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
     let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
     layout.tabs[0].title = Some("checkout".into());
+    let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
+    layout.assign(pane, weavr_types::SessionId::parse(&session.id).unwrap());
     let save = |revision| Request::SaveLayout { path: root.clone(), layout: (*layout).clone(), revision: Some(revision) };
     let Response::LayoutSaved { revision: next } = link.ask(save(revision)).await.unwrap().unwrap() else { panic!("no") };
     assert_ne!(next, revision);
@@ -101,6 +103,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_eq!(later.screen.end(), Some(End::Exited(Some(3))));
     let seen = later.screen.parser().screen().contents();
     assert!(seen.contains("onetwo"), "{seen}");
+    assert!(!later.screen.lost());
 
     shutdown(&paths).await.unwrap();
     until(&mut updates, |u| (*u == Update::Down(Trouble::Lost)).then_some(())).await;
@@ -109,6 +112,18 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     until(&mut updates, look).await;
     // The connection of the time before is not used any more.
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
+
+    // Its pane keeps it, but the service does not have its last screen any more, and shows that.
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let Response::Workspace { sessions, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    let kept = sessions.iter().find(|s| s.id == session.id).expect("its pane keeps it");
+    assert_eq!((kept.exit_code, kept.left), (Some(3), false));
+    let mut gone = link.attach(&session.id);
+    gone.send.send(Send::Resize(60, 10)).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(20), async { while gone.dirty.recv().await.is_some() {} });
+    ended.await.expect("its end did not come");
+    assert_eq!(gone.screen.end(), Some(End::Exited(Some(3))));
+    assert!(gone.screen.lost());
 
     shutdown(&paths).await.unwrap();
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));

@@ -20,6 +20,14 @@ fn left(n: u8, alias: &str, program: &str, continues: Option<Continues>) -> Sess
 
 /// shop-api with one tab for each of these, none of which runs.
 fn after_a_restart(cx: &mut TestAppContext, ended: Vec<SessionView>) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    after_a_restart_with("3 tests failed", cx, ended)
+}
+
+fn after_a_restart_with<'a>(
+    screen: &str,
+    cx: &'a mut TestAppContext,
+    ended: Vec<SessionView>,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work_after(cx, |fake| {
         let mut layout = Layout::new(Some(SessionId::parse(&ended[0].id).unwrap()));
         for (i, one) in ended.iter().enumerate().skip(1) {
@@ -33,7 +41,7 @@ fn after_a_restart(cx: &mut TestAppContext, ended: Vec<SessionView>) -> (Fake, E
     });
     let shown = fake.attached.last().unwrap().id.clone();
     let n = (1..200).find(|n| id(*n) == shown).unwrap();
-    end(&fake, n, End::Exited(None));
+    had_ended(&fake, n, screen, End::Exited(None));
     fake.run(cx);
     a_while_later(cx);
     (fake, shell, cx)
@@ -51,6 +59,38 @@ fn again(fake: &Fake) -> Vec<(String, bool)> {
 fn says(cx: &mut VisualTestContext, words: &str) -> bool {
     cx.run_until_parked();
     cx.debug_bounds(format!("words {words}").leak()).is_some()
+}
+
+const GONE: &str = "Its last screen is gone: the local service keeps it only while it runs.";
+
+#[gpui::test]
+fn an_empty_pane_says_why_it_is_empty(cx: &mut TestAppContext) {
+    let (_fake, _, cx) = after_a_restart_with("", cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    assert!(says(cx, "Stopped with Weavr.") && says(cx, GONE));
+}
+
+#[gpui::test]
+fn a_last_screen_that_is_there_speaks_for_itself(cx: &mut TestAppContext) {
+    let (_fake, _, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    assert!(says(cx, "Stopped with Weavr.") && !says(cx, GONE));
+}
+
+/// It had ended by itself, and the service was stopped after that.
+#[gpui::test]
+fn the_same_when_the_service_stopped_later(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    had_ended(&fake, 1, "", End::Exited(Some(3)));
+    fake.run(cx);
+    assert!(says(cx, "The program ended with code 3.") && says(cx, GONE));
+}
+
+/// The service has its screen, and nothing is on it: nothing was lost.
+#[gpui::test]
+fn a_program_that_wrote_nothing_lost_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    had_ended(&fake, 1, "\x1b[?25h\x1b[m\x1b[H\x1b[J", End::Exited(Some(0)));
+    fake.run(cx);
+    assert!(says(cx, "The program ended with code 0.") && !says(cx, GONE));
 }
 
 #[gpui::test]
