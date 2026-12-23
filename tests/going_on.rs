@@ -8,6 +8,7 @@ use weavr_app::link::End;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
+use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, Layout, SessionId, SessionState};
 
@@ -34,6 +35,7 @@ fn after_a_restart(cx: &mut TestAppContext, ended: Vec<SessionView>) -> (Fake, E
     let n = (1..200).find(|n| id(*n) == shown).unwrap();
     end(&fake, n, End::Exited(None));
     fake.run(cx);
+    a_while_later(cx);
     (fake, shell, cx)
 }
 
@@ -224,4 +226,39 @@ fn a_program_that_ended_unseen_gets_a_tab_once(cx: &mut TestAppContext) {
     fake.look.sessions.push(session(7, "other", WEB));
     fake.show(cx);
     assert_eq!(fake.layout(API).tabs.len(), 1, "closing it is final");
+}
+
+/// Their tabs are there, so the column has them too: dimmed, with what became of them in words.
+#[gpui::test]
+fn what_ended_stays_in_the_column(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, two_agents_and_a_shell());
+    fake.look.sessions.push(SessionView { state: SessionState::Exited, ..session(9, "gone", API) });
+    fake.show(cx);
+    let rows = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            let one = |row: Row| match row {
+                Row::Project { project, running, .. } => format!("{} {running}", project.name),
+                Row::Terminal(t) => t.name,
+                Row::Ended(t) => format!("({})", t.name),
+                Row::Child { .. } => String::new(),
+            };
+            s.tree_rows().into_iter().map(one).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(rows(&shell, cx), ["shop-api 0", "(api)", "(tests)", "(logs)", "shop-web 1", "cart"]);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cut stopped with Weavr").is_some());
+    // By keyboard: it starts where the keyboard was, and Enter goes to the tab.
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    fake.run(cx);
+    shell.read_with(cx, |s, _| {
+        assert_eq!((s.current(), s.messages.len()), (Some(id(4)), 0));
+    });
+    // Closed, it is gone from both.
+    shell.update_in(cx, |s, window, cx| s.run(Command::ClosePane, window, cx));
+    fake.run(cx);
+    assert_eq!(rows(&shell, cx), ["shop-api 0", "(api)", "(tests)", "shop-web 1", "cart"]);
 }

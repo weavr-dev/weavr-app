@@ -1,4 +1,5 @@
 //! The few parts all screens are built from.
+use gpui::accesskit::Live;
 use gpui::{App, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Svg, div, prelude::*, svg};
 use weavr_app_model::watch::Mark;
 
@@ -117,6 +118,23 @@ pub fn wrap(text: impl Into<SharedString>) -> Div {
 /// `tests/fit.rs` finds texts by this and looks whether they have the room they need.
 fn tagged(how: &str, text: &str) -> Div {
     div().min_w_0().debug_selector(|| format!("{how} {text}"))
+}
+
+/// A screen reader says `words` when this part comes, and again when they change: for what appears
+/// while the keyboard is somewhere else.
+pub fn said(part: Stateful<Div>, words: impl Into<SharedString>) -> Stateful<Div> {
+    let part = part.role(Role::Status).aria_label(words);
+    part.a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
+}
+
+/// Plain text that a screen reader finds when it goes over the page.
+pub fn read(part: Div, words: SharedString) -> Stateful<Div> {
+    part.id(words.clone()).role(Role::Label).aria_label(words)
+}
+
+/// What is chosen in a list, for a screen reader, while the keyboard is in the field above it.
+pub fn said_chosen(words: impl Into<SharedString>) -> Stateful<Div> {
+    said(div().id("chosen").absolute().size_0(), words)
 }
 
 pub fn small(cx: &App) -> Div {

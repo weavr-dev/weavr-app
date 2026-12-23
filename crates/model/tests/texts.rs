@@ -34,6 +34,14 @@ fn the_screen_says_terminal_and_never_session() {
     }
 }
 
+/// The word of the terminal interface and of the site.
+#[test]
+fn a_team_has_one_word_in_turkish() {
+    let tr = Texts::new(Lang::Tr);
+    let other: Vec<_> = tr.keys().filter(|k| tr.get(k).to_lowercase().contains("takım")).collect();
+    assert!(other.is_empty(), "{other:?}");
+}
+
 #[test]
 fn values_are_put_in() {
     let en = Texts::new(Lang::En);

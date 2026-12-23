@@ -8,7 +8,7 @@ use weavr_client::{LinkState, PairState, RemoteBrowser, Request, Response};
 use super::column::ago;
 use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
-use super::parts::{Kind, button, cut, icon_button, small, wrap};
+use super::parts::{Kind, button, cut, icon_button, read, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
@@ -146,7 +146,10 @@ impl Shell {
     }
 
     fn draw_keyboard(&self, cx: &mut Context<Self>) -> Div {
-        let mut list = div().child(note(t(cx, "keyboard.note"), cx)).child(note(t(cx, "keyboard.links"), cx));
+        let mut list = div()
+            .child(note(t(cx, "keyboard.note"), cx))
+            .child(note(t(cx, "keyboard.links"), cx))
+            .child(note(t(cx, "keyboard.more"), cx));
         for entry in TABLE.iter().filter(|e| !e.keys.is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
                 Command::GoToTab(_) => "Ctrl+1 – 9".to_owned(),
@@ -255,13 +258,23 @@ impl Shell {
 }
 
 pub fn setting(label: &str, hint: &str, control: impl IntoElement, cx: &gpui::App) -> Div {
-    let words = div().flex_1().min_w_0().child(wrap(t(cx, label)).line_height(u(18.)));
-    let words = if hint.is_empty() { words } else { words.child(small(cx).child(wrap(t(cx, hint)))) };
-    div().py(u(10.)).border_b_1().border_color(c(theme(cx).line)).flex().items_center().gap(u(16.)).child(words).child(control)
+    // With large text in a small window the control goes below its words.
+    let words = div().flex_1().min_w(u(130.)).child(wrap(t(cx, label)).line_height(u(18.)));
+    let words = if hint.is_empty() { words } else { words.child(small(cx).child(read(wrap(t(cx, hint)), t(cx, hint)))) };
+    div()
+        .py(u(10.))
+        .border_b_1()
+        .border_color(c(theme(cx).line))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(u(16.))
+        .child(words)
+        .child(control)
 }
 
-pub fn note(text: SharedString, cx: &gpui::App) -> Div {
-    wrap(text).py(u(8.)).line_height(u(18.)).text_color(c(theme(cx).muted))
+pub fn note(text: SharedString, cx: &gpui::App) -> Stateful<Div> {
+    read(wrap(text.clone()), text).py(u(8.)).line_height(u(18.)).text_color(c(theme(cx).muted))
 }
 
 pub fn switch(id: &'static str, on: bool, name: SharedString, cx: &gpui::App) -> Stateful<Div> {

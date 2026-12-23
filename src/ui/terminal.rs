@@ -67,6 +67,8 @@ pub struct TerminalView {
     looking: bool,
     /// The cells of the address under the mouse while Ctrl is held.
     pub over_link: Vec<Cell>,
+    /// When it was seen that the program ended.
+    ended: Option<Instant>,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -88,6 +90,9 @@ const ECHO_WITHIN: Duration = Duration::from_millis(100);
 struct LastDrawn(Instant);
 
 impl gpui::Global for LastDrawn {}
+
+/// So long after the end of a program Enter does nothing: it was meant for the program.
+pub const NOT_AGAIN: Duration = Duration::from_millis(600);
 
 struct Piece {
     row: u16,
@@ -122,7 +127,10 @@ impl TerminalView {
                 let told = this.update_in(cx, |this, window, cx| {
                     cx.set_global(LastDrawn(cx.background_executor().now()));
                     if this.end().is_some() {
+                        this.ended.get_or_insert(cx.background_executor().now());
                         cx.emit(TerminalEvent::Ended);
+                    } else {
+                        this.ended = None;
                     }
                     this.over_link.clear();
                     this.search_again(cx);
@@ -155,12 +163,18 @@ impl TerminalView {
             find: None,
             looking: false,
             over_link: Vec::new(),
+            ended: None,
         }
     }
 
     /// Where its first cell is, and the size of one.
     pub fn place(&self) -> (Point<Pixels>, Size<Pixels>) {
         (self.bounds.origin, self.cell)
+    }
+
+    /// Whether it ended long enough ago that Enter is meant for what comes after it.
+    fn over_for_a_while(&self, cx: &App) -> bool {
+        self.ended.is_some_and(|at| cx.background_executor().now().saturating_duration_since(at) >= NOT_AGAIN)
     }
 
     pub fn end(&self) -> Option<End> {
@@ -282,7 +296,7 @@ impl TerminalView {
             return;
         }
         if self.end().is_some() {
-            if bytes == b"\r" {
+            if bytes == b"\r" && self.over_for_a_while(cx) {
                 cx.emit(TerminalEvent::Again);
             }
             return;
@@ -321,6 +335,15 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.is_held && self.end().is_some() {
+            return cx.stop_propagation();
+        }
+        if let Some(up) = keys::reads_back(ev)
+            && !self.screen.parser().screen().alternate_screen()
+        {
+            self.read_back(up, cx);
+            return cx.stop_propagation();
+        }
         let app_cursor = self.screen.parser().screen().application_cursor();
         match keys::press(ev, app_cursor, self.selection.is_some()) {
             Press::Text => return,
@@ -332,6 +355,18 @@ impl TerminalView {
         }
         // Handled: Windows must not make a character of it as well.
         cx.stop_propagation();
+    }
+
+    /// The history, by most of what is seen.
+    fn read_back(&mut self, up: bool, cx: &mut Context<Self>) {
+        let page = usize::from(self.grid.1.saturating_sub(2).max(1));
+        let mut parser = self.screen.parser();
+        let screen = parser.screen_mut();
+        let now = screen.scrollback();
+        screen.set_scrollback(if up { now + page } else { now.saturating_sub(page) });
+        drop(parser);
+        self.selection = None;
+        cx.notify();
     }
 
     fn cell_at(&self, at: Point<Pixels>) -> Cell {
@@ -360,6 +395,9 @@ impl TerminalView {
             && let Some((_, link)) = self.link_at(ev.position)
         {
             self.selection = None;
+            if ev.click_count > 1 {
+                return;
+            }
             return cx.emit(match link {
                 Link::Whole(address) => TerminalEvent::Open(address),
                 Link::Cut => TerminalEvent::OpenCut,

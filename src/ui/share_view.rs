@@ -1,13 +1,13 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
-use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::share::{Form, LENGTHS, What, Who};
 use weavr_app_model::time::from_iso;
 use weavr_client::{Held, Request, ShareWhat};
 
 use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
-use super::parts::{Kind, button, cut, icon, small, wrap};
+use super::parts::{Kind, button, cut, icon, said, small, wrap};
 use super::questions_view::left;
 use super::shell::{Shell, now_ms};
 use super::style::{c, t, tf, theme, u};
@@ -142,15 +142,21 @@ impl Shell {
     }
 
     /// What they will be able to do, what not, and until when: read before anything is saved.
-    fn draw_preview(&self, form: &Form, who: &Who, said: &str, cx: &Context<Self>) -> Div {
+    fn draw_preview(&self, form: &Form, who: &Who, name: &str, cx: &Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
+        // The same words for a screen reader, again when a choice changes them.
+        let words = std::cell::RefCell::new(Vec::<SharedString>::new());
+        let wrap = |text: SharedString| {
+            words.borrow_mut().push(text.clone());
+            wrap(text)
+        };
         let item = |picture, colour, key: &str| {
             let sign = icon(picture, 12., c(colour));
             div().mt(u(3.)).flex().items_center().gap(u(8.)).child(sign).child(wrap(t(cx, key)).flex_1())
         };
         let heading = |text: SharedString| wrap(text).font_weight(FontWeight::SEMIBOLD);
         let mut out = div().mt(u(16.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).line_height(u(18.));
-        out = out.child(heading(tf(cx, "share.can", &[("who", said)]))).child(item("sign-done", t_.accent, "share.can_see"));
+        out = out.child(heading(tf(cx, "share.can", &[("who", name)]))).child(item("sign-done", t_.accent, "share.can_see"));
         out = out.children(form.asks.then(|| item("sign-done", t_.accent, "share.can_ask")));
         out = out.child(heading(t(cx, "share.cannot")).mt(u(9.)));
         out = out.children((!form.asks).then(|| item("close", t_.muted, "share.can_ask")));
@@ -162,10 +168,12 @@ impl Shell {
         };
         out = out.child(wrap(until).mt(u(9.)));
         let wide = form.means(Some(who)).into_iter().map(|key| t(cx, key));
-        out.children(self.asks_nobody(form, cx).into_iter().chain(wide).map(|text| {
+        for text in self.asks_nobody(form, cx).into_iter().chain(wide) {
             let sign = div().pt(u(2.)).child(icon("sign-waiting", 14., c(t_.warning)));
-            div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1())
-        }))
+            out = out.child(div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1()));
+        }
+        let words = words.take().join(" ");
+        said(out.id("preview"), words)
     }
 
     /// Questions go to the agent in the terminal: said when none is open there now.
@@ -225,7 +233,7 @@ impl Shell {
     }
 }
 
-fn what_words(what: &What, cx: &gpui::App) -> SharedString {
+pub fn what_words(what: &What, cx: &gpui::App) -> SharedString {
     match what {
         What::Terminal { name, .. } => name.clone().into(),
         What::Project { name, .. } => tf(cx, "share.this_project", &[("name", name)]),

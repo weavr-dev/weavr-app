@@ -5,9 +5,9 @@ use weavr_app_model::launch::Choice;
 
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
-use super::parts::{Kind, button, cut, icon, icon_button, small, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
 use super::shell::{Place, Shell};
-use super::stops::stop;
+use super::stops::{Stops, stop};
 use super::style::{c, t, tf, theme, u};
 
 /// The body of a small window of this width.
@@ -89,6 +89,14 @@ impl Shell {
         list
     }
 
+    /// Where a question goes and who sees it there.
+    pub fn ask_words(dialog: &Dialog, cx: &gpui::App) -> Vec<SharedString> {
+        let About::Ask(share) = &dialog.about else { return Vec::new() };
+        let who = [("who", share.owner.as_str()), ("device", share.device.as_str())];
+        let nobody = share.has_no_agent().then(|| tf(cx, "asked.no_agent", &who));
+        [tf(cx, "asked.about", &who)].into_iter().chain(nobody).collect()
+    }
+
     pub fn draw_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> Div {
         let project = dialog.about == About::Project;
         let yes = match &dialog.about {
@@ -97,20 +105,17 @@ impl Shell {
             _ => t(cx, "button.save"),
         };
         // Before the question leaves this computer: where it goes, and who sees it there.
-        let about = match &dialog.about {
-            About::Ask(share) => {
-                let who = [("who", share.owner.as_str()), ("device", share.device.as_str())];
-                let nobody = share.has_no_agent().then(|| wrap(tf(cx, "asked.no_agent", &who)).mt(u(6.)));
-                let about = div().mt(u(10.)).line_height(u(18.)).text_color(c(theme(cx).muted));
-                Some(about.child(wrap(tf(cx, "asked.about", &who))).children(nobody))
-            }
-            _ => None,
-        };
+        let about = Self::ask_words(dialog, cx).into_iter().enumerate();
+        let about = about.map(|(i, words)| {
+            let above = if i == 0 { 10. } else { 6. };
+            wrap(words).mt(u(above)).line_height(u(18.)).text_color(c(theme(cx).muted))
+        });
+        let about = about.collect::<Vec<_>>();
         let yes =
             button("finish", yes, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx)));
         let no = button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
-        body(if project || about.is_some() { 560. } else { 440. })
+        body(if project || !about.is_empty() { 560. } else { 440. })
             .child(self.draw_title(dialog.title.clone(), cx))
             .child(self.draw_field(dialog, cx))
             .children(about)
@@ -152,14 +157,23 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| this.open_found(path.clone(), window, cx))),
             );
         }
+        let at = dialog.at.and_then(|at| dialog.found.get(at)).and_then(|folder| folder.file_name());
         div()
             .child(div().flex().gap(u(8.)).child(field).children(browse))
-            .children(dialog.wrong.clone().map(|wrong| wrap(wrong).mt(u(8.)).text_color(c(t_.danger))))
+            .children(at.map(|name| said_chosen(name.to_string_lossy().into_owned())))
+            .children(
+                dialog
+                    .wrong
+                    .clone()
+                    .map(|wrong| said(div().id("wrong"), wrong.clone()).child(wrap(wrong).mt(u(8.)).text_color(c(t_.danger)))),
+            )
             .children((!dialog.found.is_empty()).then(|| found.child(hints(&["hint.choose", "hint.open"], cx))))
     }
 
-    pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Div {
-        let mut menu = div().w(u(MENU_WIDTH)).p(u(4.));
+    pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        // A long one in a small window is scrolled.
+        let scroll = cx.global::<Stops>().scroll.clone();
+        let mut menu = div().id("menu").w(u(MENU_WIDTH)).p(u(4.)).overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
             let (label, keys) = match item {
                 MenuItem::Run(command) => {
@@ -192,6 +206,16 @@ impl Shell {
             this.end_program(id.clone(), window, cx);
         }));
         self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
+    }
+
+    pub fn draw_forget(&self, path: &std::path::Path, name: &str, cx: &mut Context<Self>) -> Div {
+        let path = path.to_owned();
+        let yes =
+            button("forget", t(cx, "project.forget"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.close_overlay(window, cx);
+                this.forget_project(path.clone(), window, cx);
+            }));
+        self.draw_sure(tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what"), yes, cx)
     }
 
     /// A question before something that cannot be undone. The keyboard is on Cancel.

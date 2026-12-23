@@ -22,7 +22,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
 const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 13] = [
+const WINDOWS: [(&str, Open); 14] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -34,6 +34,9 @@ const WINDOWS: [(&str, Open); 13] = [
     ("join team", |s, window, cx| s.open_join_team(window, cx)),
     ("invite", |s, window, cx| s.open_invite(window, cx)),
     ("server", |s, window, cx| s.open_server(window, cx)),
+    ("forget", |s, window, cx| {
+        s.open_overlay(Overlay::Forget { path: "C:/code/shop-api".into(), name: "shop-api".into() }, window, cx)
+    }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
 ];
@@ -81,6 +84,17 @@ impl Room {
         }
     }
 
+    /// For words that are not in the catalog as they are: they are there, whole and in the window.
+    fn whole(&mut self, place: &str, selector: String, text: &str, cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        let needs = self.width(text, cx);
+        let window = cx.update(|window, _| window.viewport_size().width);
+        match cx.debug_bounds(selector.clone().leak()) {
+            Some(b) if b.size.width + px(1.) >= needs && b.left() >= px(0.) && b.right() <= window => {}
+            found => self.tell(place, &format!("{selector} needs {needs:?}, has {found:?}")),
+        }
+    }
+
     fn width(&self, text: &str, cx: &mut VisualTestContext) -> Pixels {
         let run = gpui::TextRun { len: text.len(), font: ui_font(Default::default()), ..Default::default() };
         cx.update(|window, _| window.text_system().shape_line(text.to_owned().into(), px(13. * self.scale), &[run], None).width)
@@ -98,7 +112,7 @@ fn every_text_has_the_room_it_needs() {
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
         for (scale, width, height) in
-            [(1., 1440., 900.), (1., 1000., 700.), (1.25, 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.)]
+            [(1., 1440., 900.), (1., 1000., 700.), (1.25, 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.), (1.5, 640., 420.)]
         {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
@@ -123,6 +137,8 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
         }
     });
     cx.simulate_resize(window_size);
+    // Every window is also built for a screen reader: the toolkit checks its parts then.
+    cx.simulate_accessibility_activation();
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
     for n in [1, 2] {
         if fake.attached.iter().any(|a| a.id == id(n)) {
@@ -132,6 +148,9 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
     fake.run(cx);
     room.look("two agents can go on", cx);
     assert!(shell.read_with(cx, |s, _| s.offers()));
+    let words = Texts::new(room.lang).with("offer.several", &[("n", "2")]);
+    room.whole("two agents can go on", format!("cut {words}"), &words, cx);
+    room.whole("two agents can go on", "tab 0".into(), "api", cx);
     for n in [1, 2] {
         shell.update_in(cx, |s, window, cx| s.focus_pane(PaneId(n), window, cx));
         room.look(&format!("pane {n} can go on"), cx);
@@ -146,6 +165,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     {
         let (mut fake, shell, cx) = window_in(room.lang, cx);
         cx.simulate_resize(window_size);
+        cx.simulate_accessibility_activation();
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         fake.show(cx);
         room.look("first run", cx);
@@ -157,6 +177,8 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     }
     let (mut fake, shell, cx) = at_work_in(room.lang, cx);
     cx.simulate_resize(window_size);
+    // Every window is also built for a screen reader: the toolkit checks its parts then.
+    cx.simulate_accessibility_activation();
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
     fake.log_in();
     let label = "Firefox on Windows, at home".to_owned();
@@ -175,7 +197,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         available: Some("0.1.0+ccccccc".into()),
         checked_at_ms: now_ms(),
         problem: None,
-        app: None,
+        app: Some("0.1.0+ddddddd".into()),
     };
     fake.show(cx);
     shell.update(cx, |s, cx| {
@@ -334,4 +356,49 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
     assert!(!seen(cx), "it can be read again without moving the keyboard");
     press(cx, "pagedown");
     assert!(seen(cx));
+}
+
+/// The tab in front says its name however many there are, and nothing pushes the window's own
+/// buttons out of it.
+#[test]
+fn the_tab_in_front_keeps_its_name() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (scale, width, tabs, browser) in
+        [(1., 1000., 8, false), (1., 1000., 24, true), (1., 640., 8, false), (1.5, 640., 3, false), (1.5, 640., 3, true)]
+    {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        let mut room = Room { lang: Lang::Tr, scale, problems: Vec::new(), behind: HashMap::new() };
+        let (mut fake, shell, cx) = at_work_in(room.lang, &mut cx);
+        cx.simulate_resize(size(px(width), px(420.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        if browser {
+            let one = RemoteConnected { browser_id: "b1".into(), label: "Firefox".into(), since_ms: 1 };
+            fake.look.remote = Some(RemoteStatus { on: true, connected: vec![one], ..RemoteStatus::default() });
+        }
+        fake.look.sessions.extend((10..60).map(|n| session(n, &format!("t{n}"), WEB)));
+        fake.show(cx);
+        shell.update_in(cx, |s, window, cx| {
+            let layout = &mut s.open.as_mut().unwrap().layout;
+            for n in 1..tabs {
+                layout.new_tab(&n.to_string());
+                layout.tabs[n].title = Some(format!("ödeme {n}"));
+            }
+            s.go_to_tab(tabs - 2, window, cx);
+        });
+        fake.run(cx);
+        let place = format!("{width} with {tabs} tabs, browser {browser}");
+        for (index, name) in [(tabs - 2, format!("ödeme {}", tabs - 2)), (0, "api".into())] {
+            shell.update_in(cx, |s, window, cx| s.go_to_tab(index, window, cx));
+            // Where it is brought into sight is known once it was drawn.
+            cx.run_until_parked();
+            shell.update(cx, |_, cx| cx.notify());
+            room.whole(&place, format!("tab {index}"), &name, cx);
+        }
+        for control in ["minimise", "maximise", "close-window"] {
+            room.whole(&place, format!("control {control}"), "", cx);
+        }
+        problems.append(&mut room.problems);
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

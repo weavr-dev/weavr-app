@@ -6,14 +6,19 @@ use gpui::{
     div, prelude::*,
 };
 use weavr_app_model::keymap::Command;
-use weavr_app_model::tree::{self, Row, Terminal};
+use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
 
-use super::overlay::{MenuItem, Page};
+use super::overlay::{Page, project_menu};
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, now_ms};
 use super::style::{c, t, tf, theme, u};
+
+/// So many bars fit into the column.
+pub const BARS: usize = 14;
+/// The width of a bar and the gap beside it.
+pub const BAR: f32 = 17.;
 
 /// "4 min", as short as it can be said.
 pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
@@ -28,7 +33,7 @@ pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
 impl Shell {
     pub fn tree_rows(&self) -> Vec<Row> {
         let folded: HashSet<String> = self.settings.folded.iter().cloned().collect();
-        tree::rows(&self.projects(), &self.terminals, &folded)
+        tree::rows(&self.projects(), &self.terminals, &self.ended_here(), &folded)
     }
 
     pub fn draw_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -71,7 +76,7 @@ impl Shell {
                     ),
             )
             .child(self.draw_find(cx))
-            .child(self.draw_weave(cx).mx(u(14.)).mt(u(12.)).mb(u(4.)))
+            .child(self.draw_weave(BARS, cx).mx(u(14.)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
             .child(
                 div()
@@ -124,10 +129,10 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| this.run(Command::Commands, window, cx)))
     }
 
-    /// One bar for each terminal, the most pressing first.
-    pub fn draw_weave(&self, cx: &mut Context<Self>) -> Div {
+    /// One bar for each terminal, the most pressing first, `most` at most.
+    pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
         let bars: Vec<_> =
-            tree::by_urgency(&self.terminals).into_iter().take(14).map(|t| (t.id.clone(), t.name.clone(), t.mark)).collect();
+            tree::by_urgency(&self.terminals).into_iter().take(most).map(|t| (t.id.clone(), t.name.clone(), t.mark)).collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
             div()
@@ -178,8 +183,9 @@ impl Shell {
                 div()
                     .id(("project", index))
                     .role(Role::TreeItem)
-                    .aria_label(project.name.clone())
+                    .aria_label(format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())])))
                     .aria_expanded(!folded)
+                    .when(chosen, |d| d.aria_active_descendant())
                     .mt(u(6.))
                     .h(u(28.))
                     .px(u(8.))
@@ -209,16 +215,18 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            let items =
-                                vec![MenuItem::RenameProject(menu_path.clone()), MenuItem::ForgetProject(menu_path.clone())];
-                            this.open_menu(items, ev.position, window, cx);
+                            this.open_menu(project_menu(&menu_path), ev.position, window, cx);
                         }),
                     )
                     .into_any_element()
             }
             Row::Terminal(terminal) => self.draw_terminal_row(index, terminal, chosen, cx).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(index, ended, chosen, cx).into_any_element(),
             Row::Child { terminal, name } => small(cx)
                 .id(("child", index))
+                .role(Role::TreeItem)
+                .aria_label(name.as_ref().map_or_else(|| t(cx, "tree.child"), |n| format!("{n}, {}", t(cx, "tree.child")).into()))
+                .when(chosen, |d| d.aria_active_descendant())
                 .h(u(22.))
                 .pl(u(46.))
                 .pr(u(8.))
@@ -241,40 +249,21 @@ impl Shell {
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
-        // In words, for the number beside a project is another one: it counts terminals.
-        let elsewhere = |x: &Terminal| x.project == terminal.project && x.tab.is_some() && x.tab != terminal.tab;
         let place = match terminal.tab {
-            Some(tab) if tab > 0 || self.terminals.iter().any(elsewhere) => {
-                Some(tf(cx, "tree.tab", &[("n", &(tab + 1).to_string())]))
-            }
+            Some(tab) => self.tab_words(tab, cx),
             None if open => Some(t(cx, "tree.no_tab")),
             _ => None,
         };
         let id = terminal.id.clone();
         let agent = terminal.agent.clone();
-        let shared = if terminal.shared { format!(", {}", t(cx, "share.mark")) } else { String::new() };
-        div()
-            .id(("terminal", index))
-            .role(Role::TreeItem)
-            .aria_label(match &agent {
-                Some(agent) => format!("{}, {second}, {agent}{shared}", terminal.name),
-                None => format!("{}{shared}", terminal.name),
-            })
-            .aria_selected(here)
-            .relative()
+        let state = (agent.is_some() || terminal.mark.is_some()).then(|| second.clone());
+        let shared = terminal.shared.then(|| t(cx, "share.mark").to_string());
+        let tab = place.as_ref().map(ToString::to_string);
+        let said = [Some(terminal.name.clone()), state, agent.clone(), shared, tab];
+        let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        tree_row(("terminal", index), here, chosen, cx)
+            .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
-            .pl(u(24.))
-            .pr(u(8.))
-            .flex()
-            .items_center()
-            .gap(u(8.))
-            .rounded(u(4.))
-            .border_1()
-            .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
-            .when(here, |d| d.bg(c(t_.select)))
-            .cursor_pointer()
-            .hover(|d| d.bg(c(t_.select)))
-            .when(here, |d| d.child(div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).bg(c(t_.accent))))
             .child(sign(terminal.mark, 14., cx))
             .child(
                 div()
@@ -298,6 +287,37 @@ impl Shell {
                     }),
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
+            .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
+    }
+
+    /// In words, for the number beside a project is another one: it counts terminals.
+    fn tab_words(&self, tab: usize, cx: &gpui::App) -> Option<SharedString> {
+        let several = self.open.as_ref().is_some_and(|o| o.layout.tabs.len() > 1);
+        several.then(|| tf(cx, "tree.tab", &[("n", &(tab + 1).to_string())]))
+    }
+
+    /// Its last screen is still in its tab: dimmed, with what became of it in words.
+    fn draw_ended_row(&self, index: usize, ended: Ended, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        let here = self.current().as_ref() == Some(&ended.id);
+        let word = t(cx, if ended.left { "tree.left" } else { "tree.ended" });
+        let place = self.tab_words(ended.tab, cx);
+        let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone()];
+        let said: Vec<SharedString> = said.into_iter().flatten().collect();
+        let id = ended.id;
+        tree_row(("ended", index), here, chosen, cx)
+            .aria_label(said.join(", "))
+            .h(u(42.))
+            .text_color(c(t_.muted))
+            .child(icon("sign-quiet", 14., c(t_.muted)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(cut(ended.name).line_height(u(18.)).when(here, |d| d.font_weight(FontWeight::SEMIBOLD)))
+                    .child(small(cx).child(cut(word))),
+            )
             .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
@@ -394,9 +414,10 @@ impl Shell {
                 self.round.end();
                 self.open_project(project.folder.clone(), window, cx);
             }
-            ("enter", Some(Row::Terminal(Terminal { id, .. }) | Row::Child { terminal: id, .. })) => {
-                self.choose(&id.clone(), window, cx)
-            }
+            (
+                "enter",
+                Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) | Row::Child { terminal: id, .. }),
+            ) => self.choose(&id.clone(), window, cx),
             ("escape", _) => {
                 self.column_over = false;
                 self.focus_terminal(window, cx);
@@ -406,4 +427,27 @@ impl Shell {
         cx.notify();
         true
     }
+}
+
+/// One terminal in the tree: `here` has the keyboard in the main area, `chosen` is where the keys
+/// are in the tree.
+fn tree_row(id: (&'static str, usize), here: bool, chosen: bool, cx: &gpui::App) -> Stateful<Div> {
+    let t_ = theme(cx);
+    div()
+        .id(id)
+        .role(Role::TreeItem)
+        .aria_selected(here)
+        .relative()
+        .pl(u(24.))
+        .pr(u(8.))
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .rounded(u(4.))
+        .border_1()
+        .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
+        .cursor_pointer()
+        .hover(|d| d.bg(c(t_.select)))
+        .when(chosen, |d| d.aria_active_descendant())
+        .when(here, |d| d.bg(c(t_.select)).child(div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).bg(c(t_.accent))))
 }

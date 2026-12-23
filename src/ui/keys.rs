@@ -15,6 +15,17 @@ pub enum Press {
     Text,
 }
 
+/// Shift with PageUp (`true`) or PageDown reads what went by, unless the program fills the screen.
+pub fn reads_back(ev: &KeyDownEvent) -> Option<bool> {
+    let m = &ev.keystroke.modifiers;
+    let only_shift = m.shift && !m.control && !m.alt && !m.platform;
+    match ev.keystroke.key.as_str() {
+        "pageup" if only_shift => Some(true),
+        "pagedown" if only_shift => Some(false),
+        _ => None,
+    }
+}
+
 pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press {
     // AltGr arrives as control+alt with a character of its own: that is text, never a chord.
     if ev.prefer_character_input {

@@ -1,9 +1,9 @@
 //! What lies over the terminals: one thing at a time. Esc closes it and gives the keyboard
 //! back to the terminal. Opening something here never ends, shares or sends anything.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, prelude::*};
+use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, point, prelude::*, px};
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, command_for};
 use weavr_app_model::launch::{self, Choice};
@@ -11,11 +11,12 @@ use weavr_app_model::panes::names_after_tab;
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
+use weavr_app_model::tree::Row;
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
 use super::palette::Palette;
-use super::shell::{Place, Shell};
+use super::shell::{Place, Shell, TITLE_HEIGHT};
 use super::stops::Stops;
 use super::style::{t, tf};
 use crate::folders;
@@ -40,6 +41,10 @@ pub enum MenuItem {
     Open(String),
     /// An agent that ended and takes up its conversation.
     Continue(String),
+}
+
+pub fn project_menu(folder: &Path) -> Vec<MenuItem> {
+    vec![MenuItem::RenameProject(folder.to_owned()), MenuItem::ForgetProject(folder.to_owned())]
 }
 
 /// What a dialog with one field is for.
@@ -93,11 +98,23 @@ pub struct QuestionsPanel {
 pub enum Overlay {
     Palette(Palette),
     New(NewTerminal),
-    Menu { items: Vec<MenuItem>, at: Point<Pixels>, chosen: usize },
+    Menu {
+        items: Vec<MenuItem>,
+        at: Point<Pixels>,
+        chosen: usize,
+    },
     Dialog(Dialog),
-    End { id: String, name: String },
+    End {
+        id: String,
+        name: String,
+    },
     Questions(QuestionsPanel),
     Share(Form),
+    /// A project to be taken off the list.
+    Forget {
+        path: PathBuf,
+        name: String,
+    },
     LogOut,
     Settings(Page),
 }
@@ -363,7 +380,13 @@ impl Shell {
         }
         let m = ev.keystroke.modifiers;
         let plain = !m.control && !m.alt && !m.platform;
-        let terminal_has_it = self.overlay.is_none() && self.views.values().any(|(v, _)| v.read(cx).focus.is_focused(window));
+        let with_it = self.views.values().find(|(v, _)| v.read(cx).focus.is_focused(window)).filter(|_| self.overlay.is_none());
+        let terminal_has_it = with_it.is_some();
+        let has_ended = with_it.is_some_and(|(v, _)| v.read(cx).end().is_some());
+        if self.overlay.is_none() && self.menu_by_key(ev, terminal_has_it, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let taken = if self.overlay.is_some() {
             plain && self.overlay_key(ev, window, cx)
         } else if self.finding(window, cx) {
@@ -379,8 +402,15 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        if !terminal_has_it && plain && ev.keystroke.key == "tab" {
+        // Below a program that ended are buttons, and nothing takes Tab any more.
+        if (!terminal_has_it || has_ended) && plain && ev.keystroke.key == "tab" {
             self.move_on(m.shift, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // From a button back to the terminal.
+        if !terminal_has_it && self.overlay.is_none() && self.open.is_some() && plain && ev.keystroke.key == "escape" {
+            self.focus_terminal(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -392,6 +422,23 @@ impl Shell {
         }
         cx.stop_propagation();
         self.run(command, window, cx);
+    }
+
+    /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal.
+    fn menu_by_key(&mut self, ev: &KeyDownEvent, in_terminal: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let in_tree = self.tree_focus.is_focused(window);
+        let key = ev.keystroke.key.as_str();
+        if !(key == "menu" || key == "f10" && ev.keystroke.modifiers.shift && in_tree) {
+            return false;
+        }
+        if in_tree && let Some(Row::Project { project, .. }) = self.tree_rows().into_iter().nth(self.tree_at) {
+            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
+            self.open_menu(project_menu(&project.folder), at, window, cx);
+        } else if in_terminal && let Some(id) = self.current() {
+            let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
+            self.open_terminal_menu(&id, at, window, cx);
+        }
+        true
     }
 
     /// Tab. What lies behind an open window is passed over: nobody sees it.
@@ -487,9 +534,11 @@ impl Shell {
             "enter" => {
                 let item = items[*chosen].clone();
                 self.run_menu_item(item, window, cx);
+                return true;
             }
             _ => return false,
         }
+        cx.global::<Stops>().scroll.scroll_to_item(*chosen);
         cx.notify();
         true
     }
@@ -501,20 +550,42 @@ impl Shell {
             MenuItem::Open(address) => self.open_link(&address, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
             MenuItem::RenameProject(path) => {
-                let key = weavr_types::workspace_key(&path);
-                let name = self.projects().into_iter().find(|p| p.key == key).map(|p| p.name).unwrap_or_default();
+                let name = self.project_called(&path);
                 let title = tf(cx, "rename.project", &[("name", &name)]);
                 self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
             }
             MenuItem::ForgetProject(path) => {
-                let key = weavr_types::workspace_key(&path);
-                self.ask(Request::ForgetWorkspace { path }, window, cx, move |this, _, _, _| {
-                    if this.open.as_ref().is_some_and(|o| o.key == key) {
-                        this.open = None;
-                        this.settings.project = None;
-                    }
-                });
+                let name = self.project_called(&path);
+                self.open_overlay(Overlay::Forget { path, name }, window, cx);
             }
+        }
+    }
+
+    fn project_called(&self, path: &Path) -> String {
+        let key = weavr_types::workspace_key(path);
+        self.projects().into_iter().find(|p| p.key == key).map(|p| p.name).unwrap_or_default()
+    }
+
+    /// Takes a project off the list; the question was asked before.
+    pub fn forget_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let key = weavr_types::workspace_key(&path);
+        self.ask(Request::ForgetWorkspace { path }, window, cx, move |this, _, window, cx| {
+            this.look.workspaces.retain(|w| weavr_types::workspace_key(&w.path) != key);
+            if this.open.as_ref().is_some_and(|o| o.key == key) {
+                this.open = None;
+                this.settings.project = None;
+                this.open_something(window, cx);
+            }
+        });
+    }
+
+    /// A press beside what is open closes it, but not a question that is being written.
+    pub fn press_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.overlay {
+            Some(Overlay::Dialog(Dialog { about: About::Ask(_), field, .. })) if !field.read(cx).text().trim().is_empty() => {
+                window.focus(&field.read(cx).focus.clone(), cx);
+            }
+            _ => self.close_overlay(window, cx),
         }
     }
 

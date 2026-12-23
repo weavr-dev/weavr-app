@@ -5,17 +5,27 @@ use gpui::{ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::
 use weavr_app_model::asked::{Asked, By, State};
 use weavr_client::Request;
 
-use super::parts::{Kind, button, small, wrap};
+use super::parts::{Kind, button, said, small, wrap};
 use super::questions_view::NOT_YET;
 use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
 
 impl Shell {
+    /// The question and how it stands, for a screen reader.
+    fn asked_said(&self, a: &Asked, cx: &gpui::App) -> String {
+        let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
+        let answer = match &a.state {
+            State::Answered { text, .. } => format!("{} {text}", t(cx, "asked.answer")),
+            _ => state(a, false, cx).into(),
+        };
+        format!("{} {} {answer}", tf(cx, "asked.you_asked", &who), a.text)
+    }
+
     pub fn draw_asked(&self, a: &Asked, since: Instant, cx: &mut Context<Self>) -> Div {
         let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
         let muted = c(theme(cx).muted);
-        let mut content = div()
-            .id("asked")
+        let how = self.asked_said(a, cx);
+        let mut content = said(div().id("asked"), how)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

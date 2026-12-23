@@ -445,6 +445,33 @@ fn a_new_app_is_offered_and_opened_only_by_its_button(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
 }
 
+/// The service says it once, in its answer to "Install now".
+#[gpui::test]
+fn an_app_that_was_installed_is_said_on_the_page(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let said = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let line = "words Version 9.9.9+bbbbbbb of the app is installed. It is used the next time the app starts.";
+        cx.debug_bounds(line).is_some()
+    };
+    fake.newer.app = Some("9.9.9+bbbbbbb".into());
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
+    assert!(click(cx, "Install now"));
+    fake.run(cx);
+    assert!(said(cx));
+    fake.newer.app = None;
+    assert!(click(cx, "Look now"));
+    fake.run(cx);
+    assert!(said(cx), "a later answer does not say it again");
+    // Found in place of this program: then it can be opened from here, and one line is enough.
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(Rc::new(|| false));
+        s.app_replaced("9.9.9+bbbbbbb".into(), cx);
+    });
+    assert!(!said(cx));
+    assert!(cx.debug_bounds("words Version 9.9.9+bbbbbbb of the app is installed.").is_some());
+}
+
 #[gpui::test]
 fn a_missing_folder_or_program_is_said_in_words(cx: &mut TestAppContext) {
     let (_, shell, cx) = at_work(cx);
@@ -664,6 +691,7 @@ fn a_view_that_was_cut_off_is_looked_at_again_and_starts_nothing(cx: &mut TestAp
     let (mut fake, _, cx) = at_work(cx);
     end(&fake, 1, End::CutOff);
     fake.run(cx);
+    a_while_later(cx);
     let before = fake.attached.len();
     press(cx, "enter");
     fake.run(cx);
