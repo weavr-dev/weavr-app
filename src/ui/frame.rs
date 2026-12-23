@@ -16,7 +16,7 @@ use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
 use super::overlay::{MenuItem, Overlay};
 use super::palette::hints;
-use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, telling, telling_with, wrap};
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
@@ -328,7 +328,7 @@ impl Shell {
         let row = || div().flex().items_center().gap(u(12.));
         let says = row().min_w_0().when(!tight, |d| d.flex_1()).child(sign).child(words.flex_1().min_w_0());
         let band =
-            said(div().id("band"), title).h(u(self.band_height(window))).flex_none().px(u(16.)).flex().bg(c(theme(cx).raised));
+            telling(div().id("band"), title).h(u(self.band_height(window))).flex_none().px(u(16.)).flex().bg(c(theme(cx).raised));
         band.border_b_2()
             .border_color(c(edge))
             .map(|d| if tight { d.flex_col().justify_center().gap(u(8.)) } else { d.items_center().gap(u(12.)) })
@@ -523,7 +523,8 @@ impl Shell {
             this.focus_pane(pane, window, cx);
             this.run(Command::ClosePane, window, cx);
         }));
-        let bar = said(div().id("ended"), spoken).flex_none().px(u(12.)).py(u(7.)).flex().flex_wrap().items_center().gap(u(8.));
+        let bar =
+            telling(div().id("ended"), spoken).flex_none().px(u(12.)).py(u(7.)).flex().flex_wrap().items_center().gap(u(8.));
         bar.bg(c(t_.raised))
             .border_t_1()
             .border_color(c(t_.border))
@@ -672,8 +673,8 @@ impl Shell {
             let room = Self::height(window) - top - 12.;
             let q = self.waiting_question();
             let words = q.map(|q| format!("{} {}", title_of(q, cx), q.text)).unwrap_or_default();
-            said(over(card, cx), words)
-                .aria_description(q.map(|q| self.facts_said(q, cx)).unwrap_or_default())
+            let facts = q.map(|q| self.facts_said(q, cx)).unwrap_or_default();
+            telling_with(over(card, cx), words, facts)
                 .max_h(u(room))
                 .max_w(u(Self::width(window) - 24.))
                 .overflow_y_scroll()
@@ -699,7 +700,7 @@ impl Shell {
                 this.dismiss(id, cx);
             },
         ));
-        said(div().id(("message", id as usize)), m.text.clone())
+        telling(div().id(("message", id as usize)), m.text.clone())
             .occlude()
             .max_w(u(MESSAGE.min(Self::width(window) - 24.)))
             .min_h(u(36.))
@@ -717,6 +718,7 @@ impl Shell {
             .child(wrap(m.text.clone()))
             .child(away)
             .when_some(about, |d, about| {
+                let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss(id, cx);
                     if !this.open_if_question(&about, window, cx) {
@@ -735,6 +737,7 @@ impl Shell {
             Overlay::Menu { .. } => title("pane.menu"),
             Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
+            Overlay::Close { names, .. } => (tf(cx, "close.title", &[("name", names)]), t(cx, "close.what")),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
             Overlay::Questions(_) => title("questions.title"),
@@ -767,6 +770,7 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
+            Overlay::Close { spot, part, names } => high(40., named(over(self.draw_close(spot, *part, names, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Settings(page) => {

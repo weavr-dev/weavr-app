@@ -14,6 +14,7 @@ use weavr_app_model::text::printable;
 use weavr_app_model::tree::Row;
 use weavr_client::{Request, Response};
 
+use super::closing::{Part, Spot};
 use super::field::{Field, FieldEvent};
 use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT};
@@ -52,7 +53,7 @@ pub fn project_menu(folder: &Path) -> Vec<MenuItem> {
 pub enum About {
     RenameTerminal(String),
     Describe(String),
-    RenameTab(usize),
+    RenameTab(Spot),
     RenameProject(PathBuf),
     Project,
     CreateTeam,
@@ -110,6 +111,12 @@ pub enum Overlay {
     },
     Questions(QuestionsPanel),
     Share(Form),
+    /// A tab or pane with agents that ended and could go on.
+    Close {
+        spot: Spot,
+        part: Part,
+        names: String,
+    },
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -292,10 +299,10 @@ impl Shell {
 
     pub fn open_rename_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
-        let index = open.layout.active_tab;
+        let Some(spot) = self.spot_of_tab(open.layout.active_tab) else { return };
         let name = open.layout.active().and_then(|tab| tab.title.clone()).unwrap_or_default();
         let title = t(cx, "rename.tab");
-        self.open_dialog(About::RenameTab(index), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
+        self.open_dialog(About::RenameTab(spot), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
     }
 
     pub fn open_project_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,7 +343,11 @@ impl Shell {
     pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
         let title = if share.has_no_agent() { "asked.owner_title" } else { "asked.ask_title" };
         let title = tf(cx, title, &[("who", &share.owner), ("terminal", &share.name)]);
-        self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), "", window, cx);
+        let begun = self.unsent.asked(&share.owner, &share.id).unwrap_or_default().to_owned();
+        self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), &begun, window, cx);
+        if let Some(field) = self.dialog_mut().map(|dialog| dialog.field.clone()) {
+            self.hear_unsent(&field, cx);
+        }
     }
 
     pub fn open_questions(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -633,7 +644,12 @@ impl Shell {
                 cx.notify();
                 return;
             }
-            About::RenameTab(index) => {
+            About::RenameTab(spot) => {
+                let Some(index) = self.tab_at(&spot) else {
+                    let gone = Some(t(cx, "rename.tab_gone"));
+                    self.dialog_mut().into_iter().for_each(|dialog| dialog.wrong = gone.clone());
+                    return cx.notify();
+                };
                 let tab = self.open.as_ref().and_then(|o| o.layout.tabs.get(index));
                 let alias = |id: &str| self.terminal(id).map(|t| t.name.clone());
                 let renames = tab.map(|tab| names_after_tab(tab, &text, alias)).unwrap_or_default();
@@ -668,11 +684,22 @@ impl Shell {
         if let Some(dialog) = self.dialog_mut() {
             dialog.sent = true;
         }
-        let asks = matches!(request, Request::AskRemote { .. });
+        let asks = match &request {
+            Request::AskRemote { owner, session_id, .. } => Some((owner.clone(), session_id.clone())),
+            _ => None,
+        };
         let joins = matches!(request, Request::TeamJoin { .. });
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
-            Ok(Response::Json { value }) if asks => {
-                let Some(new) = asked::one(&value) else { return };
+            Ok(reply) if let Some((owner, terminal)) = &asks => {
+                let new = match &reply {
+                    Response::Json { value } => asked::one(value),
+                    _ => None,
+                };
+                let Some(new) = new else {
+                    // It may have been sent: only the person sends it again.
+                    return this.dialog_failed(super::shell::refusal("no_answer", cx), cx);
+                };
+                this.forget_begun(owner, terminal, cx);
                 let id = new.id.clone();
                 this.asked.retain(|a| a.id != id);
                 this.asked.insert(0, new);
@@ -694,14 +721,19 @@ impl Shell {
                     this.load_team(window, cx);
                 }
             }
-            Err(code) => {
-                let why = super::shell::refusal(&code, cx);
-                if let Some(dialog) = this.dialog_mut() {
-                    dialog.wrong = Some(why);
-                    dialog.sent = false;
-                }
-            }
+            Err(code) => this.dialog_failed(super::shell::refusal(&code, cx), cx),
         });
+    }
+
+    /// The dialog stays, with the reason; when it was closed meanwhile, that is said.
+    fn dialog_failed(&mut self, why: SharedString, cx: &mut Context<Self>) {
+        match self.dialog_mut().filter(|dialog| dialog.sent) {
+            Some(dialog) => {
+                dialog.wrong = Some(why);
+                dialog.sent = false;
+            }
+            None => self.say(why, None, true, cx),
+        }
     }
 
     /// The system's own window for choosing a folder.

@@ -340,7 +340,12 @@ impl Shell {
         let words = div().flex_1().min_w_0().child(cut(format!("@{} · {}", share.owner, share.name))).child(what);
         let ask = share.can_be_asked().then(|| {
             let share = share.clone();
-            let label = if share.has_no_agent() { "asked.ask_owner" } else { "asked.ask" };
+            let begun = self.unsent.asked(&share.owner, &share.id).is_some();
+            let label = match share.has_no_agent() {
+                _ if begun => "asked.finish",
+                true => "asked.ask_owner",
+                false => "asked.ask",
+            };
             button(("ask", i), t(cx, label), Kind::Plain, cx)
                 .h(u(26.))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_ask(share.clone(), window, cx)))

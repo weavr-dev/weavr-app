@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Window};
+use weavr_app_model::panes;
 use weavr_client::{Request, Response, SessionView};
 use weavr_types::{Layout, workspace_key};
 
@@ -110,7 +111,15 @@ impl Shell {
         self.load_layout(path, window, cx, move |this, found, window, cx| match found {
             // Another number for the same layout, as after an update of the service.
             Ok((path, layout)) if Some(&layout) == made_from.as_ref() => this.send_layout(path, ours, window, cx),
-            Ok((path, layout)) => {
+            Ok((path, mut layout)) => {
+                // The service has forgotten what ended here: what was started again takes its pane.
+                let ended =
+                    layout.tabs.iter().flat_map(panes::panes).filter_map(|(pane, id)| Some((pane, this.again.get(id?)?.clone())));
+                let ended: Vec<_> = ended.filter(|(_, new)| !layout.has(new)).collect();
+                if !ended.is_empty() {
+                    ended.into_iter().for_each(|(pane, new)| layout.assign(pane, new));
+                    this.send_layout(path.clone(), layout.clone(), window, cx);
+                }
                 if this.show_layout(&path, layout, window, cx) {
                     this.say(t(cx, "told.layout_changed"), None, false, cx);
                 }

@@ -10,6 +10,7 @@ use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Wi
 use serde_json::json;
 use support::*;
 use weavr_app::link::End;
+use weavr_app::ui::closing::Part;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms};
 use weavr_app::ui::style::ui_font;
@@ -22,7 +23,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
 const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 14] = [
+const WINDOWS: [(&str, Open); 15] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -36,6 +37,10 @@ const WINDOWS: [(&str, Open); 14] = [
     ("server", |s, window, cx| s.open_server(window, cx)),
     ("forget", |s, window, cx| {
         s.open_overlay(Overlay::Forget { path: "C:/code/shop-api".into(), name: "shop-api".into() }, window, cx)
+    }),
+    ("close", |s, window, cx| {
+        let (spot, names) = (s.spot_of_tab(0).unwrap(), "api, checkout, payments".into());
+        s.open_overlay(Overlay::Close { spot, part: Part::Tab, names }, window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),

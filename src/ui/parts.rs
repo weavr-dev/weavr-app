@@ -127,6 +127,18 @@ pub fn said(part: Stateful<Div>, words: impl Into<SharedString>) -> Stateful<Div
     part.a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
 }
 
+/// The same for a part with buttons in it: told are the words, not each button too.
+pub fn telling(part: Stateful<Div>, words: impl Into<SharedString>) -> Stateful<Div> {
+    telling_with(part, words, "")
+}
+
+/// With what is read after the words, and does not make them be said again when it changes.
+pub fn telling_with(part: Stateful<Div>, words: impl Into<SharedString>, about: impl Into<SharedString>) -> Stateful<Div> {
+    let about = about.into();
+    let words = said(div().id("said").absolute().size_0(), words);
+    part.child(words.when(!about.is_empty(), |d| d.aria_description(about)))
+}
+
 /// Plain text that a screen reader finds when it goes over the page.
 pub fn read(part: Div, words: SharedString) -> Stateful<Div> {
     part.id(words.clone()).role(Role::Label).aria_label(words)

@@ -1,4 +1,5 @@
 pub mod asked_view;
+pub mod closing;
 pub mod column;
 pub mod dialogs;
 pub mod field;
@@ -15,8 +16,10 @@ pub mod questions_view;
 pub mod settings_view;
 pub mod share_view;
 pub mod shell;
+pub mod spoken;
 pub mod stops;
 pub mod style;
 pub mod team_view;
 pub mod terminal;
+pub mod unsent;
 pub mod updates_view;

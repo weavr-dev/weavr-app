@@ -30,6 +30,12 @@ pub fn tab_of(layout: &weavr_types::Layout, id: &str) -> Option<(usize, PaneId)>
     })
 }
 
+/// The terminal in a pane.
+pub fn terminal_at(layout: &weavr_types::Layout, pane: PaneId) -> Option<String> {
+    let (_, id) = layout.tabs.iter().flat_map(panes).find(|(p, _)| *p == pane)?;
+    id.map(str::to_owned)
+}
+
 /// The terminal in the focused pane.
 pub fn focused(tab: &Tab) -> Option<&str> {
     panes(tab).into_iter().find(|(p, _)| *p == tab.focus)?.1

@@ -17,7 +17,7 @@ const REMEMBERED: usize = 64;
 /// Several at once are worth a line; a single one has its button in its pane.
 const SEVERAL: usize = 2;
 /// From this contract on the service starts again itself, and says which conversations go on.
-const STARTS_AGAIN: u32 = 4;
+pub const STARTS_AGAIN: u32 = 4;
 /// From this one on it says what a terminal was started with.
 const TELLS_PROGRAM: u32 = 3;
 
@@ -61,7 +61,7 @@ impl Shell {
     }
 
     /// Nothing runs in this terminal any more.
-    fn has_ended(&self, id: &str) -> bool {
+    pub fn has_ended(&self, id: &str) -> bool {
         self.terminal(id).is_none() && self.known.get(id).is_some_and(|s| s.state != SessionState::Running)
     }
 

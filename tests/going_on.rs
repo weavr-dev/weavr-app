@@ -262,3 +262,75 @@ fn what_ended_stays_in_the_column(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(rows(&shell, cx), ["shop-api 0", "(api)", "(tests)", "shop-web 1", "cart"]);
 }
+
+fn tabs(fake: &Fake) -> Vec<String> {
+    fake.layout(API).tabs.iter().flat_map(panes::terminals_in).collect()
+}
+
+/// After that nobody offers it any more.
+#[gpui::test]
+fn closing_an_agent_that_could_go_on_asks_first(cx: &mut TestAppContext) {
+    let ended = vec![left(1, "api", "claude", Some(Continues::Yes)), left(2, "cart", "claude", Some(Continues::Choose))];
+    let (mut fake, shell, cx) = after_a_restart(cx, ended);
+    assert!(click(cx, "Close"));
+    fake.run(cx);
+    assert!(says(cx, "Close api?"));
+    // The keyboard is on Cancel.
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(tabs(&fake), [id(1), id(2)]);
+    shell.update_in(cx, |s, window, cx| s.close_tab(1, window, cx));
+    fake.run(cx);
+    assert!(says(cx, "Close cart?"));
+    // The terminal interface puts another tab before it, meanwhile.
+    shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs.swap(0, 1));
+    assert!(click(cx, "Close"));
+    fake.run(cx);
+    assert_eq!(tabs(&fake), [id(1)]);
+}
+
+/// Of one that ended behind another tab the service has to be asked.
+#[gpui::test]
+fn a_tab_nobody_looked_at_asks_too_and_a_plain_shell_does_not(cx: &mut TestAppContext) {
+    let ended = vec![left(1, "api", "cmd", None), left(2, "cart", "claude", None)];
+    let (mut fake, shell, cx) = after_a_restart(cx, ended);
+    fake.ended[1].continues = Some(Continues::Yes);
+    // Twice, before the service said anything: one question.
+    for _ in 0..2 {
+        shell.update_in(cx, |s, window, cx| s.close_tab(1, window, cx));
+    }
+    fake.run(cx);
+    assert!(says(cx, "Close cart?"));
+    press(cx, "escape");
+    for _ in 0..2 {
+        shell.update_in(cx, |s, window, cx| s.close_tab(0, window, cx));
+    }
+    fake.run(cx);
+    assert_eq!(tabs(&fake), [id(2)], "the second click did not take the next tab");
+}
+
+/// The service has forgotten what ran before: the pane must not go on showing that.
+#[gpui::test]
+fn what_was_started_again_keeps_its_pane_when_the_tabs_changed_elsewhere(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    let theirs = &mut fake.layouts[0].1;
+    theirs.new_tab("theirs");
+    fake.revision += 1;
+    assert!(click(cx, "Continue"));
+    fake.run(cx);
+    let new = fake.look.sessions.last().unwrap().id.clone();
+    assert_eq!((tabs(&fake), fake.layout(API).tabs.len()), (vec![new], 2));
+    shell.read_with(cx, |s, _| assert_eq!(&s.open.as_ref().unwrap().layout, fake.layout(API)));
+}
+
+/// This window had it wrong: it is shown as it is.
+#[gpui::test]
+fn what_still_runs_is_shown_again(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    fake.refuse = Some("still_running");
+    let before = fake.attached.len();
+    assert!(click(cx, "Continue"));
+    fake.run(cx);
+    assert!(says(cx, "It still runs. It is shown again."));
+    assert_eq!(fake.attached.len(), before + 1);
+}

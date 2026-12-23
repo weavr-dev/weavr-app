@@ -19,6 +19,7 @@ use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
+use weavr_app_model::unsent::Unsent;
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
@@ -93,6 +94,11 @@ pub struct Shell {
     pub questions: Vec<Question>,
     /// Answers being written, by question. They stay when the panel is closed.
     pub written: HashMap<String, Entity<Field>>,
+    /// The same and begun questions as text, for the next window: where, and what is there.
+    pub unsent: Unsent,
+    pub unsent_file: PathBuf,
+    pub unsent_kept: Option<String>,
+    pub unsent_soon: Option<gpui::Task<()>>,
     /// What this person asked teammates, the newest first.
     pub asked: Vec<Asked>,
     /// Answers nobody has looked at yet.
@@ -111,6 +117,8 @@ pub struct Shell {
     /// Places where a program is being started, by project; without a pane it is a project that
     /// has none yet. A second click does not start a second one there.
     starting: HashSet<(String, Option<PaneId>)>,
+    /// What was started again in the place of what ended.
+    pub again: HashMap<String, SessionId>,
     /// The question that was answered last, as it was then: a second click is not another answer.
     pub decided: Option<Question>,
     /// A project being opened, so that a second click does not open it twice.
@@ -204,6 +212,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("voided", "refused.question_over"),
     ("team_policy_denied", "refused.team_policy"),
     ("no_agent", "refused.no_agent"),
+    ("still_running", "refused.still_running"),
     ("nothing_to_continue", "refused.nothing_to_continue"),
     ("unverified", "refused.unverified"),
     ("empty_question", "asked.empty"),
@@ -255,6 +264,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
+        let unsent_file = super::unsent::file_beside(&settings_file);
+        let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {
                 if this.update_in(cx, |this, window, cx| this.on_update(update, window, cx)).is_err() {
@@ -278,7 +289,10 @@ impl Shell {
         cx.observe_window_visibility(window, |this, _, window, cx| this.on_activation(window, cx)).detach();
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            let _ = this.update(cx, |this: &mut Shell, cx| this.save_settings(cx));
+            let _ = this.update(cx, |this: &mut Shell, cx| {
+                this.save_settings(cx);
+                this.save_unsent(cx);
+            });
             true
         });
         cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)).detach();
@@ -294,6 +308,10 @@ impl Shell {
         Shell {
             link,
             settings,
+            unsent_kept: unsent.write(),
+            unsent,
+            unsent_file,
+            unsent_soon: None,
             settings_file,
             service: Service::Starting,
             look: Look::default(),
@@ -310,6 +328,7 @@ impl Shell {
             code: None,
             open: None,
             starting: HashSet::new(),
+            again: HashMap::new(),
             decided: None,
             opening: None,
             views: HashMap::new(),
@@ -618,6 +637,9 @@ impl Shell {
         // What somebody is writing outlives a moment in which the service does not say.
         self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
         self.questions = list;
+        if answered {
+            self.restore_answers(cx);
+        }
         let first = self.waiting_question().map(|q| q.id.clone());
         if self.card.as_ref().map(|(id, _)| id) != first.as_ref() {
             self.card = first.map(|id| (id, Instant::now()));
@@ -948,6 +970,11 @@ impl Shell {
         let Some(open) = &self.open else { return };
         let key = open.key.clone();
         let split_from = open.layout.active().map(|tab| tab.focus);
+        // What ended in the pane that it takes over.
+        let before = match place {
+            Place::Pane(pane) => panes::terminal_at(&open.layout, pane),
+            _ => None,
+        };
         let once = match place {
             Place::Pane(pane) => Some((key.clone(), Some(pane))),
             _ if split_from.is_none() => Some((key.clone(), None)),
@@ -963,6 +990,15 @@ impl Shell {
             let session = match reply {
                 Ok(Response::Session { session }) => session,
                 Ok(_) => return,
+                Err(code)
+                    if code == "still_running"
+                        && let Some(old) = &before =>
+                {
+                    this.views.remove(old);
+                    this.arrange(window, cx);
+                    this.focus_terminal(window, cx);
+                    return this.say_refusal(&code, cx);
+                }
                 Err(code) => return this.say_refusal(&code, cx),
             };
             let Ok(id) = SessionId::parse(&session.id) else { return };
@@ -979,7 +1015,10 @@ impl Shell {
                 _ => None,
             };
             let pane = pane.unwrap_or_else(|| layout.new_tab(&fresh.to_string()));
-            layout.assign(pane, id);
+            layout.assign(pane, id.clone());
+            if let Some(before) = before {
+                this.again.insert(before, id);
+            }
             if front && let Some((tab, pane)) = panes::tab_of(layout, &session.id) {
                 layout.active_tab = tab;
                 layout.tabs[tab].focus = pane;
@@ -1008,37 +1047,6 @@ impl Shell {
         self.settings.last_start = Some(choice.id.clone());
         self.save_settings(cx);
         self.start(choice, place, window, cx);
-    }
-
-    pub fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.current();
-        let running = current.as_deref().and_then(|id| self.terminal(id)).map(|t| t.name.clone());
-        let Some(open) = &mut self.open else { return };
-        let Some(pane) = open.layout.active().map(|tab| tab.focus) else { return };
-        open.layout.close(pane);
-        self.after_closing(running, current, window, cx);
-    }
-
-    pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let inside = self.open.as_ref().and_then(|o| o.layout.tabs.get(index)).map(panes::terminals_in).unwrap_or_default();
-        let running = inside.iter().find_map(|id| self.terminal(id)).map(|t| t.name.clone());
-        if let Some(open) = &mut self.open {
-            open.layout.close_tab(index);
-        }
-        self.after_closing(running, None, window, cx);
-    }
-
-    pub fn after_closing(&mut self, running: Option<String>, view: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.alone = None;
-        if let Some(id) = view {
-            self.views.remove(&id);
-        }
-        if let Some(name) = running {
-            self.say(tf(cx, "told.keeps_running", &[("name", &name)]), None, false, cx);
-        }
-        self.save_layout(window, cx);
-        self.arrange(window, cx);
-        self.focus_terminal(window, cx);
     }
 
     /// Ends the program in a terminal; the question was asked before.

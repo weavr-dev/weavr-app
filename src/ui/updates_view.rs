@@ -43,9 +43,10 @@ impl Shell {
         cx.notify();
     }
 
-    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(start) = self.start_again.clone() else { return };
         self.save_settings(cx);
+        self.save_unsent(cx);
         if start() {
             // The terminals are the service's: only this window goes.
             window.remove_window();

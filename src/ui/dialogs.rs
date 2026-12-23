@@ -3,6 +3,7 @@ use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, 
 use weavr_app_model::keymap::TABLE;
 use weavr_app_model::launch::Choice;
 
+use super::closing::{Part, Spot};
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
@@ -206,6 +207,15 @@ impl Shell {
             this.end_program(id.clone(), window, cx);
         }));
         self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
+    }
+
+    pub fn draw_close(&self, spot: &Spot, part: Part, names: &str, cx: &mut Context<Self>) -> Div {
+        let spot = spot.clone();
+        let yes = button("close", t(cx, "button.close"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            this.close_overlay(window, cx);
+            this.close_now(&spot, part, window, cx);
+        }));
+        self.draw_sure(tf(cx, "close.title", &[("name", names)]), t(cx, "close.what"), yes, cx)
     }
 
     pub fn draw_forget(&self, path: &std::path::Path, name: &str, cx: &mut Context<Self>) -> Div {
