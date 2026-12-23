@@ -103,6 +103,7 @@ impl Fake {
             tabs: 1,
             sessions_running: 0,
             updated_at_ms: used,
+            place: None,
         });
         self.layouts.push((path.into(), layout));
     }
