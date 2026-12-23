@@ -2,25 +2,32 @@
 use std::collections::HashSet;
 
 use gpui::{
-    Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window, WindowControlArea,
-    div, prelude::*,
+    AnyElement, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
+    WindowControlArea, div, prelude::*, px,
 };
 use weavr_app_model::asked::{Asked, State};
-use weavr_app_model::keymap::Command;
+use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
 
-use super::overlay::{Page, project_menu};
+use super::agents::badge;
+use super::moving::{Grip, Thing};
+use super::overlay::Page;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, now_ms};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
 
-/// So many bars fit into the column.
+/// So many bars at most, where the weave is in the title bar.
 pub const BARS: usize = 14;
+/// Beside what is in the column.
+const SIDE: f32 = 14.;
 /// The width of a bar and the gap beside it.
 pub const BAR: f32 = 17.;
+/// What is above the lists: the title, the field, the weave and the counts.
+pub const LIST_TOP: f32 = TITLE_HEIGHT + 30. + 38. + 26.;
+const FOOT_ROW: f32 = 28.;
 
 /// "4 min", as short as it can be said.
 pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
@@ -62,12 +69,23 @@ impl Shell {
         let rows = self.tree_rows();
         let empty = rows.is_empty();
         let place = self.tree_place(&rows);
+        let here = self.current();
+        if self.row_in_sight.replace(here.clone()) != here
+            && let Some(at) = here.and_then(|here| rows.iter().position(|row| row.id() == here))
+        {
+            self.tree_scroll.scroll_to_item(at);
+        }
+        let width = self.column_width(window);
+        let bars = ((width - 2. * SIDE + 4.) / BAR).max(1.) as usize;
         let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
+        let folded = matches!(rows.get(own), Some(Row::TeamShares { folded: true, .. }));
         let mut list: Vec<_> =
             rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
-        let team = list.split_off(own);
+        let mut team = list.split_off(own).into_iter();
+        let team = team.next().map(|heading| self.draw_team_part(heading, team.collect(), folded, window, cx));
         div()
-            .w(u(Self::column_width(window)))
+            .relative()
+            .w(u(width))
             .h_full()
             .flex_none()
             .flex()
@@ -101,7 +119,7 @@ impl Shell {
                     ),
             )
             .child(self.draw_find(cx))
-            .child(self.draw_weave(BARS, cx).mx(u(14.)).mt(u(12.)).mb(u(4.)))
+            .child(self.draw_weave(bars, cx).mx(u(SIDE)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
             .child(
                 div()
@@ -113,20 +131,93 @@ impl Shell {
                     .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(u(6.))
-                    .children(list)
-                    .when(empty, |d| d.child(small(cx).px(u(8.)).py(u(4.)).child(wrap(t(cx, "tree.empty")))))
+                    .flex()
+                    .flex_col()
                     .child(
-                        self.foot_row("open-project", "plus", t(cx, "cmd.open_project"), cx)
-                            .mt(u(6.))
-                            .text_color(c(t_.muted))
-                            .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
+                        div()
+                            .id("workspaces")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.tree_scroll)
+                            .px(u(6.))
+                            .pb(u(6.))
+                            .children(list)
+                            .when(empty, |d| d.child(small(cx).px(u(8.)).py(u(4.)).child(wrap(t(cx, "tree.empty")))))
+                            .child(
+                                self.foot_row("open-project", "plus", t(cx, "cmd.open_project"), cx)
+                                    .mt(u(6.))
+                                    .text_color(c(t_.muted))
+                                    .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
+                            ),
                     )
                     .children(team),
             )
             .child(line(cx))
             .child(self.draw_foot(cx))
+            .child(self.draw_edge(cx))
+    }
+
+    /// The right edge: pulled to make the column wider, twice pressed to have it as at first.
+    fn draw_edge(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let held = matches!(self.drag, Some(Grip::Column(_)));
+        let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0().right(px(-3.));
+        edge.w(px(7.))
+            .occlude()
+            .cursor_col_resize()
+            .hover(|d| d.bg(c(theme(cx).accent).opacity(0.5)))
+            .when(held, |d| d.bg(c(theme(cx).accent)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if ev.click_count == 2 {
+                        this.settings.column_width = None;
+                        this.save_settings(cx);
+                    } else {
+                        this.drag = Some(Grip::Column(this.settings.column_width));
+                    }
+                    window.prevent_default();
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// What teammates share: below the workspaces, as high as a person made it.
+    fn draw_team_part(
+        &self,
+        heading: AnyElement,
+        rows: Vec<AnyElement>,
+        folded: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t_ = theme(cx);
+        let held = matches!(self.drag, Some(Grip::Shares(_)));
+        let edge = div().id("shares-edge").debug_selector(|| "shares edge".into()).absolute().left_0().right_0().top(px(-3.));
+        let edge = edge
+            .h(px(7.))
+            .occlude()
+            .cursor_row_resize()
+            .hover(|d| d.bg(c(t_.accent).opacity(0.5)))
+            .when(held, |d| d.bg(c(t_.accent)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if ev.click_count == 2 {
+                        this.settings.shares_height = None;
+                        this.save_settings(cx);
+                    } else {
+                        this.drag = Some(Grip::Shares(this.settings.shares_height));
+                    }
+                    window.prevent_default();
+                    cx.notify();
+                }),
+            );
+        let list = div().id("shares").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.team_scroll).children(rows);
+        let part = div().relative().flex_none().px(u(6.)).pt(u(4.)).flex().flex_col().border_t_1().border_color(c(t_.line));
+        part.when(!folded, |d| d.h(u(self.shares_height(window)))).child(heading).when(!folded, |d| d.child(list).child(edge))
     }
 
     fn draw_find(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -155,10 +246,10 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| this.run(Command::Commands, window, cx)))
     }
 
-    /// One bar for each terminal, the most pressing first, `most` at most.
+    /// One bar for each terminal in the order of the list below, `most` at most.
     pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
         let bars: Vec<_> =
-            tree::by_urgency(&self.terminals).into_iter().take(most).map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
+            tree::bars(&self.projects(), &self.terminals, most).iter().map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
             div()
@@ -211,7 +302,7 @@ impl Shell {
             .when(quiet, |d| d.child(wrap(t(cx, "tree.quiet"))))
     }
 
-    fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t_ = theme(cx);
         let chosen = chosen && self.tree_focus.is_focused(window);
         // Not the place in the list: rows come and go.
@@ -220,13 +311,18 @@ impl Shell {
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
+                let (thing, taken_name) = (Thing::Project(project.key.clone()), project.name.clone());
+                let stored = self.look.workspaces.iter().any(|w| weavr_types::workspace_key(&w.path) == project.key);
                 div()
                     .id(id.clone())
                     .role(Role::TreeItem)
+                    .aria_selected(open)
+                    .relative()
                     .aria_label(format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())])))
                     .aria_expanded(!folded)
                     .when(chosen, |d| d.aria_active_descendant())
                     .mt(u(6.))
+                    .mb(u(2.))
                     .h(u(28.))
                     .px(u(8.))
                     .flex()
@@ -234,9 +330,11 @@ impl Shell {
                     .gap(u(7.))
                     .rounded(u(4.))
                     .border_1()
-                    .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
+                    .border_color(if chosen { c(t_.text) } else { gpui::transparent_black() })
                     .cursor_pointer()
+                    .when(self.is_carried(&thing), |d| d.opacity(0.4))
                     .hover(|d| d.bg(c(t_.select)))
+                    .when(open, |d| d.bg(c(t_.raised)).child(mark(cx)))
                     .child(
                         div()
                             .id(format!("fold {id}"))
@@ -246,17 +344,29 @@ impl Shell {
                                 this.fold(&key, window, cx);
                             })),
                     )
-                    .child(cut(project.name).flex_1().font_weight(FontWeight::SEMIBOLD).when(!open, |d| d.text_color(c(t_.text))))
+                    .child(cut(project.name).flex_1().text_color(c(if open { t_.text } else { t_.muted })).font_weight(if open {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    }))
                     .when(running > 0, |d| d.child(small(cx).flex_none().child(running.to_string())))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.round.end();
                         this.column_over = false;
                         this.open_project(path.clone(), window, cx);
                     }))
+                    .when(stored, |d| {
+                        d.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, _| {
+                                this.take(thing.clone(), taken_name.clone(), ev.position);
+                            }),
+                        )
+                    })
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            this.open_menu(project_menu(&menu_path), ev.position, window, cx);
+                            this.open_menu(this.project_menu(&menu_path), ev.position, window, cx);
                         }),
                     )
                     .into_any_element()
@@ -271,7 +381,7 @@ impl Shell {
                 .aria_label(name.as_ref().map_or_else(|| t(cx, "tree.child"), |n| format!("{n}, {}", t(cx, "tree.child")).into()))
                 .when(chosen, |d| d.aria_active_descendant())
                 .h(u(22.))
-                .pl(u(46.))
+                .pl(u(66.))
                 .pr(u(8.))
                 .flex()
                 .items_center()
@@ -288,16 +398,14 @@ impl Shell {
         let open = self.open.as_ref().is_some_and(|o| o.key == terminal.project);
         let pressing = matches!(terminal.mark, Some(Mark::Waiting | Mark::Done));
         let name = terminal.full_name();
+        let taken_name = name.clone();
         // A quiet one has nothing to say but what works in it.
         let mut second = terminal.mark.map(|m| t(cx, m.text()).to_string()).unwrap_or_default();
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
-        let place = match terminal.tab {
-            Some(tab) => self.tab_words(tab, cx),
-            None if open => Some(t(cx, "tree.no_tab")),
-            _ => None,
-        };
+        let place = (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab"));
+        let thing = self.row_in_tab(terminal.tab);
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
         let state = terminal.mark.is_some().then(|| second.clone());
@@ -306,9 +414,12 @@ impl Shell {
         let said = [Some(name.clone()), state, agent.clone(), shared, tab];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         tree_row(terminal.id.clone(), here, chosen, cx)
+            .debug_selector(|| format!("row {}", terminal.id))
+            .when(self.goes_along(thing.as_ref(), &terminal.project), |d| d.opacity(0.4))
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
             .child(sign(terminal.mark, 14., cx))
+            .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(
                 div()
                     .flex_1()
@@ -332,6 +443,7 @@ impl Shell {
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
             .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -339,12 +451,6 @@ impl Shell {
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
-    }
-
-    /// In words, for the number beside a project is another one: it counts terminals.
-    fn tab_words(&self, tab: usize, cx: &gpui::App) -> Option<SharedString> {
-        let several = self.open.as_ref().is_some_and(|o| o.layout.tabs.len() > 1);
-        several.then(|| tf(cx, "tree.tab", &[("n", &(tab + 1).to_string())]))
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
@@ -356,15 +462,16 @@ impl Shell {
             Some(code) => tf(cx, "tree.ended_code", &[("code", &code.to_string())]),
             None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
         };
-        let place = ended.tab.and_then(|tab| self.tab_words(tab, cx));
-        let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone()];
-        let said: Vec<SharedString> = said.into_iter().flatten().collect();
+        let said: [SharedString; 2] = [ended.name.clone().into(), word.clone()];
+        let (thing, taken_name) = (self.row_in_tab(ended.tab), ended.name.clone());
         let (id, menu_for, ended_id) = (ended.id.clone(), ended.id.clone(), ended.id);
         tree_row(ended_id, here, chosen, cx)
             .aria_label(said.join(", "))
             .h(u(42.))
             .text_color(c(t_.muted))
+            .when(self.goes_along(thing.as_ref(), &ended.project), |d| d.opacity(0.4))
             .child(icon("sign-quiet", 14., c(t_.muted)))
+            .child(badge(&id, None, cx))
             .child(
                 div()
                     .flex_1()
@@ -372,7 +479,7 @@ impl Shell {
                     .child(cut(ended.name).line_height(u(18.)).when(here, |d| d.font_weight(FontWeight::SEMIBOLD)))
                     .child(small(cx).when(failed.is_some(), |d| d.text_color(c(t_.danger))).child(cut(word))),
             )
-            .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
+            .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -388,7 +495,7 @@ impl Shell {
             .id(id)
             .role(Role::Button)
             .aria_label(label.clone())
-            .h(u(28.))
+            .h(u(FOOT_ROW))
             .px(u(8.))
             .flex()
             .items_center()
@@ -398,6 +505,12 @@ impl Shell {
             .hover(|d| d.bg(c(t_.select)))
             .child(icon(picture, 16., c(t_.muted)))
             .child(cut(label).flex_1())
+    }
+
+    /// Its rows, and the room around them.
+    pub fn foot_height(&self) -> f32 {
+        let connected = !matches!(self.look.link, None | Some(LinkState::Local));
+        12. + FOOT_ROW * if connected { 3. } else { 2. }
     }
 
     fn draw_foot(&self, cx: &mut Context<Self>) -> Div {
@@ -461,6 +574,9 @@ impl Shell {
         let last = rows.len().saturating_sub(1);
         let at = self.tree_place(&rows);
         self.put_tree_at(at, &rows);
+        if ev.keystroke.modifiers.alt {
+            return self.move_row(ev.keystroke.key.as_str(), rows.get(at), window, cx);
+        }
         match (ev.keystroke.key.as_str(), rows.get(at)) {
             ("up", _) => self.put_tree_at(at.saturating_sub(1), &rows),
             ("down", _) => self.put_tree_at((at + 1).min(last), &rows),
@@ -497,9 +613,57 @@ impl Shell {
             }
             _ => return false,
         }
+        // The team's heading is not scrolled.
+        match rows.iter().position(|row| matches!(row, Row::TeamShares { .. })) {
+            Some(heading) if self.tree_at > heading => self.team_scroll.scroll_to_item(self.tree_at - heading - 1),
+            Some(heading) if self.tree_at == heading => {}
+            _ => self.tree_scroll.scroll_to_item(self.tree_at),
+        }
         cx.notify();
         true
     }
+
+    /// With Alt: the row goes up or down, and with a terminal its tab.
+    fn move_row(&mut self, key: &str, row: Option<&Row>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let side = match key {
+            "up" => Side::Up,
+            "down" => Side::Down,
+            _ => return false,
+        };
+        match row {
+            Some(Row::Project { project, .. }) => self.move_project(&project.folder, side, window, cx),
+            Some(Row::Terminal(Terminal { tab: Some(tab), .. }) | Row::Ended(Ended { tab: Some(tab), .. })) => {
+                if let Some(to) = self.beside_tab(*tab, side) {
+                    self.put_tab(*tab, to, window, cx);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// A row that is moved takes its tab with it; without one it has no place of its own.
+    fn row_in_tab(&self, tab: Option<usize>) -> Option<Thing> {
+        Some(Thing::Row(self.spot_of_tab(tab?)?))
+    }
+
+    fn takes_row(
+        &self,
+        thing: Option<Thing>,
+        name: String,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, ev: &MouseDownEvent, _, _| {
+            if let Some(thing) = &thing {
+                this.take(thing.clone(), name.clone(), ev.position);
+            }
+        })
+    }
+}
+
+/// At the left end of what is open or in front.
+fn mark(cx: &gpui::App) -> Div {
+    div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).rounded(u(2.)).bg(c(theme(cx).accent))
 }
 
 /// One terminal in the tree: `here` has the keyboard in the main area, `chosen` is where the keys
@@ -511,16 +675,16 @@ pub fn tree_row(id: impl Into<gpui::ElementId>, here: bool, chosen: bool, cx: &g
         .role(Role::TreeItem)
         .aria_selected(here)
         .relative()
-        .pl(u(24.))
+        .pl(u(20.))
         .pr(u(8.))
         .flex()
         .items_center()
         .gap(u(8.))
         .rounded(u(4.))
         .border_1()
-        .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
+        .border_color(if chosen { c(t_.text) } else { gpui::transparent_black() })
         .cursor_pointer()
-        .hover(|d| d.bg(c(t_.select)))
+        .hover(|d| d.bg(c(if here { t_.chosen } else { t_.select })))
         .when(chosen, |d| d.aria_active_descendant())
-        .when(here, |d| d.bg(c(t_.select)).child(div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).bg(c(t_.accent))))
+        .when(here, |d| d.bg(c(t_.chosen)).child(mark(cx)))
 }

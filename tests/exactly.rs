@@ -401,6 +401,8 @@ fn a_double_click_closes_one_tab(cx: &mut TestAppContext) {
         layout.active_tab = 1;
     });
     cx.run_until_parked();
+    let tab = place(cx, "tab 1");
+    cx.simulate_mouse_move(tab, None, Modifiers::default());
     let at = place(cx, "close tab 1");
     two_clicks(&mut fake, at, cx);
     assert_eq!(fake.layout(API).tabs.len(), 3);

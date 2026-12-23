@@ -11,7 +11,8 @@ use weavr_app::door;
 use weavr_app::folders;
 use weavr_app::link::{Link, serve};
 use weavr_app::program::{Program, build_of, told_version};
-use weavr_app::text_scale::text_scale;
+use weavr_app::text_scale::{stands_still, text_scale};
+use weavr_app::ui::agents::installed;
 use weavr_app::ui::shell::{Shell, style_for};
 use weavr_app::ui::shut_view;
 use weavr_app::ui::style::Assets;
@@ -100,6 +101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 })
                 .detach();
+                let icons = cx.background_executor().spawn(async { installed() });
+                cx.spawn(async move |cx| {
+                    let icons = icons.await;
+                    cx.update(|cx| {
+                        cx.set_global(icons);
+                        cx.refresh_windows();
+                    });
+                })
+                .detach();
                 look_around(window, program, cx).await;
             }
             Err(_) => cx.update(|cx| cx.quit()),
@@ -124,12 +134,13 @@ async fn look_around(window: WindowHandle<Shell>, mut program: Program, cx: &mut
         }
         let seen = cx.background_executor().spawn(async move {
             let build = program.replaced(build_of);
-            (program, build, text_scale())
+            (program, build, text_scale(), stands_still())
         });
-        let (kept, build, scale) = seen.await;
+        let (kept, build, scale, still) = seen.await;
         program = kept;
         let told = window.update(cx, |shell, window, cx| {
             shell.follow_text_scale(scale, window, cx);
+            cx.set_reduce_motion(still);
             if let Some(build) = build {
                 shell.app_replaced(build, cx);
             }

@@ -66,14 +66,14 @@ fn half_a_name_is_met_with_the_folders_that_fit(cx: &mut TestAppContext) {
     assert!(fake.asked.iter().any(|r| matches!(r, Request::OpenWorkspace { path, .. } if *path == wanted)));
 }
 
-/// A number without a word is a riddle: the one beside a project counts terminals.
+/// The rows are in the order of the tabs; a number beside each would only be more to read.
 #[gpui::test]
-fn the_column_says_in_words_which_tab_a_terminal_is_in(cx: &mut TestAppContext) {
+fn the_column_tells_a_terminal_without_a_tab_and_counts_no_tabs(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    assert!(cx.debug_bounds("words tab 1").is_none(), "with one tab there is nothing to tell");
+    assert!(cx.debug_bounds("words tab 1").is_none());
     shell.update_in(cx, |s, window, cx| s.run(weavr_app_model::keymap::Command::NewShellTab, window, cx));
     fake.run(cx);
-    assert!(cx.debug_bounds("words tab 2").is_some());
+    assert!(cx.debug_bounds("words tab 1").or(cx.debug_bounds("words tab 2")).is_none());
     shell.update_in(cx, |s, window, cx| s.run(weavr_app_model::keymap::Command::CloseTab, window, cx));
     fake.run(cx);
     assert!(cx.debug_bounds("words no tab").is_some());

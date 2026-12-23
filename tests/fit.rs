@@ -172,6 +172,33 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
     room.look("one agent can go on", cx);
 }
 
+/// A person can make the column this narrow: its own words still have the room they need.
+#[test]
+fn the_narrowest_column_has_room_for_its_words() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale) in [(Lang::En, 1.), (Lang::Tr, 1.), (Lang::Tr, 1.5)] {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+        let (mut fake, shell, cx) = at_work_in(lang, &mut cx);
+        cx.simulate_resize(size(px(1400.), px(700.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        shell.update(cx, |s, _| s.settings.column_width = Some(1));
+        fake.show(cx);
+        room.look("without an account", cx);
+        fake.log_in();
+        fake.shared = json!([{"session_id": "ses_t", "owner": "elif", "alias": "orders", "device": "laptop",
+            "provider": "some-tool", "state": "idle", "capabilities": ["ask"]}]);
+        fake.stage(&[(1, "waiting"), (3, "working")]);
+        fake.show(cx);
+        room.look("logged in", cx);
+        problems.append(&mut room.problems);
+    }
+    // What the field is for is told in full where it leads to.
+    problems.retain(|problem| !problem.contains("palette.hint is cut"));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// The window that says why there is no other: its size is fixed, so all of it is seen at once.
 fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
     let folder = std::path::PathBuf::from("C:/Users/Elif Yildirim/AppData/Local/weavr/weavr/data".replace('/', "\\"));

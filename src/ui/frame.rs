@@ -4,17 +4,19 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, SharedString,
-    Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px, relative,
+    Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
 use weavr_app_model::panes;
+use weavr_app_model::places::{LEAST_TAB, TAB};
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
-use super::overlay::{MenuItem, Overlay};
+use super::moving::Grip;
+use super::overlay::Overlay;
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, telling, telling_with, wrap};
 use super::questions_view::title_of;
@@ -32,8 +34,6 @@ const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
 const DRAG: f32 = 24.;
-/// No tab is wider.
-const TAB: f32 = 200.;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -56,6 +56,7 @@ impl Render for Shell {
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        let carried = self.draw_carried(window, cx);
         div()
             .id("window")
             .role(Role::Group)
@@ -78,16 +79,12 @@ impl Render for Shell {
                 }
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
-                if this.drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                    this.drag_to(ev.position, window, cx);
-                }
+                this.pull(ev, window, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.drag.take().is_some() {
-                        this.save_layout(window, cx);
-                    }
+                    this.put_down(window, cx);
                 }),
             )
             .children(column)
@@ -105,6 +102,7 @@ impl Render for Shell {
             .children(over)
             .children(messages)
             .children(overlay)
+            .children(carried)
     }
 }
 
@@ -118,10 +116,8 @@ struct Bar {
     /// The button for a new terminal, and whether it says so in words.
     new: bool,
     words: bool,
-    /// Tabs have a button that closes them.
-    close: bool,
-    /// The widest a tab can be.
-    tab: f32,
+    /// For all tabs together.
+    tabs: f32,
 }
 
 pub struct FirstPage {
@@ -136,7 +132,7 @@ impl Shell {
 
     fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let Bar { bars, words, new, close, tab } = self.bar_parts(window);
+        let Bar { bars, words, new, tabs } = self.bar_parts(window);
         // The glance at everything goes on without the column.
         let narrow = (!self.column_beside(window)).then(|| {
             let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
@@ -167,11 +163,12 @@ impl Shell {
             .flex_none()
             .flex()
             .items_stretch()
+            .relative()
             .bg(c(t_.base))
-            .border_b_1()
-            .border_color(c(t_.line))
+            // Under the tabs: the one in front covers it.
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(c(t_.border)))
             .children(narrow)
-            .children(self.draw_tabs(tab, close, cx))
+            .children(self.draw_tabs(tabs, window, cx))
             .children(new)
             .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag))
             .children(self.draw_browser_marker(window, cx))
@@ -195,98 +192,15 @@ impl Shell {
             (true, false) => 210.,
         };
         let beside = self.column_beside(window);
-        let bars = if beside { 0. } else { ((room - 56. - TAB) / BAR).clamp(0., BARS as f32) };
+        // Several tabs are several on the screen too.
+        let tabs = match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
+            0 | 1 => TAB,
+            2 => 2. * LEAST_TAB,
+            _ => 2.5 * LEAST_TAB,
+        };
+        let bars = if beside { 0. } else { ((room - 56. - tabs) / BAR).clamp(0., BARS as f32).floor() };
         room -= if beside { 0. } else { 46. };
-        Bar { bars: bars as usize, words, new, close: !crowded, tab: room.clamp(60., TAB) }
-    }
-
-    /// Many tabs are scrolled, with the one in front in sight.
-    fn draw_tabs(&self, widest: f32, close: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let layout = &self.open.as_ref()?.layout;
-        if self.tab_in_sight.replace(Some(layout.active_tab)) != Some(layout.active_tab) {
-            self.tabs.scroll_to_item(layout.active_tab);
-        }
-        let tabs: Vec<_> = layout.tabs.iter().enumerate().collect();
-        let tabs = tabs.into_iter().map(|(i, tab)| {
-            let active = i == layout.active_tab;
-            self.draw_tab(i, tab, active, close, cx)
-                .max_w(u(widest))
-                .map(|d| if active { d.flex_none() } else { d.min_w(u(64.)) })
-        });
-        let strip = div().id("tabs").role(Role::TabList).min_w_0().flex().overflow_x_scroll().track_scroll(&self.tabs);
-        Some(strip.children(tabs.collect::<Vec<_>>()))
-    }
-
-    fn draw_tab(&self, i: usize, tab: &Tab, active: bool, with_close: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let t_ = theme(cx);
-        // The most pressing of the tab's panes.
-        let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
-        let name = panes::shown_name(tab, |id| self.shown_name(id));
-        let said = match mark {
-            Some(mark) => format!("{name}, {}", t(cx, mark.text())),
-            None => name.clone(),
-        };
-        // The tab itself, wherever it is when it is clicked.
-        let number = panes::panes(tab).first().map_or(i, |(pane, _)| pane.0 as usize);
-        let (Some(to_show), Some(to_close), Some(to_ask)) = (self.spot_of_tab(i), self.spot_of_tab(i), self.spot_of_tab(i))
-        else {
-            return div().id(("tab", number));
-        };
-        let close = icon_button(("close-tab", number), "close", t(cx, "cmd.close_tab"), cx)
-            .size(u(18.))
-            .debug_selector(|| format!("close tab {i}"))
-            .when(!active, |d| d.invisible().group_hover("tab", |d| d.visible()))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                // The second click of two is on the tab that came to this place.
-                if ev.click_count() != 2 {
-                    this.close_tab_of(to_close.clone(), window, cx);
-                }
-            }));
-        let ribbon = div()
-            .absolute()
-            .left(u(10.))
-            .right(u(10.))
-            .bottom_0()
-            .h(u(3.))
-            .flex()
-            .child(div().w(relative(0.58)).h_full().bg(c(t_.accent)))
-            .child(div().flex_1().h_full().bg(c(t_.working)));
-        div()
-            .id(("tab", number))
-            .role(Role::Tab)
-            .aria_selected(active)
-            .aria_label(said)
-            .group("tab")
-            .relative()
-            .pl(u(14.))
-            .pr(u(6.))
-            .flex()
-            .items_center()
-            .gap(u(8.))
-            .cursor_pointer()
-            .text_color(c(if active { t_.text } else { t_.muted }))
-            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
-            .hover(|d| d.text_color(c(t_.text)))
-            .children(mark.map(|mark| sign(Some(mark), 12., cx)))
-            .child(cut(name).debug_selector(|| format!("tab {i}")))
-            .when(with_close, |d| d.child(close))
-            .when(active, |d| d.child(ribbon))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(index) = this.tab_at(&to_show) {
-                    this.go_to_tab(index, window, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    let spot = to_ask.clone();
-                    let Some(index) = this.tab_at(&spot) else { return };
-                    this.go_to_tab(index, window, cx);
-                    let items = [Command::RenameTab, Command::CloseTab].map(|command| MenuItem::ForTab(command, spot.clone()));
-                    this.open_menu(items.to_vec(), ev.position, window, cx);
-                }),
-            )
+        Bar { bars: bars as usize, words, new, tabs: (room - bars * BAR).max(60.) }
     }
 
     /// While a browser is connected, that is always on the screen and one action ends it.
@@ -448,7 +362,7 @@ impl Shell {
         grip.child(thin.bg(c(theme(cx).line))).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
-                this.drag = panes::border_near(&tab, this.panes_area(window), middle.0, middle.1, 2);
+                this.drag = panes::border_near(&tab, this.panes_area(window), middle.0, middle.1, 2).map(Grip::Border);
                 cx.stop_propagation();
             }),
         )
@@ -633,7 +547,8 @@ impl Shell {
             .flex()
             .items_center()
             .gap(u(8.))
-            .bg(c(t_.base))
+            // As the tab in front, which goes on in it.
+            .bg(c(t_.screen))
             .border_color(c(edge))
             .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
             .text_color(c(if focused { t_.text } else { t_.muted }))

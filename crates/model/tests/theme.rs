@@ -22,6 +22,20 @@ fn words_can_be_read_on_every_background() {
     }
 }
 
+/// What is chosen stands out from what is not, and what is written on it can be read.
+#[test]
+fn the_chosen_row_and_tab_stand_out() {
+    for theme in [&DARK, &LIGHT] {
+        for word in [theme.text, theme.accent, theme.working, theme.warning] {
+            let c = contrast(word, theme.chosen);
+            assert!(c >= 4.5, "{}: {word:06X} on the chosen row is {c:.2}", theme.name);
+        }
+        let (chosen, hovered) = (contrast(theme.chosen, theme.base), contrast(theme.select, theme.base));
+        assert!(chosen > hovered, "{}: more than what the pointer is on: {chosen:.2}, {hovered:.2}", theme.name);
+        assert!(contrast(theme.accent, theme.base) >= 3.0 && contrast(theme.accent, theme.chosen) >= 3.0);
+    }
+}
+
 #[test]
 fn outlines_can_be_seen() {
     for theme in [&DARK, &LIGHT] {

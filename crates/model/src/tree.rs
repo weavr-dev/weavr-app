@@ -12,6 +12,8 @@ pub struct Project {
     pub key: String,
     pub name: String,
     pub folder: PathBuf,
+    /// Where its owner put it; `None`: nowhere yet, or it is only the folder of a terminal.
+    pub place: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,17 +102,30 @@ impl Row {
     }
 }
 
-/// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
-pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folded: &HashSet<String>) -> Vec<Row> {
+/// Puts them where every surface shows them: those with a place first, the others by name. Never
+/// by time, so that opening one moves nothing.
+pub fn sort(projects: &mut [Project]) {
+    projects.sort_by_cached_key(|p| (p.place.unwrap_or(u32::MAX), p.name.to_lowercase(), p.folder.clone(), p.key.clone()));
+}
+
+/// With the folders in which only terminals are, in the order in which they are shown.
+fn with_folders(projects: &[Project], terminals: &[Terminal]) -> Vec<Project> {
     let mut all = projects.to_vec();
     for t in terminals {
         if !all.iter().any(|p| p.key == t.project) {
             let name = t.folder.file_name().map_or_else(|| t.folder.display().to_string(), |n| n.to_string_lossy().into_owned());
-            all.push(Project { key: t.project.clone(), name, folder: t.folder.clone() });
+            let name = if name.is_empty() { t.project.clone() } else { name };
+            all.push(Project { key: t.project.clone(), name, folder: t.folder.clone(), place: None });
         }
     }
+    sort(&mut all);
+    all
+}
+
+/// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
+pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folded: &HashSet<String>) -> Vec<Row> {
     let mut out = Vec::new();
-    for project in all {
+    for project in with_folders(projects, terminals) {
         let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
         inside.sort_by_key(|t| order(t));
         let mut over: Vec<&Ended> = ended.iter().filter(|t| t.project == project.key).collect();
@@ -154,14 +169,35 @@ pub fn counts(terminals: &[Terminal]) -> Counts {
     Counts { waiting: count(|m| m == Mark::Waiting), working: count(Mark::works), finished: count(|m| m == Mark::Done) }
 }
 
-/// The terminals as the weave shows them: most pressing first, else as in the tree.
-pub fn by_urgency(terminals: &[Terminal]) -> Vec<&Terminal> {
-    let mut list: Vec<&Terminal> = terminals.iter().collect();
-    list.sort_by_key(|t| match t.mark {
+/// The terminals as the weave shows them: `most` at most, from left to right as the list has them
+/// from top to bottom. Where not all have room, the least pressing are left out.
+pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], most: usize) -> Vec<&'a Terminal> {
+    let mut all = Vec::new();
+    for project in with_folders(projects, terminals) {
+        let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
+        inside.sort_by_key(|t| order(t));
+        all.extend(inside);
+    }
+    let mut kept = all.clone();
+    kept.sort_by_key(|t| calm(t));
+    kept.truncate(most);
+    all.retain(|t| kept.iter().any(|k| k.id == t.id));
+    all
+}
+
+/// How little it presses.
+fn calm(t: &Terminal) -> u8 {
+    match t.mark {
         Some(Mark::Waiting) => 0,
         Some(m) if m.works() => 1,
         Some(_) => 2,
         None => 3,
-    });
+    }
+}
+
+/// The most pressing first.
+pub fn by_urgency(terminals: &[Terminal]) -> Vec<&Terminal> {
+    let mut list: Vec<&Terminal> = terminals.iter().collect();
+    list.sort_by_key(|t| calm(t));
     list
 }

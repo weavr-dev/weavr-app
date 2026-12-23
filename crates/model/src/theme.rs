@@ -11,8 +11,10 @@ pub struct Theme {
     pub base: u32,
     /// Behind panels, cards and windows inside the window.
     pub raised: u32,
-    /// Behind the chosen row.
+    /// Behind what the pointer is on, and the chosen one of a few words.
     pub select: u32,
+    /// Behind the terminal in front in the column: seen at a glance.
+    pub chosen: u32,
     /// Decorative lines; nothing depends on seeing them.
     pub line: u32,
     /// Outlines of fields and buttons.
@@ -37,6 +39,7 @@ pub const DARK: Theme = Theme {
     base: 0x0B1A1D,
     raised: 0x12292D,
     select: 0x164043,
+    chosen: 0x1A5552,
     line: 0x1C363A,
     border: 0x568288,
     text: 0xE6F4F1,
@@ -60,6 +63,7 @@ pub const LIGHT: Theme = Theme {
     base: 0xF0F6F4,
     raised: 0xFFFFFF,
     select: 0xC9E7DF,
+    chosen: 0xB4E3D6,
     line: 0xD3E1DD,
     border: 0x6F938B,
     text: 0x10302C,

@@ -1,5 +1,6 @@
 //! The small windows: new terminal, one field, menu, end.
 use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
+use weavr_app_model::keymap::Command;
 use weavr_app_model::launch::Choice;
 
 use super::closing::{Part, Spot};
@@ -202,6 +203,7 @@ impl Shell {
                 }
                 MenuItem::Open(address) => (tf(cx, "link.open", &[("address", address)]), String::new()),
                 MenuItem::Continue(id) => (self.agent_name(id).into(), String::new()),
+                MenuItem::MoveProject(_, side) => (self.command_words(Command::MoveProject(*side), None, cx), String::new()),
                 MenuItem::RenameProject(_) => (t(cx, "project.rename"), String::new()),
                 MenuItem::ForgetProject(_) => (t(cx, "project.forget"), String::new()),
             };
