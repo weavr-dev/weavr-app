@@ -114,7 +114,8 @@ pub enum Request {
         ended: bool,
     },
     /// Starts what ran in a session that ended once more, in a session of its own with the same
-    /// name and folder. [`Response::Session`], or the code `nothing_to_continue`.
+    /// name and folder. [`Response::Session`], or the code `nothing_to_continue`, or
+    /// `still_running` when it has not ended.
     StartAgain {
         session: String,
         /// An AI tool takes up its conversation, as [`SessionView::continues`] says it can;
@@ -192,7 +193,8 @@ pub enum Request {
         tell: bool,
     },
     /// One request this computer sent. A person who gets one that ended has read it: it is no
-    /// longer `unread`, for any surface. A caller in a session does not change that.
+    /// longer `unread`, for any surface. A caller in a session does not change that, unless it
+    /// asked the question on this same connection: then it waited for the answer.
     Conversation {
         request_id: String,
     },

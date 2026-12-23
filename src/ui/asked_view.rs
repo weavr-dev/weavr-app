@@ -5,7 +5,7 @@ use gpui::{ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::
 use weavr_app_model::asked::{Asked, By, State};
 use weavr_client::Request;
 
-use super::parts::{Kind, button, said, small, wrap};
+use super::parts::{Kind, button, small, telling, wrap};
 use super::questions_view::NOT_YET;
 use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
@@ -25,7 +25,7 @@ impl Shell {
         let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
         let muted = c(theme(cx).muted);
         let how = self.asked_said(a, cx);
-        let mut content = said(div().id("asked"), how)
+        let mut content = telling(div().id("asked"), how)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

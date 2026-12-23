@@ -7,6 +7,7 @@ use serde_json::json;
 use support::*;
 use weavr_app::ui::overlay::Page;
 use weavr_app::ui::shell::Shell;
+use weavr_app_model::keymap::Command;
 use weavr_client::Request;
 
 /// One question to Elif, as a service lists it that keeps what is unread.
@@ -167,7 +168,7 @@ fn who_shares_a_plain_shell_for_questions_is_warned(cx: &mut TestAppContext) {
     for (stages, warned) in [(&[(2, "idle")][..], true), (&[(1, "idle")], false)] {
         fake.stage(stages);
         fake.show(cx);
-        shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+        shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
         fake.run(cx);
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds(WARNING).is_some(), warned);

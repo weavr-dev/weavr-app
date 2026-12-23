@@ -15,7 +15,9 @@ use weavr_app_model::theme::Theme;
 
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
+use super::parts::said;
 use super::shell::notify_if_seen;
+use super::spoken::{Spoken, Told};
 use super::style::{c, mono_font, mono_size, theme};
 use crate::find::{Find, Lit};
 use crate::last_screen;
@@ -69,6 +71,8 @@ pub struct TerminalView {
     pub over_link: Vec<Cell>,
     /// When it was seen that the program ended.
     ended: Option<Instant>,
+    /// What a screen reader was told.
+    pub told: Told,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -134,6 +138,7 @@ impl TerminalView {
                     }
                     this.over_link.clear();
                     this.search_again(cx);
+                    this.tell_soon(window, cx);
                     notify_if_seen(window, cx);
                 });
                 if told.is_err() {
@@ -143,7 +148,12 @@ impl TerminalView {
         })
         .detach();
         let focus = cx.focus_handle();
-        cx.on_focus(&focus, window, |_, _, cx| cx.emit(TerminalEvent::Focused)).detach();
+        cx.on_focus(&focus, window, |this, window, cx| {
+            this.told = Told::default();
+            this.tell_soon(window, cx);
+            cx.emit(TerminalEvent::Focused);
+        })
+        .detach();
         TerminalView {
             focus,
             name,
@@ -164,7 +174,12 @@ impl TerminalView {
             looking: false,
             over_link: Vec::new(),
             ended: None,
+            told: Told::default(),
         }
+    }
+
+    pub fn screen(&self) -> std::sync::MutexGuard<'_, vt100::Parser> {
+        self.screen.parser()
     }
 
     /// Where its first cell is, and the size of one.
@@ -679,10 +694,12 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (before, during) = (cx.entity(), cx.entity());
         let t = theme(cx);
-        div()
+        let spoken = window.is_a11y_active().then(|| Spoken::of(self.screen().screen()));
+        let told = (!self.told.text.is_empty()).then(|| said(div().id("told").absolute().size_0(), self.told.text.clone()));
+        let terminal = div()
             .id("terminal")
             .role(Role::Terminal)
             .aria_label(self.name.clone())
@@ -725,6 +742,8 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .when_some(spoken, |d, spoken| d.a11y_synthetic_children(|tree| spoken.build(tree)));
+        div().size_full().child(terminal).children(told)
     }
 }
 

@@ -20,6 +20,7 @@ pub struct Leftover(PathBuf);
 impl Drop for Leftover {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(weavr_app::ui::unsent::file_beside(&self.0));
     }
 }
 
@@ -34,6 +35,9 @@ pub struct Fake {
     pub ended: Vec<SessionView>,
     /// The code with which it refuses to start something again or to note that an answer was read.
     pub refuse: Option<&'static str>,
+    /// Whether it refuses a question to a teammate, and what it says to one instead.
+    pub refuse_ask: bool,
+    pub unreadable: Option<serde_json::Value>,
     pub look: Look,
     pub asked: Vec<Request>,
     pub attached: Vec<Attach>,
@@ -139,6 +143,8 @@ impl Fake {
                 sent["unread"] = json!(false);
                 Response::Json { value: sent.clone() }
             }
+            Request::AskRemote { .. } if self.refuse_ask => Response::Error { code: "not_linked".into() },
+            Request::AskRemote { .. } if self.unreadable.is_some() => Response::Json { value: self.unreadable.take().unwrap() },
             Request::AskRemote { owner, alias, text, .. } => {
                 let sent = json!({"request_id": "req_9", "owner": owner, "alias": alias, "question": text, "status": "sending"});
                 self.sent.insert(0, sent.clone());
@@ -285,6 +291,8 @@ pub fn window_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &
         revision: 1,
         ended: Vec::new(),
         refuse: None,
+        refuse_ask: false,
+        unreadable: None,
         look: Look { contract: CONTRACT, ..Look::default() },
         asked: Vec::new(),
         attached: Vec::new(),

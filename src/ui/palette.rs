@@ -1,5 +1,6 @@
 //! The command list: goes to any terminal or project and runs any command by a part of its
 //! name. Commands that share, end or answer only open the place where that is decided.
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use gpui::{Context, Div, Entity, Role, ScrollHandle, SharedString, Window, div, prelude::*};
@@ -8,6 +9,7 @@ use weavr_app_model::search;
 use weavr_app_model::tree;
 use weavr_app_model::watch::Mark;
 
+use super::closing::Spot;
 use super::field::Field;
 use super::overlay::Overlay;
 use super::parts::{cut, icon, line, said_chosen, sign, small, wrap};
@@ -18,11 +20,22 @@ pub struct Palette {
     pub field: Entity<Field>,
     pub at: usize,
     pub scroll: ScrollHandle,
+    /// What was in use when it was opened: a command is for that.
+    terminal: Option<String>,
+    tab: Option<Spot>,
+    /// What is marked on the screen. Its row may change while the list is open.
+    pub marked: RefCell<Option<Act>>,
 }
 
 impl Palette {
-    pub fn new(field: Entity<Field>) -> Palette {
-        Palette { field, at: 0, scroll: ScrollHandle::new() }
+    pub fn new(field: Entity<Field>, terminal: Option<String>, tab: Option<Spot>) -> Palette {
+        Palette { field, at: 0, scroll: ScrollHandle::new(), terminal, tab, marked: RefCell::default() }
+    }
+
+    fn place(&self, items: &[Item]) -> usize {
+        let marked = self.marked.borrow();
+        let same = marked.as_ref().and_then(|act| items.iter().position(|item| item.act == *act));
+        same.unwrap_or(self.at).min(items.len().saturating_sub(1))
     }
 }
 
@@ -97,10 +110,18 @@ impl Shell {
     }
 
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let (terminal, tab) = match &self.overlay {
+            Some(Overlay::Palette(palette)) => (palette.terminal.clone(), palette.tab.clone()),
+            _ => (None, None),
+        };
         self.close_overlay(window, cx);
         match act {
             Act::Go(id) => self.choose(&id, window, cx),
-            Act::Run(command) => self.run(command, window, cx),
+            Act::Run(command) => match (terminal, tab) {
+                (Some(id), _) if command.is_for_terminal() => self.run_for(command, &id, window, cx),
+                (_, Some(tab)) if command.is_for_tab() => self.run_for_tab(command, tab, window, cx),
+                _ => self.run(command, window, cx),
+            },
             Act::Open(path) => {
                 self.round.end();
                 self.open_project(path, window, cx);
@@ -113,6 +134,7 @@ impl Shell {
         let items = self.palette_items(palette.field.read(cx).text(), cx);
         let last = items.len().saturating_sub(1);
         let Some(Overlay::Palette(palette)) = &mut self.overlay else { return false };
+        palette.at = palette.place(&items);
         match key {
             "up" => palette.at = palette.at.saturating_sub(1),
             "down" => palette.at = (palette.at + 1).min(last),
@@ -127,6 +149,7 @@ impl Shell {
             }
             _ => return false,
         }
+        palette.marked.replace(items.get(palette.at).map(|item| item.act.clone()));
         let headings = palette.field.read(cx).text().trim().is_empty();
         palette.scroll.scroll_to_item(if headings { row_of(&items, palette.at) } else { palette.at });
         cx.notify();
@@ -138,6 +161,8 @@ impl Shell {
         let query = palette.field.read(cx).text().to_owned();
         let items = self.palette_items(&query, cx);
         let searching = !query.trim().is_empty();
+        let marked = palette.place(&items);
+        palette.marked.replace(items.get(marked).map(|item| item.act.clone()));
         let height = (Self::height(window) - 190.).clamp(120., 470.);
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for (i, item) in items.iter().enumerate() {
@@ -151,7 +176,7 @@ impl Shell {
                 _ => icon("folder", 14., c(t_.muted)),
             };
             rows.push(
-                row(i, i == palette.at, cx)
+                row(i, i == marked, cx)
                     .aria_label(item.label.clone())
                     .aria_keyshortcuts(item.keys.clone())
                     .child(picture)
@@ -189,7 +214,7 @@ impl Shell {
                     .children(rows)
                     .children(nothing),
             )
-            .children(items.get(palette.at).map(|item| {
+            .children(items.get(marked).map(|item| {
                 let parts = [&item.label, &item.detail].into_iter().filter(|part| !part.is_empty()).map(|part| part.as_ref());
                 said_chosen(parts.collect::<Vec<_>>().join(", "))
             }))

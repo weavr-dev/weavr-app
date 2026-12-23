@@ -114,3 +114,78 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A pretended agent that was typed in a shell when the service stopped: the app's own order,
+/// first `StartAgain` and then the layout, brings it back in its pane. `WEAVR_FAKE_AGENT` names
+/// the program, which has to be the first `claude` on the `PATH`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
+    let Some(agent) = std::env::var_os("WEAVR_FAKE_AGENT").filter(|_| std::env::var_os("WEAVR_CORE").is_some()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test with a typed agent; WEAVR_FAKE_AGENT names none");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("weavr-app-typed-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
+    until(&mut updates, look).await;
+    let ask = async |request| link.ask(request).await.unwrap().unwrap();
+    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let start = |session: &str, going_on| Request::StartAgain { session: session.into(), going_on, cols: 100, rows: 30 };
+
+    let shell =
+        Request::StartSession { alias: Some("api".into()), program: None, args: vec![], cwd: root.clone(), cols: 80, rows: 24 };
+    let Response::Session { session: first } = ask(shell).await else { panic!("not started") };
+    let Response::Workspace { revision, mut layout, .. } = ask(open()).await else { panic!("not opened") };
+    let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
+    layout.assign(pane, weavr_types::SessionId::parse(&first.id).unwrap());
+    let save = |layout: &weavr_types::Layout, revision| Request::SaveLayout {
+        path: root.clone(),
+        layout: layout.clone(),
+        revision: Some(revision),
+    };
+    assert!(matches!(ask(save(&layout, revision)).await, Response::LayoutSaved { .. }));
+
+    let see = async |view: &mut weavr_app::link::Attachment, wanted: &str| {
+        let seen = tokio::time::timeout(Duration::from_secs(20), async {
+            while !view.screen.parser().screen().contents().contains(wanted) {
+                view.dirty.recv().await.expect("the view ended");
+                view.screen.drawn();
+            }
+        });
+        assert!(seen.await.is_ok(), "never {wanted}: {}", view.screen.parser().screen().contents());
+    };
+    let mut view = link.attach(&first.id);
+    view.send.send(Send::Resize(80, 24)).unwrap();
+    let typed = format!("\"{}\"\r", std::path::Path::new(&agent).display());
+    view.send.send(Send::Input(typed.into_bytes())).unwrap();
+    see(&mut view, "fix lint errors").await;
+    view.send.send(Send::Input(b"typed\r".to_vec())).unwrap();
+    see(&mut view, "LIVE ANSWER: typed").await;
+    assert_eq!(ask(start(&first.id, true)).await, Response::Error { code: "still_running".into() });
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    until(&mut updates, |u| (*u == Update::Down(Trouble::Lost)).then_some(())).await;
+    link.look_now();
+    until(&mut updates, look).await;
+    let Response::Workspace { revision, mut layout, sessions, .. } = ask(open()).await else { panic!("not opened") };
+    let ended = sessions.iter().find(|s| s.id == first.id).expect("its pane keeps it");
+    assert_eq!((ended.continues, ended.left), (Some(weavr_types::Continues::Yes), true));
+
+    let Response::Session { session: again } = ask(start(&first.id, true)).await else { panic!("not again") };
+    assert_eq!(again.alias, "api");
+    layout.assign(pane, weavr_types::SessionId::parse(&again.id).unwrap());
+    assert!(matches!(ask(save(&layout, revision)).await, Response::LayoutSaved { .. }));
+    let mut view = link.attach(&again.id);
+    view.send.send(Send::Resize(80, 24)).unwrap();
+    see(&mut view, "Resumed").await;
+    // What was started again is forgotten: a second click could not start it twice either.
+    assert_eq!(ask(start(&first.id, true)).await, Response::NotFound);
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -10,9 +10,11 @@ use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Wi
 use serde_json::json;
 use support::*;
 use weavr_app::link::End;
+use weavr_app::ui::closing::Part;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms};
 use weavr_app::ui::style::ui_font;
+use weavr_app_model::keymap::Command;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
@@ -22,20 +24,24 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
 const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 14] = [
+const WINDOWS: [(&str, Open); 15] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
-    ("rename", |s, window, cx| s.open_rename(window, cx)),
-    ("describe", |s, window, cx| s.open_describe(window, cx)),
+    ("rename", |s, window, cx| s.run(Command::RenameTerminal, window, cx)),
+    ("describe", |s, window, cx| s.run(Command::Describe, window, cx)),
     ("project", |s, window, cx| s.open_project_field(window, cx)),
-    ("end", |s, window, cx| s.open_end(window, cx)),
+    ("end", |s, window, cx| s.run(Command::EndProgram, window, cx)),
     ("create team", |s, window, cx| s.open_create_team(window, cx)),
     ("join team", |s, window, cx| s.open_join_team(window, cx)),
     ("invite", |s, window, cx| s.open_invite(window, cx)),
     ("server", |s, window, cx| s.open_server(window, cx)),
     ("forget", |s, window, cx| {
         s.open_overlay(Overlay::Forget { path: "C:/code/shop-api".into(), name: "shop-api".into() }, window, cx)
+    }),
+    ("close", |s, window, cx| {
+        let (spot, names) = (s.spot_of_tab(0).unwrap(), "api, checkout, payments".into());
+        s.open_overlay(Overlay::Close { spot, part: Part::Tab, names }, window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
@@ -241,7 +247,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         let button = format!("button {}", Texts::new(room.lang).get(again)).leak();
         assert!(cx.debug_bounds(button).is_some(), "{how:?} at {window_size:?}");
     }
-    shell.update_in(cx, |s, window, cx| s.open_find(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::Find, window, cx));
     cx.simulate_input("nowhere");
     room.look("find", cx);
     press(cx, "escape");
@@ -312,7 +318,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(code, cx);
     }
-    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     room.look("share", cx);
     // The widest share there is: it has the longest warnings.
@@ -342,7 +348,7 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(1.5, window, cx));
     fake.log_in();
     fake.show(cx);
-    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     let seen = |cx: &mut VisualTestContext| {
         cx.run_until_parked();

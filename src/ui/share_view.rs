@@ -16,8 +16,8 @@ use crate::shares::{Place, may_ask, place};
 const WIDTH: f32 = 560.;
 
 impl Shell {
-    pub fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(terminal) = self.current().and_then(|id| self.terminal(&id).cloned()) else { return };
+    pub fn open_share(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(terminal) = self.terminal(id).cloned() else { return };
         let project = self.projects().into_iter().find(|p| p.key == terminal.project);
         let mut places = vec![What::Terminal { id: terminal.id, name: terminal.name }];
         places.extend(project.map(|p| What::Project { folder: p.folder, name: p.name }));
@@ -56,7 +56,8 @@ impl Shell {
             team,
         };
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
-            let open = matches!(this.overlay, Some(Overlay::Share(_)));
+            // Not one that was opened for something else meanwhile.
+            let open = matches!(&this.overlay, Some(Overlay::Share(form)) if form.busy);
             match reply {
                 Ok(_) => {
                     if open {

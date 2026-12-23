@@ -7,9 +7,8 @@ use weavr_app_model::questions::{Question, State};
 use weavr_client::{QuestionWay, Request};
 
 use super::asked_view::{self, part};
-use super::field::Field;
 use super::overlay::{Overlay, QuestionsPanel};
-use super::parts::{Kind, button, cut, icon, line, said, small, wrap};
+use super::parts::{Kind, button, cut, icon, line, small, telling_with, wrap};
 use super::shell::{Shell, now_ms};
 use super::style::{c, t, tf, theme, u};
 
@@ -67,8 +66,7 @@ impl Shell {
 
     /// Opens the field for an answer of the owner's own.
     pub fn write_answer(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let new = || cx.new(|cx| Field::new(t(cx, "questions.your_answer"), SharedString::default(), "", false, cx));
-        let field = self.written.get(id).cloned().unwrap_or_else(new);
+        let field = self.written.get(id).cloned().unwrap_or_else(|| self.answer_field("", cx));
         self.open_questions(Some(id.to_owned()), window, cx);
         self.written.insert(id.to_owned(), field.clone());
         window.focus(&field.read(cx).focus.clone(), cx);
@@ -223,8 +221,7 @@ impl Shell {
         // What changes by itself, the time that is left, is not said again and again.
         let words = [Some(title_of(q, cx)), Some(q.text.clone().into()), answer.clone().map(Into::into), below.clone()];
         let words = words.into_iter().flatten().collect::<Vec<SharedString>>().join(" ");
-        let mut content = said(div().id("question"), words)
-            .aria_description(self.facts_said(q, cx))
+        let mut content = telling_with(div().id("question"), words, self.facts_said(q, cx))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

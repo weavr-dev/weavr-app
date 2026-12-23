@@ -3,6 +3,7 @@ use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, 
 use weavr_app_model::keymap::TABLE;
 use weavr_app_model::launch::Choice;
 
+use super::closing::{Part, Spot};
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
@@ -170,13 +171,17 @@ impl Shell {
             .children((!dialog.found.is_empty()).then(|| found.child(hints(&["hint.choose", "hint.open"], cx))))
     }
 
-    pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn draw_menu(&self, title: &SharedString, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         // A long one in a small window is scrolled.
         let scroll = cx.global::<Stops>().scroll.clone();
         let mut menu = div().id("menu").w(u(MENU_WIDTH)).p(u(4.)).overflow_y_scroll().track_scroll(&scroll);
+        if !title.is_empty() {
+            let name = cut(title.clone()).font_weight(FontWeight::SEMIBOLD);
+            menu = menu.child(div().h(u(28.)).flex_none().px(u(12.)).flex().items_center().child(name));
+        }
         for (i, item) in items.iter().enumerate() {
             let (label, keys) = match item {
-                MenuItem::Run(command) => {
+                MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => {
                     let text = TABLE.iter().find(|e| e.command == *command).map(|e| e.text).unwrap_or_default();
                     (t(cx, text), command.shortcut())
                 }
@@ -206,6 +211,15 @@ impl Shell {
             this.end_program(id.clone(), window, cx);
         }));
         self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
+    }
+
+    pub fn draw_close(&self, spot: &Spot, part: Part, names: &str, cx: &mut Context<Self>) -> Div {
+        let spot = spot.clone();
+        let yes = button("close", t(cx, "button.close"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            this.close_overlay(window, cx);
+            this.close_now(&spot, part, window, cx);
+        }));
+        self.draw_sure(tf(cx, "close.title", &[("name", names)]), t(cx, "close.what"), yes, cx)
     }
 
     pub fn draw_forget(&self, path: &std::path::Path, name: &str, cx: &mut Context<Self>) -> Div {

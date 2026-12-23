@@ -120,6 +120,19 @@ pub const TABLE: &[Entry] = &[
 ];
 
 impl Command {
+    /// Done to one terminal: the one it was asked for, not whichever has the keyboard by then.
+    pub fn is_for_terminal(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            SplitRight | SplitBelow | Alone | RenameTerminal | Describe | Share | ClosePane | EndProgram | Find | Copy | Paste
+        )
+    }
+
+    pub fn is_for_tab(self) -> bool {
+        matches!(self, Command::RenameTab | Command::CloseTab)
+    }
+
     pub const ALL: &[Command] = &[
         Command::Commands,
         Command::NextWaiting,

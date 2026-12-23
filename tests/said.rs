@@ -24,7 +24,12 @@ impl Said {
             cx.run_until_parked();
         }
         let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
-        Said(serde_json::from_str(&tree).unwrap())
+        let said = Said(serde_json::from_str(&tree).unwrap());
+        // What is inside a part that is told would be told as well, every button of it.
+        for part in said.nodes().filter(|n| n["aria"]["role"] == "Status") {
+            assert!(part.get("children").is_none(), "{part}");
+        }
+        said
     }
 
     fn nodes(&self) -> impl Iterator<Item = &Value> {
@@ -95,7 +100,7 @@ fn a_list_below_a_field_says_what_is_chosen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    shell.update_in(cx, |s, window, cx| s.open_end(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::EndProgram, window, cx));
     let said = Said::now(&shell, cx);
     let window = said.nodes().find(|n| n["aria"]["role"] == "Dialog").map(Said::label).unwrap_or_default();
     assert!(window.contains("api") && window.len() > 40, "title and what it does: {window}");
@@ -108,7 +113,7 @@ fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     assert!(Said::now(&shell, cx).has(&["Which table holds refunds?", "elif", "desk"]));
 
-    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {
@@ -212,4 +217,54 @@ fn the_keyboard_reads_what_went_by(cx: &mut TestAppContext) {
     cx.run_until_parked();
     press(cx, "shift-pageup");
     assert_eq!(fake.typed(1), "\x1b[5;2~");
+}
+
+/// What an agent wrote, not only that a terminal is there.
+#[gpui::test]
+fn a_terminal_can_be_read_by_rows(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = at_work(cx);
+    piece(&fake, 1, "$ cargo test\r\n42 passed\r\n$ ");
+    let said = Said::now(&shell, cx);
+    let rows: Vec<&str> =
+        said.nodes().filter(|n| n["aria"]["role"] == "TextRun").filter_map(|n| n["aria"]["value"].as_str()).collect();
+    assert!(rows.contains(&"$ cargo test\n") && rows.contains(&"42 passed\n") && rows.contains(&"$ \n"), "{rows:?}");
+    // A hidden cursor may be anywhere: the row does not get blanks up to it.
+    piece(&fake, 1, "\x1b[?25l\x1b[1;60H");
+    let said = Said::now(&shell, cx);
+    assert!(said.nodes().any(|n| n["aria"]["value"] == "$ cargo test\n"), "{}", said.0);
+}
+
+#[gpui::test]
+fn new_rows_are_told_once_the_screen_stands_still(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let told = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).told.text.to_string())
+    };
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    piece(&fake, 1, "$ ");
+    wait(cx, 1000);
+    assert_eq!(told(&shell, cx), "");
+    // Only while somebody listens.
+    Said::now(&shell, cx);
+    piece(&fake, 1, "x");
+    wait(cx, 1000);
+    piece(&fake, 1, "\r\nCompiling");
+    for n in 0..5 {
+        piece(&fake, 1, &format!("\rCompiling {n}"));
+        wait(cx, 300);
+        assert_eq!(told(&shell, cx), "", "it is still at work");
+    }
+    piece(&fake, 1, "\r\n42 passed\r\n$ ");
+    wait(cx, 1000);
+    assert_eq!(told(&shell, cx), "Compiling 4\n42 passed");
+    assert_eq!(Said::now(&shell, cx).node("told").as_deref(), Some("Compiling 4\n42 passed"));
+    // Another terminal says nothing by itself.
+    piece(&fake, 2, "secret words\r\n");
+    wait(cx, 1000);
+    assert_eq!(shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).told.text.to_string()), "");
+    fake.run(cx);
 }
