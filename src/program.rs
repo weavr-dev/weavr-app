@@ -11,6 +11,16 @@ pub const BUILD: &str = env!("WEAVR_BUILD");
 
 const NAME: &str = "weavr-app";
 
+/// The licences of everything that is built in.
+pub const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/notices.txt"));
+
+/// Writes them where the person's own text viewer can open them.
+pub fn notices_file() -> std::io::Result<PathBuf> {
+    let file = std::env::temp_dir().join("Weavr-licences.txt");
+    std::fs::write(&file, NOTICES)?;
+    Ok(file)
+}
+
 /// Answers `--version` for the updater, which reads it through a pipe. `true`: that was all.
 pub fn told_version(argument: Option<&std::ffi::OsStr>) -> bool {
     let asked = argument.is_some_and(|a| a == "--version");

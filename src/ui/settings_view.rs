@@ -12,7 +12,7 @@ use super::parts::{Kind, button, cut, icon_button, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
-use crate::program::BUILD;
+use crate::program::{BUILD, notices_file};
 
 const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
@@ -232,10 +232,18 @@ impl Shell {
     }
 
     fn draw_about(&self, cx: &mut Context<Self>) -> Div {
+        let licences =
+            button("licences", t(cx, "about.licences"), Kind::Plain, cx).on_click(cx.listener(
+                |this, _, _, cx| match notices_file() {
+                    Ok(file) => cx.open_with_system(&file),
+                    Err(_) => this.say(t(cx, "about.no_licences"), None, true, cx),
+                },
+            ));
         div()
             .child(div().pt(u(6.)).child(wrap(tf(cx, "about.version", &[("version", BUILD)]))))
             .child(note(t(cx, "about.keeps_running"), cx))
             .child(note(t(cx, "about.licence"), cx))
+            .child(div().mt(u(4.)).flex().child(licences))
     }
 
     fn flag(&self, id: &'static str, label: &str, hint: &str, flag: Flag, cx: &mut Context<Self>) -> Div {

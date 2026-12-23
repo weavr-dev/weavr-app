@@ -7,4 +7,5 @@ The logo and the icons in assets/ were drawn for Weavr. No font is part of this 
 the program: the app uses fonts that come with Windows.
 
 The program contains Rust crates under licences of their own. packaging/third_party.py writes
-their names, versions and licence texts into THIRD-PARTY.txt, which is delivered with the program.
+their names, versions and licence texts into a file that is built into a release;
+Settings, About shows it.

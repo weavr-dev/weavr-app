@@ -1,6 +1,8 @@
 {
   "about.keeps_running": "Terminaller kendi yerel servislerinde çalışır. Bu pencereyi kapatmak ya da uygulamayı güncellemek onları sonlandırmaz.",
-  "about.licence": "Apache License 2.0 altında özgür yazılım. Kullandığı parçaların lisansları uygulamanın yanındaki THIRD-PARTY.txt dosyasında.",
+  "about.licence": "Apache License 2.0 altında özgür yazılım.",
+  "about.licences": "Parçalarının lisansları",
+  "about.no_licences": "Lisans listesi yazılamadı. Diskte yer var mı?",
   "about.version": "Windows için Weavr, sürüm {version}",
   "alerts.finished": "Bir ajan işini bitirdi",
   "alerts.messages": "Pencere içinde kısa iletiler",

@@ -1,6 +1,8 @@
 {
   "about.keeps_running": "Terminals run in a local service of their own. Closing this window or updating the app does not end them.",
-  "about.licence": "Free software under the Apache License 2.0. The licences of the parts it uses are in THIRD-PARTY.txt beside the app.",
+  "about.licence": "Free software under the Apache License 2.0.",
+  "about.licences": "Licences of its parts",
+  "about.no_licences": "The list of licences could not be written. Is there room on the disk?",
   "about.version": "Weavr for Windows, version {version}",
   "alerts.finished": "An agent has finished",
   "alerts.messages": "Short messages inside the window",

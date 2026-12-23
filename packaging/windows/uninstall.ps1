@@ -2,7 +2,8 @@
 # terminals go on, and the file that runs stays until it is no longer used. Projects, settings and
 # names of terminals are kept, and it says where.
 #
-# The same options from the environment as install.ps1. ASCII on purpose.
+# weavr.dev serves it as app-uninstall.ps1, and app.ps1 puts it beside the app. The same options
+# from the environment as there. ASCII on purpose.
 $ErrorActionPreference = "Stop"
 $turkish = (Get-Culture).Name -like "tr*"
 # $what takes the place of {0}: a path must not go through Unescape.

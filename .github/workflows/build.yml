@@ -39,11 +39,17 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # With the install.ps1 that weavr.dev has now, as app.ps1 uses it.
       - name: Installer
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-install.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-app.ps1
+
+      - name: Licences of what is built in
+        run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
 
       - name: Release build
+        env:
+          WEAVR_NOTICES: ${{ github.workspace }}/THIRD-PARTY.txt
         run: cargo build --release --locked
 
       - name: The program names its build, through a pipe and without a window
@@ -53,6 +59,9 @@ jobs:
           echo "$said"
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
+      - name: The program carries the licences of its parts
+        run: grep -c "Their licences are below" target/release/weavr-app.exe
+
       - name: Release zip
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -61,8 +70,8 @@ jobs:
           # Only the program: this is what a running Weavr renews itself from.
           (cd target/release && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/out/$name" weavr-app.exe)
           (cd out && sha256sum "$name" > "$name.sha256")
-          python packaging/third_party.py out/THIRD-PARTY.txt Cargo.toml
-          cp LICENSE NOTICE out/
+          cp packaging/windows/app.ps1 out/app.ps1
+          cp packaging/windows/uninstall.ps1 out/app-uninstall.ps1
           ls -l out
 
       - uses: actions/upload-artifact@v4

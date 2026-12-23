@@ -501,3 +501,15 @@ fn an_older_service_is_said_once_and_on_the_page(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!(cx.debug_bounds("words The local service that runs is older than this app: some things may not work yet. A newer one is used the next time the service starts.").is_some());
 }
+
+/// An update brings only the program, so it carries the licences of its parts itself.
+#[gpui::test]
+fn the_licences_of_what_is_built_in_can_be_read(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let file = std::env::temp_dir().join("Weavr-licences.txt");
+    let _ = std::fs::remove_file(&file);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::About, window, cx));
+    fake.run(cx);
+    assert!(click(cx, "Licences of its parts"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), weavr_app::program::NOTICES);
+}
