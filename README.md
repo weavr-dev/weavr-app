@@ -46,16 +46,15 @@ To try it beside a Weavr that you use, give it a home of its own: set `WEAVR_HOM
 
 ## Install and update
 
-A package holds the app, the core and the `weavr` command, always of versions that belong together:
+With the first release, one line in PowerShell will install all of Weavr for the current user, without administrator rights:
 
 ```powershell
-python packaging/third_party.py THIRD-PARTY.txt Cargo.toml "<weavr repository>/Cargo.toml#weavr-core,weavr-cli"
-powershell -File packaging/windows/package.ps1 -App <weavr-app.exe> -Core <folder with weavr-core.exe and weavr.exe> -Notices THIRD-PARTY.txt
+powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-Unpack it and start `install.cmd`. It installs for the current user, without administrator rights, into `%LOCALAPPDATA%\Programs\weavr`, adds Weavr to the Start menu and to the list of installed apps, and puts the command on the `PATH`. The same step updates: every file is checked first, a running core is never ended, and if something fails the version before is put back. New programs are used the next time the core and the app start; the app says so when a new one is there.
+It runs weavr.dev's own installer for the core and the `weavr` command, checks the app against the SHA-256 in its release list, puts it beside them into `%LOCALAPPDATA%\Programs\weavr`, and adds Weavr to the Start menu and to the list of installed apps. After that the core renews itself and the app once a day; the settings show it and can turn it off. A running core is never ended, and the app says when a new one is there.
 
-`packaging/windows/test-install.ps1` tests this in a folder of its own.
+`packaging/windows/test-app.ps1` tries the installer and the uninstaller with a web server, a folder and a registry key of its own. The workflow builds the release: a zip that holds only `weavr-app.exe`, with its SHA-256, and the two scripts as weavr.dev serves them (`app.ps1` and `app-uninstall.ps1`).
 
 ## Contributing
 

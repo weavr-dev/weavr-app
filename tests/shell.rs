@@ -6,7 +6,7 @@ mod support;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::TestAppContext;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 use support::*;
 use weavr_app::link::{Trouble, Update};
@@ -500,4 +500,112 @@ fn an_older_service_is_said_once_and_on_the_page(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
     fake.run(cx);
     assert!(cx.debug_bounds("words The local service that runs is older than this app: some things may not work yet. A newer one is used the next time the service starts.").is_some());
+}
+
+/// An update brings only the program, so it carries the licences of its parts itself.
+#[gpui::test]
+fn the_licences_of_what_is_built_in_can_be_read(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let file = std::env::temp_dir().join("Weavr-licences.txt");
+    let _ = std::fs::remove_file(&file);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::About, window, cx));
+    fake.run(cx);
+    assert!(click(cx, "Licences of its parts"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), weavr_app::program::NOTICES);
+}
+
+const TO_ELIF: fn(&Request) -> bool = |r| matches!(r, Request::AskRemote { session_id, .. } if session_id == "ses_far");
+
+/// Can opens the team page and asks the agent in Elif's terminal.
+fn ask_elif(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    fake.log_in();
+    fake.shared = json!([{"session_id": "ses_far", "owner": "elif", "alias": "payments", "device": "laptop",
+        "provider": "claude-code", "state": "idle", "capabilities": ["discover", "status", "ask"]}]);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+    fake.run(cx);
+    assert!(click(cx, "Ask its agent"));
+    fake.run(cx);
+    cx.simulate_input("Which table holds refunds?");
+}
+
+#[gpui::test]
+fn a_teammates_agent_is_asked_once_and_its_answer_is_told_without_its_words(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    ask_elif(&mut fake, &shell, cx);
+    // Twice before the service has replied: one question.
+    press(cx, "enter");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.count(TO_ELIF), 1);
+    assert!(
+        matches!(fake.asked.iter().find(|r| TO_ELIF(r)), Some(Request::AskRemote { text, .. }) if text == "Which table holds refunds?")
+    );
+    // The first Enter has opened the panel, with the keyboard on Close.
+    press(cx, "enter");
+    let chosen = |s: &Shell| matches!(&s.overlay, Some(Overlay::Questions(p)) if p.chosen.as_deref() == Some("req_9"));
+    shell.read_with(cx, |s, _| assert!(chosen(s), "it is followed where the questions are"));
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+
+    fake.sent[0]["status"] = json!("answered");
+    fake.sent[0]["answer"] = json!("In refunds_v2.");
+    fake.show(cx);
+    shell.read_with(cx, |s, _| {
+        assert_eq!(s.messages.iter().map(|m| m.text.as_ref()).collect::<Vec<_>>(), ["elif: your question has an answer"]);
+    });
+    cx.run_until_parked();
+    let message = cx.debug_bounds("words elif: your question has an answer").unwrap();
+    cx.simulate_click(message.center(), gpui::Modifiers::default());
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(chosen(s)));
+    assert!(cx.debug_bounds("words In refunds_v2.").is_some());
+    // Told once, however often the service is looked at.
+    shell.update(cx, |s, _| s.messages.clear());
+    fake.show(cx);
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty()));
+}
+
+#[gpui::test]
+fn a_question_that_waits_can_be_taken_back(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    ask_elif(&mut fake, &shell, cx);
+    press(cx, "enter");
+    fake.run(cx);
+    fake.show(cx);
+    assert!(click(cx, "Take it back"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::CancelRequest { request_id } if request_id == "req_9")), 1);
+    fake.show(cx);
+    assert!(!click(cx, "Take it back"), "it is over");
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty(), "what the person did is not news"));
+}
+
+/// What was answered before the app was opened is there to read, and not news.
+#[gpui::test]
+fn earlier_answers_are_not_told_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in();
+    fake.sent =
+        vec![json!({"request_id": "req_1", "owner": "elif", "alias": "payments", "status": "answered", "answer": "Yes."})];
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| {
+        assert!(s.messages.is_empty());
+        s.open_questions(None, window, cx);
+    });
+    fake.run(cx);
+    assert!(cx.debug_bounds("words Yes.").is_some());
+}
+
+#[gpui::test]
+fn an_agent_that_cannot_be_asked_is_not_offered(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in();
+    fake.shared = json!([{"session_id": "ses_a", "owner": "elif", "alias": "a", "provider": "claude-code", "state": "offline", "capabilities": ["ask"]},
+        {"session_id": "ses_b", "owner": "elif", "alias": "b", "provider": null, "state": "unknown", "capabilities": ["ask"]},
+        {"session_id": "ses_c", "owner": "elif", "alias": "c", "provider": "claude-code", "state": "idle", "capabilities": ["discover"]}]);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+    fake.run(cx);
+    assert!(!click(cx, "Ask its agent"));
 }

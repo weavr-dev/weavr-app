@@ -331,6 +331,7 @@ impl Shell {
             .p(u(6.))
             .when(connected, |d| {
                 let label = match waiting {
+                    0 if !self.unread.is_empty() => tf(cx, "asked.unread", &[("n", &self.unread.len().to_string())]),
                     0 => t(cx, "questions.title"),
                     n => tf(cx, "questions.count", &[("n", &n.to_string())]),
                 };

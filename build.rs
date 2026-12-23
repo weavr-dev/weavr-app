@@ -1,4 +1,4 @@
-//! Notes which build this is, and puts assets/weavr.ico into the program. A Windows resource
+//! Notes which build this is, takes in the licences of its parts, and puts assets/weavr.ico into the program. A Windows resource
 //! file is a plain list of records, so it is written here and handed to the linker: no resource
 //! compiler and no extra crate.
 
@@ -21,6 +21,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => version,
     };
     println!("cargo:rustc-env=WEAVR_BUILD={build}");
+    // The licences of what is built in. Updates bring only the program, so they are part of it.
+    println!("cargo:rerun-if-env-changed=WEAVR_NOTICES");
+    let notices = match std::env::var("WEAVR_NOTICES") {
+        Ok(file) => {
+            println!("cargo:rerun-if-changed={file}");
+            std::fs::read_to_string(&file).map_err(|e| format!("WEAVR_NOTICES={file}: {e}"))?
+        }
+        Err(_) => "This copy was built by hand. packaging/third_party.py writes the licences of its parts.\n".to_owned(),
+    };
+    std::fs::write(Path::new(&std::env::var("OUT_DIR")?).join("notices.txt"), notices)?;
     // The target, not the machine this runs on.
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows" || std::env::var("CARGO_CFG_TARGET_ENV")? != "msvc" {
         return Ok(());

@@ -338,16 +338,14 @@ impl Shell {
         let t_ = theme(cx);
         let what = small(cx).child(cut(format!("{} · {}", share.device, t(cx, share.state))));
         let words = div().flex_1().min_w_0().child(cut(format!("@{} · {}", share.owner, share.name))).child(what);
-        let copy = share.ask_command().map(|command| {
-            button(("copy-ask", i), t(cx, "team.copy_ask"), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                    this.say(t(cx, "team.copied"), None, false, cx);
-                },
-            ))
+        let ask = share.can_be_asked().then(|| {
+            let share = share.clone();
+            button(("ask", i), t(cx, "asked.ask"), Kind::Plain, cx)
+                .h(u(26.))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_ask(share.clone(), window, cx)))
         });
         let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
-        row.child(icon("terminal", 14., c(t_.muted))).child(words).children(copy)
+        row.child(icon("terminal", 14., c(t_.muted))).child(words).children(ask)
     }
 }
 

@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, prelude::*};
+use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::panes::names_after_tab;
 use weavr_app_model::share::Form;
+use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
 use weavr_client::{Request, Response};
 
@@ -48,12 +50,14 @@ pub enum About {
     JoinTeam,
     Invite,
     Server,
+    /// A question to the agent in a teammate's terminal.
+    Ask(Theirs),
 }
 
 impl About {
     /// Dialogs that were opened from the Team page and go back to it.
     fn of_team(&self) -> bool {
-        matches!(self, About::CreateTeam | About::JoinTeam | About::Invite | About::Server)
+        matches!(self, About::CreateTeam | About::JoinTeam | About::Invite | About::Server | About::Ask(_))
     }
 }
 
@@ -62,6 +66,8 @@ pub struct Dialog {
     pub title: SharedString,
     pub field: Entity<Field>,
     pub wrong: Option<SharedString>,
+    /// It was sent and nothing came back yet: Enter again must not do it twice.
+    pub sent: bool,
     /// Folders that fit what is typed, and the chosen one.
     pub found: Vec<PathBuf>,
     pub at: Option<usize>,
@@ -175,7 +181,8 @@ impl Shell {
         let field = cx.new(|cx| Field::new(t(cx, label), t(cx, hint), text, mono, cx));
         self.hear_field(&field, window, cx);
         let focus = field.read(cx).focus.clone();
-        self.overlay = Some(Overlay::Dialog(Dialog { about, title, field, wrong: None, found: Vec::new(), at: None }));
+        self.overlay =
+            Some(Overlay::Dialog(Dialog { about, title, field, wrong: None, sent: false, found: Vec::new(), at: None }));
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -191,6 +198,7 @@ impl Shell {
             title: SharedString::default(),
             field,
             wrong: None,
+            sent: false,
             found: Vec::new(),
             at: None,
         });
@@ -297,9 +305,21 @@ impl Shell {
         );
     }
 
+    pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
+        let title = tf(cx, "asked.ask_title", &[("who", &share.owner), ("terminal", &share.name)]);
+        self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), "", window, cx);
+    }
+
     pub fn open_questions(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let first = || self.questions.iter().find(|q| q.needs_owner()).or(self.questions.last()).map(|q| q.id.clone());
-        let chosen = id.or_else(first);
+        let needs = || self.questions.iter().find(|q| q.needs_owner()).map(|q| q.id.clone());
+        let answer = || self.asked.iter().find(|a| self.unread.contains(&a.id)).map(|a| a.id.clone());
+        let chosen = id
+            .or_else(needs)
+            .or_else(answer)
+            .or_else(|| self.questions.last().map(|q| q.id.clone()).or(self.asked.first().map(|a| a.id.clone())));
+        if let Some(id) = &chosen {
+            self.unread.remove(id);
+        }
         self.open_overlay(Overlay::Questions(QuestionsPanel { chosen, since: Instant::now() }), window, cx);
     }
 
@@ -507,7 +527,7 @@ impl Shell {
 
     /// Does what the dialog is for; it stays open with the reason if that is refused.
     pub fn finish_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog_mut() else { return };
+        let Some(dialog) = self.dialog_mut().filter(|d| !d.sent) else { return };
         let text = dialog.field.read(cx).text().trim().to_owned();
         let request = match dialog.about.clone() {
             About::Project => {
@@ -543,6 +563,7 @@ impl Shell {
                 self.desk.use_server(&text);
                 return self.open_settings_page(Page::Team, window, cx);
             }
+            About::Ask(share) => Request::AskRemote { owner: share.owner, alias: share.name, session_id: share.id, text },
             About::CreateTeam => Request::TeamCreate { name: text },
             About::JoinTeam => Request::TeamJoin { invite: text },
             About::Invite => {
@@ -551,8 +572,22 @@ impl Shell {
                 Request::TeamInvite { team, login: (!login.is_empty()).then(|| login.to_owned()), expires_in_secs: None }
             }
         };
+        if let Some(dialog) = self.dialog_mut() {
+            dialog.sent = true;
+        }
+        let asks = matches!(request, Request::AskRemote { .. });
         let joins = matches!(request, Request::TeamJoin { .. });
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
+            Ok(Response::Json { value }) if asks => {
+                let Some(new) = asked::one(&value) else { return };
+                let id = new.id.clone();
+                this.asked.retain(|a| a.id != id);
+                this.asked.insert(0, new);
+                // It may have been closed meanwhile: then nothing opens by itself.
+                if this.dialog_mut().is_some_and(|d| matches!(d.about, About::Ask(_))) {
+                    this.open_questions(Some(id), window, cx);
+                }
+            }
             Ok(reply) => {
                 let of_team = this.dialog_mut().is_some_and(|d| d.about.of_team());
                 this.leave_overlay(window, cx);
@@ -570,6 +605,7 @@ impl Shell {
                 let why = super::shell::refusal(&code, cx);
                 if let Some(dialog) = this.dialog_mut() {
                     dialog.wrong = Some(why);
+                    dialog.sent = false;
                 }
             }
         });

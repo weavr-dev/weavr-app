@@ -14,19 +14,20 @@ pub struct Team {
 /// A terminal that a teammate shares with this person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theirs {
+    pub id: String,
     pub owner: String,
     pub name: String,
     pub device: String,
     /// The text that says what its agent does.
     pub state: &'static str,
+    /// The share lets this person ask its agent.
+    pub may_ask: bool,
 }
 
 impl Theirs {
-    /// The command that puts a question to its agent. `None` if a name in it could mean
-    /// something else to a shell: it was written by somebody else.
-    pub fn ask_command(&self) -> Option<String> {
-        let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
-        (plain(&self.owner) && plain(&self.name)).then(|| format!("weavr ask @{}/{} \"\"", self.owner, self.name))
+    /// Whether this person may ask and somebody is there to answer. The server has the last word.
+    pub fn can_be_asked(&self) -> bool {
+        self.may_ask && !self.id.is_empty() && !matches!(self.state, "team.state_offline" | "team.state_no_agent")
     }
 }
 
@@ -63,7 +64,14 @@ pub fn theirs(reply: &Value) -> Vec<Theirs> {
         _ if s["provider"].as_str().unwrap_or_default().is_empty() => "team.state_no_agent",
         _ => "team.state_unknown",
     };
-    let one = |s: &Value| Theirs { owner: text(s, "owner"), name: text(s, "alias"), device: text(s, "device"), state: state(s) };
+    let one = |s: &Value| Theirs {
+        id: text(s, "session_id"),
+        owner: text(s, "owner"),
+        name: text(s, "alias"),
+        device: text(s, "device"),
+        state: state(s),
+        may_ask: list(&s["capabilities"]).any(|c| c == "ask"),
+    };
     list(reply).map(one).collect()
 }
 

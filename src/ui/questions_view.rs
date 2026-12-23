@@ -6,6 +6,7 @@ use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 use weavr_app_model::questions::{Question, State, Way};
 use weavr_client::Request;
 
+use super::asked_view::{self, part};
 use super::overlay::{Overlay, QuestionsPanel};
 use super::parts::{Kind, button, cut, icon, line, small, wrap};
 use super::shell::{Shell, now_ms};
@@ -13,22 +14,27 @@ use super::style::{c, t, tf, theme, u};
 
 /// Buttons do nothing this long after a question appears: a click or key may have been meant
 /// for what was there before.
-const NOT_YET: Duration = Duration::from_millis(500);
+pub const NOT_YET: Duration = Duration::from_millis(500);
 /// Longer questions are read in the panel before they are answered.
 const CARD_LETTERS: usize = 240;
 const CARD_LINES: usize = 5;
 
 impl Shell {
     pub fn questions_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let mine = self.asked.iter().map(|a| &a.id);
+        let ids: Vec<String> = self.questions.iter().map(|q| &q.id).chain(mine).cloned().collect();
         let Some(Overlay::Questions(panel)) = &mut self.overlay else { return false };
-        let at = self.questions.iter().position(|q| Some(&q.id) == panel.chosen.as_ref());
+        let at = ids.iter().position(|id| Some(id) == panel.chosen.as_ref());
         let next = match (key, at) {
             ("up", Some(at)) => at.saturating_sub(1),
-            ("down", Some(at)) => (at + 1).min(self.questions.len() - 1),
+            ("down", Some(at)) => (at + 1).min(ids.len() - 1),
             ("up" | "down", None) => 0,
             _ => return false,
         };
-        *panel = QuestionsPanel { chosen: self.questions.get(next).map(|q| q.id.clone()), since: Instant::now() };
+        if let Some(id) = ids.get(next) {
+            self.unread.remove(id);
+        }
+        *panel = QuestionsPanel { chosen: ids.get(next).cloned(), since: Instant::now() };
         cx.notify();
         true
     }
@@ -75,8 +81,8 @@ impl Shell {
         facts
     }
 
-    fn draw_text(&self, text: SharedString, cx: &Context<Self>) -> Div {
-        div().my(u(12.)).pl(u(12.)).border_l_2().border_color(c(theme(cx).border)).line_height(u(20.)).child(text)
+    pub fn draw_text(&self, text: SharedString, cx: &Context<Self>) -> Div {
+        div().my(u(12.)).pl(u(12.)).border_l_2().border_color(c(theme(cx).border)).line_height(u(20.)).child(wrap(text))
     }
 
     /// Small, at the top right, never with the keyboard. None of its buttons is suggested.
@@ -122,20 +128,35 @@ impl Shell {
 
     pub fn draw_questions(&self, panel: &QuestionsPanel, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let mut list = div().id("questions-list").max_h(u(200.)).overflow_y_scroll().flex_none();
-        for (i, q) in self.questions.iter().enumerate() {
-            let id = q.id.clone();
-            let word = state(q, cx);
+        let mut list = div().id("questions-list").max_h(u(230.)).overflow_y_scroll().flex_none();
+        // Two parts, and only then two headings.
+        let both = !self.questions.is_empty() && !self.asked.is_empty();
+        list = list.children(both.then(|| part("asked.to_you", cx)));
+        let mut rows = Vec::new();
+        for q in &self.questions {
+            let colour = if q.needs_owner() { t_.warning } else { t_.muted };
+            rows.push((&q.id, "question", colour, format!("{} · {}", q.from, q.terminal), state(q, cx)));
+        }
+        for a in &self.asked {
+            let colour = if self.unread.contains(&a.id) { t_.accent } else { t_.muted };
+            rows.push((&a.id, "right", colour, format!("{} · {}", a.owner, a.terminal), asked_view::state(a, cx)));
+        }
+        for (i, (id, picture, colour, who, word)) in rows.into_iter().enumerate() {
+            list = list.children((both && i == self.questions.len()).then(|| part("asked.by_you", cx)));
+            let id = id.clone();
             list = list.child(
-                super::palette::row(i, Some(&q.id) == panel.chosen.as_ref(), cx)
-                    .aria_label(format!("{} {} {word}", q.from, q.terminal))
-                    .child(icon("question", 14., c(if q.needs_owner() { t_.warning } else { t_.muted })))
-                    .child(cut(format!("{} · {}", q.from, q.terminal)).flex_none().max_w(u(200.)))
+                super::palette::row(i, Some(&id) == panel.chosen.as_ref(), cx)
+                    .aria_label(format!("{who} {word}"))
+                    .child(icon(picture, 14., c(colour)))
+                    .child(cut(who).flex_none().max_w(u(200.)))
                     .child(cut(word).flex_1().text_color(c(t_.muted)))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(id.clone()), window, cx))),
             );
         }
         let out = div().size_full().px(u(20.)).py(u(16.)).flex().flex_col().child(self.draw_title(t(cx, "questions.title"), cx));
+        if let Some(asked) = self.asked.iter().find(|a| Some(&a.id) == panel.chosen.as_ref()) {
+            return out.child(list).child(line(cx).my(u(12.))).child(self.draw_asked(asked, panel.since, cx));
+        }
         match self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref()) {
             Some(q) => out.child(list).child(line(cx).my(u(12.))).child(self.draw_question(q, panel.since, cx)),
             None => {
