@@ -195,7 +195,7 @@ impl Shell {
         for a in &self.asked {
             let new = self.unread.contains(&a.id);
             let colour = if new { t_.accent } else { t_.muted };
-            let who = format!("@{} · {}", a.owner, a.terminal);
+            let who = format!("@{} · {}", a.owner, self.name_of_asked(a));
             rows.push((&a.id, "right", colour, who, asked_view::state(a, new, cx), new, a.updated_ms, &a.text));
         }
         for (i, (id, picture, colour, who, word, new, when, text)) in rows.into_iter().enumerate() {

@@ -94,6 +94,8 @@ pub struct Screen {
     version: AtomicUsize,
     /// Whether the conversation of the agent that ended here goes on, once the service said so.
     pub continues: Mutex<Option<Continues>>,
+    /// The service has no screen of it.
+    lost: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +115,14 @@ impl Screen {
             gone: AtomicUsize::new(0),
             version: AtomicUsize::new(0),
             continues: Mutex::new(None),
+            lost: AtomicBool::new(false),
         })
+    }
+
+    /// Whether the last screen of what ended is gone: the service has it only in its memory. An
+    /// empty screen that is there comes with the bytes that clear it.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Relaxed)
     }
 
     pub fn parser(&self) -> MutexGuard<'_, vt100::Parser> {
@@ -176,6 +185,7 @@ impl Screen {
     pub fn redraw(&self, bytes: &[u8]) {
         let mut parser = self.parser();
         self.changed();
+        self.lost.store(bytes.is_empty(), Relaxed);
         parser.process(b"\x1b[2J\x1b[H");
         parser.process(bytes);
     }

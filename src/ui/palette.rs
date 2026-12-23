@@ -16,7 +16,6 @@ use super::parts::{cut, icon, line, said_chosen, sign, small, wrap};
 use super::settings_view::PAGES;
 use super::shell::Shell;
 use super::style::{c, t, theme, u};
-use super::team_shares::target;
 
 pub struct Palette {
     pub field: Entity<Field>,
@@ -105,9 +104,9 @@ impl Shell {
             let detail = format!("{} · {}", t(cx, share.state), share.device);
             items.push(Item {
                 group: "team.shared_with_you",
-                text: format!("{} {detail}", target(share)),
+                text: format!("{} {detail}", self.target(share)),
                 words: t(cx, "words.shares"),
-                label: target(share).into(),
+                label: self.target(share).into(),
                 detail: detail.into(),
                 keys: String::new(),
                 mark: None,

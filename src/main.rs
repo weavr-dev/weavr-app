@@ -13,6 +13,7 @@ use weavr_app::link::{Link, serve};
 use weavr_app::program::{Program, build_of, told_version};
 use weavr_app::text_scale::text_scale;
 use weavr_app::ui::shell::{Shell, style_for};
+use weavr_app::ui::shut_view;
 use weavr_app::ui::style::Assets;
 use weavr_app_model::settings::Settings;
 use weavr_client::StatePaths;
@@ -32,9 +33,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     // Before the settings are read: a window that closes may still write them.
     let (knocks, mut knocked) = tokio::sync::mpsc::unbounded_channel();
-    let Some(door) = runtime.block_on(door::enter(&paths.root, &folder, &knocks))? else { return Ok(()) };
+    let entered = runtime.block_on(door::enter(&paths.root, &folder, &knocks));
     let settings_file = paths.root.join("app.json");
     let settings = Settings::read(&std::fs::read_to_string(&settings_file).unwrap_or_default());
+    let door = match entered {
+        Ok(Some(door)) => door,
+        Ok(None) => return Ok(()),
+        Err(shut) => {
+            shut_view::tell(&shut, &settings, APP_ID);
+            return Err(shut.into());
+        }
+    };
     // `weavr-app <folder>` opens that project.
     let wanted = folders::project(&folder);
     let root = paths.root.clone();
@@ -81,12 +90,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = window.update(cx, |shell, _, _| shell.start_again = Some(Rc::new(start_again)));
                 });
                 cx.spawn(async move |cx| {
-                    while let Some(knock) = knocked.recv().await {
+                    while let Some(knock) = door::next(&mut knocked).await {
                         let in_front = window.update(cx, |shell, window, cx| {
-                            window.activate_window();
-                            if let Some(project) = folders::project(&knock.folder) {
-                                shell.open_project(project, window, cx);
-                            }
+                            shell.started_again(folders::project(&knock.folder), window, cx);
                         });
                         if in_front.is_ok() {
                             let _ = knock.done.send(());

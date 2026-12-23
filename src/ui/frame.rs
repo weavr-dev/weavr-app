@@ -486,15 +486,30 @@ impl Shell {
         });
         let find = self.draw_find_bar(&id, &view, cx);
         let find = find.map(|bar| div().absolute().top(u(8.)).left(u(8.)).right(u(8.)).flex().justify_end().child(bar));
-        let ended = end.map(|end| self.draw_ended(&id, pane, end, focused, cx));
+        // The service has last screens only in its memory, on purpose: they can hold private things.
+        let gone = matches!(end, Some(End::Exited(_))) && view.read(cx).lost();
+        let gone = gone.then(|| t(cx, "pane.no_screen"));
+        let ended = end.map(|end| self.draw_ended(&id, pane, end, focused, gone.clone(), cx));
+        let gone = gone.map(|text| {
+            let place = div().absolute().inset_0().p(u(16.)).overflow_hidden().flex().items_center().justify_center();
+            place.child(small(cx).min_w_0().text_center().child(wrap(text)))
+        });
         frame
             .child(self.draw_header(&id, pane, focused, cx))
-            .child(div().flex_1().min_h_0().relative().child(view).children(above).children(find))
+            .child(div().flex_1().min_h_0().relative().child(view).children(gone).children(above).children(find))
             .children(ended)
     }
 
     /// Under the last screen of a program: how it ended, and what can be done now.
-    fn draw_ended(&self, id: &str, pane: PaneId, end: End, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_ended(
+        &self,
+        id: &str,
+        pane: PaneId,
+        end: End,
+        focused: bool,
+        gone: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t_ = theme(cx);
         let left = self.known.get(id).is_some_and(|s| s.left);
         let (text, again) = match end {
@@ -522,7 +537,8 @@ impl Shell {
                 },
             ))
         });
-        let spoken = [Some(text.clone()), two_ways.clone(), enter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let spoken =
+            [Some(text.clone()), gone, two_ways.clone(), enter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let words = div().flex_1().min_w(u(130.)).child(wrap(text));
         let words = words.children(enter.map(|text| small(cx).child(wrap(text))));
         let again = again.map(|key| {
@@ -732,7 +748,7 @@ impl Shell {
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let (id, about) = (m.serial(), m.about.clone());
+        let (id, about, offer) = (m.serial(), m.about.clone(), m.offer.clone());
         let picture = match (&about, m.failure) {
             (_, true) => Some(icon("sign-waiting", 14., c(t_.danger))),
             (Some(about), _) => self.terminal(about).map(|x| sign(x.mark, 14., cx)),
@@ -761,6 +777,13 @@ impl Shell {
             .children(picture)
             .child(wrap(m.text.clone()))
             .child(away)
+            .when_some(offer, |d, offer| {
+                let d = d.role(Role::Button).aria_label(m.text.clone());
+                d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss(id, cx);
+                    this.take_offer(offer.clone(), window, cx);
+                }))
+            })
             .when_some(about, |d, about| {
                 let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {

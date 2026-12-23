@@ -9,7 +9,7 @@ use std::time::SystemTime;
 /// `<version>+<commit>`; a copy built by hand has only the version.
 pub const BUILD: &str = env!("WEAVR_BUILD");
 
-const NAME: &str = "weavr-app";
+pub const NAME: &str = "weavr-app";
 
 /// The licences of everything that is built in.
 pub const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/notices.txt"));

@@ -76,7 +76,16 @@ impl Shell {
                 this.updates.doing = None;
             }
             match reply {
-                Ok(Response::Update(view)) => {
+                Ok(Response::Update(mut view)) => {
+                    // Only the answer to a look names what could be installed. It counts until the
+                    // service looked again or installed something.
+                    if doing.is_none()
+                        && let Some(old) = &this.updates.known
+                        && old.checked_at_ms == view.checked_at_ms
+                        && view.installed.is_none()
+                    {
+                        view.available = old.available.clone();
+                    }
                     let app = view.app.clone().filter(|app| app != BUILD);
                     this.updates.installed = app.or(this.updates.installed.take());
                     this.updates.known = Some(*view);

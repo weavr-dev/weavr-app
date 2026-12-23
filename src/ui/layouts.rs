@@ -120,7 +120,7 @@ impl Shell {
                     ended.into_iter().for_each(|(pane, new)| layout.assign(pane, new));
                     this.send_layout(path.clone(), layout.clone(), window, cx);
                 }
-                if this.show_layout(&path, layout, window, cx) {
+                if this.show_layout(&path, layout, window, cx) && !this.is_adrift() {
                     this.say(t(cx, "told.layout_changed"), None, false, cx);
                 }
             }
@@ -153,13 +153,13 @@ impl Shell {
     /// Puts another layout of the open project on the screen.
     fn show_layout(&mut self, path: &Path, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = workspace_key(path);
+        let held = self.held(window, cx);
         let Some(open) = self.open.as_mut().filter(|o| o.key == key && o.layout != layout) else { return false };
         open.layout = layout;
         self.alone = None;
+        let there = self.keep_pane(&held);
         self.arrange(window, cx);
-        if self.overlay.is_none() {
-            self.focus_terminal(window, cx);
-        }
+        self.keep_keyboard(&held, there, window, cx);
         true
     }
 

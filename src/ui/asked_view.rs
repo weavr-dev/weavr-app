@@ -10,7 +10,8 @@ use super::style::{c, t, tf, theme, u};
 impl Shell {
     /// The question and how it stands, for a screen reader.
     fn asked_said(&self, a: &Asked, cx: &gpui::App) -> String {
-        let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
+        let terminal = self.name_of_asked(a);
+        let who = [("who", a.owner.as_str()), ("terminal", terminal.as_str())];
         let answer = match &a.state {
             State::Answered { text, .. } => format!("{} {text}", t(cx, "asked.answer")),
             _ => state(a, false, cx).into(),
@@ -19,7 +20,8 @@ impl Shell {
     }
 
     pub fn draw_asked(&self, a: &Asked, cx: &mut Context<Self>) -> Div {
-        let who = [("who", a.owner.as_str()), ("terminal", a.terminal.as_str())];
+        let terminal = self.name_of_asked(a);
+        let who = [("who", a.owner.as_str()), ("terminal", terminal.as_str())];
         let muted = c(theme(cx).muted);
         let how = self.asked_said(a, cx);
         let mut content = telling(div().id("asked"), how)

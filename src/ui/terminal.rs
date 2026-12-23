@@ -71,6 +71,8 @@ pub struct TerminalView {
     pub over_link: Vec<Cell>,
     /// When it was seen that the program ended.
     ended: Option<Instant>,
+    /// Text was typed after that: the Enter that ends it is not one to start again.
+    begun: bool,
     /// What a screen reader was told.
     pub told: Told,
     pub reading: Option<Reading>,
@@ -175,6 +177,7 @@ impl TerminalView {
             looking: false,
             over_link: Vec::new(),
             ended: None,
+            begun: false,
             told: Told::default(),
             reading: None,
         }
@@ -196,6 +199,13 @@ impl TerminalView {
 
     pub fn end(&self) -> Option<End> {
         self.screen.end()
+    }
+
+    /// Whether the service has no last screen of it, and nothing is seen here either.
+    pub fn lost(&self) -> bool {
+        let parser = self.screen.parser();
+        let screen = parser.screen();
+        self.screen.lost() && screen.scrollback_len() == 0 && screen.contents().trim().is_empty()
     }
 
     /// Whether the conversation of the agent that ended here goes on, if the service said so.
@@ -321,7 +331,9 @@ impl TerminalView {
             return;
         }
         if self.end().is_some() {
-            if bytes == b"\r" && self.over_for_a_while(cx) {
+            if bytes != b"\r" {
+                self.begun |= !bytes.starts_with(b"\x1b");
+            } else if !std::mem::take(&mut self.begun) && self.over_for_a_while(cx) {
                 cx.emit(TerminalEvent::Again);
             }
             return;

@@ -13,22 +13,9 @@ use weavr_app_model::team::{Theirs, theirs};
 use weavr_client::{Request, Response};
 use weavr_types::{Layout, SessionId};
 
-type Later = Box<dyn FnOnce(Response)>;
-
 /// Answers everything but this; those are answered when the test does it.
-fn hold(fake: &mut Fake, what: fn(&Request) -> bool, cx: &mut VisualTestContext) -> Vec<Later> {
-    let mut held: Vec<Later> = Vec::new();
-    cx.run_until_parked();
-    while let Ok((request, answer)) = fake.ends.asks.try_recv() {
-        if what(&request) {
-            held.push(Box::new(move |reply| drop(answer.send(Ok(reply)))));
-        } else {
-            let _ = answer.send(Ok(fake.reply(&request)));
-        }
-        fake.asked.push(request);
-        cx.run_until_parked();
-    }
-    held
+fn hold(fake: &mut Fake, what: fn(&Request) -> bool, cx: &mut VisualTestContext) -> Vec<Held> {
+    fake.hold(what, cx)
 }
 
 fn refused(code: &str) -> Response {
@@ -50,7 +37,7 @@ fn payments_of(owner: &str) -> Theirs {
 }
 
 /// Writes a question to one of them and sends it.
-fn ask(owner: &str, text: &str, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Later {
+fn ask(owner: &str, text: &str, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Held {
     shell.update_in(cx, |s, window, cx| s.open_ask(payments_of(owner), window, cx));
     cx.run_until_parked();
     cx.simulate_input(text);
@@ -58,9 +45,8 @@ fn ask(owner: &str, text: &str, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut
     hold(fake, is_question, cx).pop().expect("a question")
 }
 
-fn answer(later: Later, reply: Response, cx: &mut VisualTestContext) {
-    later(reply);
-    cx.run_until_parked();
+fn answer(later: Held, reply: Response, cx: &mut VisualTestContext) {
+    later.answer(reply, cx);
 }
 
 fn said(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
@@ -100,7 +86,7 @@ fn a_question_that_arrived_leaves_another_window_open(cx: &mut TestAppContext) {
     assert_eq!(dialog(&shell, cx), Some((false, true, "Which table?".into())));
 }
 
-fn share(n: u8, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Later {
+fn share(n: u8, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Held {
     shell.update_in(cx, |s, window, cx| s.run_for(Command::Share, &id(n), window, cx));
     fake.run(cx);
     assert!(click_seen(cx, "Share"));

@@ -53,6 +53,26 @@ pub struct Fake {
     pub newer: UpdateView,
 }
 
+/// A request whose answer comes when the test says so.
+pub struct Held {
+    pub request: Request,
+    answer: tokio::sync::oneshot::Sender<Result<Response, String>>,
+}
+
+impl Held {
+    pub fn answer(self, reply: Response, cx: &mut VisualTestContext) {
+        let _ = self.answer.send(Ok(reply));
+        cx.run_until_parked();
+    }
+
+    /// As the service does it otherwise.
+    pub fn go_on(self, fake: &mut Fake, cx: &mut VisualTestContext) {
+        let reply = fake.reply(&self.request);
+        self.answer(reply, cx);
+        fake.run(cx);
+    }
+}
+
 pub fn id(n: u8) -> String {
     format!("ses_{n:032x}")
 }
@@ -160,8 +180,10 @@ impl Fake {
                 self.sent[0]["status"] = json!("cancelled");
                 Response::Json { value: self.sent[0].clone() }
             }
+            // What could be installed is only in the answer to a look.
+            Request::UpdateStatus { look: true } => Response::Update(Box::new(self.newer.clone())),
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
-                Response::Update(Box::new(self.newer.clone()))
+                Response::Update(Box::new(UpdateView { available: None, ..self.newer.clone() }))
             }
             Request::Logout => Response::LoggedOut { relay: None },
             _ => Response::Saved,
@@ -208,6 +230,22 @@ impl Fake {
             self.asked.push(request);
             let _ = answer.send(Ok(reply));
         }
+    }
+
+    /// Answers everything but this, and hands those back to be answered later.
+    pub fn hold(&mut self, what: impl Fn(&Request) -> bool, cx: &mut VisualTestContext) -> Vec<Held> {
+        let mut held = Vec::new();
+        cx.run_until_parked();
+        while let Ok((request, answer)) = self.ends.asks.try_recv() {
+            self.asked.push(request.clone());
+            if what(&request) {
+                held.push(Held { request, answer });
+            } else {
+                let _ = answer.send(Ok(self.reply(&request)));
+            }
+            cx.run_until_parked();
+        }
+        held
     }
 
     /// The service was looked at as often as the watch wants before it believes a change.
@@ -375,6 +413,14 @@ pub fn piece(fake: &Fake, n: u8, text: &str) {
 pub fn end(fake: &Fake, n: u8, how: End) {
     let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
     attach.screen.parser().process(b"3 tests failed");
+    *attach.screen.ended.lock().unwrap() = Some(how);
+    attach.dirty.send(()).unwrap();
+}
+
+/// It had ended before: the service sends the last screen, and nothing at all if it has none.
+pub fn had_ended(fake: &Fake, n: u8, last_screen: &str, how: End) {
+    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
+    attach.screen.redraw(last_screen.as_bytes());
     *attach.screen.ended.lock().unwrap() = Some(how);
     attach.dirty.send(()).unwrap();
 }
