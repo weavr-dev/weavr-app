@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, point, prelude::*, px};
 use weavr_app_model::asked;
-use weavr_app_model::keymap::{Chord, Command, command_for};
+use weavr_app_model::keymap::{Chord, Command, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::panes::names_after_tab;
 use weavr_app_model::share::Form;
@@ -41,6 +41,7 @@ pub enum MenuItem {
     For(Command, String),
     ForTab(Command, Spot),
     RenameProject(PathBuf),
+    MoveProject(PathBuf, Side),
     ForgetProject(PathBuf),
     /// A web address in a terminal.
     Open(String),
@@ -48,10 +49,6 @@ pub enum MenuItem {
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
     Continue(String),
-}
-
-pub fn project_menu(folder: &Path) -> Vec<MenuItem> {
-    vec![MenuItem::RenameProject(folder.to_owned()), MenuItem::ForgetProject(folder.to_owned())]
 }
 
 /// What a dialog with one field is for.
@@ -209,6 +206,15 @@ impl Shell {
 
     pub fn open_menu(&mut self, items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_overlay(Overlay::Menu { title: SharedString::default(), items, at, chosen: 0 }, window, cx);
+    }
+
+    pub fn project_menu(&self, folder: &Path) -> Vec<MenuItem> {
+        let key = weavr_types::workspace_key(folder);
+        let moves = [Side::Up, Side::Down].into_iter().filter(|side| self.beside_project(&key, *side).is_some());
+        let mut items = vec![MenuItem::RenameProject(folder.to_owned())];
+        items.extend(moves.map(|side| MenuItem::MoveProject(folder.to_owned(), side)));
+        items.push(MenuItem::ForgetProject(folder.to_owned()));
+        items
     }
 
     pub fn open_terminal_menu(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -431,6 +437,9 @@ impl Shell {
 
     /// Every key press, before the terminal gets it.
     pub fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape" && self.drop_it(cx) {
+            return cx.stop_propagation();
+        }
         // AltGr makes a character: that is text, never a command.
         if self.enter_from_elsewhere(ev, window, cx) {
             return cx.stop_propagation();
@@ -452,7 +461,8 @@ impl Shell {
         } else if self.finding(window, cx) {
             plain && self.find_key(&ev.keystroke.key, m.shift, window, cx)
         } else if self.tree_focus.is_focused(window) {
-            plain && self.tree_key(ev, window, cx)
+            // With Alt a row is moved.
+            (plain || m.alt && !m.control && !m.platform) && self.tree_key(ev, window, cx)
         } else if !terminal_has_it {
             plain && !self.goes_nowhere(window, cx) && self.empty_key(ev, window, cx)
         } else {
@@ -494,7 +504,7 @@ impl Shell {
         let rows = if in_tree { self.tree_rows() } else { Vec::new() };
         if let Some(Row::Project { project, .. }) = rows.get(self.tree_place(&rows)) {
             let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_menu(project_menu(&project.folder), at, window, cx);
+            self.open_menu(self.project_menu(&project.folder), at, window, cx);
         } else if let Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. })) = rows.get(self.tree_place(&rows)) {
             let at = point(px(40.), px(TITLE_HEIGHT * 2.));
             self.open_terminal_menu(id, at, window, cx);
@@ -631,6 +641,7 @@ impl Shell {
                 let title = tf(cx, "rename.project", &[("name", &name)]);
                 self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
             }
+            MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),
             MenuItem::ForgetProject(path) => {
                 let name = self.project_called(&path);
                 self.open_overlay(Overlay::Forget { path, name }, window, cx);

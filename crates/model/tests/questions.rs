@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use serde_json::json;
 use weavr_app_model::questions::{Question, State, read};
-use weavr_client::{QuestionView, QuestionWay};
+use weavr_client::{QuestionView, QuestionWait, QuestionWay};
 
 fn item() -> serde_json::Value {
     json!({"request_id": "r1", "conversation_id": null, "grant_id": "g1", "source": null, "detail": null,
@@ -54,6 +54,22 @@ fn it_can_be_accepted_only_when_everything_is_known() {
     let nobody = one(|v| v["way"] = "none".into());
     assert!(!nobody.can_be_accepted() && nobody.can_be_written(), "only its owner is there to answer");
     assert!(one(|_| {}).can_be_written(), "its owner may know it better than the agent");
+}
+
+/// Until the agent has it, its owner can still answer or refuse it.
+#[test]
+fn a_question_that_waits_for_the_agent_is_still_its_owners() {
+    let waiting = |queued: bool, what: serde_json::Value| {
+        one(|v| (v["status"], v["queued"], v["waits_for"]) = (json!("running"), json!(queued), what))
+    };
+    let q = waiting(true, json!("needs_owner"));
+    assert_eq!(q.waits, Some(QuestionWait::NeedsOwner));
+    assert!(q.is_open() && q.can_be_written() && !q.can_be_accepted() && !q.needs_owner());
+    assert!(waiting(true, json!("from_a_later_version")).is_open());
+    // An older service does not say for what, and one that is not queued waits for nothing.
+    for q in [waiting(true, json!(null)), waiting(false, json!("busy"))] {
+        assert!(q.waits.is_none() && !q.is_open() && !q.can_be_written());
+    }
 }
 
 #[test]

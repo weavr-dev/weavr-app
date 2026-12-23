@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use weavr_app_model::tree::{Ended, Project, Row, Terminal, counts, rows};
+use weavr_app_model::tree::{Ended, Project, Row, Terminal, bars, counts, rows, sort};
 use weavr_app_model::watch::Mark;
 
 fn project(key: &str) -> Project {
@@ -78,6 +78,47 @@ fn a_terminal_of_an_unknown_folder_gets_its_project() {
     let rows = rows(&[], &[lost], &[], &HashSet::new());
     assert!(matches!(&rows[0], Row::Project { project, .. } if project.name == "Tools"));
     assert_eq!(rows.len(), 2);
+}
+
+/// Never by time: a workspace that was opened or worked in stays where it is.
+#[test]
+fn workspaces_are_where_their_owner_put_them_and_the_others_by_name() {
+    let one = |key: &str, name: &str, place| Project { name: name.into(), place, ..project(key) };
+    let mut list = vec![
+        one("c:/z/web", "web", None),
+        one("c:/last", "Tools", Some(1)),
+        one("c:/a/web", "Web", None),
+        one("c:/first", "zoo", Some(0)),
+        one("c:/api", "Api", None),
+    ];
+    sort(&mut list);
+    assert_eq!(
+        list.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+        ["c:/first", "c:/last", "c:/api", "c:/a/web", "c:/z/web"]
+    );
+}
+
+/// Also a folder that nobody opened yet has the place of its name.
+#[test]
+fn a_folder_with_only_terminals_is_sorted_with_the_others() {
+    let mut lost = terminal("x", "c:/code/mail", 1);
+    lost.folder = "C:\\code\\mail".into();
+    let rows = rows(&[project("api"), project("web")], &[lost], &[], &HashSet::new());
+    assert_eq!(shown(&rows), ["-api", "-c:/code/mail", "  x", "-web"]);
+}
+
+/// A bar is found in the list below by its place. Where not all have room, the quiet ones give
+/// way, and never one that waits.
+#[test]
+fn the_bars_are_in_the_order_of_the_list() {
+    let mut list = vec![terminal("w1", "web", 1), terminal("a2", "api", 2), terminal("a1", "api", 1), terminal("w2", "web", 5)];
+    (list[1].tab, list[2].tab) = (Some(0), Some(1));
+    (list[1].mark, list[3].mark) = (Some(Mark::Working), Some(Mark::Waiting));
+    let projects = [project("api"), project("web")];
+    let shown = |most| bars(&projects, &list, most).iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(shown(9), ["a2", "a1", "w1", "w2"]);
+    assert_eq!(shown(3), ["a2", "a1", "w2"]);
+    assert_eq!(shown(1), ["w2"]);
 }
 
 #[test]

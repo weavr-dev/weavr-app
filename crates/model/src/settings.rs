@@ -27,6 +27,9 @@ pub struct Settings {
     pub text_size: u8,
     /// Whether the left column is shown.
     pub column: bool,
+    /// How wide it is and how high the team's part of it, where a person chose that (`places`).
+    pub column_width: Option<u16>,
+    pub shares_height: Option<u16>,
     /// Whether F1 opens the command list; otherwise the program in the terminal gets it.
     pub f1: bool,
     /// Windows notifications while the window is not in front.
@@ -56,6 +59,8 @@ impl Default for Settings {
             language: None,
             text_size: 13,
             column: true,
+            column_width: None,
+            shares_height: None,
             f1: true,
             tell_waiting: true,
             tell_questions: true,
@@ -86,6 +91,8 @@ impl Settings {
         take(&mut from, "language", &mut s.language);
         take(&mut from, "text_size", &mut s.text_size);
         take(&mut from, "column", &mut s.column);
+        take(&mut from, "column_width", &mut s.column_width);
+        take(&mut from, "shares_height", &mut s.shares_height);
         take(&mut from, "f1", &mut s.f1);
         take(&mut from, "tell_waiting", &mut s.tell_waiting);
         take(&mut from, "tell_questions", &mut s.tell_questions);

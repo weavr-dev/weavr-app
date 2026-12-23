@@ -130,6 +130,71 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// The service keeps the places of workspaces, also over its own end, and the order of tabs.
+#[tokio::test(flavor = "multi_thread")]
+async fn places_are_kept_by_the_service() {
+    if std::env::var_os("WEAVR_CORE").is_none() {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of places against a real core; WEAVR_CORE names none");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("weavr-app-places-{}", std::process::id()));
+    let folders = ["blog", "shop", "tools"].map(|name| root.join(name));
+    folders.iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
+    if until(&mut updates, look).await.contract < 5 {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of places; this core is older");
+        return;
+    }
+    let open = |folder: &std::path::PathBuf| Request::OpenWorkspace {
+        path: folder.clone(),
+        cols: 80,
+        rows: 24,
+        empty: true,
+        ended: true,
+    };
+    for folder in &folders {
+        assert!(matches!(link.ask(open(folder)).await.unwrap(), Ok(Response::Workspace { .. })));
+    }
+    let Response::Workspace { revision, mut layout, .. } = link.ask(open(&folders[1])).await.unwrap().unwrap() else {
+        panic!("not opened")
+    };
+    layout.tabs[0].title = Some("one".into());
+    for name in ["two", "three"] {
+        layout.new_tab(name);
+        layout.tabs.last_mut().unwrap().title = Some(name.into());
+    }
+    layout.move_tab(0, 2);
+    let save = Request::SaveLayout { path: folders[1].clone(), layout: (*layout).clone(), revision: Some(revision) };
+    assert!(matches!(link.ask(save).await.unwrap(), Ok(Response::LayoutSaved { .. })));
+    let wanted = [&folders[2], &folders[0], &folders[1]].map(Clone::clone);
+    let order = Request::OrderWorkspaces { paths: wanted.to_vec() };
+    assert_eq!(link.ask(order).await.unwrap().unwrap(), Response::Saved);
+
+    let in_order = move |update: &Update| {
+        let mut list: Vec<_> = look(update)?.workspaces.into_iter().map(|w| (w.place, w.path)).collect();
+        list.sort();
+        let names = |p: &std::path::PathBuf| p.file_name().unwrap().to_owned();
+        let same = list.iter().map(|(_, path)| names(path)).eq(wanted.iter().map(names));
+        (same && list.iter().all(|(place, _)| place.is_some())).then_some(())
+    };
+    link.look_now();
+    until(&mut updates, &in_order).await;
+    shutdown(&paths).await.unwrap();
+    until(&mut updates, |u| (*u == Update::Down(Trouble::Lost)).then_some(())).await;
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    link.look_now();
+    until(&mut updates, &in_order).await;
+    let Response::Workspace { layout, .. } = link.ask(open(&folders[1])).await.unwrap().unwrap() else { panic!("not opened") };
+    assert_eq!(layout.tabs.iter().map(|t| t.title.as_deref().unwrap()).collect::<Vec<_>>(), ["two", "three", "one"]);
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A pretended agent that was typed in a shell when the service stopped: the app's own order,
 /// first `StartAgain` and then the layout, brings it back in its pane. `WEAVR_FAKE_AGENT` names
 /// the program, which has to be the first `claude` on the `PATH`.

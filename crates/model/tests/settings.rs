@@ -10,6 +10,14 @@ fn what_was_chosen_is_kept() {
 }
 
 #[test]
+fn sizes_are_kept_and_go_back_to_what_they_were() {
+    let chosen = Settings { column_width: Some(311), shares_height: Some(140), ..Settings::default() };
+    assert_eq!(Settings::read(&chosen.write()), chosen);
+    assert_eq!((Settings::default().column_width, Settings::default().shares_height), (None, None));
+    assert_eq!(Settings::read(r#"{"column_width": -4}"#).column_width, None);
+}
+
+#[test]
 fn a_new_computer_gets_quiet_defaults() {
     let s = Settings::read("");
     assert_eq!(s, Settings::default());

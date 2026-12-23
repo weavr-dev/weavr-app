@@ -74,6 +74,54 @@ fn it_is_said_that_the_agent_answers_and_that_the_answer_went(cx: &mut TestAppCo
     assert!(there(cx, "words In refunds."));
 }
 
+fn waiting(fake: &mut Fake, what: serde_json::Value) {
+    fake.question(|q| {
+        let since = json!(now_ms() - 5 * 60_000 - 1000);
+        (q["status"], q["updated_ms"], q["queued"], q["waits_for"]) = (json!("running"), since, json!(true), what);
+    });
+}
+
+/// It is said what the agent is waited for, and nobody has to wait for it.
+#[gpui::test]
+fn a_question_that_waits_can_be_answered_or_refused(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        waiting(fake, json!("needs_owner"));
+    });
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    assert!(there(cx, "words Your agent has a question for you on its screen. Answer that first; then it gets this one."));
+    assert!(there(cx, "words waits for your agent · 5 min"), "not that it is being answered");
+    assert!(there(cx, "button Close") && !there(cx, "button Yes"));
+    assert!(click(cx, "Write the answer"));
+    cx.simulate_input("In refunds.");
+    // What it waits for changes, and what is written stays.
+    waiting(&mut fake, json!("typing"));
+    fake.show(cx);
+    assert!(there(cx, "words In refunds."));
+    assert!(click_seen(cx, "Send the answer"));
+    fake.run(cx);
+    let released = |r: &Request| matches!(r, Request::InboxRelease { text: Some(text), .. } if text == "In refunds.");
+    assert_eq!(fake.count(released), 1);
+
+    waiting(&mut fake, json!("busy"));
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    assert!(click_seen(cx, "No"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::InboxDecline { .. })), 1);
+}
+
+#[gpui::test]
+fn an_older_service_does_not_say_what_a_question_waits_for(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        waiting(fake, json!(null));
+    });
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    assert!(there(cx, "words Waiting for your agent to be free and its input row to be empty…"));
+    assert!(there(cx, "button Close") && !there(cx, "button Write the answer") && !there(cx, "button No"));
+}
+
 fn sent(n: u8, question: &str, status: &str, minutes: i64) -> serde_json::Value {
     json!({"request_id": format!("req_{n}"), "owner": "elif", "alias": "orders", "question": question,
         "status": status, "answer": "In refunds.", "unread": false, "updated_ms": now_ms() - minutes * 60_000 - 1000})

@@ -15,21 +15,24 @@ use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
 use weavr_app_model::names;
 use weavr_app_model::panes;
+use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::text::Lang;
-use weavr_app_model::tree::{Ended, Project, Row, Terminal};
+use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
+use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::Spot;
+use super::column::LIST_TOP;
 use super::field::Field;
 use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
+use super::moving::{Grip, Order};
 use super::overlay::{Dialog, Overlay};
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf};
@@ -161,10 +164,19 @@ pub struct Shell {
     pub tree_on: Option<String>,
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
-    pub drag: Option<SplitHandle>,
+    /// What the mouse holds.
+    pub drag: Option<Grip>,
+    /// Places of workspaces that were changed here a moment ago.
+    pub order: Option<Order>,
+    pub tree_scroll: ScrollHandle,
+    pub team_scroll: ScrollHandle,
+    /// The tab the pointer is on.
+    pub tab_under: Option<usize>,
     /// Many tabs are scrolled; the one in front is brought into sight once.
     pub tabs: ScrollHandle,
     pub tab_in_sight: Cell<Option<usize>>,
+    /// The same for the row of the terminal in front.
+    pub row_in_sight: Cell<Option<String>>,
     /// Terminals by id, also ended ones that are still in a pane.
     pub known: HashMap<String, SessionView>,
     /// The layouts as the service has them, by project.
@@ -378,8 +390,13 @@ impl Shell {
             tree_on: None,
             column_over: false,
             drag: None,
+            order: None,
+            tree_scroll: ScrollHandle::new(),
+            team_scroll: ScrollHandle::new(),
+            tab_under: None,
             tabs: ScrollHandle::new(),
             tab_in_sight: Cell::new(None),
+            row_in_sight: Cell::new(None),
             known: HashMap::new(),
             stored: HashMap::new(),
             looked_at: LookedAt::default(),
@@ -475,6 +492,7 @@ impl Shell {
 
     fn on_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         self.look = look;
+        self.keep_order();
         self.learn(self.look.sessions.clone());
         let samples = self.look.agents.iter().flatten().map(sample).collect();
         let news = self.watch.observe(now_ms(), samples);
@@ -541,13 +559,17 @@ impl Shell {
         }
     }
 
+    /// In the order of the column.
     pub fn projects(&self) -> Vec<Project> {
         let one = |w: &weavr_client::WorkspaceView| Project {
             key: workspace_key(&w.path),
             name: w.title.clone().unwrap_or_else(|| folder_name(&w.path)),
             folder: w.path.clone(),
+            place: w.place,
         };
-        self.look.workspaces.iter().map(one).collect()
+        let mut projects: Vec<_> = self.look.workspaces.iter().map(one).collect();
+        tree::sort(&mut projects);
+        projects
     }
 
     /// The project a terminal is in, by its folder where nobody opened the project yet.
@@ -730,7 +752,7 @@ impl Shell {
         self.tell_what_became(&list, window, cx);
         self.later.retain(|id, _| list.iter().any(|q| q.id == *id));
         // What somebody is writing outlives a moment in which the service does not say.
-        self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
+        self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.is_open()));
         let shown = match &self.overlay {
             Some(Overlay::Questions(panel)) => panel.chosen.clone(),
             _ => None,
@@ -1350,8 +1372,18 @@ impl Shell {
         f32::from(window.viewport_size().height) / Self::scale(window)
     }
 
-    pub fn column_width(window: &Window) -> f32 {
-        if Self::width(window) < 1100. { 232. } else { 268. }
+    pub fn column_width(&self, window: &Window) -> f32 {
+        places::column_width(self.settings.column_width, Self::width(window), Self::narrow(window))
+    }
+
+    /// Where the lists of the column end, from the top of the window.
+    pub fn list_bottom(&self, window: &Window) -> f32 {
+        Self::height(window) - self.foot_height() - 1.
+    }
+
+    /// The height of the team's part, with its heading.
+    pub fn shares_height(&self, window: &Window) -> f32 {
+        places::shares_height(self.settings.shares_height, self.list_bottom(window) - LIST_TOP)
     }
 
     pub fn narrow(window: &Window) -> bool {
@@ -1365,7 +1397,7 @@ impl Shell {
 
     /// Of the window without the column.
     pub fn main_width(&self, window: &Window) -> f32 {
-        Self::width(window) - if self.column_beside(window) { Self::column_width(window) } else { 0. }
+        Self::width(window) - if self.column_beside(window) { self.column_width(window) } else { 0. }
     }
 
     pub fn is_tight(&self, window: &Window) -> bool {
@@ -1405,8 +1437,8 @@ impl Shell {
     }
 
     pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(handle) = &self.drag else { return };
-        let left = if self.column_beside(window) { Self::column_width(window) * Self::scale(window) } else { 0. };
+        let Some(Grip::Border(handle)) = &self.drag else { return };
+        let left = if self.column_beside(window) { self.column_width(window) * Self::scale(window) } else { 0. };
         let top = f32::from(window.viewport_size().height) - f32::from(self.panes_area(window).height);
         let whole = |v: f32| v.clamp(0., 60_000.) as u16;
         let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
@@ -1426,7 +1458,12 @@ impl Shell {
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
             Needs::Nothing => command != Command::CutBrowsers || self.remote().is_some_and(|r| r.on),
-            Needs::Project => self.open.is_some(),
+            _ if self.open.is_none() && needs == Needs::Project => false,
+            Needs::Project => match (command, &self.open) {
+                (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
+                (Command::MoveProject(side), Some(open)) => self.beside_project(&open.key, side).is_some(),
+                _ => true,
+            },
             Needs::Terminal => self.current().is_some_and(|id| self.terminal(&id).is_some()),
         }
     }
@@ -1457,7 +1494,12 @@ impl Shell {
                 self.say(t(cx, "find.no_terminal"), None, false, cx);
                 self.focus_terminal(window, cx);
             }
-            Command::RenameTab | Command::CloseTab => {
+            Command::MoveProject(side) => {
+                if let Some(path) = self.open.as_ref().map(|open| open.path.clone()) {
+                    self.move_project(&path, side, window, cx);
+                }
+            }
+            Command::RenameTab | Command::CloseTab | Command::MoveTab(_) => {
                 let tab = self.open.as_ref().map(|open| open.layout.active_tab);
                 if let Some(spot) = tab.and_then(|index| self.spot_of_tab(index)) {
                     self.run_for_tab(command, spot, window, cx);
@@ -1549,10 +1591,14 @@ impl Shell {
     }
 
     pub fn run_for_tab(&mut self, command: Command, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        if command == Command::RenameTab {
-            self.open_rename_tab(spot, window, cx);
-        } else {
-            self.close_tab_of(spot, window, cx);
+        match command {
+            Command::RenameTab => self.open_rename_tab(spot, window, cx),
+            Command::MoveTab(side) => {
+                if let Some((from, to)) = self.tab_at(&spot).and_then(|at| Some((at, self.beside_tab(at, side)?))) {
+                    self.put_tab(from, to, window, cx);
+                }
+            }
+            _ => self.close_tab_of(spot, window, cx),
         }
     }
 

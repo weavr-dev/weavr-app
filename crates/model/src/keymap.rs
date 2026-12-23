@@ -2,7 +2,8 @@
 //! table, so they cannot disagree.
 //!
 //! A key taken here is taken from the program in the terminal. So: `Ctrl+Shift` with a letter,
-//! `Ctrl` with a digit, Tab or comma, `Ctrl+Alt` with an arrow, and F1, which can be given back.
+//! `Ctrl` with a digit, Tab or comma, `Ctrl+Alt` with an arrow, `Ctrl+Shift` with a page key, and
+//! F1, which can be given back.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -33,6 +34,10 @@ pub enum Command {
     NextTab,
     PreviousTab,
     GoToTab(u8),
+    /// The tab in front, to the left or to the right.
+    MoveTab(Side),
+    /// The open project, up or down.
+    MoveProject(Side),
     Focus(Side),
     Grow(Side),
     FocusTree,
@@ -89,6 +94,10 @@ pub const TABLE: &[Entry] = &[
     entry(Command::ContinueAll, &[], "cmd.continue_all", Needs::Project),
     entry(Command::NextTab, &["Ctrl+Tab"], "cmd.next_tab", Needs::Project),
     entry(Command::PreviousTab, &["Ctrl+Shift+Tab"], "cmd.previous_tab", Needs::Project),
+    entry(Command::MoveTab(Side::Left), &["Ctrl+Shift+PageUp"], "cmd.move_tab_left", Needs::Project),
+    entry(Command::MoveTab(Side::Right), &["Ctrl+Shift+PageDown"], "cmd.move_tab_right", Needs::Project),
+    entry(Command::MoveProject(Side::Up), &[], "cmd.move_project_up", Needs::Project),
+    entry(Command::MoveProject(Side::Down), &[], "cmd.move_project_down", Needs::Project),
     entry(Command::Questions, &["Ctrl+Shift+Q"], "cmd.questions", Needs::Nothing),
     entry(Command::Settings, &["Ctrl+,"], "cmd.settings", Needs::Nothing),
     entry(Command::ToggleColumn, &["Ctrl+Shift+B"], "cmd.toggle_column", Needs::Nothing),
@@ -130,7 +139,7 @@ impl Command {
     }
 
     pub fn is_for_tab(self) -> bool {
-        matches!(self, Command::RenameTab | Command::CloseTab)
+        matches!(self, Command::RenameTab | Command::CloseTab | Command::MoveTab(_))
     }
 
     /// Other words for it, as people type them into the command list: a text of the catalog.
@@ -160,6 +169,7 @@ impl Command {
             Paste => "words.paste",
             LargerText | SmallerText => "words.font",
             Grow(_) => "words.grow",
+            MoveTab(_) | MoveProject(_) => "words.move",
             Commands | NextTab | PreviousTab | GoToTab(_) | Focus(_) => return None,
         })
     }
@@ -184,6 +194,10 @@ impl Command {
         Command::NextTab,
         Command::PreviousTab,
         Command::GoToTab(0),
+        Command::MoveTab(Side::Left),
+        Command::MoveTab(Side::Right),
+        Command::MoveProject(Side::Up),
+        Command::MoveProject(Side::Down),
         Command::Focus(Side::Left),
         Command::Focus(Side::Right),
         Command::Focus(Side::Up),

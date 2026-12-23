@@ -23,6 +23,18 @@ fn of_the_system() -> Option<f32> {
     None
 }
 
+/// Whether a person switched animations off in Windows: then nothing moves here either.
+#[cfg(windows)]
+pub fn stands_still() -> bool {
+    let settings = windows::UI::ViewManagement::UISettings::new();
+    settings.and_then(|s| s.AnimationsEnabled()).is_ok_and(|moves| !moves)
+}
+
+#[cfg(not(windows))]
+pub fn stands_still() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

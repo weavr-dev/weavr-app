@@ -48,7 +48,7 @@ weavr-app-model = { path = "crates/model" }
 weavr-client.workspace = true
 weavr-types.workspace = true
 
-# Only the text size a person set in Windows; gpui builds the same version already.
+# Only the text size a person set in Windows and whether things may move; gpui builds the same version already.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["UI_ViewManagement"] }
 
