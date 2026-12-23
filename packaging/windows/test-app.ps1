@@ -136,7 +136,8 @@ try {
     Check "it says which file still runs" ($code -eq 0 -and $said -match "weavr-core\.old-\d+\.exe")
     Check "it neither ends the service nor deletes other files" (-not $running[0].HasExited -and (Test-Path "$dir\mine.txt"))
 } finally {
-    foreach ($p in $running + $server) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() } }
+    # With its children: where python is only a launcher, the server is one of them.
+    foreach ($p in $running + $server) { if ($p -and -not $p.HasExited) { taskkill.exe /PID $p.Id /T /F | Out-Null; $p.WaitForExit() } }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($testKey, $false)
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
