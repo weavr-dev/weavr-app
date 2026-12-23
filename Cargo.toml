@@ -27,7 +27,7 @@ panic = "deny"
 
 [package]
 name = "weavr-app"
-description = "The desktop app of Weavr: terminals and coding agents of all your projects in one window"
+description = "The desktop app of Weavr: terminals and coding agents of all your workspaces in one window"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

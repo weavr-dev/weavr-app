@@ -2,19 +2,19 @@
 
 # Weavr App
 
-The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows the terminals and coding agents of all your projects in one window: who works, who waits for you, who is done. Close the window and everything keeps running.
+The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows the terminals and coding agents of all your workspaces in one window: who works, who waits for you, who is done. Close the window and everything keeps running.
 
-![The app in dark colours: projects and terminals on the left, one of them marked as waiting for you, and two terminals side by side](docs/pictures/agents.png)
+![The app in dark colours: workspaces and terminals on the left, one of them marked as waiting for you, and two terminals side by side](docs/pictures/agents.png)
 
 **Status: an early version,** for Windows on x86-64. It works, and things still change. It is not signed yet, so Windows may ask before it opens the app for the first time.
 
 ## What it does
 
 - **One look tells who needs you.** Every terminal has a sign and a word for what its agent does, and those that wait come first. `Ctrl+Shift+G` goes to the next one. Windows tells you too, without showing what the terminal says.
-- **Tabs and panes** per project, the same ones that the `weavr` command shows in a terminal.
+- **Workspaces.** A workspace is a project folder with its tabs and panes, the same ones that the `weavr` command shows in a terminal.
 - **Keyboard first.** `F1` finds every terminal and every command. All of it works with the mouse as well.
 - **Questions from teammates.** A teammate can ask the agent in a terminal that you shared. You see who asks and what they may do, and nothing leaves your computer before you agree.
-- **Dark and light, English and Turkish,** and larger when text is larger in Windows.
+- **Dark and light, English and Turkish,** as Windows is set until you choose, and larger when text is larger in Windows.
 
 You need no account. An account is only for working with a team.
 
@@ -23,7 +23,7 @@ You need no account. An account is only for working with a team.
 | ![A teammate's question over the terminals, in light colours](docs/pictures/question.png) | ![Sharing a terminal: with whom, what, for how long, and what they can and cannot do](docs/pictures/share.png) |
 | A teammate asks. You decide. | Sharing says in words what it allows. |
 
-The people, projects and agents in the pictures are made up.
+The people, workspaces and agents in the pictures are made up.
 
 ## How it fits together
 

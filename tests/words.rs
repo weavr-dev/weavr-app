@@ -26,6 +26,8 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("invite", Act::Page(Page::Team)),
         ("phone", Act::Page(Page::Remote)),
         ("folder", run(Command::OpenProject)),
+        ("open a workspace", run(Command::OpenProject)),
+        ("project", run(Command::OpenProject)),
     ];
     let tr = [
         ("tema", Act::Page(Page::Look)),
@@ -34,6 +36,10 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("büyüt", run(Command::LargerText)),
         ("öldür", run(Command::EndProgram)),
         ("çıkış", Act::Leave),
+        ("çalışma alanı", run(Command::OpenProject)),
+        ("calisma alani ac", run(Command::OpenProject)),
+        ("workspace", run(Command::OpenProject)),
+        ("proje", run(Command::OpenProject)),
         ("quit", Act::Leave),
     ];
     out.extend(en.into_iter().map(|(word, act)| (Lang::En, word, act)));

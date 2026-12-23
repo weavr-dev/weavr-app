@@ -42,6 +42,20 @@ fn a_team_has_one_word_in_turkish() {
     assert!(other.is_empty(), "{other:?}");
 }
 
+/// The word of the terminal interface for a folder with its tabs. The words only typed to find a
+/// command (`words.`) still know the one the app used before.
+#[test]
+fn a_folder_with_its_tabs_is_a_workspace() {
+    for (lang, other) in [(Lang::En, "project"), (Lang::Tr, "proje")] {
+        let texts = Texts::new(lang);
+        let shown = texts.keys().filter(|k| !k.starts_with("words."));
+        // What stands in `{places}` is a name in the code; nobody reads it.
+        let blank = |k: &str| texts.with(k, &places(&texts.get(k)).iter().map(|p| (p.as_str(), "")).collect::<Vec<_>>());
+        let wrong: Vec<_> = shown.filter(|k| blank(k).to_lowercase().contains(other)).collect();
+        assert!(wrong.is_empty(), "{lang:?}: {wrong:?}");
+    }
+}
+
 #[test]
 fn values_are_put_in() {
     let en = Texts::new(Lang::En);
@@ -54,6 +68,18 @@ fn a_language_is_found_from_what_windows_says() {
     assert_eq!(Lang::from_system("tr-TR"), Lang::Tr);
     assert_eq!(Lang::from_system("en-GB"), Lang::En);
     assert_eq!(Lang::from_system("de-DE"), Lang::En);
+    assert_eq!(Lang::from_system(""), Lang::En);
+}
+
+/// Names as Windows and as other systems write them.
+#[test]
+fn a_language_is_found_however_it_is_written() {
+    for turkish in ["tr", "TR", "tr-CY", "tr_TR.UTF-8"] {
+        assert_eq!(Lang::from_system(turkish), Lang::Tr, "{turkish}");
+    }
+    for other in ["C", "POSIX", "en-TR", "ku_TR.UTF-8"] {
+        assert_eq!(Lang::from_system(other), Lang::En, "{other}");
+    }
 }
 
 /// Texts asked for in the code exist, and no text is left over.
