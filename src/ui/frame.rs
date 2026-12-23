@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, SharedString,
-    Stateful, Window, WindowControlArea, deferred, div, prelude::*, px, relative,
+    Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px, relative,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -12,16 +12,28 @@ use weavr_app_model::panes;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
+use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
 use super::overlay::{MenuItem, Overlay};
 use super::palette::hints;
-use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, wrap};
-use super::shell::{BAND_HEIGHT, Service, Shell, TITLE_HEIGHT, at};
+use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, wrap};
+use super::questions_view::title_of;
+use super::share_view::what_words;
+use super::shell::{Service, Shell, TITLE_HEIGHT, at};
 use super::stops::Stops;
 use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
 use crate::link::{End, Trouble};
 
+/// How wide the questions are, at the right side of the window.
+const QUESTIONS: f32 = 420.;
+/// The widest message.
+const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
+/// The width of one of the window's own buttons, and what is always left to move it by.
+const CONTROL: f32 = 46.;
+const DRAG: f32 = 24.;
+/// No tab is wider.
+const TAB: f32 = 200.;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -37,7 +49,7 @@ impl Render for Shell {
             deferred(div().absolute().left_0().top_0().bottom_0().occlude().child(column).on_mouse_down_out(away))
         });
         let bar = self.draw_bar(window, cx);
-        let band = self.draw_band(cx);
+        let band = self.draw_band(window, cx);
         let main = self.draw_main(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
@@ -98,6 +110,19 @@ impl Render for Shell {
 /// The height of a row in a list.
 const FOLDER_HEIGHT: f32 = 32.;
 
+/// The parts of the title bar that depend on its width.
+struct Bar {
+    /// So many bars of the weave.
+    bars: usize,
+    /// The button for a new terminal, and whether it says so in words.
+    new: bool,
+    words: bool,
+    /// Tabs have a button that closes them.
+    close: bool,
+    /// The widest a tab can be.
+    tab: f32,
+}
+
 pub struct FirstPage {
     above: f32,
     with_logo: bool,
@@ -110,13 +135,15 @@ impl Shell {
 
     fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
+        let Bar { bars, words, new, close, tab } = self.bar_parts(window);
         // The glance at everything goes on without the column.
         let narrow = (!self.column_beside(window)).then(|| {
             let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            div().flex_none().pl(u(12.)).pr(u(8.)).flex().items_center().gap(u(10.)).child(show).child(self.draw_weave(cx))
+            let left = div().flex_none().pl(u(12.)).pr(u(8.)).flex().items_center().gap(u(10.)).child(show);
+            left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
-        let new = self.open.is_some().then(|| {
+        let new = new.then(|| {
             div()
                 .id("new")
                 .role(Role::Button)
@@ -130,7 +157,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(|d| d.text_color(c(t_.text)).bg(c(t_.select)))
                 .child(icon("plus", 14., c(t_.muted)))
-                .child(wrap(t(cx, "tab.new")))
+                .when(words, |d| d.child(wrap(t(cx, "tab.new"))))
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
         });
         let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
@@ -143,21 +170,53 @@ impl Shell {
             .border_b_1()
             .border_color(c(t_.line))
             .children(narrow)
-            .children(self.draw_tabs(cx))
+            .children(self.draw_tabs(tab, close, cx))
             .children(new)
-            .child(div().flex_1().min_w(u(24.)).window_control_area(WindowControlArea::Drag))
+            .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag))
             .children(self.draw_browser_marker(window, cx))
             .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
             .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
             .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
     }
 
-    fn draw_tabs(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let Some(open) = &self.open else { return Vec::new() };
-        open.layout.tabs.iter().enumerate().map(|(i, tab)| self.draw_tab(i, tab, i == open.layout.active_tab, cx)).collect()
+    /// What fits into the title bar. The name of the tab in front and the window's own buttons
+    /// always do; the weave and the words give way first.
+    fn bar_parts(&self, window: &Window) -> Bar {
+        let (tight, browser) = (self.is_tight(window), self.remote().is_some_and(|r| !r.connected.is_empty()));
+        let words = !tight;
+        let crowded = tight && browser;
+        let new = self.open.is_some() && !crowded;
+        let mut room = self.main_width(window) - 3. * CONTROL - DRAG;
+        room -= if new { 38. + if words { 46. } else { 0. } } else { 0. };
+        room -= match (browser, tight) {
+            (false, _) => 0.,
+            (true, true) => 112.,
+            (true, false) => 210.,
+        };
+        let beside = self.column_beside(window);
+        let bars = if beside { 0. } else { ((room - 56. - TAB) / BAR).clamp(0., BARS as f32) };
+        room -= if beside { 0. } else { 46. };
+        Bar { bars: bars as usize, words, new, close: !crowded, tab: room.clamp(60., TAB) }
     }
 
-    fn draw_tab(&self, i: usize, tab: &Tab, active: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Many tabs are scrolled, with the one in front in sight.
+    fn draw_tabs(&self, widest: f32, close: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let layout = &self.open.as_ref()?.layout;
+        if self.tab_in_sight.replace(Some(layout.active_tab)) != Some(layout.active_tab) {
+            self.tabs.scroll_to_item(layout.active_tab);
+        }
+        let tabs: Vec<_> = layout.tabs.iter().enumerate().collect();
+        let tabs = tabs.into_iter().map(|(i, tab)| {
+            let active = i == layout.active_tab;
+            self.draw_tab(i, tab, active, close, cx)
+                .max_w(u(widest))
+                .map(|d| if active { d.flex_none() } else { d.min_w(u(64.)) })
+        });
+        let strip = div().id("tabs").role(Role::TabList).min_w_0().flex().overflow_x_scroll().track_scroll(&self.tabs);
+        Some(strip.children(tabs.collect::<Vec<_>>()))
+    }
+
+    fn draw_tab(&self, i: usize, tab: &Tab, active: bool, with_close: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         // The most pressing of the tab's panes.
         let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
@@ -189,8 +248,6 @@ impl Shell {
             .aria_label(said)
             .group("tab")
             .relative()
-            .min_w_0()
-            .max_w(u(200.))
             .pl(u(14.))
             .pr(u(6.))
             .flex()
@@ -201,8 +258,8 @@ impl Shell {
             .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
             .hover(|d| d.text_color(c(t_.text)))
             .children(mark.map(|mark| sign(Some(mark), 12., cx)))
-            .child(cut(name))
-            .child(close)
+            .child(cut(name).debug_selector(|| format!("tab {i}")))
+            .when(with_close, |d| d.child(close))
             .when(active, |d| d.child(ribbon))
             .on_click(cx.listener(move |this, _, window, cx| this.go_to_tab(i, window, cx)))
             .on_mouse_down(
@@ -228,33 +285,55 @@ impl Shell {
             .h(u(24.))
             .on_click(cx.listener(|this, _, window, cx| this.cut_browsers(window, cx)));
         let marker = div().flex_none().px(u(8.)).flex().items_center().gap(u(8.)).text_color(c(t_.danger));
-        Some(marker.font_weight(FontWeight::SEMIBOLD).child(icon("browser", 14., c(t_.danger))).child(text).child(cut_off))
+        let marker = marker.font_weight(FontWeight::SEMIBOLD).child(icon("browser", 14., c(t_.danger)));
+        Some(marker.when(!self.is_tight(window), |d| d.child(text)).child(cut_off))
     }
 
     // ---- the service ----
 
-    fn draw_band(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn draw_band(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
         self.open.as_ref()?;
         let Service::Down(trouble, since) = &self.service else {
-            let new = self.has_new_app().then(|| self.draw_new_app(cx)).flatten();
-            return new.or_else(|| self.offers().then(|| self.draw_offer(cx)));
+            let new = self.has_new_app().then(|| self.draw_new_app(window, cx)).flatten();
+            return new.or_else(|| self.offers().then(|| self.draw_offer(window, cx)));
         };
         let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
             0 => t(cx, "service.just_now"),
             n => tf(cx, "service.old", &[("n", &n.to_string())]),
         };
         let words = div()
-            .flex_1()
-            .min_w_0()
             .child(cut(trouble_words(trouble, cx).0).font_weight(FontWeight::SEMIBOLD))
             .child(cut(old).text_color(c(t_.muted)));
         let again =
             button("try", t(cx, "service.try_now"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| this.try_again(cx)));
-        let band = div().h(u(BAND_HEIGHT)).flex_none().px(u(16.)).flex().items_center().gap(u(12.)).bg(c(t_.raised));
-        Some(
-            band.border_b_2().border_color(c(t_.danger)).child(icon("sign-waiting", 18., c(t_.danger))).child(words).child(again),
-        )
+        let sign = icon("sign-waiting", 18., c(t_.danger));
+        let title = trouble_words(trouble, cx).0;
+        Some(self.band(t_.danger, sign, title, words, vec![again.into_any_element()], window, cx))
+    }
+
+    /// A line over the terminals: what it says, and its buttons, below it where that is narrow.
+    #[allow(clippy::too_many_arguments)]
+    pub fn band(
+        &self,
+        edge: u32,
+        sign: Svg,
+        title: SharedString,
+        words: Div,
+        buttons: Vec<AnyElement>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Stateful<Div> {
+        let tight = self.is_tight(window);
+        let row = || div().flex().items_center().gap(u(12.));
+        let says = row().min_w_0().when(!tight, |d| d.flex_1()).child(sign).child(words.flex_1().min_w_0());
+        let band =
+            said(div().id("band"), title).h(u(self.band_height(window))).flex_none().px(u(16.)).flex().bg(c(theme(cx).raised));
+        band.border_b_2()
+            .border_color(c(edge))
+            .map(|d| if tight { d.flex_col().justify_center().gap(u(8.)) } else { d.items_center().gap(u(12.)) })
+            .child(says)
+            .child(row().flex_none().justify_end().children(buttons))
     }
 
     // ---- the main area ----
@@ -397,7 +476,7 @@ impl Shell {
     }
 
     /// Under the last screen of a program: how it ended, and what can be done now.
-    fn draw_ended(&self, id: &str, pane: PaneId, end: End, focused: bool, cx: &mut Context<Self>) -> Div {
+    fn draw_ended(&self, id: &str, pane: PaneId, end: End, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let left = self.known.get(id).is_some_and(|s| s.left);
         let (text, again) = match end {
@@ -424,6 +503,7 @@ impl Shell {
                 },
             ))
         });
+        let spoken = [Some(text.clone()), enter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let words = div().flex_1().min_w(u(130.)).child(wrap(text));
         let words = words.children(enter.map(|text| small(cx).child(wrap(text))));
         let again = again.map(|key| {
@@ -443,7 +523,7 @@ impl Shell {
             this.focus_pane(pane, window, cx);
             this.run(Command::ClosePane, window, cx);
         }));
-        let bar = div().flex_none().px(u(12.)).py(u(7.)).flex().flex_wrap().items_center().gap(u(8.));
+        let bar = said(div().id("ended"), spoken).flex_none().px(u(12.)).py(u(7.)).flex().flex_wrap().items_center().gap(u(8.));
         bar.bg(c(t_.raised))
             .border_t_1()
             .border_color(c(t_.border))
@@ -574,26 +654,38 @@ impl Shell {
         if card.is_none() && self.messages.is_empty() {
             return None;
         }
-        let top = TITLE_HEIGHT + if self.has_band() { BAND_HEIGHT } else { 0. } + HEADER + 12.;
+        let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
         let top = if self.find.is_some() { top + 40. } else { top };
-        let out = div().absolute().right(u(12.));
-        let out = if self.overlay.is_some() { out.bottom(u(12.)) } else { out.top(u(top)) };
+        // In a very low window it lies over the band rather than below what is seen.
+        let top = top.min((Self::height(window) - 192.).max(TITLE_HEIGHT));
+        // The answer buttons are at the foot of the questions: beside them, or above in a small window.
+        let beside = Self::width(window) - QUESTIONS;
+        let out = match &self.overlay {
+            None => div().right(u(12.)).top(u(top)),
+            Some(Overlay::Questions(_)) if beside >= MESSAGE + 24. => div().right(u(QUESTIONS + 12.)).bottom(u(12.)),
+            Some(Overlay::Questions(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
+            Some(_) => div().right(u(12.)).bottom(u(12.)),
+        }
+        .absolute();
         let mut out = out.flex().flex_col().items_end().gap(u(8.));
         out = out.children(card.map(|card| {
             let room = Self::height(window) - top - 12.;
-            over(card, cx)
-                .max_h(u(room.max(120.)))
+            let q = self.waiting_question();
+            let words = q.map(|q| format!("{} {}", title_of(q, cx), q.text)).unwrap_or_default();
+            said(over(card, cx), words)
+                .aria_description(q.map(|q| self.facts_said(q, cx)).unwrap_or_default())
+                .max_h(u(room))
                 .max_w(u(Self::width(window) - 24.))
                 .overflow_y_scroll()
                 .track_scroll(&cx.global::<Stops>().scroll)
         }));
         for message in &self.messages {
-            out = out.child(self.draw_message(message, cx));
+            out = out.child(self.draw_message(message, window, cx));
         }
         Some(out)
     }
 
-    fn draw_message(&self, m: &super::shell::Message, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let (id, about) = (m.serial(), m.about.clone());
         let picture = match (&about, m.failure) {
@@ -607,12 +699,9 @@ impl Shell {
                 this.dismiss(id, cx);
             },
         ));
-        div()
-            .id(("message", id as usize))
-            .role(Role::Status)
-            .aria_label(m.text.clone())
+        said(div().id(("message", id as usize)), m.text.clone())
             .occlude()
-            .max_w(u(460.))
+            .max_w(u(MESSAGE.min(Self::width(window) - 24.)))
             .min_h(u(36.))
             .pl(u(12.))
             .pr(u(6.))
@@ -637,6 +726,26 @@ impl Shell {
             })
     }
 
+    /// The title of what is open, and what it is about: a screen reader says them first.
+    fn overlay_words(&self, overlay: &Overlay, cx: &gpui::App) -> (SharedString, SharedString) {
+        let title = |key: &str| (t(cx, key), SharedString::default());
+        match overlay {
+            Overlay::Palette(_) => title("cmd.commands"),
+            Overlay::New(_) => (tf(cx, "new.title", &[("project", &self.project_name())]), t(cx, "new.account")),
+            Overlay::Menu { .. } => title("pane.menu"),
+            Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
+            Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
+            Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
+            Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
+            Overlay::Questions(_) => title("questions.title"),
+            Overlay::Settings(_) => title("cmd.settings"),
+            Overlay::Share(form) => {
+                let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
+                (tf(cx, "share.title", &[("name", &name)]), SharedString::default())
+            }
+        }
+    }
+
     fn draw_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
         let size = window.viewport_size();
@@ -650,31 +759,35 @@ impl Shell {
             let inner = inner.when(!matches!(overlay, Overlay::Settings(_)), |d| d.track_scroll(&scroll));
             high(from).child(inner.max_w(u(Self::width(window) - 16.)))
         };
+        let (name, what) = self.overlay_words(overlay, cx);
+        let named = |part: Stateful<Div>| part.aria_label(name.clone()).aria_description(what.clone());
         let inner = match overlay {
-            Overlay::Palette(palette) => high(20., over(self.draw_palette(palette, window, cx), cx)),
-            Overlay::New(new) => high(40., over(self.draw_new_terminal(new, cx), cx).track_focus(&self.panel)),
-            Overlay::Dialog(dialog) => high(40., over(self.draw_dialog(dialog, cx), cx)),
-            Overlay::End { id, name } => high(40., over(self.draw_end(id, name, cx), cx)),
-            Overlay::Share(form) => high(24., over(self.draw_share(form, cx), cx).track_focus(&self.panel)),
-            Overlay::LogOut => high(40., over(self.draw_log_out(cx), cx)),
+            Overlay::Palette(palette) => high(20., named(over(self.draw_palette(palette, window, cx), cx))),
+            Overlay::New(new) => high(40., named(over(self.draw_new_terminal(new, cx), cx)).track_focus(&self.panel)),
+            Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
+            Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
+            Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
+            Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
+            Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Settings(page) => {
-                let settings = over(self.draw_settings(*page, window, cx), cx);
+                let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)
             }
             Overlay::Menu { items, at, chosen } => {
                 scrim = false;
                 // It opens inside the window whatever was clicked.
                 let length = |v: f32| px(v * Self::scale(window));
-                let height = length(items.len() as f32 * 28. + 10.);
+                let height = length(items.len() as f32 * 28. + 10.).min(size.height - px(8.));
                 let left = at.x.min(size.width - length(MENU_WIDTH + 8.)).max(px(4.));
                 let top = at.y.min(size.height - height - px(4.)).max(px(4.));
-                let menu = over(self.draw_menu(items, *chosen, cx), cx).track_focus(&self.panel);
+                let menu =
+                    named(over(self.draw_menu(items, *chosen, cx).max_h(height), cx)).track_focus(&self.panel).role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
             Overlay::Questions(panel) => {
                 scrim = false;
-                let panel = over(self.draw_questions(panel, cx), cx).size_full().rounded(u(0.));
-                div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(420.)).max_w_full().child(panel)
+                let panel = named(over(self.draw_questions(panel, cx), cx)).size_full().rounded(u(0.));
+                div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)
             }
         };
         let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);
@@ -686,7 +799,7 @@ impl Shell {
                 // The title bar stays reachable: the marker of a connected browser is there.
                 .when(scrim, |d| d.top(u(TITLE_HEIGHT)).occlude().child(shade))
                 .child(inner.track_focus(&self.over))
-                .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.press_beside(window, cx))),
         )
     }
 }
@@ -697,7 +810,7 @@ fn high(from: f32) -> Div {
 }
 
 /// A surface over the terminals. Clicks on it do not reach what is behind.
-fn over(child: Div, cx: &gpui::App) -> Stateful<Div> {
+fn over(child: impl IntoElement, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
     div()
         .id("over")
@@ -724,9 +837,10 @@ fn control(id: &'static str, picture: &'static str, area: WindowControlArea, nam
     let hover = if id == "close-window" { 0xC42B1C } else { t_.select };
     div()
         .id(id)
+        .debug_selector(|| format!("control {id}"))
         .role(Role::Button)
         .aria_label(t(cx, name))
-        .w(u(46.))
+        .w(u(CONTROL))
         .flex_none()
         .flex()
         .items_center()

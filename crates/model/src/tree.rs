@@ -34,15 +34,28 @@ pub struct Terminal {
     pub tab: Option<usize>,
 }
 
+/// One whose program has ended and whose last screen is still in a tab of the open project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub id: String,
+    pub name: String,
+    pub project: String,
+    pub tab: usize,
+    pub started_ms: i64,
+    /// It ended with the service, not by itself.
+    pub left: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     Project { project: Project, running: usize, folded: bool },
     Terminal(Terminal),
+    Ended(Ended),
     Child { terminal: String, name: Option<String> },
 }
 
-/// The rows from top to bottom. `terminals` are the running ones.
-pub fn rows(projects: &[Project], terminals: &[Terminal], folded: &HashSet<String>) -> Vec<Row> {
+/// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
+pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folded: &HashSet<String>) -> Vec<Row> {
     let mut all = projects.to_vec();
     for t in terminals {
         if !all.iter().any(|p| p.key == t.project) {
@@ -53,10 +66,19 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], folded: &HashSet<Strin
     let mut out = Vec::new();
     for project in all {
         let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
-        inside.sort_by_key(|t| (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id));
+        inside.sort_by_key(|t| order(t));
+        let mut over: Vec<&Ended> = ended.iter().filter(|t| t.project == project.key).collect();
+        over.sort_by_key(|t| (t.tab, t.started_ms, &t.id));
         let folded = folded.contains(&project.key);
         out.push(Row::Project { project, running: inside.len(), folded });
+        if folded {
+            over.clear();
+        }
+        let mut over = over.into_iter().peekable();
         for t in inside {
+            while let Some(before) = over.next_if(|e| (e.tab, e.started_ms, &e.id) < order(t)) {
+                out.push(Row::Ended(before.clone()));
+            }
             if folded && t.mark != Some(Mark::Waiting) {
                 continue;
             }
@@ -65,8 +87,13 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], folded: &HashSet<Strin
                 out.extend(t.children.iter().map(|name| Row::Child { terminal: t.id.clone(), name: name.clone() }));
             }
         }
+        out.extend(over.cloned().map(Row::Ended));
     }
     out
+}
+
+fn order(t: &Terminal) -> (usize, i64, &String) {
+    (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

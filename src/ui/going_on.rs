@@ -1,14 +1,15 @@
 //! Programs that ended: started again, with the conversation an agent had or without it, several
 //! at once after the service was restarted, or their tabs put away. Nothing starts by itself.
-use gpui::{ClickEvent, Context, Div, FontWeight, Window, div, prelude::*};
+use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, prelude::*};
 use weavr_app_model::panes;
+use weavr_app_model::tree::Ended;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, PaneId, SessionId, SessionState, tool_in};
 
 use super::overlay::MenuItem;
 use super::parts::{Kind, button, cut, icon};
-use super::shell::{BAND_HEIGHT, Place, Service, Shell};
-use super::style::{c, t, tf, theme, u};
+use super::shell::{Place, Service, Shell};
+use super::style::{c, t, tf, theme};
 use crate::link::End;
 
 /// So many that were put away are remembered; older ones are long gone.
@@ -64,6 +65,19 @@ impl Shell {
         self.terminal(id).is_none() && self.known.get(id).is_some_and(|s| s.state != SessionState::Running)
     }
 
+    /// Terminals that ended and still have a tab in the open project; of others nothing is known.
+    pub fn ended_here(&self) -> Vec<Ended> {
+        let Some(open) = &self.open else { return Vec::new() };
+        let tabs = open.layout.tabs.iter().enumerate();
+        let all = tabs.flat_map(|(tab, inside)| panes::terminals_in(inside).into_iter().map(move |id| (tab, id)));
+        let over = all.filter(|(_, id)| self.has_ended(id)).filter_map(|(tab, id)| {
+            let known = self.known.get(&id)?;
+            let (name, project) = (known.alias.clone(), open.key.clone());
+            Some(Ended { id, name, project, tab, started_ms: known.started_at_ms, left: known.left })
+        });
+        over.collect()
+    }
+
     // ---- several at once ----
 
     /// Agents that ended with the service and can go on, tab by tab.
@@ -115,14 +129,15 @@ impl Shell {
         tool.map_or(name.clone(), |(tool, _)| format!("{name} · {}", tool.name()))
     }
 
-    pub fn draw_offer(&self, cx: &mut Context<Self>) -> Div {
+    pub fn draw_offer(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let count = self.left_here().len();
         let (words, all) = match count {
             1 => (t(cx, "offer.one"), "pane.continue"),
             n => (tf(cx, "offer.several", &[("n", &n.to_string())]), "offer.all"),
         };
-        let words = cut(words).flex_1().font_weight(FontWeight::SEMIBOLD);
+        let said = words.clone();
+        let words = cut(words).font_weight(FontWeight::SEMIBOLD);
         let away = button("offer-away", t(cx, "offer.not_now"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, _, cx| this.none_goes_on(cx)));
         let choose = (count > 1).then(|| {
@@ -135,9 +150,8 @@ impl Shell {
         });
         let all = button("offer-all", t(cx, all), Kind::Main, cx)
             .on_click(cx.listener(|this, _, window, cx| this.continue_all(window, cx)));
-        let band = div().h(u(BAND_HEIGHT)).flex_none().px(u(16.)).flex().items_center().gap(u(12.)).bg(c(t_.raised));
-        let sign = icon("terminal", 18., c(t_.accent));
-        band.border_b_2().border_color(c(t_.accent)).child(sign).child(words).child(away).children(choose).child(all)
+        let buttons = [Some(away), choose, Some(all)].into_iter().flatten().map(IntoElement::into_any_element).collect();
+        self.band(t_.accent, icon("terminal", 18., c(t_.accent)), said, words, buttons, window, cx)
     }
 
     // ---- tabs in which nothing runs ----
@@ -150,15 +164,22 @@ impl Shell {
         tabs.filter(|(_, tab)| panes::terminals_in(tab).iter().all(over)).map(|(index, _)| index).collect()
     }
 
-    /// No question first, as when one is closed: nothing that runs is ended.
+    /// No question first, as when one is closed: nothing that runs is ended. The service is asked
+    /// first whether a conversation goes on in one that nobody has looked at since it ended.
     pub fn close_ended_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ended = self.ended_tabs();
-        if let Some(open) = &mut self.open {
-            for index in ended.into_iter().rev() {
-                open.layout.close_tab(index);
+        let Some(key) = self.open.as_ref().map(|open| open.key.clone()) else { return };
+        self.learn_ended(window, cx, move |this, window, cx| {
+            if this.open.as_ref().is_none_or(|open| open.key != key) {
+                return;
             }
-        }
-        self.after_closing(None, None, window, cx);
+            let ended = this.ended_tabs();
+            if let Some(open) = &mut this.open {
+                for index in ended.into_iter().rev() {
+                    open.layout.close_tab(index);
+                }
+            }
+            this.after_closing(None, None, window, cx);
+        });
     }
 
     // ---- ended before any window was open ----

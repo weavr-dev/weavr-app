@@ -1,0 +1,215 @@
+//! What a screen reader gets to say, and what the keyboard reaches without a mouse. Read from the
+//! tree the toolkit hands to Windows; no screen reader runs here.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use serde_json::Value;
+use support::*;
+use weavr_app::link::End;
+use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::shell::{Place, Shell};
+use weavr_app_model::keymap::Command;
+use weavr_client::{Request, SessionView};
+use weavr_types::{Continues, SessionState};
+
+/// What a screen reader knows of the window now.
+struct Said(Value);
+
+impl Said {
+    fn now(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Said {
+        cx.simulate_accessibility_activation();
+        for _ in 0..2 {
+            shell.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
+        Said(serde_json::from_str(&tree).unwrap())
+    }
+
+    fn nodes(&self) -> impl Iterator<Item = &Value> {
+        self.0["nodes"].as_object().unwrap().values()
+    }
+
+    fn label(node: &Value) -> String {
+        let part = |name: &str| node["aria"][name].as_str().unwrap_or_default().to_owned();
+        [part("label"), part("description")].join(" ").trim().to_owned()
+    }
+
+    /// Whether some part says all these words.
+    fn has(&self, words: &[&str]) -> bool {
+        self.nodes().any(|n| words.iter().all(|w| Self::label(n).contains(w)))
+    }
+
+    fn node(&self, id: &str) -> Option<String> {
+        self.nodes().find(|n| n["element_id"].as_str().is_some_and(|e| e.contains(id))).map(Self::label)
+    }
+
+    /// What is said while the arrows move in a list that has the keyboard.
+    fn chosen(&self) -> String {
+        let key = self.0["active_descendant_focus"].as_str().unwrap_or("nothing is chosen");
+        self.0["nodes"].get(key).map(Self::label).unwrap_or_else(|| key.to_owned())
+    }
+
+    fn all(&self) -> String {
+        self.nodes().map(Self::label).collect::<Vec<_>>().join("\n")
+    }
+}
+
+#[gpui::test]
+fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "waiting")]);
+    fake.look.sessions[1].state = SessionState::Exited;
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
+    assert!(said.has(&["tests", "ended"]), "{}", said.all());
+    assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+#[gpui::test]
+fn the_arrows_say_where_they_are(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    press(cx, "down");
+    assert!(Said::now(&shell, cx).chosen().starts_with("tests"), "{}", Said::now(&shell, cx).chosen());
+    shell.update_in(cx, |s, window, cx| s.open_new_terminal(Place::Tab, window, cx));
+    assert!(!Said::now(&shell, cx).chosen().contains("nothing"));
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), Default::default(), window, cx));
+    press(cx, "down");
+    assert!(Said::now(&shell, cx).chosen().starts_with("Find"));
+}
+
+/// There the keyboard is in a field, or on a button: the list says what is chosen by itself.
+#[gpui::test]
+fn a_list_below_a_field_says_what_is_chosen(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.open_palette(window, cx));
+    cx.simulate_input("rename this tab");
+    let said = Said::now(&shell, cx);
+    let live = said.node("chosen");
+    assert_eq!(live.as_deref(), Some("Rename this tab…"), "{}", said.0);
+}
+
+#[gpui::test]
+fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.open_end(window, cx));
+    let said = Said::now(&shell, cx);
+    let window = said.nodes().find(|n| n["aria"]["role"] == "Dialog").map(Said::label).unwrap_or_default();
+    assert!(window.contains("api") && window.len() > 40, "title and what it does: {window}");
+
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    fake.log_in();
+    fake.question(|_| {});
+    fake.show(cx);
+    assert!(Said::now(&shell, cx).has(&["elif asks", "Which table holds refunds?"]), "the card");
+    shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
+    assert!(Said::now(&shell, cx).has(&["Which table holds refunds?", "elif", "desk"]));
+
+    shell.update_in(cx, |s, window, cx| s.open_share(window, cx));
+    fake.run(cx);
+    shell.update(cx, |s, cx| {
+        if let Some(Overlay::Share(form)) = &mut s.overlay {
+            form.choose(weavr_app_model::share::Who::Everyone);
+        }
+        cx.notify();
+    });
+    let said = Said::now(&shell, cx);
+    assert!(said.node("preview").is_some_and(|words| words.len() > 40), "{}", said.all());
+}
+
+#[gpui::test]
+fn the_pages_of_the_settings_can_be_read(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    for (page, words) in [(Page::Keyboard, "The menu key opens"), (Page::Alerts, "never")] {
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+        let said = Said::now(&shell, cx);
+        assert!(said.has(&[words]), "{}", said.all());
+    }
+}
+
+#[gpui::test]
+fn the_end_of_a_program_and_the_offer_are_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        for session in fake.look.sessions.drain(..2) {
+            let (state, program, continues) = (SessionState::Lost, Some("claude".into()), Some(Continues::Yes));
+            fake.ended.push(SessionView { state, program, continues, left: true, ..session });
+        }
+    });
+    end(&fake, 1, End::Exited(None));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["2 agents were open here."]), "{}", said.all());
+    assert!(said.has(&["Stopped with Weavr.", "Enter: Continue"]), "{}", said.all());
+    end(&fake, 2, End::Exited(None));
+    fake.run(cx);
+    let each = Said::now(&shell, cx).nodes().filter(|n| Said::label(n).contains("Stopped with Weavr.")).count();
+    assert_eq!(each, 2, "one for each of the two panes");
+}
+
+/// Its second button too: Enter is only the first one.
+#[gpui::test]
+fn tab_reaches_the_buttons_of_an_ended_pane(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work_after(cx, |fake| {
+        let session = fake.look.sessions.remove(0);
+        let (state, program, continues) = (SessionState::Exited, Some("claude".into()), Some(Continues::Yes));
+        fake.ended.push(SessionView { state, program, continues, ..session });
+    });
+    end(&fake, 1, End::Exited(Some(0)));
+    fake.run(cx);
+    press(cx, "tab");
+    press(cx, "tab");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::StartAgain { going_on: false, .. })), 1, "Start again");
+    assert_eq!(fake.typed(1), "");
+}
+
+#[gpui::test]
+fn the_menu_key_opens_what_the_right_button_does(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let menu = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| match &s.overlay {
+            Some(Overlay::Menu { items, .. }) => items.len(),
+            _ => 0,
+        })
+    };
+    press(cx, "menu");
+    assert!(menu(&shell, cx) > 5, "of the terminal");
+    press(cx, "escape");
+    // A program may want this one.
+    press(cx, "shift-f10");
+    assert_eq!((menu(&shell, cx), fake.typed(1).is_empty()), (0, false));
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    press(cx, "home");
+    for key in ["menu", "shift-f10"] {
+        press(cx, key);
+        assert_eq!(menu(&shell, cx), 2, "of the project, by {key}");
+        press(cx, "escape");
+        shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+        press(cx, "home");
+    }
+}
+
+/// Reading back without a wheel; a program that fills the screen has these keys itself.
+#[gpui::test]
+fn the_keyboard_reads_what_went_by(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    piece(&fake, 1, &"line\r\n".repeat(300));
+    cx.run_until_parked();
+    let up =
+        |shell: &Entity<Shell>, cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).scrolled());
+    press(cx, "shift-pageup");
+    let one = up(&shell, cx);
+    press(cx, "shift-pageup");
+    assert!(one > 5 && up(&shell, cx) == 2 * one, "{one}");
+    press(cx, "shift-pagedown");
+    press(cx, "shift-pagedown");
+    assert_eq!((up(&shell, cx), fake.typed(1).as_str()), (0, ""));
+    piece(&fake, 1, "\x1b[?1049h");
+    cx.run_until_parked();
+    press(cx, "shift-pageup");
+    assert_eq!(fake.typed(1), "\x1b[5;2~");
+}

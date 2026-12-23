@@ -1,11 +1,13 @@
 //! The window: what is open, what the service said last, and every command.
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, FocusHandle, Point, SharedString, Subscription, SystemNotification, Window, WindowBounds, prelude::*, px,
+    Context, Entity, FocusHandle, Point, ScrollHandle, SharedString, Subscription, SystemNotification, Window, WindowBounds,
+    prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
@@ -16,7 +18,7 @@ use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::text::Lang;
-use weavr_app_model::tree::{Project, Terminal};
+use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, SplitHandle, workspace_key};
@@ -32,7 +34,12 @@ use crate::link::{LOOK_BESIDE, LOOK_EVERY, LOOK_HIDDEN, Link, Look, Trouble, Upd
 use crate::shares::Shares;
 
 pub const TITLE_HEIGHT: f32 = 44.;
-pub const BAND_HEIGHT: f32 = 58.;
+const BAND_HEIGHT: f32 = 58.;
+/// With its buttons on a line of their own.
+const TALL_BAND_HEIGHT: f32 = 96.;
+/// Where the right part of the window is narrower than this, the words and the buttons of a band
+/// do not fit beside each other, and the title bar leaves out what can be left out.
+const TIGHT: f32 = 560.;
 /// Narrower than this the column hides by itself and opens over the terminals.
 const COLUMN_FROM: f32 = 860.;
 const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
@@ -101,6 +108,11 @@ pub struct Shell {
     /// The code for a new browser, and its number.
     pub code: Option<(String, u64)>,
     pub open: Option<Open>,
+    /// Places where a program is being started, by project; without a pane it is a project that
+    /// has none yet. A second click does not start a second one there.
+    starting: HashSet<(String, Option<PaneId>)>,
+    /// The question that was answered last, as it was then: a second click is not another answer.
+    pub decided: Option<Question>,
     /// A project being opened, so that a second click does not open it twice.
     opening: Option<String>,
     pub views: HashMap<String, (Entity<TerminalView>, Subscription)>,
@@ -128,6 +140,9 @@ pub struct Shell {
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
     pub drag: Option<SplitHandle>,
+    /// Many tabs are scrolled; the one in front is brought into sight once.
+    pub tabs: ScrollHandle,
+    pub tab_in_sight: Cell<Option<usize>>,
     /// Terminals by id, also ended ones that are still in a pane.
     pub known: HashMap<String, SessionView>,
     /// The layouts as the service has them, by project.
@@ -294,6 +309,8 @@ impl Shell {
             shares: Shares::default(),
             code: None,
             open: None,
+            starting: HashSet::new(),
+            decided: None,
             opening: None,
             views: HashMap::new(),
             find: None,
@@ -312,6 +329,8 @@ impl Shell {
             tree_at: 0,
             column_over: false,
             drag: None,
+            tabs: ScrollHandle::new(),
+            tab_in_sight: Cell::new(None),
             known: HashMap::new(),
             stored: HashMap::new(),
             empty_at: 0,
@@ -367,11 +386,13 @@ impl Shell {
     fn come_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Views of the time before are cut off; new ones are attached.
         self.views.clear();
-        let first = self.wanted.take().or_else(|| match &self.open {
-            Some(open) => Some(open.path.clone()),
-            None => self.last_project(),
-        });
-        match first {
+        self.open_something(window, cx);
+    }
+
+    /// What was asked for, what is open, or what was used last; else it asks for a folder.
+    pub fn open_something(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.open.as_ref().map(|open| open.path.clone());
+        match self.wanted.take().or(open).or_else(|| self.last_project()) {
             Some(path) => self.open_project(path, window, cx),
             None => self.open_first_run(window, cx),
         }
@@ -585,6 +606,7 @@ impl Shell {
     }
 
     fn on_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answered = self.look.questions.is_some();
         let list = self.look.questions.as_deref().map(questions::read).unwrap_or_default();
         let known: HashSet<String> = self.questions.iter().filter(|q| q.needs_owner()).map(|q| q.id.clone()).collect();
         for q in list.iter().filter(|q| q.needs_owner() && !known.contains(&q.id)) {
@@ -593,7 +615,8 @@ impl Shell {
             }
         }
         self.later.retain(|id, _| list.iter().any(|q| q.id == *id));
-        self.written.retain(|id, _| list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
+        // What somebody is writing outlives a moment in which the service does not say.
+        self.written.retain(|id, _| !answered || list.iter().any(|q| q.id == *id && q.state == questions::State::Asked));
         self.questions = list;
         let first = self.waiting_question().map(|q| q.id.clone());
         if self.card.as_ref().map(|(id, _)| id) != first.as_ref() {
@@ -837,17 +860,22 @@ impl Shell {
 
     /// Goes to a terminal, whatever project it is in.
     pub fn go_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(terminal) = self.terminal(id).cloned() else {
-            self.say(t(cx, "told.gone"), None, true, cx);
-            return;
-        };
+        let terminal = self.terminal(id).cloned();
+        // It may have ended and still have its last screen in a tab.
+        let here = self
+            .open
+            .as_ref()
+            .is_some_and(|o| terminal.as_ref().is_some_and(|t| o.key == t.project) || panes::tab_of(&o.layout, id).is_some());
+        if terminal.is_none() && !here {
+            return self.say(t(cx, "told.gone"), None, true, cx);
+        }
         self.column_over = false;
-        if self.open.as_ref().is_some_and(|o| o.key == terminal.project) {
+        if here {
             self.show_here(id);
             self.save_layout(window, cx);
             self.arrange(window, cx);
             self.focus_terminal(window, cx);
-        } else {
+        } else if let Some(terminal) = terminal {
             self.going_to = Some(id.to_owned());
             self.open_project(terminal.folder, window, cx);
         }
@@ -920,15 +948,32 @@ impl Shell {
         let Some(open) = &self.open else { return };
         let key = open.key.clone();
         let split_from = open.layout.active().map(|tab| tab.focus);
-        self.ask(request, window, cx, move |this, reply, window, cx| {
-            let Response::Session { session } = reply else { return };
+        let once = match place {
+            Place::Pane(pane) => Some((key.clone(), Some(pane))),
+            _ if split_from.is_none() => Some((key.clone(), None)),
+            _ => None,
+        };
+        if once.as_ref().is_some_and(|once| !self.starting.insert(once.clone())) {
+            return;
+        }
+        self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            if let Some(once) = &once {
+                this.starting.remove(once);
+            }
+            let session = match reply {
+                Ok(Response::Session { session }) => session,
+                Ok(_) => return,
+                Err(code) => return this.say_refusal(&code, cx),
+            };
             let Ok(id) = SessionId::parse(&session.id) else { return };
             // The person may have gone to another project meanwhile; the terminal runs there.
             let Some(open) = this.open.as_mut().filter(|o| o.key == key) else { return };
             let layout = &mut open.layout;
             let fresh = layout.tabs.len() + 1;
+            let there = |pane: PaneId| layout.tabs.iter().flat_map(panes::panes).any(|(p, _)| p == pane);
             let pane = match (place, split_from) {
-                (Place::Pane(pane), _) => Some(pane),
+                // Closed meanwhile: what runs gets a tab.
+                (Place::Pane(pane), _) => Some(pane).filter(|pane| there(*pane)),
                 (Place::Right, Some(from)) => layout.split(from, SplitDir::SideBySide),
                 (Place::Below, Some(from)) => layout.split(from, SplitDir::Stacked),
                 _ => None,
@@ -1080,16 +1125,35 @@ impl Shell {
         self.settings.column && !Self::narrow(window)
     }
 
+    /// Of the window without the column.
+    pub fn main_width(&self, window: &Window) -> f32 {
+        Self::width(window) - if self.column_beside(window) { Self::column_width(window) } else { 0. }
+    }
+
+    pub fn is_tight(&self, window: &Window) -> bool {
+        self.main_width(window) < TIGHT
+    }
+
+    /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
         self.open.is_some() && (matches!(self.service, Service::Down(..)) || self.has_new_app() || self.offers())
     }
 
+    /// The height of the line over the terminals; 0 while there is none.
+    pub fn band_height(&self, window: &Window) -> f32 {
+        match (self.has_band(), self.is_tight(window)) {
+            (false, _) => 0.,
+            (true, false) => BAND_HEIGHT,
+            (true, true) => TALL_BAND_HEIGHT,
+        }
+    }
+
     /// The panes' area, in pixels of the window's right part.
     pub fn panes_area(&self, window: &Window) -> Rect {
-        let left = if self.column_beside(window) { Self::column_width(window) } else { 0. };
-        let top = TITLE_HEIGHT + if self.has_band() { BAND_HEIGHT } else { 0. };
+        let width = self.main_width(window);
+        let top = TITLE_HEIGHT + self.band_height(window);
         let whole = |v: f32| (v * Self::scale(window)).clamp(1., 60_000.) as u16;
-        Rect { x: 0, y: 0, width: whole(Self::width(window) - left), height: whole(Self::height(window) - top) }
+        Rect { x: 0, y: 0, width: whole(width), height: whole(Self::height(window) - top) }
     }
 
     /// The panes on the screen and where they are.
@@ -1181,10 +1245,10 @@ impl Shell {
             Command::FocusTree => {
                 self.show_column(window, cx);
                 let here = self.current();
-                let at = self
-                    .tree_rows()
-                    .iter()
-                    .position(|r| matches!(r, weavr_app_model::tree::Row::Terminal(t) if Some(&t.id) == here.as_ref()));
+                let at = self.tree_rows().iter().position(|row| match row {
+                    Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => Some(id) == here.as_ref(),
+                    _ => false,
+                });
                 self.tree_at = at.unwrap_or(0);
                 window.focus(&self.tree_focus.clone(), cx);
             }

@@ -347,3 +347,9 @@ pub fn end(fake: &Fake, n: u8, how: End) {
     *attach.screen.ended.lock().unwrap() = Some(how);
     attach.dirty.send(()).unwrap();
 }
+
+/// Longer than the time after its end in which Enter does nothing.
+pub fn a_while_later(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(weavr_app::ui::terminal::NOT_AGAIN);
+}

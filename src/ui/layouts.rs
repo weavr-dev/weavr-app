@@ -154,6 +154,23 @@ impl Shell {
         true
     }
 
+    /// Asks what is known of the terminals in the open project, also of those that ended.
+    pub fn learn_ended(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
+        let Some(path) = self.open.as_ref().map(|open| open.path.clone()) else { return };
+        self.try_ask(self::open(path), window, cx, |this, reply, window, cx| match workspace(reply) {
+            Ok(found) => {
+                this.learn(found.sessions);
+                then(this, window, cx);
+            }
+            Err(code) => this.say_refusal(&code, cx),
+        });
+    }
+
     fn shows_ended(&self, cx: &Context<Self>) -> bool {
         self.views.values().any(|(view, _)| view.read(cx).end().is_some())
     }

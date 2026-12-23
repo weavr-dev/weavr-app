@@ -1,12 +1,12 @@
 //! New versions of Weavr: a page of the settings, and the band that says that a new app is
 //! installed. The local service looks, checks and installs, also the app itself; this only asks and shows.
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use weavr_client::{Request, Response, UpdateView};
 
 use super::column::ago;
 use super::parts::{Kind, button, cut, icon, small, wrap};
 use super::settings_view::{note, setting, switch};
-use super::shell::{BAND_HEIGHT, Shell, now_ms, refusal};
+use super::shell::{Shell, now_ms, refusal};
 use super::style::{c, t, tf, theme, u};
 use crate::program::BUILD;
 
@@ -24,6 +24,8 @@ pub struct Updates {
     pub doing: Option<Doing>,
     /// Why the service said nothing.
     trouble: Option<SharedString>,
+    /// The build of the app that the service installed; only its answer to that says so.
+    installed: Option<String>,
     /// The build of the app that lies where this one was started from, if it is another one.
     pub app: Option<String>,
     /// The band was put aside; the page still says it.
@@ -66,7 +68,11 @@ impl Shell {
                 this.updates.doing = None;
             }
             match reply {
-                Ok(Response::Update(view)) => this.updates.known = Some(*view),
+                Ok(Response::Update(view)) => {
+                    let app = view.app.clone().filter(|app| app != BUILD);
+                    this.updates.installed = app.or(this.updates.installed.take());
+                    this.updates.known = Some(*view);
+                }
                 Ok(_) => {}
                 Err(code) => this.updates.trouble = Some(refusal(&code, cx)),
             }
@@ -94,6 +100,10 @@ impl Shell {
             let again = self.reopen_button(cx);
             let words = wrap(tf(cx, "updates.app_ready", &[("build", app)])).flex_1();
             page = page.child(div().py(u(8.)).flex().items_center().gap(u(12.)).child(words).children(again));
+        }
+        // Beside this program, or where another copy of the app is.
+        if let Some(app) = self.updates.installed.as_ref().filter(|app| self.updates.app.as_ref() != Some(app)) {
+            page = page.child(note(tf(cx, "updates.app_installed", &[("build", app)]), cx));
         }
         if !known.running.is_empty() {
             page = page.child(version("updates.service", &known.running, cx));
@@ -160,7 +170,7 @@ impl Shell {
     }
 
     /// A calm line over the terminals; it takes no keyboard and hides nothing.
-    pub fn draw_new_app(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn draw_new_app(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
         let again = self.reopen_button(cx)?;
         let later = button("reopen-later", t(cx, "questions.later"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -168,13 +178,10 @@ impl Shell {
             cx.notify();
         }));
         let words = div()
-            .flex_1()
-            .min_w_0()
             .child(cut(t(cx, "updates.band")).font_weight(FontWeight::SEMIBOLD))
             .child(cut(t(cx, "updates.band_what")).text_color(c(t_.muted)));
-        let band = div().h(u(BAND_HEIGHT)).flex_none().px(u(16.)).flex().items_center().gap(u(12.)).bg(c(t_.raised));
         let sign = icon("sign-done", 18., c(t_.accent));
-        Some(band.border_b_2().border_color(c(t_.accent)).child(sign).child(words).child(later).child(again))
+        Some(self.band(t_.accent, sign, t(cx, "updates.band"), words, vec![later.into_any_element(), again], window, cx))
     }
 }
 

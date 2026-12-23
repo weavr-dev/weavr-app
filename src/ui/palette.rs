@@ -10,7 +10,7 @@ use weavr_app_model::watch::Mark;
 
 use super::field::Field;
 use super::overlay::Overlay;
-use super::parts::{cut, icon, line, sign, small, wrap};
+use super::parts::{cut, icon, line, said_chosen, sign, small, wrap};
 use super::shell::Shell;
 use super::style::{c, t, theme, u};
 
@@ -189,6 +189,10 @@ impl Shell {
                     .children(rows)
                     .children(nothing),
             )
+            .children(items.get(palette.at).map(|item| {
+                let parts = [&item.label, &item.detail].into_iter().filter(|part| !part.is_empty()).map(|part| part.as_ref());
+                said_chosen(parts.collect::<Vec<_>>().join(", "))
+            }))
             .child(hints(&["hint.choose", "hint.do", "hint.close"], cx))
     }
 }
@@ -232,7 +236,11 @@ pub fn row(index: usize, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
         .rounded(u(4.))
         .cursor_pointer()
         .hover(|d| d.bg(c(t_.select)))
-        .when(chosen, |d| d.bg(c(t_.select)).child(div().absolute().left_0().top(u(5.)).bottom(u(5.)).w(u(3.)).bg(c(t_.accent))))
+        .when(chosen, |d| {
+            d.aria_active_descendant()
+                .bg(c(t_.select))
+                .child(div().absolute().left_0().top(u(5.)).bottom(u(5.)).w(u(3.)).bg(c(t_.accent)))
+        })
 }
 
 /// The keys that work here, small, at the bottom of a list.

@@ -9,7 +9,7 @@ use weavr_client::{QuestionWay, Request};
 use super::asked_view::{self, part};
 use super::field::Field;
 use super::overlay::{Overlay, QuestionsPanel};
-use super::parts::{Kind, button, cut, icon, line, small, wrap};
+use super::parts::{Kind, button, cut, icon, line, said, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::style::{c, t, tf, theme, u};
 
@@ -52,9 +52,17 @@ impl Shell {
     /// Says yes or no, unless the question has just appeared or is another one by now.
     fn decide(&mut self, since: Instant, seen: &Question, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.questions.iter().any(|q| q == seen);
-        if since.elapsed() >= NOT_YET && same {
-            self.ask(request, window, cx, |_, _, _, _| {});
+        // The next list may still have it as it was.
+        if since.elapsed() < NOT_YET || !same || self.decided.as_ref() == Some(seen) {
+            return;
         }
+        self.decided = Some(seen.clone());
+        self.try_ask(request, window, cx, |this, reply, _, cx| {
+            if let Err(code) = reply {
+                this.decided = None;
+                this.say_refusal(&code, cx);
+            }
+        });
     }
 
     /// Opens the field for an answer of the owner's own.
@@ -67,8 +75,7 @@ impl Shell {
     }
 
     /// Who, from which computer, for which terminal, may do what, until when.
-    fn draw_facts(&self, q: &Question, cx: &Context<Self>) -> Div {
-        let t_ = theme(cx);
+    fn facts(&self, q: &Question, cx: &gpui::App) -> [(SharedString, SharedString); 5] {
         let project = self.terminal(&q.terminal_id).map(|x| self.project_of(x));
         let known = |s: &str| if s.trim().is_empty() { t(cx, "questions.unknown") } else { SharedString::from(s.to_owned()) };
         let terminal = match &project {
@@ -76,15 +83,26 @@ impl Shell {
             None => known(&q.terminal),
         };
         let ends = if q.expires_ms > 0 { left(q.expires_ms - now_ms(), cx) } else { t(cx, "questions.unknown") };
-        let mut facts = small(cx).text_color(c(t_.text));
-        for (key, value) in [
+        let facts = [
             ("questions.from", known(&q.from)),
             ("questions.device", known(&q.device)),
             ("questions.for", terminal),
             ("questions.may", t(cx, "questions.ask_agent")),
             ("questions.ends", ends),
-        ] {
-            let name = div().w(u(84.)).flex_none().text_color(c(t_.muted)).child(wrap(t(cx, key)));
+        ];
+        facts.map(|(key, value)| (t(cx, key), value))
+    }
+
+    /// The same for a screen reader.
+    pub fn facts_said(&self, q: &Question, cx: &gpui::App) -> String {
+        self.facts(q, cx).map(|(name, value)| format!("{name}: {value}")).join(". ")
+    }
+
+    fn draw_facts(&self, q: &Question, cx: &Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let mut facts = small(cx).text_color(c(t_.text));
+        for (name, value) in self.facts(q, cx) {
+            let name = div().w(u(84.)).flex_none().text_color(c(t_.muted)).child(wrap(name));
             facts = facts.child(div().flex().line_height(u(19.)).child(name).child(cut(value).flex_1()));
         }
         facts
@@ -100,7 +118,7 @@ impl Shell {
         let (_, since) = self.card.clone()?;
         let q = self.waiting_question()?.clone();
         let waiting = self.questions.iter().filter(|q| q.needs_owner()).count();
-        let title = if q.state == State::Asked { "questions.question_from" } else { "questions.answer_for" };
+        let title = title_of(&q, cx);
         let short = q.text.chars().count() <= CARD_LETTERS && q.text.lines().count() <= CARD_LINES;
         let can_accept = short && q.can_be_accepted();
         let text = if short { q.text.clone() } else { q.text.chars().take(CARD_LETTERS).collect::<String>() + "…" };
@@ -137,7 +155,7 @@ impl Shell {
         }
 
         let head = div().flex().items_center().gap(u(8.)).mb(u(10.)).child(icon("question", 16., c(t_.warning)));
-        let head = head.child(cut(tf(cx, title, &[("who", &q.from)])).flex_1().font_weight(FontWeight::SEMIBOLD));
+        let head = head.child(cut(title).flex_1().font_weight(FontWeight::SEMIBOLD));
         let more =
             (waiting > 1).then(|| small(cx).flex_none().child(wrap(tf(cx, "questions.of", &[("n", &waiting.to_string())]))));
         let card = div().w(u(380.)).max_w_full().px(u(16.)).py(u(14.)).child(head.children(more)).child(self.draw_facts(&q, cx));
@@ -202,8 +220,11 @@ impl Shell {
             State::Ended(_, why) => why.clone().map(SharedString::from),
             _ => None,
         };
-        let mut content = div()
-            .id("question")
+        // What changes by itself, the time that is left, is not said again and again.
+        let words = [Some(title_of(q, cx)), Some(q.text.clone().into()), answer.clone().map(Into::into), below.clone()];
+        let words = words.into_iter().flatten().collect::<Vec<SharedString>>().join(" ");
+        let mut content = said(div().id("question"), words)
+            .aria_description(self.facts_said(q, cx))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -285,6 +306,11 @@ impl Shell {
 
 fn card_button(id: &'static str, key: &str, cx: &gpui::App) -> gpui::Stateful<Div> {
     button(id, t(cx, key), Kind::Plain, cx)
+}
+
+pub fn title_of(q: &Question, cx: &gpui::App) -> SharedString {
+    let title = if q.state == State::Asked { "questions.question_from" } else { "questions.answer_for" };
+    tf(cx, title, &[("who", &q.from)])
 }
 
 /// What a yes will do.
