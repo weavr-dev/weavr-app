@@ -15,7 +15,8 @@ use weavr_app_model::theme::Theme;
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
 use super::style::{c, mono_font, mono_size, theme};
-use crate::link::{Attachment, End, Screen, Send, cells};
+use crate::last_screen;
+use crate::link::{Attachment, End, HISTORY, Screen, Send, cells};
 
 const PADDING: Pixels = px(10.);
 
@@ -316,8 +317,17 @@ impl TerminalView {
         if self.grid != (cols, rows) {
             self.grid = (cols, rows);
             self.selection = None;
-            self.screen.parser().screen_mut().set_size(cells(rows), cells(cols));
-            let _ = self.send.send(Send::Resize(cols, rows));
+            if self.end().is_none() {
+                self.screen.parser().screen_mut().set_size(cells(rows), cells(cols));
+                let _ = self.send.send(Send::Resize(cols, rows));
+            }
+        }
+        // Also when it ended just now, or was drawn for a pane of another height.
+        if self.end().is_some() {
+            let mut parser = self.screen.parser();
+            if parser.screen().size().0 != cells(rows) {
+                last_screen::lay_out(&mut parser, cells(rows), HISTORY);
+            }
         }
     }
 

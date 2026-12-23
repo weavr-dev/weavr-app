@@ -349,18 +349,48 @@ impl Shell {
                 &[("n", &scrolled.to_string())],
             ))
         });
-        let ended = end.map(|end| {
-            let text = match end {
-                End::Exited(Some(code)) => tf(cx, "pane.ended_code", &[("code", &code.to_string())]),
-                End::Exited(None) => t(cx, "pane.ended"),
-                End::CutOff => t(cx, "pane.cut_off"),
-            };
-            div().flex_none().px(u(12.)).py(u(8.)).bg(c(t_.raised)).border_t_1().border_color(c(t_.border)).child(text)
-        });
+        let ended = end.map(|end| self.draw_ended(&id, pane, end, focused, cx));
         frame
             .child(self.draw_header(&id, pane, focused, cx))
             .child(div().flex_1().min_h_0().relative().child(view).children(above))
             .children(ended)
+    }
+
+    /// Under the last screen of a program: how it ended, and what can be done now.
+    fn draw_ended(&self, id: &str, pane: PaneId, end: End, focused: bool, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let (text, again) = match end {
+            End::Exited(code) => {
+                let text = match code {
+                    Some(code) => tf(cx, "pane.ended_code", &[("code", &code.to_string())]),
+                    None => t(cx, "pane.ended"),
+                };
+                (text, self.can_start_again(id).then_some("pane.start_again"))
+            }
+            End::CutOff => (t(cx, "pane.cut_off"), Some("pane.look_again")),
+        };
+        let words = div().flex_1().min_w(u(130.)).child(wrap(text));
+        let words = words.children((focused && again.is_some()).then(|| small(cx).child(wrap(t(cx, "pane.enter_too")))));
+        let again = again.map(|key| {
+            let id = id.to_owned();
+            button(("again", pane.0 as usize), t(cx, key), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.focus_pane(pane, window, cx);
+                    this.start_again(&id, window, cx);
+                },
+            ))
+        });
+        let close = button(("close-ended", pane.0 as usize), t(cx, "button.close"), Kind::Plain, cx).h(u(26.));
+        let close = close.on_click(cx.listener(move |this, _, window, cx| {
+            this.focus_pane(pane, window, cx);
+            this.run(Command::ClosePane, window, cx);
+        }));
+        let bar = div().flex_none().px(u(12.)).py(u(7.)).flex().flex_wrap().items_center().gap(u(8.));
+        bar.bg(c(t_.raised))
+            .border_t_1()
+            .border_color(c(t_.border))
+            .child(words)
+            .child(div().flex().gap(u(8.)).children(again).child(close))
     }
 
     fn draw_header(&self, id: &str, pane: PaneId, focused: bool, cx: &mut Context<Self>) -> Div {

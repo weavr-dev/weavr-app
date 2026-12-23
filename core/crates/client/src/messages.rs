@@ -11,6 +11,7 @@ use weavr_types::{
 
 use crate::account::Account;
 use crate::grants::Held;
+use crate::watched::{QuestionView, StageView};
 
 /// Version of the local protocol. A daemon refuses clients of another version (WR-CODE-13).
 pub const PROTOCOL: u32 = 1;
@@ -18,7 +19,13 @@ pub const PROTOCOL: u32 = 1;
 /// What this build's service can be asked, as a number: it rises by one whenever a request is
 /// added that a surface relies on. Within one [`PROTOCOL`] requests are only ever added, so a
 /// service with a lower number still answers everything it knows. 0: from before the number.
-pub const CONTRACT: u32 = 1;
+///
+/// 2: [`Request::Stages`], [`Request::Questions`]; what a [`SessionView`] was started with;
+/// `empty` in [`Request::OpenWorkspace`]; revisions of layouts.
+///
+/// 3: last screens: [`Request::Attach`] to a session that ended, `ended` in
+/// [`Request::OpenWorkspace`].
+pub const CONTRACT: u32 = 3;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,7 +81,9 @@ pub enum Request {
         target: String,
         description: String,
     },
-    /// Turns the connection into a view of one session (PR-3).
+    /// Turns the connection into a view of one session (PR-3). A running one comes first, then
+    /// the last one that ended by itself and whose last screen is still there: its stream is the
+    /// size it was drawn for, that screen, and [`Response::Ended`].
     Attach {
         target: String,
         cols: u16,
@@ -91,6 +100,14 @@ pub enum Request {
         path: PathBuf,
         cols: u16,
         rows: u16,
+        /// A folder that is not stored yet begins without a shell.
+        #[serde(default)]
+        empty: bool,
+        /// Panes also keep sessions that ended by themselves and whose last screen is still
+        /// there; `sessions` has them too, and [`Request::Attach`] shows it. Otherwise such
+        /// panes are emptied, here and in the stored layout.
+        #[serde(default)]
+        ended: bool,
     },
     ListWorkspaces,
     /// Names a stored workspace; an empty title returns it to its folder's name.
@@ -105,6 +122,11 @@ pub enum Request {
     SaveLayout {
         path: PathBuf,
         layout: Layout,
+        /// The revision this layout was made from. The reply is then
+        /// [`Response::LayoutSaved`], or the error `layout_changed` when another one is stored
+        /// by now. `None`: the last one wins, and the reply is [`Response::Saved`].
+        #[serde(default)]
+        revision: Option<u64>,
     },
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
@@ -134,11 +156,15 @@ pub enum Request {
     /// teammate's (`adapter-3` K-8).
     MayAsk,
     /// What the agents in the running sessions are doing, read from their screens
-    /// (`adapter-2`); the reply holds stages and what each still runs in the background, with
-    /// its name, never other screen text (A-7).
-    AgentStages,
+    /// (`adapter-2`); [`Response::Stages`] has stages and what each still runs in the
+    /// background, with its name, never other screen text (A-7).
+    Stages,
     /// Teammates' questions that wait for the owner, are being answered, or ended just now
-    /// (`conversation-2`), oldest first.
+    /// (`conversation-2`), oldest first; [`Response::Questions`].
+    Questions,
+    /// As [`Request::Stages`] and [`Request::Questions`], with the same objects in
+    /// [`Response::Json`]: for surfaces from before those.
+    AgentStages,
     OpenQuestions,
     /// Asks a teammate's session (`conversation-1`); the answer arrives later.
     AskRemote {
@@ -391,6 +417,13 @@ pub struct SessionView {
     /// What it is for, in its owner's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// What was started in it, to start it again: in [`Response::Sessions`] and
+    /// [`Response::Workspace`], and when attaching. `None`: the default shell, or not told. The
+    /// arguments can hold private things: a surface does not print them unasked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,11 +458,18 @@ pub enum Response {
         path: PathBuf,
         layout: Box<Layout>,
         sessions: Vec<SessionView>,
+        /// Tells this layout from every other one. 0: from a service before it.
+        #[serde(default)]
+        revision: u64,
     },
     Workspaces {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
+    /// The layout is stored; `revision` is the one to name next time.
+    LayoutSaved {
+        revision: u64,
+    },
     /// During an attach: the session's process ended.
     Ended {
         exit_code: Option<i32>,
@@ -503,6 +543,12 @@ pub enum Response {
     },
     Shares {
         shares: Vec<Held>,
+    },
+    Stages {
+        stages: Vec<StageView>,
+    },
+    Questions {
+        questions: Vec<QuestionView>,
     },
     Agents {
         agents: Vec<AgentView>,

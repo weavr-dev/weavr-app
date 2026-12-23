@@ -39,6 +39,7 @@ default-run = "weavr-app"
 # Before version 1 every release may break; moving to another one is a change of its own.
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
+serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"
 tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "macros"] }

@@ -422,7 +422,7 @@ impl Shell {
             Some(Overlay::Dialog(_)) => self.dialog_key(key, window, cx),
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
-            Some(Overlay::Questions(_)) => self.questions_key(key, cx),
+            Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
         }

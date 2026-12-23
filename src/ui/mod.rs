@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod field;
 pub mod frame;
 pub mod keys;
+pub mod layouts;
 pub mod mouse;
 pub mod overlay;
 pub mod palette;

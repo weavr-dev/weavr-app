@@ -6,6 +6,17 @@ use crate::text::printable;
 /// So many are shown, the newest first; the core keeps all.
 const SHOWN: usize = 50;
 
+/// Who answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// The agent open in the terminal.
+    Agent,
+    /// A separate read-only run.
+    Apart,
+    /// The terminal's owner, without an agent.
+    Owner,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     OnItsWay,
@@ -15,8 +26,7 @@ pub enum State {
     WaitsForOwner,
     Answered {
         text: String,
-        /// By a separate read-only run, not by the agent open in the terminal.
-        apart: bool,
+        by: By,
     },
     /// It ended without an answer: the text that says how.
     Ended(&'static str),
@@ -47,7 +57,11 @@ pub fn one(value: &Value) -> Option<Asked> {
         "pending_approval" => State::WaitsForOwner,
         "answered" => State::Answered {
             text: text("answer"),
-            apart: matches!(value["source"].as_str(), Some("separate_call" | "selected_summary")),
+            by: match value["source"].as_str() {
+                Some("owner") => By::Owner,
+                Some("separate_call" | "selected_summary") => By::Apart,
+                _ => By::Agent,
+            },
         },
         "declined" => State::Ended("asked.declined"),
         "cancelled" => State::Ended("asked.cancelled"),

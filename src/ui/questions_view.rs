@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*};
-use weavr_app_model::questions::{Question, State, Way};
-use weavr_client::Request;
+use weavr_app_model::questions::{Question, State};
+use weavr_client::{QuestionWay, Request};
 
 use super::asked_view::{self, part};
+use super::field::Field;
 use super::overlay::{Overlay, QuestionsPanel};
 use super::parts::{Kind, button, cut, icon, line, small, wrap};
 use super::shell::{Shell, now_ms};
@@ -20,7 +21,7 @@ const CARD_LETTERS: usize = 240;
 const CARD_LINES: usize = 5;
 
 impl Shell {
-    pub fn questions_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    pub fn questions_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mine = self.asked.iter().map(|a| &a.id);
         let ids: Vec<String> = self.questions.iter().map(|q| &q.id).chain(mine).cloned().collect();
         let Some(Overlay::Questions(panel)) = &mut self.overlay else { return false };
@@ -35,6 +36,7 @@ impl Shell {
             self.unread.remove(id);
         }
         *panel = QuestionsPanel { chosen: ids.get(next).cloned(), since: Instant::now() };
+        window.focus(&self.panel.clone(), cx);
         cx.notify();
         true
     }
@@ -55,6 +57,15 @@ impl Shell {
         if since.elapsed() >= NOT_YET && same {
             self.ask(request, window, cx, |_, _, _, _| {});
         }
+    }
+
+    /// Opens the field for an answer that no agent can give.
+    pub fn write_answer(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let new = || cx.new(|cx| Field::new(t(cx, "questions.your_answer"), SharedString::default(), "", false, cx));
+        let field = self.written.get(id).cloned().unwrap_or_else(new);
+        self.written.insert(id.to_owned(), field.clone());
+        self.open_questions(Some(id.to_owned()), window, cx);
+        window.focus(&field.read(cx).focus.clone(), cx);
     }
 
     /// Who, from which computer, for which terminal, may do what, until when.
@@ -108,7 +119,10 @@ impl Shell {
                 },
             )));
         }
-        buttons = buttons.child(if can_accept {
+        buttons = buttons.child(if q.can_be_written() {
+            card_button("card-write", "questions.write", cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.write_answer(&read, window, cx)))
+        } else if can_accept {
             card_button("card-accept", "questions.accept", cx).on_click(cx.listener(move |this, _, window, cx| {
                 this.decide(since, &yes, Request::InboxAccept { request_id: yes.id.clone() }, window, cx);
             }))
@@ -122,7 +136,7 @@ impl Shell {
         let more =
             (waiting > 1).then(|| small(cx).flex_none().child(wrap(tf(cx, "questions.of", &[("n", &waiting.to_string())]))));
         let card = div().w(u(380.)).max_w_full().px(u(16.)).py(u(14.)).child(head.children(more)).child(self.draw_facts(&q, cx));
-        let consequence = can_accept.then(|| small(cx).child(wrap(way(&q, cx))));
+        let consequence = (can_accept || q.can_be_written()).then(|| small(cx).child(wrap(way(&q, cx))));
         Some(card.child(self.draw_text(text.into(), cx)).children(consequence).child(buttons))
     }
 
@@ -175,6 +189,7 @@ impl Shell {
             _ => None,
         };
         let below = match &q.state {
+            State::Asked if self.written.contains_key(&q.id) => Some(t(cx, "questions.cannot_take_back")),
             State::Asked => Some(way(q, cx)),
             State::Draft(_) => Some(t(cx, "questions.cannot_take_back")),
             State::Answering(_) if q.queued => Some(t(cx, "questions.queued")),
@@ -190,8 +205,23 @@ impl Shell {
             .child(self.draw_text(q.text.clone().into(), cx));
         if let Some(answer) = answer {
             content = content
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "questions.answer"))))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(wrap(t(cx, if q.by_owner { "questions.your_answer" } else { "questions.answer" }))),
+                )
                 .child(self.draw_text(answer.into(), cx));
+        }
+        let field = self.written.get(&q.id).filter(|_| q.can_be_written());
+        if let Some(field) = field {
+            let t_ = theme(cx);
+            let frame = div().h(u(34.)).px(u(10.)).flex().items_center().bg(c(t_.screen)).border_1().rounded(u(5.));
+            content = content
+                .child(div().font_weight(FontWeight::SEMIBOLD).mb(u(6.)).child(wrap(t(cx, "questions.your_answer"))))
+                .child(frame.mb(u(10.)).border_color(c(t_.accent)).child(field.clone()));
+            // The field shows one line of it; this is all that goes out.
+            let whole = field.read(cx).text().trim().to_owned();
+            content = content.children((!whole.is_empty()).then(|| self.draw_text(whole.into(), cx)));
         }
         content = content.children(below.map(|text| wrap(text).line_height(u(18.)).text_color(c(t_.muted))));
 
@@ -212,6 +242,22 @@ impl Shell {
                 })));
         }
         buttons = buttons.child(div().flex_1());
+        if q.can_be_written() {
+            let q = q.clone();
+            buttons = buttons.child(match field.cloned() {
+                None => button("write", t(cx, "questions.write"), Kind::Main, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| this.write_answer(&q.id, window, cx))),
+                Some(field) => {
+                    button("yes", t(cx, "questions.send"), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {
+                        let text = field.read(cx).text().trim().to_owned();
+                        if !text.is_empty() {
+                            let request = Request::InboxRelease { request_id: q.id.clone(), text: Some(text) };
+                            this.decide(since, &q, request, window, cx);
+                        }
+                    }))
+                }
+            });
+        }
         if is_draft || q.can_be_accepted() {
             let key = if is_draft { "questions.send" } else { "questions.accept" };
             buttons =
@@ -236,9 +282,10 @@ fn card_button(id: &'static str, key: &str, cx: &gpui::App) -> gpui::Stateful<Di
 /// What a yes will do.
 fn way(q: &Question, cx: &gpui::App) -> SharedString {
     let key = match q.way {
-        Way::Live => "questions.way_live",
-        Way::Copy => "questions.way_copy",
-        Way::None => "questions.way_none",
+        Some(QuestionWay::Live) => "questions.way_live",
+        Some(QuestionWay::Copy) => "questions.way_copy",
+        Some(QuestionWay::Yourself) => "questions.way_yourself",
+        Some(QuestionWay::None) | None => "questions.way_none",
     };
     tf(cx, key, &[("terminal", &q.terminal), ("who", &q.from)])
 }

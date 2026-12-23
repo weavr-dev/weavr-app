@@ -1,0 +1,165 @@
+//! The tabs and panes of a project as the service stores them. The terminal interface changes
+//! the same ones: a change from there is never written over unseen.
+use std::path::{Path, PathBuf};
+
+use gpui::{Context, Window};
+use weavr_client::{Request, Response, SessionView};
+use weavr_types::{Layout, workspace_key};
+
+use super::shell::Shell;
+use super::style::t;
+
+/// What is known of a project's stored layout.
+pub struct Stored {
+    /// Names it to the service; 0 for an older one, which knows no revisions.
+    revision: u64,
+    /// The layout of that revision.
+    layout: Layout,
+    /// One is on its way to the service. The next goes after it: only its reply says what that
+    /// one is made from.
+    sending: bool,
+    next: Option<Layout>,
+}
+
+/// A workspace as the service answers with it.
+struct Workspace {
+    path: PathBuf,
+    layout: Layout,
+    sessions: Vec<SessionView>,
+    revision: u64,
+}
+
+fn workspace(reply: Result<Response, String>) -> Result<Workspace, String> {
+    match reply? {
+        Response::Workspace { path, layout, sessions, revision } => Ok(Workspace { path, layout: *layout, sessions, revision }),
+        _ => Err("invalid_request".to_owned()),
+    }
+}
+
+fn open(path: PathBuf) -> Request {
+    // A new project begins with the list of what can be started; ended programs stay readable.
+    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true }
+}
+
+impl Shell {
+    /// Asks for a project's stored layout, and remembers which one it is.
+    pub fn load_layout(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, Result<(PathBuf, Layout), String>, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
+        self.try_ask(open(path), window, cx, |this, reply, window, cx| {
+            let found = workspace(reply).map(|w| {
+                this.learn(w.sessions);
+                let stored = Stored { revision: w.revision, layout: w.layout.clone(), sending: false, next: None };
+                this.stored.insert(workspace_key(&w.path), stored);
+                (w.path, w.layout)
+            });
+            then(this, found, window, cx);
+        });
+    }
+
+    /// Stores the open project's tabs and panes as they are on the screen.
+    pub fn save_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = &self.open {
+            let (path, layout) = (open.path.clone(), open.layout.clone());
+            match self.stored.get_mut(&open.key) {
+                Some(stored) if stored.sending => stored.next = Some(layout),
+                _ => self.send_layout(path, layout, window, cx),
+            }
+        }
+        self.refresh(window);
+        cx.notify();
+    }
+
+    fn send_layout(&mut self, path: PathBuf, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        let key = workspace_key(&path);
+        let revision = self.stored.get_mut(&key).map_or(0, |stored| {
+            stored.sending = true;
+            stored.revision
+        });
+        let request =
+            Request::SaveLayout { path: path.clone(), layout: layout.clone(), revision: (revision > 0).then_some(revision) };
+        self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            let stored = this.stored.get_mut(&key);
+            let next = stored.and_then(|stored| {
+                stored.sending = false;
+                if let Ok(Response::LayoutSaved { revision }) = &reply {
+                    stored.revision = *revision;
+                    stored.layout = layout.clone();
+                }
+                stored.next.take()
+            });
+            match reply {
+                Err(code) if code == "layout_changed" => this.changed_elsewhere(path, next.unwrap_or(layout), window, cx),
+                Err(code) => this.say_refusal(&code, cx),
+                Ok(_) => {
+                    if let Some(next) = next {
+                        this.send_layout(path, next, window, cx);
+                    }
+                }
+            }
+        });
+    }
+
+    /// `ours` was refused: another one is stored by now. It is shown instead, and said.
+    fn changed_elsewhere(&mut self, path: PathBuf, ours: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        let made_from = self.stored.get(&workspace_key(&path)).map(|stored| stored.layout.clone());
+        self.load_layout(path, window, cx, move |this, found, window, cx| match found {
+            // Another number for the same layout, as after an update of the service.
+            Ok((path, layout)) if Some(&layout) == made_from.as_ref() => this.send_layout(path, ours, window, cx),
+            Ok((path, layout)) => {
+                if this.show_layout(&path, layout, window, cx) {
+                    this.say(t(cx, "told.layout_changed"), None, false, cx);
+                }
+            }
+            Err(code) => this.say_refusal(&code, cx),
+        });
+    }
+
+    /// Takes over what the terminal interface may have changed meanwhile.
+    pub fn look_at_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let (key, path) = (open.key.clone(), open.path.clone());
+        let busy = |this: &Shell| this.stored.get(&key).is_some_and(|stored| stored.sending);
+        if busy(self) {
+            return;
+        }
+        self.try_ask(self::open(path), window, cx, move |this, reply, window, cx| {
+            let Ok(found) = workspace(reply) else { return };
+            let key = workspace_key(&found.path);
+            this.learn(found.sessions);
+            let Some(stored) = this.stored.get_mut(&key).filter(|stored| !stored.sending) else { return };
+            let changed = stored.layout != found.layout;
+            (stored.revision, stored.layout) = (found.revision, found.layout.clone());
+            // An older service empties the panes of what has ended: its last lines stay here.
+            if changed && (found.revision > 0 || !this.shows_ended(cx)) {
+                this.show_layout(&found.path, found.layout, window, cx);
+            }
+        });
+    }
+
+    /// Puts another layout of the open project on the screen.
+    fn show_layout(&mut self, path: &Path, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = workspace_key(path);
+        let Some(open) = self.open.as_mut().filter(|o| o.key == key && o.layout != layout) else { return false };
+        open.layout = layout;
+        self.alone = None;
+        self.arrange(window, cx);
+        if self.overlay.is_none() {
+            self.focus_terminal(window, cx);
+        }
+        true
+    }
+
+    fn shows_ended(&self, cx: &Context<Self>) -> bool {
+        self.views.values().any(|(view, _)| view.read(cx).end().is_some())
+    }
+
+    /// Keeps what sessions are called and what was started in them, also after they ended.
+    pub fn learn(&mut self, sessions: Vec<SessionView>) {
+        self.known.extend(sessions.into_iter().map(|s| (s.id.clone(), s)));
+    }
+}
