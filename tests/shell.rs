@@ -621,13 +621,6 @@ fn with_an_ended_one(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut Visu
     })
 }
 
-fn end(fake: &Fake, n: u8, how: End) {
-    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
-    attach.screen.parser().process(b"3 tests failed");
-    *attach.screen.ended.lock().unwrap() = Some(how);
-    attach.dirty.send(()).unwrap();
-}
-
 const STARTS: fn(&Request) -> bool = |r| matches!(r, Request::StartSession { .. });
 
 #[gpui::test]

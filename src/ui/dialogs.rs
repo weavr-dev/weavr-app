@@ -153,7 +153,7 @@ impl Shell {
         div()
             .child(div().flex().gap(u(8.)).child(field).children(browse))
             .children(dialog.wrong.clone().map(|wrong| wrap(wrong).mt(u(8.)).text_color(c(t_.danger))))
-            .children((!dialog.found.is_empty()).then_some(found))
+            .children((!dialog.found.is_empty()).then(|| found.child(hints(&["hint.choose", "hint.open"], cx))))
     }
 
     pub fn draw_menu(&self, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Div {
@@ -164,6 +164,7 @@ impl Shell {
                     let text = TABLE.iter().find(|e| e.command == *command).map(|e| e.text).unwrap_or_default();
                     (t(cx, text), command.shortcut())
                 }
+                MenuItem::Open(address) => (tf(cx, "link.open", &[("address", address)]), String::new()),
                 MenuItem::RenameProject(_) => (t(cx, "project.rename"), String::new()),
                 MenuItem::ForgetProject(_) => (t(cx, "project.forget"), String::new()),
             };

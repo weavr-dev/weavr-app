@@ -79,6 +79,8 @@ impl Shell {
                     .role(Role::Tree)
                     .aria_label(t(cx, "tree.name"))
                     .track_focus(&self.tree_focus)
+                    // Keys bring it the keyboard; a press on its empty part takes it from no terminal.
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -239,10 +241,14 @@ impl Shell {
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
-        let number = match terminal.tab {
-            Some(tab) => (tab + 1).to_string(),
-            None if open => "–".to_owned(),
-            None => String::new(),
+        // In words, for the number beside a project is another one: it counts terminals.
+        let elsewhere = |x: &Terminal| x.project == terminal.project && x.tab.is_some() && x.tab != terminal.tab;
+        let place = match terminal.tab {
+            Some(tab) if tab > 0 || self.terminals.iter().any(elsewhere) => {
+                Some(tf(cx, "tree.tab", &[("n", &(tab + 1).to_string())]))
+            }
+            None if open => Some(t(cx, "tree.no_tab")),
+            _ => None,
         };
         let id = terminal.id.clone();
         let agent = terminal.agent.clone();
@@ -292,7 +298,7 @@ impl Shell {
                     }),
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
-            .child(small(cx).flex_none().child(number))
+            .children(place.map(|place| small(cx).flex_none().child(wrap(place))))
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
 

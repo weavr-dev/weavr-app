@@ -6,7 +6,7 @@ The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows t
 
 ![The app in dark colours: projects and terminals on the left, one of them marked as waiting for you, and two terminals side by side](docs/pictures/agents.png)
 
-**Status: in development.** There is no release yet.
+**Status: an early version,** for Windows on x86-64. It works, and things still change. It is not signed yet, so Windows may ask before it opens the app for the first time.
 
 ## What it does
 
@@ -46,7 +46,7 @@ To try it beside a Weavr that you use, give it a home of its own: set `WEAVR_HOM
 
 ## Install and update
 
-With the first release, one line in PowerShell will install all of Weavr for the current user, without administrator rights:
+One line in PowerShell installs all of Weavr for the current user, without administrator rights:
 
 ```powershell
 powershell -c "irm https://weavr.dev/app.ps1 | iex"

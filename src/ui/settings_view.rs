@@ -146,7 +146,7 @@ impl Shell {
     }
 
     fn draw_keyboard(&self, cx: &mut Context<Self>) -> Div {
-        let mut list = div().child(note(t(cx, "keyboard.note"), cx));
+        let mut list = div().child(note(t(cx, "keyboard.note"), cx)).child(note(t(cx, "keyboard.links"), cx));
         for entry in TABLE.iter().filter(|e| !e.keys.is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
                 Command::GoToTab(_) => "Ctrl+1 – 9".to_owned(),

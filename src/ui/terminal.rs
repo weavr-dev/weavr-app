@@ -1,6 +1,7 @@
 //! One terminal: its screen, keyboard, mouse, selection and history.
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
@@ -15,13 +16,12 @@ use weavr_app_model::theme::Theme;
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
 use super::style::{c, mono_font, mono_size, theme};
+use crate::find::{Find, Lit};
 use crate::last_screen;
 use crate::link::{Attachment, End, HISTORY, Screen, Send, cells};
+use crate::links::{self, Cell, Link, OFFERED};
 
 const PADDING: Pixels = px(10.);
-
-/// Row and column.
-type Cell = (u16, u16);
 
 pub enum TerminalEvent {
     /// The keyboard came here.
@@ -29,6 +29,10 @@ pub enum TerminalEvent {
     /// The wheel was turned with Ctrl held.
     TextSize(i8),
     Menu(Point<Pixels>),
+    /// Ctrl+click on a web address.
+    Open(String),
+    /// On one that is only partly in sight.
+    OpenCut,
     /// Something was typed.
     Typed,
     /// Enter was pressed after the program had ended.
@@ -55,6 +59,11 @@ pub struct TerminalView {
     /// Text an input method is still composing.
     marked: String,
     wheel: f32,
+    pub find: Option<Find>,
+    /// A look at new output for the search is under way.
+    looking: bool,
+    /// The cells of the address under the mouse while Ctrl is held.
+    pub over_link: Vec<Cell>,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -96,6 +105,8 @@ impl TerminalView {
                     if this.end().is_some() {
                         cx.emit(TerminalEvent::Ended);
                     }
+                    this.over_link.clear();
+                    this.search_again(cx);
                     cx.notify();
                 });
                 if told.is_err() {
@@ -121,7 +132,15 @@ impl TerminalView {
             reporting: None,
             marked: String::new(),
             wheel: 0.,
+            find: None,
+            looking: false,
+            over_link: Vec::new(),
         }
+    }
+
+    /// Where its first cell is, and the size of one.
+    pub fn place(&self) -> (Point<Pixels>, Size<Pixels>) {
+        (self.bounds.origin, self.cell)
     }
 
     pub fn end(&self) -> Option<End> {
@@ -131,6 +150,94 @@ impl TerminalView {
     /// Lines the view is above the newest one.
     pub fn scrolled(&self) -> usize {
         self.screen.parser().screen().scrollback()
+    }
+
+    // ---- find ----
+
+    pub fn open_find(&mut self, cx: &mut Context<Self>) {
+        self.screen.follow(true);
+        self.selection = None;
+        let gone = self.screen.gone();
+        self.find = Some(Find::new(self.screen.parser().screen_mut(), gone, Instant::now()));
+        cx.notify();
+    }
+
+    /// The view stays where it is.
+    pub fn close_find(&mut self, cx: &mut Context<Self>) {
+        self.screen.follow(false);
+        self.find = None;
+        cx.notify();
+    }
+
+    pub fn find_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            self.screen.hold(true);
+            find.set(text, self.screen.parser().screen_mut());
+            cx.notify();
+        }
+    }
+
+    pub fn find_next(&mut self, older: bool, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            self.screen.hold(true);
+            let mut parser = self.screen.parser();
+            if find.stale {
+                find.read_again(parser.screen_mut(), self.screen.gone(), Instant::now());
+            }
+            find.step(older, parser.screen_mut());
+            cx.notify();
+        }
+    }
+
+    /// New output is searched too, but not more often than somebody can read.
+    fn search_again(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        find.stale = true;
+        let wait = find.due().saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            find.read_again(self.screen.parser().screen_mut(), self.screen.gone(), Instant::now());
+        } else if !std::mem::replace(&mut self.looking, true) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this: &mut TerminalView, cx| {
+                    this.looking = false;
+                    this.search_again(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    // ---- web addresses ----
+
+    fn link_at(&self, at: Point<Pixels>) -> Option<(Vec<Cell>, Link)> {
+        if !self.bounds.contains(&at) {
+            return None;
+        }
+        links::at(self.screen.parser().screen(), self.grid, self.cell_at(at))
+    }
+
+    /// Underlines the address at `at` when a click there would open it.
+    pub fn look_over(&mut self, at: Point<Pixels>, ctrl: bool, cx: &mut Context<Self>) {
+        let over = match ctrl.then(|| self.link_at(at)).flatten() {
+            Some((cells, Link::Whole(_))) => cells,
+            _ => Vec::new(),
+        };
+        if self.over_link != over {
+            self.over_link = over;
+            cx.notify();
+        }
+    }
+
+    /// What a menu opened at `at` offers: the address there, or else the last few in sight.
+    pub fn links_for(&self, at: Point<Pixels>) -> Vec<String> {
+        if let Some((_, Link::Whole(address))) = self.link_at(at) {
+            return vec![address];
+        }
+        let mut all = links::in_sight(self.screen.parser().screen(), self.grid);
+        all.truncate(OFFERED);
+        all
     }
 
     fn input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
@@ -144,6 +251,8 @@ impl TerminalView {
             return;
         }
         self.selection = None;
+        // Whoever types wants to see the answer, also with a search open.
+        self.screen.hold(false);
         self.screen.parser().screen_mut().set_scrollback(0);
         let _ = self.send.send(Send::Input(bytes));
         cx.emit(TerminalEvent::Typed);
@@ -208,6 +317,16 @@ impl TerminalView {
         window.focus(&self.focus, cx);
         let at = self.cell_at(ev.position);
         cx.notify();
+        // The program hears nothing of a Ctrl+click on an address; every other press is its own.
+        if ev.modifiers.control
+            && let Some((_, link)) = self.link_at(ev.position)
+        {
+            self.selection = None;
+            return cx.emit(match link {
+                Link::Whole(address) => TerminalEvent::Open(address),
+                Link::Cut => TerminalEvent::OpenCut,
+            });
+        }
         // Shift keeps the mouse for selecting.
         if !ev.modifiers.shift && self.report(Act::Press, at) {
             self.selection = None;
@@ -237,6 +356,7 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.look_over(ev.position, ev.modifiers.control && ev.pressed_button.is_none(), cx);
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -329,6 +449,10 @@ impl TerminalView {
                 last_screen::lay_out(&mut parser, cells(rows), HISTORY);
             }
         }
+        let mut parser = self.screen.parser();
+        if let Some(find) = self.find.as_mut().filter(|find| find.is_another(parser.screen())) {
+            find.read_again(parser.screen_mut(), self.screen.gone(), Instant::now());
+        }
     }
 
     fn pieces(&self, t: &Theme) -> (Vec<Piece>, Option<Cell>) {
@@ -409,6 +533,20 @@ impl TerminalView {
                 window.paint_quad(fill(area(row, left, right.saturating_sub(left)), c(t.accent).opacity(0.28)));
             }
         }
+        let lit = self.find.as_ref().map(|find| find.lit(self.screen.parser().screen())).unwrap_or_default();
+        for Lit { row, from, to, used } in lit {
+            let place = area(row, from, (to + 1).saturating_sub(from));
+            window.paint_quad(fill(place, c(t.accent).opacity(0.28)));
+            if used {
+                // Not by its colour alone.
+                window.paint_quad(gpui::outline(place, c(t.accent), gpui::BorderStyle::Solid));
+            }
+        }
+        for (row, col) in &self.over_link {
+            let cell = area(*row, *col, 1);
+            let line = Bounds::new(point(cell.left(), cell.bottom() - px(2.)), size(cell.size.width, px(1.)));
+            window.paint_quad(fill(line, c(t.accent)));
+        }
         let focused = self.focus.is_focused(window) && window.is_window_active();
         let mut under = None;
         if let Some((row, col)) = cursor.filter(|(r, col)| *r < self.grid.1 && *col < self.grid.0) {
@@ -477,7 +615,7 @@ impl Render for TerminalView {
             .bg(c(t.screen))
             .when(self.frozen, |d| d.opacity(0.65))
             .track_focus(&self.focus)
-            .cursor_text()
+            .map(|d| if self.over_link.is_empty() { d.cursor_text() } else { d.cursor_pointer() })
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(

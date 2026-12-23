@@ -14,10 +14,16 @@ const NAME: &str = "weavr-app";
 /// The licences of everything that is built in.
 pub const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/notices.txt"));
 
-/// Writes them where the person's own text viewer can open them.
+/// Writes them where the person's own text viewer can open them; whole or not at all, because
+/// another window may be doing the same.
 pub fn notices_file() -> std::io::Result<PathBuf> {
     let file = std::env::temp_dir().join("Weavr-licences.txt");
-    std::fs::write(&file, NOTICES)?;
+    if std::fs::read(&file).is_ok_and(|there| there == NOTICES.as_bytes()) {
+        return Ok(file);
+    }
+    let new = file.with_extension(format!("{}.new", std::process::id()));
+    std::fs::write(&new, NOTICES)?;
+    std::fs::rename(&new, &file).inspect_err(|_| drop(std::fs::remove_file(&new)))?;
     Ok(file)
 }
 

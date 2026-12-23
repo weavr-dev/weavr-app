@@ -36,6 +36,8 @@ pub enum MenuItem {
     Run(Command),
     RenameProject(PathBuf),
     ForgetProject(PathBuf),
+    /// A web address in a terminal.
+    Open(String),
 }
 
 /// What a dialog with one field is for.
@@ -153,7 +155,7 @@ impl Shell {
     }
 
     pub fn open_terminal_menu(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut commands = vec![Command::Paste, Command::SplitRight, Command::SplitBelow, Command::Alone];
+        let mut commands = vec![Command::Paste, Command::Find, Command::SplitRight, Command::SplitBelow, Command::Alone];
         if self.terminal(id).is_some() {
             commands.extend([
                 Command::RenameTerminal,
@@ -163,9 +165,13 @@ impl Shell {
                 Command::EndProgram,
             ]);
         } else {
-            commands = vec![Command::ClosePane];
+            commands = vec![Command::Find, Command::ClosePane];
         }
-        self.open_menu(commands.into_iter().map(MenuItem::Run).collect(), at, window, cx);
+        let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
+        let mut items: Vec<_> = commands.into_iter().map(MenuItem::Run).collect();
+        let place = items.iter().position(|i| *i == MenuItem::Run(Command::SplitRight)).unwrap_or(0);
+        items.splice(place..place, links.into_iter().map(MenuItem::Open));
+        self.open_menu(items, at, window, cx);
     }
 
     fn open_dialog(
@@ -216,6 +222,7 @@ impl Shell {
     /// Looks for folders while a path is typed, away from the interface: a disk can be slow.
     pub fn hear_field(&mut self, field: &Entity<Field>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(field, window, |this, field, _: &FieldEvent, window, cx| {
+            let room = if this.first.is_some() { Self::first_page(window).folders } else { usize::MAX };
             let typed = field.read(cx).text().to_owned();
             let Some(dialog) = this.dialog_mut() else { return };
             dialog.wrong = None;
@@ -230,6 +237,7 @@ impl Shell {
                 let _ = this.update(cx, |this: &mut Shell, cx| {
                     if let Some(dialog) = this.dialog_mut().filter(|d| d.field.read(cx).text() == typed) {
                         dialog.found = found;
+                        dialog.found.truncate(room);
                     }
                     cx.notify();
                 });
@@ -354,6 +362,8 @@ impl Shell {
         let terminal_has_it = self.overlay.is_none() && self.views.values().any(|(v, _)| v.read(cx).focus.is_focused(window));
         let taken = if self.overlay.is_some() {
             plain && self.overlay_key(ev, window, cx)
+        } else if self.finding(window, cx) {
+            plain && self.find_key(&ev.keystroke.key, m.shift, window, cx)
         } else if self.tree_focus.is_focused(window) {
             plain && self.tree_key(ev, window, cx)
         } else if !terminal_has_it {
@@ -484,6 +494,7 @@ impl Shell {
         self.close_overlay(window, cx);
         match item {
             MenuItem::Run(command) => self.run(command, window, cx),
+            MenuItem::Open(address) => self.open_link(&address, cx),
             MenuItem::RenameProject(path) => {
                 let key = weavr_types::workspace_key(&path);
                 let name = self.projects().into_iter().find(|p| p.key == key).map(|p| p.name).unwrap_or_default();
@@ -537,7 +548,11 @@ impl Shell {
                         self.first = None;
                         self.open_project(path, window, cx);
                     }
-                    None => dialog.wrong = Some(t(cx, "project.no_folder")),
+                    None if dialog.found.is_empty() => dialog.wrong = Some(t(cx, "project.no_folder")),
+                    None => {
+                        dialog.at = dialog.at.or(Some(0));
+                        dialog.wrong = Some(t(cx, "project.which"));
+                    }
                 }
                 cx.notify();
                 return;

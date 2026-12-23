@@ -202,6 +202,7 @@ fn row_of(items: &[Item], at: usize) -> usize {
 fn picture(command: Command) -> &'static str {
     match command {
         Command::NewTerminal | Command::NewShellTab => "plus",
+        Command::Find => "find",
         Command::SplitRight | Command::SplitBelow | Command::Alone => "split",
         Command::Share => "shared",
         Command::OpenProject => "folder",

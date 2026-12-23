@@ -78,6 +78,14 @@ public class Keys {
   static void M(uint flags, int data) { Guard(); var i = new IN[1]; i[0].type = 0; i[0].m.flags = flags; i[0].m.data = (uint)data; SendInput(1, i, Marshal.SizeOf(typeof(IN))); Thread.Sleep(30); }
   static void At(int x, int y) { SetProcessDpiAwarenessContext((IntPtr)(-4)); R r; GetWindowRect(Win, out r); Guard(); SetCursorPos(r.l + x, r.t + y); Thread.Sleep(30); }
   public static void Click(int x, int y) { At(x, y); M(2, 0); M(4, 0); }
+  public static void RightClick(int x, int y) { At(x, y); M(8, 0); M(16, 0); }
+  // With Ctrl held: moves there, and clicks if asked to.
+  public static void Ctrl(int x, int y, bool click) {
+    uint p; var hkl = GetKeyboardLayout(GetWindowThreadProcessId(Win, out p));
+    At(x - 3, y); One(0xA2, false, hkl); Thread.Sleep(60);
+    try { At(x, y); M(1, 0); Thread.Sleep(200); if (click) { M(2, 0); M(4, 0); } else Thread.Sleep(1500); }
+    finally { One(0xA2, true, hkl); }
+  }
   public static void Drag(int x, int y, int x2, int y2) { At(x, y); M(2, 0); At((x+x2)/2, (y+y2)/2); M(1, 0); At(x2, y2); M(1, 0); M(4, 0); }
   public static void Wheel(int x, int y, int notches) { At(x, y); for (int n = 0; n < Math.Abs(notches); n++) M(0x800, 120 * Math.Sign(notches)); }
   public static void Size(int w, int g) { SetWindowPos(Win, IntPtr.Zero, 0, 0, w, g, 0x16); }
@@ -94,9 +102,13 @@ foreach ($line in Get-Content $StepsFile -Encoding utf8) {
     'vk' { $n = $rest -split ' '; [Keys]::Vk([Convert]::ToUInt32($n[0], 16), [int]$n[1]) }
     'wait' { Start-Sleep -Milliseconds ([int]$rest) }
     'click' { $n = $rest -split ' '; [Keys]::Click($n[0], $n[1]) }
+    'rclick' { $n = $rest -split ' '; [Keys]::RightClick($n[0], $n[1]) }
+    'ctrlclick' { $n = $rest -split ' '; [Keys]::Ctrl($n[0], $n[1], $true) }
+    'ctrlover' { $n = $rest -split ' '; [Keys]::Ctrl($n[0], $n[1], $false) }
     'drag' { $n = $rest -split ' '; [Keys]::Drag($n[0], $n[1], $n[2], $n[3]) }
     'wheel' { $n = $rest -split ' '; [Keys]::Wheel($n[0], $n[1], $n[2]) }
     'size' { $n = $rest -split ' '; [Keys]::Size($n[0], $n[1]) }
+    default { throw "no such step: $verb" }
   }
 }
 'done'

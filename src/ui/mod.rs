@@ -2,6 +2,7 @@ pub mod asked_view;
 pub mod column;
 pub mod dialogs;
 pub mod field;
+pub mod find_view;
 pub mod frame;
 pub mod keys;
 pub mod layouts;
