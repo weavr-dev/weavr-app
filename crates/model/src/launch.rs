@@ -1,5 +1,7 @@
 //! What a new terminal can start: a shell, or an installed agent.
-use weavr_types::Provider;
+use std::path::{Path, PathBuf};
+
+use weavr_types::{Provider, below_a_shell};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
@@ -19,30 +21,26 @@ impl Choice {
     }
 }
 
-/// Whether a name can be handed to the command shell without meaning anything else there.
-pub fn safe_program(name: &str) -> bool {
-    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+/// Below a shell, which is left when the tool ends. The service knows a tool that was started in
+/// this way, and can tell later whether its conversation goes on.
+fn tool(provider: Provider, found: &Path) -> Choice {
+    let shell = std::env::var("SHELL").ok();
+    let (program, args) = below_a_shell(provider, cfg!(windows), found, shell.as_deref());
+    let name = provider.program().to_owned();
+    Choice { id: provider.id().to_owned(), label: Some(provider.name()), program: Some(program), args, name: Some(name) }
 }
 
-fn tool(provider: Provider) -> Choice {
-    let program = provider.program();
-    Choice {
-        id: provider.id().to_owned(),
-        label: Some(provider.name()),
-        // Through the command shell: tools that npm installed are scripts, which Windows does
-        // not start by themselves, and a shell is left when the tool ends.
-        program: Some("cmd.exe".to_owned()),
-        args: ["/d", "/k", program].map(str::to_owned).to_vec(),
-        name: Some(program.to_owned()),
-    }
-}
-
-/// What can be started, the shell first, and the names of the tools that are not installed.
-/// The order is always the same, so that the numbers can be learned.
-pub fn choices(installed: impl Fn(&str) -> bool) -> (Vec<Choice>, Vec<&'static str>) {
+/// What can be started, the shell first, and the names of the tools that are not installed;
+/// `find` knows the file of one that is. The order is always the same, so that the numbers can
+/// be learned.
+pub fn choices(find: impl Fn(Provider) -> Option<PathBuf>) -> (Vec<Choice>, Vec<&'static str>) {
     let shell = Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), name: None };
-    let known = Provider::ALL.into_iter().filter(|p| safe_program(p.program()));
-    let (there, missing): (Vec<Provider>, Vec<Provider>) = known.partition(|p| installed(p.program()));
-    let offered = std::iter::once(shell).chain(there.into_iter().map(tool)).collect();
-    (offered, missing.into_iter().map(Provider::name).collect())
+    let (mut offered, mut missing) = (vec![shell], Vec::new());
+    for provider in Provider::ALL {
+        match find(provider) {
+            Some(file) => offered.push(tool(provider, &file)),
+            None => missing.push(provider.name()),
+        }
+    }
+    (offered, missing)
 }

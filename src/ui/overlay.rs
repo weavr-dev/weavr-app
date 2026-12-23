@@ -38,6 +38,8 @@ pub enum MenuItem {
     ForgetProject(PathBuf),
     /// A web address in a terminal.
     Open(String),
+    /// An agent that ended and takes up its conversation.
+    Continue(String),
 }
 
 /// What a dialog with one field is for.
@@ -145,7 +147,7 @@ impl Shell {
     }
 
     pub fn open_new_terminal(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, missing) = launch::choices(folders::installed);
+        let (choices, missing) = launch::choices(folders::find);
         let at = choices.iter().position(|c| Some(&c.id) == self.settings.last_start.as_ref()).unwrap_or(0);
         self.open_overlay(Overlay::New(NewTerminal { place, choices, missing, at }), window, cx);
     }
@@ -166,6 +168,7 @@ impl Shell {
             ]);
         } else {
             commands = vec![Command::Find, Command::ClosePane];
+            commands.extend(Some(Command::CloseEndedTabs).filter(|c| self.possible(*c)));
         }
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
         let mut items: Vec<_> = commands.into_iter().map(MenuItem::Run).collect();
@@ -314,7 +317,8 @@ impl Shell {
     }
 
     pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
-        let title = tf(cx, "asked.ask_title", &[("who", &share.owner), ("terminal", &share.name)]);
+        let title = if share.has_no_agent() { "asked.owner_title" } else { "asked.ask_title" };
+        let title = tf(cx, title, &[("who", &share.owner), ("terminal", &share.name)]);
         self.open_dialog(About::Ask(share), title, ("asked.label", "asked.label"), "", window, cx);
     }
 
@@ -325,10 +329,10 @@ impl Shell {
             .or_else(needs)
             .or_else(answer)
             .or_else(|| self.questions.last().map(|q| q.id.clone()).or(self.asked.first().map(|a| a.id.clone())));
-        if let Some(id) = &chosen {
-            self.unread.remove(id);
-        }
+        // A field that was opened and left empty does not stand in the way of a yes.
+        self.written.retain(|_, field| !field.read(cx).text().trim().is_empty());
         self.open_overlay(Overlay::Questions(QuestionsPanel { chosen, since: Instant::now() }), window, cx);
+        self.read_answer(window, cx);
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -495,6 +499,7 @@ impl Shell {
         match item {
             MenuItem::Run(command) => self.run(command, window, cx),
             MenuItem::Open(address) => self.open_link(&address, cx),
+            MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
             MenuItem::RenameProject(path) => {
                 let key = weavr_types::workspace_key(&path);
                 let name = self.projects().into_iter().find(|p| p.key == key).map(|p| p.name).unwrap_or_default();
@@ -578,7 +583,9 @@ impl Shell {
                 self.desk.use_server(&text);
                 return self.open_settings_page(Page::Team, window, cx);
             }
-            About::Ask(share) => Request::AskRemote { owner: share.owner, alias: share.name, session_id: share.id, text },
+            About::Ask(share) => {
+                Request::AskRemote { owner: share.owner, alias: share.name, session_id: share.id, text, tell: true }
+            }
             About::CreateTeam => Request::TeamCreate { name: text },
             About::JoinTeam => Request::TeamJoin { invite: text },
             About::Invite => {
@@ -647,7 +654,7 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return false;
         }
-        let (choices, _) = launch::choices(folders::installed);
+        let (choices, _) = launch::choices(folders::find);
         let start = match key {
             "up" => {
                 self.empty_at = self.empty_at.saturating_sub(1);

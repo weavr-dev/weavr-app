@@ -1,0 +1,190 @@
+//! Programs that ended: started again, with the conversation an agent had or without it, several
+//! at once after the service was restarted, or their tabs put away. Nothing starts by itself.
+use gpui::{ClickEvent, Context, Div, FontWeight, Window, div, prelude::*};
+use weavr_app_model::panes;
+use weavr_client::{Request, SessionView};
+use weavr_types::{Continues, PaneId, SessionId, SessionState, tool_in};
+
+use super::overlay::MenuItem;
+use super::parts::{Kind, button, cut, icon};
+use super::shell::{BAND_HEIGHT, Place, Service, Shell};
+use super::style::{c, t, tf, theme, u};
+use crate::link::End;
+
+/// So many that were put away are remembered; older ones are long gone.
+const REMEMBERED: usize = 64;
+/// Several at once are worth a line; a single one has its button in its pane.
+const SEVERAL: usize = 2;
+/// From this contract on the service starts again itself, and says which conversations go on.
+const STARTS_AGAIN: u32 = 4;
+/// From this one on it says what a terminal was started with.
+const TELLS_PROGRAM: u32 = 3;
+
+impl Shell {
+    /// Whether it is known what to start again in a pane whose program has ended.
+    pub fn can_start_again(&self, id: &str) -> bool {
+        self.known.contains_key(id) && self.look.contract >= TELLS_PROGRAM
+    }
+
+    /// Whether the agent that ended here can take up its conversation.
+    pub fn goes_on(&self, id: &str) -> Option<Continues> {
+        let known = self.known.get(id).filter(|_| self.look.contract >= STARTS_AGAIN)?;
+        known.continues.filter(|how| *how != Continues::No)
+    }
+
+    /// Enter in a pane whose program has ended: its first button. When only the view was cut
+    /// off, the program may still run: then it is looked at again.
+    pub fn start_again(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(End::Exited(_)) = self.views.get(id).and_then(|(view, _)| view.read(cx).end()) {
+            return self.start_over(id, self.goes_on(id).is_some(), true, window, cx);
+        }
+        self.views.remove(id);
+        self.arrange(window, cx);
+        self.focus_terminal(window, cx);
+    }
+
+    /// Starts what ended in a pane once more, in that pane; it comes to the `front` if the person
+    /// asked for this one.
+    pub fn start_over(&mut self, id: &str, going_on: bool, front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.open.as_ref().and_then(|o| panes::tab_of(&o.layout, id)).map(|(_, pane)| pane);
+        let (Some(pane), Some(ended)) = (pane, self.known.get(id).filter(|_| self.can_start_again(id)).cloned()) else { return };
+        let (cols, rows) = (100, 30);
+        let request = if self.look.contract >= STARTS_AGAIN {
+            Request::StartAgain { session: ended.id, going_on, cols, rows }
+        } else {
+            let SessionView { alias, program, args, .. } = ended;
+            let Some(cwd) = self.open.as_ref().map(|o| o.path.clone()) else { return };
+            Request::StartSession { alias: Some(alias), program, args, cwd, cols, rows }
+        };
+        self.start_with(request, Place::Pane(pane), front, window, cx);
+    }
+
+    /// Nothing runs in this terminal any more.
+    fn has_ended(&self, id: &str) -> bool {
+        self.terminal(id).is_none() && self.known.get(id).is_some_and(|s| s.state != SessionState::Running)
+    }
+
+    // ---- several at once ----
+
+    /// Agents that ended with the service and can go on, tab by tab.
+    fn left_here(&self) -> Vec<String> {
+        let Some(open) = self.open.as_ref().filter(|_| matches!(self.service, Service::Up)) else { return Vec::new() };
+        let left = |id: &String| {
+            let away = self.settings.not_continued.contains(id);
+            !away && self.has_ended(id) && self.goes_on(id).is_some() && self.known.get(id).is_some_and(|s| s.left)
+        };
+        open.layout.tabs.iter().flat_map(panes::terminals_in).filter(left).collect()
+    }
+
+    pub fn some_left(&self) -> bool {
+        !self.left_here().is_empty()
+    }
+
+    /// Once a project is open with everything in it.
+    pub fn offer_to_go_on(&mut self) {
+        self.offering = self.left_here().len() >= SEVERAL;
+    }
+
+    /// Whether the line that offers it is shown.
+    pub fn offers(&self) -> bool {
+        self.offering && self.some_left()
+    }
+
+    pub fn continue_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for id in self.left_here() {
+            self.start_over(&id, true, false, window, cx);
+        }
+        self.offering = false;
+    }
+
+    /// Puts the line away for good; the buttons in the panes stay.
+    fn none_goes_on(&mut self, cx: &mut Context<Self>) {
+        let mut all = self.left_here();
+        all.append(&mut self.settings.not_continued);
+        all.truncate(REMEMBERED);
+        self.settings.not_continued = all;
+        self.offering = false;
+        self.save_settings(cx);
+        cx.notify();
+    }
+
+    /// The terminal and the tool in it.
+    pub fn agent_name(&self, id: &str) -> String {
+        let name = self.terminal_name(id).unwrap_or_default();
+        let tool = self.known.get(id).and_then(|s| tool_in(s.program.as_deref(), &s.args));
+        tool.map_or(name.clone(), |(tool, _)| format!("{name} · {}", tool.name()))
+    }
+
+    pub fn draw_offer(&self, cx: &mut Context<Self>) -> Div {
+        let t_ = theme(cx);
+        let count = self.left_here().len();
+        let (words, all) = match count {
+            1 => (t(cx, "offer.one"), "pane.continue"),
+            n => (tf(cx, "offer.several", &[("n", &n.to_string())]), "offer.all"),
+        };
+        let words = cut(words).flex_1().font_weight(FontWeight::SEMIBOLD);
+        let away = button("offer-away", t(cx, "offer.not_now"), Kind::Plain, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.none_goes_on(cx)));
+        let choose = (count > 1).then(|| {
+            button("offer-choose", t(cx, "offer.choose"), Kind::Plain, cx).on_click(cx.listener(
+                |this, ev: &ClickEvent, window, cx| {
+                    let items = this.left_here().into_iter().map(MenuItem::Continue).collect();
+                    this.open_menu(items, ev.position(), window, cx);
+                },
+            ))
+        });
+        let all = button("offer-all", t(cx, all), Kind::Main, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.continue_all(window, cx)));
+        let band = div().h(u(BAND_HEIGHT)).flex_none().px(u(16.)).flex().items_center().gap(u(12.)).bg(c(t_.raised));
+        let sign = icon("terminal", 18., c(t_.accent));
+        band.border_b_2().border_color(c(t_.accent)).child(sign).child(words).child(away).children(choose).child(all)
+    }
+
+    // ---- tabs in which nothing runs ----
+
+    /// Also empty ones; not those with a conversation that can go on.
+    pub fn ended_tabs(&self) -> Vec<usize> {
+        let Some(open) = self.open.as_ref().filter(|_| matches!(self.service, Service::Up)) else { return Vec::new() };
+        let over = |id: &String| self.has_ended(id) && self.goes_on(id).is_none();
+        let tabs = open.layout.tabs.iter().enumerate();
+        tabs.filter(|(_, tab)| panes::terminals_in(tab).iter().all(over)).map(|(index, _)| index).collect()
+    }
+
+    /// No question first, as when one is closed: nothing that runs is ended.
+    pub fn close_ended_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ended = self.ended_tabs();
+        if let Some(open) = &mut self.open {
+            for index in ended.into_iter().rev() {
+                open.layout.close_tab(index);
+            }
+        }
+        self.after_closing(None, None, window, cx);
+    }
+
+    // ---- ended before any window was open ----
+
+    /// Gives each a tab with its last lines, behind the others. Once: the layout still knows a
+    /// terminal whose tab was closed.
+    pub fn place_unseen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else { return };
+        if !self.stored.contains_key(&open.key) {
+            return;
+        }
+        let mut placed = false;
+        for session in self.look.sessions.iter().filter(|s| s.unplaced) {
+            let Ok(id) = SessionId::parse(&session.id) else { continue };
+            let here = weavr_types::workspace_key(&session.workspace) == open.key && !open.layout.has(&id);
+            if !here {
+                continue;
+            }
+            let (front, name) = (open.layout.active_tab, (open.layout.tabs.len() + 1).to_string());
+            let pane: PaneId = open.layout.new_tab(&name);
+            open.layout.assign(pane, id);
+            open.layout.active_tab = front;
+            placed = true;
+        }
+        if placed {
+            self.save_layout(window, cx);
+        }
+    }
+}

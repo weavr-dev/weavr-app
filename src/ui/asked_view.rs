@@ -67,14 +67,15 @@ impl Shell {
     }
 }
 
-/// A few words for the list.
-pub fn state(a: &Asked, cx: &gpui::App) -> SharedString {
+/// A few words for the list, `new` until it is read.
+pub fn state(a: &Asked, new: bool, cx: &gpui::App) -> SharedString {
     t(
         cx,
         match a.state {
             State::OnItsWay => "asked.short_on_its_way",
             State::Arrived => "asked.short_arrived",
             State::WaitsForOwner => "asked.short_waits_for_owner",
+            State::Answered { .. } if new => "asked.short_new",
             State::Answered { .. } => "asked.short_answered",
             State::Ended("asked.cancelled") => "asked.short_cancelled",
             State::Ended(_) => "asked.short_no_answer",

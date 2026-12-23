@@ -160,6 +160,13 @@ impl Shell {
 
     /// Keeps what sessions are called and what was started in them, also after they ended.
     pub fn learn(&mut self, sessions: Vec<SessionView>) {
-        self.known.extend(sessions.into_iter().map(|s| (s.id.clone(), s)));
+        for mut session in sessions {
+            // Only a project's own list and the end of a terminal say these two.
+            if let Some(before) = self.known.get(&session.id) {
+                session.continues = session.continues.or(before.continues);
+                session.left |= before.left;
+            }
+            self.known.insert(session.id.clone(), session);
+        }
     }
 }

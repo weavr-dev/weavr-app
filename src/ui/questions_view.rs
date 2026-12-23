@@ -32,11 +32,9 @@ impl Shell {
             ("up" | "down", None) => 0,
             _ => return false,
         };
-        if let Some(id) = ids.get(next) {
-            self.unread.remove(id);
-        }
         *panel = QuestionsPanel { chosen: ids.get(next).cloned(), since: Instant::now() };
         window.focus(&self.panel.clone(), cx);
+        self.read_answer(window, cx);
         cx.notify();
         true
     }
@@ -59,12 +57,12 @@ impl Shell {
         }
     }
 
-    /// Opens the field for an answer that no agent can give.
+    /// Opens the field for an answer of the owner's own.
     pub fn write_answer(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let new = || cx.new(|cx| Field::new(t(cx, "questions.your_answer"), SharedString::default(), "", false, cx));
         let field = self.written.get(id).cloned().unwrap_or_else(new);
-        self.written.insert(id.to_owned(), field.clone());
         self.open_questions(Some(id.to_owned()), window, cx);
+        self.written.insert(id.to_owned(), field.clone());
         window.focus(&field.read(cx).focus.clone(), cx);
     }
 
@@ -106,7 +104,7 @@ impl Shell {
         let short = q.text.chars().count() <= CARD_LETTERS && q.text.lines().count() <= CARD_LINES;
         let can_accept = short && q.can_be_accepted();
         let text = if short { q.text.clone() } else { q.text.chars().take(CARD_LETTERS).collect::<String>() + "…" };
-        let (later, no, yes, read) = (q.clone(), q.clone(), q.clone(), q.id.clone());
+        let (later, no, yes, read, write) = (q.clone(), q.clone(), q.clone(), q.id.clone(), q.id.clone());
 
         let mut buttons = div().mt(u(13.)).flex().flex_wrap().gap(u(8.)).child(
             card_button("card-later", "questions.later", cx)
@@ -119,24 +117,31 @@ impl Shell {
                 },
             )));
         }
-        buttons = buttons.child(if q.can_be_written() {
-            card_button("card-write", "questions.write", cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.write_answer(&read, window, cx)))
-        } else if can_accept {
-            card_button("card-accept", "questions.accept", cx).on_click(cx.listener(move |this, _, window, cx| {
-                this.decide(since, &yes, Request::InboxAccept { request_id: yes.id.clone() }, window, cx);
-            }))
-        } else {
-            card_button("card-read", "questions.read", cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(read.clone()), window, cx)))
-        });
+        if q.can_be_written() {
+            buttons = buttons.child(
+                card_button("card-write", "questions.write", cx)
+                    .on_click(cx.listener(move |this, _, window, cx| this.write_answer(&write, window, cx))),
+            );
+        }
+        if can_accept {
+            buttons = buttons.child(card_button("card-accept", "questions.accept", cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.decide(since, &yes, Request::InboxAccept { request_id: yes.id.clone() }, window, cx);
+                },
+            )));
+        } else if q.can_be_accepted() || !q.can_be_written() {
+            buttons = buttons.child(
+                card_button("card-read", "questions.read", cx)
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(read.clone()), window, cx))),
+            );
+        }
 
         let head = div().flex().items_center().gap(u(8.)).mb(u(10.)).child(icon("question", 16., c(t_.warning)));
         let head = head.child(cut(tf(cx, title, &[("who", &q.from)])).flex_1().font_weight(FontWeight::SEMIBOLD));
         let more =
             (waiting > 1).then(|| small(cx).flex_none().child(wrap(tf(cx, "questions.of", &[("n", &waiting.to_string())]))));
         let card = div().w(u(380.)).max_w_full().px(u(16.)).py(u(14.)).child(head.children(more)).child(self.draw_facts(&q, cx));
-        let consequence = (can_accept || q.can_be_written()).then(|| small(cx).child(wrap(way(&q, cx))));
+        let consequence = (can_accept || q.can_be_written() && !q.can_be_accepted()).then(|| small(cx).child(wrap(way(&q, cx))));
         Some(card.child(self.draw_text(text.into(), cx)).children(consequence).child(buttons))
     }
 
@@ -149,20 +154,21 @@ impl Shell {
         let mut rows = Vec::new();
         for q in &self.questions {
             let colour = if q.needs_owner() { t_.warning } else { t_.muted };
-            rows.push((&q.id, "question", colour, format!("{} · {}", q.from, q.terminal), state(q, cx)));
+            rows.push((&q.id, "question", colour, format!("{} · {}", q.from, q.terminal), state(q, cx), false));
         }
         for a in &self.asked {
-            let colour = if self.unread.contains(&a.id) { t_.accent } else { t_.muted };
-            rows.push((&a.id, "right", colour, format!("{} · {}", a.owner, a.terminal), asked_view::state(a, cx)));
+            let new = self.unread.contains(&a.id);
+            let colour = if new { t_.accent } else { t_.muted };
+            rows.push((&a.id, "right", colour, format!("{} · {}", a.owner, a.terminal), asked_view::state(a, new, cx), new));
         }
-        for (i, (id, picture, colour, who, word)) in rows.into_iter().enumerate() {
+        for (i, (id, picture, colour, who, word, new)) in rows.into_iter().enumerate() {
             list = list.children((both && i == self.questions.len()).then(|| part("asked.by_you", cx)));
             let id = id.clone();
             list = list.child(
                 super::palette::row(i, Some(&id) == panel.chosen.as_ref(), cx)
                     .aria_label(format!("{who} {word}"))
                     .child(icon(picture, 14., c(colour)))
-                    .child(cut(who).flex_none().max_w(u(200.)))
+                    .child(cut(who).flex_none().max_w(u(200.)).when(new, |d| d.font_weight(FontWeight::SEMIBOLD)))
                     .child(cut(word).flex_1().text_color(c(t_.muted)))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_questions(Some(id.clone()), window, cx))),
             );
@@ -242,10 +248,12 @@ impl Shell {
                 })));
         }
         buttons = buttons.child(div().flex_1());
+        let accepts = q.can_be_accepted() && field.is_none();
         if q.can_be_written() {
             let q = q.clone();
+            let kind = if accepts { Kind::Plain } else { Kind::Main };
             buttons = buttons.child(match field.cloned() {
-                None => button("write", t(cx, "questions.write"), Kind::Main, cx)
+                None => button("write", t(cx, "questions.write"), kind, cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.write_answer(&q.id, window, cx))),
                 Some(field) => {
                     button("yes", t(cx, "questions.send"), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {
@@ -258,7 +266,7 @@ impl Shell {
                 }
             });
         }
-        if is_draft || q.can_be_accepted() {
+        if is_draft || accepts {
             let key = if is_draft { "questions.send" } else { "questions.accept" };
             buttons =
                 buttons.child(button("yes", t(cx, key), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {

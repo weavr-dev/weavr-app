@@ -75,6 +75,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn look_around(window: WindowHandle<Shell>, mut program: Program, cx: &mut AsyncApp) {
     loop {
+        match window.update(cx, |_, window, _| window.is_visible()) {
+            Err(_) => return,
+            Ok(false) => {
+                cx.background_executor().timer(LOOK_AROUND).await;
+                continue;
+            }
+            Ok(true) => {}
+        }
         let seen = cx.background_executor().spawn(async move {
             let build = program.replaced(build_of);
             (program, build, text_scale())

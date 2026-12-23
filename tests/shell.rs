@@ -539,7 +539,7 @@ fn a_teammates_agent_is_asked_once_and_its_answer_is_told_without_its_words(cx: 
     fake.run(cx);
     assert_eq!(fake.count(TO_ELIF), 1);
     assert!(
-        matches!(fake.asked.iter().find(|r| TO_ELIF(r)), Some(Request::AskRemote { text, .. }) if text == "Which table holds refunds?")
+        matches!(fake.asked.iter().find(|r| TO_ELIF(r)), Some(Request::AskRemote { text, tell: true, .. }) if text == "Which table holds refunds?")
     );
     // The first Enter has opened the panel, with the keyboard on Close.
     press(cx, "enter");
@@ -602,7 +602,7 @@ fn an_agent_that_cannot_be_asked_is_not_offered(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     fake.log_in();
     fake.shared = json!([{"session_id": "ses_a", "owner": "elif", "alias": "a", "provider": "claude-code", "state": "offline", "capabilities": ["ask"]},
-        {"session_id": "ses_b", "owner": "elif", "alias": "b", "provider": null, "state": "unknown", "capabilities": ["ask"]},
+        {"session_id": "ses_b", "owner": "elif", "alias": "b", "provider": "claude-code", "state": "offline", "capabilities": ["ask"]},
         {"session_id": "ses_c", "owner": "elif", "alias": "c", "provider": "claude-code", "state": "idle", "capabilities": ["discover"]}]);
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
@@ -621,11 +621,14 @@ fn with_an_ended_one(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut Visu
     })
 }
 
-const STARTS: fn(&Request) -> bool = |r| matches!(r, Request::StartSession { .. });
+const STARTS: fn(&Request) -> bool = |r| matches!(r, Request::StartSession { .. } | Request::StartAgain { .. });
 
 #[gpui::test]
 fn an_ended_program_shows_its_last_screen_and_starts_again_as_it_was(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with_an_ended_one(cx);
+    // A service of before cannot do it by itself: it is told what ran there.
+    fake.look.contract = 3;
+    fake.show(cx);
     assert!(fake.attached.iter().any(|a| a.id == id(2)), "its last screen is asked for");
     end(&fake, 2, End::Exited(Some(3)));
     fake.run(cx);

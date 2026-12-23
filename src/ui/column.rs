@@ -336,10 +336,12 @@ impl Shell {
             .flex_none()
             .p(u(6.))
             .when(connected, |d| {
-                let label = match waiting {
-                    0 if !self.unread.is_empty() => tf(cx, "asked.unread", &[("n", &self.unread.len().to_string())]),
-                    0 => t(cx, "questions.title"),
-                    n => tf(cx, "questions.count", &[("n", &n.to_string())]),
+                let (q, n) = (waiting.to_string(), self.unread.len().to_string());
+                let label = match (waiting, self.unread.len()) {
+                    (0, 0) => t(cx, "questions.title"),
+                    (0, _) => tf(cx, "asked.unread", &[("n", &n)]),
+                    (_, 0) => tf(cx, "questions.count", &[("n", &q)]),
+                    _ => tf(cx, "asked.both", &[("q", &q), ("n", &n)]),
                 };
                 d.child(
                     self.foot_row("questions", "question", label, cx)

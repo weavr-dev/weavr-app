@@ -13,11 +13,16 @@ use weavr_client::{
     Account, AttachEvent, ConnectError, Connection, Held, LinkState, QuestionView, RemoteStatus, Request, Response, SessionView,
     StageView, StatePaths, WorkspaceView, connect, connect_or_start, held_grants, load_account,
 };
+use weavr_types::Continues;
 
 /// Lines kept above the screen of a terminal.
 pub const HISTORY: usize = 10_000;
 /// How often the service is asked how things are.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
+pub const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// So often when the window is in sight but another one is in use.
+pub const LOOK_BESIDE: Duration = Duration::from_secs(2);
+/// So often when the window is minimised or on another desktop: only a notification can come of it.
+pub const LOOK_HIDDEN: Duration = Duration::from_secs(5);
 /// How often a lost service is looked for.
 pub const RETRY_EVERY: Duration = Duration::from_secs(4);
 
@@ -39,6 +44,8 @@ pub struct Look {
     pub shares: Vec<Held>,
     /// The running service may lack something this app asks for.
     pub older: bool,
+    /// What it can be asked, as a number (`weavr_client::CONTRACT`).
+    pub contract: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +90,8 @@ pub struct Screen {
     held: AtomicBool,
     /// Rows that fell off the top of the history while it was followed.
     gone: AtomicUsize,
+    /// Whether the conversation of the agent that ended here goes on, once the service said so.
+    pub continues: Mutex<Option<Continues>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +109,7 @@ impl Screen {
             followed: AtomicBool::new(false),
             held: AtomicBool::new(false),
             gone: AtomicUsize::new(0),
+            continues: Mutex::new(None),
         })
     }
 
@@ -192,14 +202,18 @@ pub struct Attach {
 pub struct Link {
     asks: mpsc::UnboundedSender<Ask>,
     attaches: mpsc::UnboundedSender<Attach>,
-    wake: mpsc::UnboundedSender<()>,
+    wake: mpsc::UnboundedSender<bool>,
+    pace: Arc<AtomicU64>,
 }
 
 /// The service's ends.
 pub struct Ends {
     pub asks: mpsc::UnboundedReceiver<Ask>,
     pub attaches: mpsc::UnboundedReceiver<Attach>,
-    pub wake: mpsc::UnboundedReceiver<()>,
+    /// Look now; whether the service may be started for it.
+    pub wake: mpsc::UnboundedReceiver<bool>,
+    /// Milliseconds between two looks.
+    pub pace: Arc<AtomicU64>,
 }
 
 impl Link {
@@ -207,7 +221,9 @@ impl Link {
         let (asks, asks_rx) = mpsc::unbounded_channel();
         let (attaches, attaches_rx) = mpsc::unbounded_channel();
         let (wake, wake_rx) = mpsc::unbounded_channel();
-        (Link { asks, attaches, wake }, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx })
+        let pace = Arc::new(AtomicU64::new(LOOK_EVERY.as_millis() as u64));
+        let link = Link { asks, attaches, wake, pace: pace.clone() };
+        (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace })
     }
 
     /// Sends a request; the answer arrives in the receiver, in the order of asking.
@@ -227,16 +243,24 @@ impl Link {
 
     /// Looks now instead of at the next second; starts the service if it is not there.
     pub fn look_now(&self) {
-        let _ = self.wake.send(());
+        let _ = self.wake.send(true);
+    }
+
+    /// How often the service is asked how things are. More often than before: from now on.
+    pub fn look_every(&self, pace: Duration) {
+        let pace = pace.as_millis() as u64;
+        if self.pace.swap(pace, Relaxed) > pace {
+            let _ = self.wake.send(false);
+        }
     }
 }
 
 /// Serves the interface until it is gone. Returns at once.
 pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::UnboundedReceiver<Update> {
     let (updates, out) = mpsc::unbounded_channel();
-    let Ends { mut asks, mut attaches, wake } = ends;
+    let Ends { mut asks, mut attaches, wake, pace } = ends;
     let times = Arc::new(AtomicU64::new(0));
-    runtime.spawn(watch(paths.clone(), wake, updates, times.clone()));
+    runtime.spawn(watch(paths.clone(), (wake, pace), updates, times.clone()));
     let (far, far_asks) = mpsc::unbounded_channel();
     let (near, near_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), near_asks, times.clone()));
@@ -366,7 +390,7 @@ impl Told {
 
 async fn watch(
     paths: StatePaths,
-    mut wake: mpsc::UnboundedReceiver<()>,
+    (mut wake, pace): (mpsc::UnboundedReceiver<bool>, Arc<AtomicU64>),
     updates: mpsc::UnboundedSender<Update>,
     times: Arc<AtomicU64>,
 ) {
@@ -392,10 +416,14 @@ async fn watch(
                 was_up = true;
                 times.fetch_add(1, Relaxed);
                 while let Ok(look) = look(&paths, &mut conn, &mut unknown).await {
-                    if told.is_news(&look) && updates.send(Update::Look(Box::new(look))).is_err() {
+                    let news = told.is_news(&look);
+                    if news && updates.send(Update::Look(Box::new(look))).is_err() {
                         return;
                     }
-                    if let Ok(None) = tokio::time::timeout(LOOK_EVERY, wake.recv()).await {
+                    // What has just changed is looked at again soon, however hidden the window
+                    // is: nobody is told of it before a second look agrees.
+                    let pace = if news { LOOK_EVERY } else { Duration::from_millis(pace.load(Relaxed)) };
+                    if let Ok(None) = tokio::time::timeout(pace, wake.recv()).await {
                         return;
                     }
                 }
@@ -412,7 +440,7 @@ async fn watch(
             }
         }
         match tokio::time::timeout(RETRY_EVERY, wake.recv()).await {
-            Ok(Some(())) => may_start = true,
+            Ok(Some(start)) => may_start = start,
             Ok(None) => return,
             Err(_) => {}
         }
@@ -453,7 +481,7 @@ async fn watched<T: serde::de::DeserializeOwned>(
 }
 
 async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) -> Result<Look, ConnectError> {
-    let mut look = Look { older: conn.is_older(), ..Look::default() };
+    let mut look = Look { older: conn.is_older(), contract: conn.contract, ..Look::default() };
     if let Response::Sessions { sessions } = conn.call(Request::ListSessions).await? {
         look.sessions = sessions;
     }
@@ -544,7 +572,10 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
             }
             AttachEvent::Output(bytes) => screen.feed(&bytes),
             AttachEvent::Resized { cols, rows, .. } => screen.parser().screen_mut().set_size(cells(rows), cells(cols)),
-            AttachEvent::Ended { exit_code } => break End::Exited(exit_code),
+            AttachEvent::Ended { exit_code, continues } => {
+                *screen.continues.lock().unwrap_or_else(PoisonError::into_inner) = continues;
+                break End::Exited(exit_code);
+            }
         }
         if !screen.asked.swap(true, Relaxed) && dirty.send(()).is_err() {
             break End::CutOff;

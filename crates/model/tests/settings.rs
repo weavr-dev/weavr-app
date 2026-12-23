@@ -3,7 +3,9 @@ use weavr_app_model::text::Lang;
 
 #[test]
 fn what_was_chosen_is_kept() {
-    let chosen = Settings { look: Look::Light, language: Some(Lang::Tr), text_size: 16, f1: false, ..Settings::default() };
+    let not_continued = vec!["ses_1".to_owned()];
+    let chosen =
+        Settings { look: Look::Light, language: Some(Lang::Tr), text_size: 16, f1: false, not_continued, ..Settings::default() };
     assert_eq!(Settings::read(&chosen.write()), chosen);
 }
 

@@ -161,11 +161,19 @@ impl Shell {
             None => t(cx, "share.until_ended"),
         };
         out = out.child(wrap(until).mt(u(9.)));
-        let wide = form.means(Some(who));
-        out.children(wide.into_iter().map(|key| {
+        let wide = form.means(Some(who)).into_iter().map(|key| t(cx, key));
+        out.children(self.asks_nobody(form, cx).into_iter().chain(wide).map(|text| {
             let sign = div().pt(u(2.)).child(icon("sign-waiting", 14., c(t_.warning)));
-            div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(t(cx, key)).flex_1())
+            div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1())
         }))
+    }
+
+    /// Questions go to the agent in the terminal: said when none is open there now.
+    fn asks_nobody(&self, form: &Form, cx: &Context<Self>) -> Option<SharedString> {
+        let Some(What::Terminal { id, name }) = form.what().filter(|_| form.asks) else { return None };
+        let agents = self.look.agents.as_ref()?;
+        let none = agents.iter().all(|a| a.session_id != *id);
+        none.then(|| tf(cx, "share.no_agent", &[("name", name)]))
     }
 
     fn draw_shared_now(&self, form: &Form, cx: &mut Context<Self>) -> Option<Div> {

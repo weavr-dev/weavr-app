@@ -76,15 +76,16 @@ impl Question {
     /// Whether all is known that a person must see before anything goes out (WR-UI-03).
     fn is_whole(&self) -> bool {
         let said = [&self.id, &self.from, &self.device, &self.terminal, &self.text];
-        self.state == State::Asked && said.iter().all(|s| !s.trim().is_empty()) && self.expires_ms > 0
+        self.state == State::Asked && self.way.is_some() && said.iter().all(|s| !s.trim().is_empty()) && self.expires_ms > 0
     }
 
+    /// An agent can take it now.
     pub fn can_be_accepted(&self) -> bool {
         self.is_whole() && matches!(self.way, Some(QuestionWay::Live | QuestionWay::Copy))
     }
 
-    /// Weavr cannot have the agent there answer: its owner writes the answer.
+    /// Its owner can always write the answer, whether or not an agent could.
     pub fn can_be_written(&self) -> bool {
-        self.is_whole() && self.way == Some(QuestionWay::Yourself)
+        self.is_whole()
     }
 }

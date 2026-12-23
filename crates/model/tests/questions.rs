@@ -51,7 +51,9 @@ fn it_can_be_accepted_only_when_everything_is_known() {
         });
         assert!(!q.can_be_written(), "{missing}");
     }
-    assert!(!one(|v| v["way"] = "none".into()).can_be_accepted(), "nobody is there to answer");
+    let nobody = one(|v| v["way"] = "none".into());
+    assert!(!nobody.can_be_accepted() && nobody.can_be_written(), "only its owner is there to answer");
+    assert!(one(|_| {}).can_be_written(), "its owner may know it better than the agent");
 }
 
 #[test]
@@ -81,5 +83,4 @@ fn where_no_agent_can_answer_its_owner_writes() {
         let q = one(|v| v["way"] = way.into());
         assert!(q.can_be_written() && !q.can_be_accepted(), "{way}");
     }
-    assert!(!one(|_| {}).can_be_written());
 }

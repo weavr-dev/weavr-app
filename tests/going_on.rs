@@ -1,0 +1,227 @@
+//! Programs that ended: with their conversation, from the start, several at once, or put away.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use support::*;
+use weavr_app::link::End;
+use weavr_app::ui::shell::Shell;
+use weavr_app_model::keymap::Command;
+use weavr_app_model::panes;
+use weavr_client::{Request, SessionView};
+use weavr_types::{Continues, Layout, SessionId, SessionState};
+
+/// What a restart of the service left of a terminal with this program in it.
+fn left(n: u8, alias: &str, program: &str, continues: Option<Continues>) -> SessionView {
+    let program = Some(program.to_owned());
+    SessionView { state: SessionState::Lost, left: true, continues, program, ..session(n, alias, API) }
+}
+
+/// shop-api with one tab for each of these, none of which runs.
+fn after_a_restart(cx: &mut TestAppContext, ended: Vec<SessionView>) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        let mut layout = Layout::new(Some(SessionId::parse(&ended[0].id).unwrap()));
+        for (i, one) in ended.iter().enumerate().skip(1) {
+            let pane = layout.new_tab(&(i + 1).to_string());
+            layout.assign(pane, SessionId::parse(&one.id).unwrap());
+        }
+        layout.active_tab = 0;
+        fake.layouts[0].1 = layout;
+        fake.look.sessions.retain(|s| !ended.iter().any(|e| e.id == s.id) && s.id == id(3));
+        fake.ended = ended;
+    });
+    let shown = fake.attached.last().unwrap().id.clone();
+    let n = (1..200).find(|n| id(*n) == shown).unwrap();
+    end(&fake, n, End::Exited(None));
+    fake.run(cx);
+    (fake, shell, cx)
+}
+
+/// Which were started again, and whether with their conversation.
+fn again(fake: &Fake) -> Vec<(String, bool)> {
+    let one = |r: &Request| match r {
+        Request::StartAgain { session, going_on, .. } => Some((session.clone(), *going_on)),
+        _ => None,
+    };
+    fake.asked.iter().filter_map(one).collect()
+}
+
+fn says(cx: &mut VisualTestContext, words: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(format!("words {words}").leak()).is_some()
+}
+
+#[gpui::test]
+fn an_agent_goes_on_with_its_conversation_or_begins_a_new_one(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    assert!(says(cx, "Stopped with Weavr.") && says(cx, "Enter: Continue"));
+    assert!(click(cx, "Continue"));
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), true)]);
+    assert!(!panes::terminals_in(&fake.layout(API).tabs[0]).contains(&id(1)), "in the pane where it was");
+
+    let (mut fake, _, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Choose))]);
+    assert!(cx.debug_bounds("button Continue…").is_some(), "the tool will ask which one");
+    assert!(click(cx, "Start again"));
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), false)]);
+}
+
+#[gpui::test]
+fn enter_is_the_first_button(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), true)]);
+    let (mut fake, _, cx) = after_a_restart(cx, vec![left(1, "tests", "cmd.exe", None)]);
+    assert!(!click(cx, "Continue"));
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), false)]);
+}
+
+/// It ended while the window was open: what comes with the end counts, and later looks at the
+/// list, which does not say it, take nothing away.
+#[gpui::test]
+fn an_agent_that_ended_by_itself_can_go_on_too(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    *fake.attached.iter().find(|a| a.id == id(1)).unwrap().screen.continues.lock().unwrap() = Some(Continues::Yes);
+    end(&fake, 1, End::Exited(Some(0)));
+    fake.look.sessions[0].state = SessionState::Exited;
+    fake.show(cx);
+    assert!(says(cx, "The program ended with code 0."));
+    assert!(click(cx, "Continue"));
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), true)]);
+}
+
+/// The service of before knows no such request.
+#[gpui::test]
+fn with_an_older_service_a_program_starts_again_as_before(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work_after(cx, |fake| fake.look.contract = 3);
+    end(&fake, 1, End::Exited(Some(0)));
+    fake.run(cx);
+    assert!(click(cx, "Start again"));
+    fake.run(cx);
+    assert_eq!((again(&fake).len(), fake.count(|r| matches!(r, Request::StartSession { .. }))), (0, 1));
+}
+
+#[gpui::test]
+fn a_conversation_that_is_gone_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, vec![left(1, "api", "claude", Some(Continues::Yes))]);
+    fake.refuse = Some("nothing_to_continue");
+    assert!(click(cx, "Continue"));
+    fake.run(cx);
+    let said = shell.read_with(cx, |s, _| s.messages[0].text.to_string());
+    assert!(said.contains("Start again"), "{said}");
+    assert_eq!(panes::terminals_in(&fake.layout(API).tabs[0]), [id(1)]);
+}
+
+fn two_agents_and_a_shell() -> Vec<SessionView> {
+    let agent = |n, alias| left(n, alias, "claude", Some(Continues::Yes));
+    vec![agent(1, "api"), agent(2, "tests"), left(4, "logs", "cmd.exe", None)]
+}
+
+#[gpui::test]
+fn several_agents_go_on_at_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, two_agents_and_a_shell());
+    assert!(cx.debug_bounds("cut 2 agents were open here.").is_some());
+    assert!(again(&fake).is_empty(), "nothing starts by itself");
+    assert!(click(cx, "Continue all"));
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(1), true), (id(2), true)]);
+    fake.show(cx);
+    assert!(cx.debug_bounds("button Continue all").is_none());
+    let layout = fake.layout(API).clone();
+    assert_eq!((layout.active_tab, layout.tabs.len()), (0, 3), "the tab in front stays there");
+    let there: Vec<String> = layout.tabs.iter().flat_map(panes::terminals_in).collect();
+    assert!(!there.contains(&id(1)) && !there.contains(&id(2)) && there.contains(&id(4)));
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::ContinueAll)));
+}
+
+#[gpui::test]
+fn one_of_several_goes_on_and_the_others_stay_on_offer(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, two_agents_and_a_shell());
+    assert!(click(cx, "Choose"));
+    cx.run_until_parked();
+    press(cx, "down");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(again(&fake), [(id(2), true)]);
+    fake.show(cx);
+    assert!(cx.debug_bounds("cut 1 agent was open here.").is_some());
+    shell.read_with(cx, |s, _| assert!(s.possible(Command::ContinueAll)));
+}
+
+#[gpui::test]
+fn an_offer_that_was_put_away_does_not_come_back(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = after_a_restart(cx, two_agents_and_a_shell());
+    assert!(click(cx, "Not now"));
+    fake.run(cx);
+    assert!(cx.debug_bounds("button Continue all").is_none());
+    shell.update_in(cx, |s, window, cx| s.open_project(API.into(), window, cx));
+    fake.run(cx);
+    assert!(cx.debug_bounds("button Continue all").is_none());
+    shell.read_with(cx, |s, _| assert_eq!(s.settings.not_continued, [id(1), id(2)]));
+    // The button in the pane stays.
+    assert!(cx.debug_bounds("button Continue").is_some());
+}
+
+/// Not those with a conversation that can go on: closing them would lose just that.
+#[gpui::test]
+fn the_tabs_that_ended_are_closed_together(cx: &mut TestAppContext) {
+    let agent = left(1, "api", "claude", Some(Continues::Yes));
+    let shell_ = |n, alias| left(n, alias, "cmd.exe", None);
+    let (mut fake, shell, cx) = after_a_restart(cx, vec![agent, shell_(2, "tests"), shell_(4, "logs")]);
+    shell.update_in(cx, |s, window, cx| {
+        assert!(s.possible(Command::CloseEndedTabs));
+        s.run(Command::CloseEndedTabs, window, cx);
+    });
+    fake.run(cx);
+    let there: Vec<String> = fake.layout(API).tabs.iter().flat_map(panes::terminals_in).collect();
+    assert_eq!(there, [id(1)]);
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::CloseEndedTabs)));
+}
+
+/// After a restart of the service there may be nothing else: then something can be started.
+#[gpui::test]
+fn all_tabs_can_be_closed_together(cx: &mut TestAppContext) {
+    let shell_ = |n, alias| left(n, alias, "cmd.exe", None);
+    let (mut fake, shell, cx) = after_a_restart(cx, vec![shell_(1, "api"), shell_(2, "tests")]);
+    shell.update_in(cx, |s, window, cx| s.run(Command::CloseEndedTabs, window, cx));
+    fake.run(cx);
+    fake.show(cx);
+    assert!(fake.layout(API).tabs.is_empty());
+    assert!(cx.debug_bounds("cut Command line (shell)").is_some(), "the list of what can be started");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs.len(), 1);
+}
+
+#[gpui::test]
+fn a_tab_in_which_something_runs_is_not_closed(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::CloseEndedTabs)));
+}
+
+/// It ended before any window was open: nobody has seen its last lines.
+#[gpui::test]
+fn a_program_that_ended_unseen_gets_a_tab_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let unseen = SessionView { state: SessionState::Exited, unplaced: true, exit_code: Some(1), ..session(5, "nightly", API) };
+    let elsewhere = SessionView { id: id(6), workspace: WEB.into(), ..unseen.clone() };
+    fake.look.sessions.extend([unseen, elsewhere]);
+    fake.show(cx);
+    let layout = fake.layout(API).clone();
+    assert_eq!((layout.tabs.len(), layout.active_tab), (2, 0), "and it does not come to the front");
+    assert_eq!(panes::terminals_in(&layout.tabs[1]), [id(5)]);
+    // As its button does it.
+    shell.update_in(cx, |s, window, cx| {
+        s.go_to_tab(1, window, cx);
+        s.run(Command::ClosePane, window, cx);
+    });
+    // Something else changes, so that the next look is a new one.
+    fake.look.sessions.push(session(7, "other", WEB));
+    fake.show(cx);
+    assert_eq!(fake.layout(API).tabs.len(), 1, "closing it is final");
+}

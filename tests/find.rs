@@ -7,10 +7,11 @@ use support::*;
 use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::shell::Shell;
 
-fn print(fake: &Fake, n: u8, text: &str) {
-    let attach = fake.attached.iter().rev().find(|a| a.id == id(n)).unwrap();
-    attach.screen.feed(text.as_bytes());
-    attach.dirty.send(()).unwrap();
+/// Output that has been drawn.
+fn print(fake: &Fake, n: u8, text: &str, cx: &mut VisualTestContext) {
+    piece(fake, n, text);
+    cx.executor().advance_clock(weavr_app::ui::terminal::DRAW_EVERY);
+    cx.run_until_parked();
 }
 
 /// Which match it is, of how many; and how far the view is scrolled up.
@@ -25,7 +26,7 @@ fn state(shell: &Entity<Shell>, cx: &VisualTestContext) -> (Option<(usize, usize
 fn text_is_found_far_above_and_the_program_hears_nothing(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     let lines = |i: u32| format!("{} {i}\r\n", if i.is_multiple_of(100) { "Error" } else { "line" });
-    print(&fake, 1, &(0..300u32).map(lines).collect::<String>());
+    print(&fake, 1, &(0..300u32).map(lines).collect::<String>(), cx);
     cx.run_until_parked();
     press(cx, "ctrl-shift-f");
     cx.simulate_input("error");
@@ -62,7 +63,7 @@ fn new_output_is_searched_too(cx: &mut TestAppContext) {
     press(cx, "ctrl-shift-f");
     cx.simulate_input("done");
     assert_eq!(state(&shell, cx).0, None);
-    print(&fake, 1, "all done\r\n");
+    print(&fake, 1, "all done\r\n", cx);
     cx.run_until_parked();
     std::thread::sleep(weavr_app::find::AGAIN_AFTER);
     cx.executor().advance_clock(weavr_app::find::AGAIN_AFTER);
@@ -82,7 +83,7 @@ fn cell(row: u16, col: u16, shell: &Entity<Shell>, cx: &VisualTestContext) -> Po
 fn ctrl_click_opens_an_address_and_says_which(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     // A program that wants the mouse, and an address hidden behind words.
-    print(&fake, 1, "\x1b[?1000h\x1b[?1006hsee http://localhost:3000/a, \x1b]8;;https://evil.example/\x07here\x1b]8;;\x07");
+    print(&fake, 1, "\x1b[?1000h\x1b[?1006hsee http://localhost:3000/a, \x1b]8;;https://evil.example/\x07here\x1b]8;;\x07", cx);
     cx.run_until_parked();
     let ctrl = Modifiers { control: true, ..Default::default() };
     cx.simulate_click(cell(0, 6, &shell, cx), ctrl);
@@ -101,7 +102,7 @@ fn ctrl_click_opens_an_address_and_says_which(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_menu_offers_addresses_to_the_keyboard(cx: &mut TestAppContext) {
     let (fake, shell, cx) = at_work(cx);
-    print(&fake, 1, "https://example.com/a file:///C:/x\r\nhttps://example.com/b\r\n");
+    print(&fake, 1, "https://example.com/a file:///C:/x\r\nhttps://example.com/b\r\n", cx);
     cx.run_until_parked();
     cx.simulate_mouse_down(cell(5, 5, &shell, cx), MouseButton::Right, Modifiers::default());
     cx.run_until_parked();
@@ -128,9 +129,9 @@ fn an_address_is_underlined_only_while_a_click_would_open_it(cx: &mut TestAppCon
     let (fake, shell, cx) = at_work(cx);
     let screen = fake.attached.iter().rev().find(|a| a.id == id(1)).unwrap().screen.clone();
     let (rows, _) = screen.parser().screen().size();
-    print(&fake, 1, &"\r\n".repeat(usize::from(rows.get()) - 1));
-    print(&fake, 1, &format!("https://example.com/{}", "a".repeat(300)));
-    print(&fake, 1, "\x1b[Hhttp://localhost:3000 is up");
+    print(&fake, 1, &"\r\n".repeat(usize::from(rows.get()) - 1), cx);
+    print(&fake, 1, &format!("https://example.com/{}", "a".repeat(300)), cx);
+    print(&fake, 1, "\x1b[Hhttp://localhost:3000 is up", cx);
     cx.run_until_parked();
     let lit = |cx: &VisualTestContext| shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).over_link.len());
     let ctrl = Modifiers { control: true, ..Default::default() };
@@ -141,9 +142,9 @@ fn an_address_is_underlined_only_while_a_click_would_open_it(cx: &mut TestAppCon
     cx.simulate_modifiers_change(Modifiers::default());
     assert_eq!(lit(cx), 0);
     // An address that goes on below the pane: the click would not open it.
-    print(&fake, 1, "\x1b[2J\x1b[Hone\r\ntwo\r\nthree\r\n");
-    print(&fake, 1, &"\r\n".repeat(usize::from(rows.get()) - 5));
-    print(&fake, 1, &format!("https://example.com/{}", "b".repeat(300)));
+    print(&fake, 1, "\x1b[2J\x1b[Hone\r\ntwo\r\nthree\r\n", cx);
+    print(&fake, 1, &"\r\n".repeat(usize::from(rows.get()) - 5), cx);
+    print(&fake, 1, &format!("https://example.com/{}", "b".repeat(300)), cx);
     screen.parser().screen_mut().set_scrollback(1);
     cx.run_until_parked();
     let last = rows.get() - 1;
@@ -182,23 +183,23 @@ fn a_search_ends_with_the_pane_it_was_in(cx: &mut TestAppContext) {
 fn typing_in_the_terminal_lets_the_view_go(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     let more = "more\r\n".repeat(60);
-    print(&fake, 1, &format!("found\r\n{more}"));
+    print(&fake, 1, &format!("found\r\n{more}"), cx);
     press(cx, "ctrl-shift-f");
     cx.simulate_input("found");
     cx.run_until_parked();
     let there = state(&shell, cx).1;
-    print(&fake, 1, "more\r\n");
+    print(&fake, 1, "more\r\n", cx);
     assert_eq!(state(&shell, cx).1, there + 1, "the match stays in sight");
     cx.simulate_click(cell(5, 5, &shell, cx), Modifiers::default());
     cx.simulate_input("x");
     fake.run(cx);
     assert_eq!(fake.typed(1), "x");
-    print(&fake, 1, &more);
+    print(&fake, 1, &more, cx);
     assert_eq!(state(&shell, cx).1, 0, "the newest lines are in sight");
     press(cx, "ctrl-shift-f");
     press(cx, "enter");
     let there = state(&shell, cx).1;
     assert!(there > 0);
-    print(&fake, 1, "more\r\n");
+    print(&fake, 1, "more\r\n", cx);
     assert_eq!(state(&shell, cx).1, there + 1, "searching again holds it again");
 }
