@@ -1,0 +1,320 @@
+//! What the panel of a mod shows: a tree of known parts. The mod says it, this checks it, and
+//! the app draws it.
+use serde_json::{Map, Value};
+
+use crate::text::printable;
+
+/// The most parts one panel has, and how deep they lie in each other.
+pub const MOST_PARTS: usize = 3000;
+const DEEPEST: usize = 40;
+const LONGEST: usize = 8000;
+
+/// By what it is for, so that a panel fits every design; or as it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Colour {
+    Text,
+    Muted,
+    Accent,
+    Working,
+    Warning,
+    Danger,
+    Border,
+    Line,
+    Screen,
+    Base,
+    Raised,
+    Select,
+    Chosen,
+    OnFill,
+    Written(u32),
+}
+
+impl Colour {
+    pub fn read(name: &str) -> Option<Colour> {
+        Some(match name {
+            "text" => Colour::Text,
+            "muted" => Colour::Muted,
+            "accent" => Colour::Accent,
+            "working" => Colour::Working,
+            "warning" => Colour::Warning,
+            "danger" => Colour::Danger,
+            "border" => Colour::Border,
+            "line" => Colour::Line,
+            "screen" => Colour::Screen,
+            "base" => Colour::Base,
+            "raised" => Colour::Raised,
+            "select" => Colour::Select,
+            "chosen" => Colour::Chosen,
+            "on-fill" => Colour::OnFill,
+            written => Colour::Written(hex(written)?),
+        })
+    }
+}
+
+/// `#rrggbb`
+pub fn hex(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#').filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    u32::from_str_radix(digits, 16).ok()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Stretch,
+    Start,
+    Middle,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Spread {
+    #[default]
+    Start,
+    Middle,
+    End,
+    Between,
+}
+
+/// Several parts below or beside each other.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Group {
+    pub of: Vec<Part>,
+    pub down: bool,
+    pub scroll: bool,
+    pub wrap: bool,
+    /// It takes the room that is left.
+    pub grow: bool,
+    pub gap: f32,
+    pub pad: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub align: Align,
+    pub spread: Spread,
+    pub back: Option<Colour>,
+    pub border: Option<Colour>,
+    pub radius: f32,
+    /// The number the script knows its answer to a press by.
+    pub press: Option<u32>,
+    pub tip: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Text {
+    pub text: String,
+    pub size: Option<f32>,
+    pub colour: Option<Colour>,
+    pub bold: bool,
+    pub mono: bool,
+    /// One line, cut where the room ends.
+    pub cut: bool,
+    pub grow: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Button {
+    pub text: String,
+    pub main: bool,
+    pub danger: bool,
+    pub off: bool,
+    pub press: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Icon {
+    pub name: String,
+    pub size: f32,
+    pub colour: Option<Colour>,
+    /// With a name for a screen reader it can be pressed.
+    pub label: Option<String>,
+    pub press: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bar {
+    /// From 0 to 1.
+    pub value: f32,
+    pub colour: Option<Colour>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Field {
+    /// The same field from one view to the next.
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    /// What is in it when it is new.
+    pub value: String,
+    pub change: Option<u32>,
+    pub enter: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Switch {
+    pub label: String,
+    pub on: bool,
+    pub press: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Group(Box<Group>),
+    Text(Text),
+    Button(Button),
+    Icon(Icon),
+    /// The sign of what an agent does, by the state's name.
+    Sign(String),
+    Bar(Bar),
+    Badge(Text),
+    Field(Field),
+    Switch(Switch),
+    Line,
+    Space,
+}
+
+/// Reads a whole view; the error is for the author of the mod.
+pub fn read(view: &Value) -> Result<Part, String> {
+    let mut count = 0;
+    Ok(part(view, 0, &mut count)?.unwrap_or_else(|| Part::Group(Box::default())))
+}
+
+struct Props<'a>(&'a Map<String, Value>);
+
+impl Props<'_> {
+    fn words(&self, name: &str) -> String {
+        match self.0.get(name) {
+            Some(Value::String(text)) => tidy(text),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn some_words(&self, name: &str) -> Option<String> {
+        Some(self.words(name)).filter(|words| !words.is_empty())
+    }
+
+    fn on(&self, name: &str) -> bool {
+        self.0.get(name).and_then(Value::as_bool).unwrap_or_default()
+    }
+
+    fn number(&self, name: &str, least: f32, most: f32) -> Option<f32> {
+        let number = self.0.get(name)?.as_f64()? as f32;
+        number.is_finite().then(|| number.clamp(least, most))
+    }
+
+    fn does(&self, name: &str) -> Option<u32> {
+        self.0.get(name)?.as_u64().and_then(|n| u32::try_from(n).ok())
+    }
+
+    fn colour(&self, name: &str) -> Result<Option<Colour>, String> {
+        let Some(Value::String(said)) = self.0.get(name) else { return Ok(None) };
+        Colour::read(said).map(Some).ok_or_else(|| format!("`{said}` is not a colour"))
+    }
+
+    fn one_of<T: Copy + Default>(&self, name: &str, known: &[(&str, T)]) -> Result<T, String> {
+        let Some(Value::String(said)) = self.0.get(name) else { return Ok(T::default()) };
+        known.iter().find(|(n, _)| n == said).map(|(_, v)| *v).ok_or_else(|| format!("{name}: `{said}` is not known"))
+    }
+}
+
+fn tidy(text: &str) -> String {
+    let mut text = printable(text);
+    if text.len() > LONGEST {
+        let end = (0..=LONGEST).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+        text.truncate(end);
+    }
+    text
+}
+
+fn part(value: &Value, depth: usize, count: &mut usize) -> Result<Option<Part>, String> {
+    *count += 1;
+    if *count > MOST_PARTS {
+        return Err(format!("more than {MOST_PARTS} parts in one view"));
+    }
+    if depth > DEEPEST {
+        return Err(format!("parts lie more than {DEEPEST} deep in each other"));
+    }
+    let map = match value {
+        // `condition && part` draws nothing where the condition does not hold.
+        Value::Null | Value::Bool(_) => return Ok(None),
+        Value::String(text) => return Ok(Some(Part::Text(Text { text: tidy(text), ..Text::default() }))),
+        Value::Number(number) => return Ok(Some(Part::Text(Text { text: number.to_string(), ..Text::default() }))),
+        Value::Array(_) => return Err("a list stands where one part is expected".to_owned()),
+        Value::Object(map) => map,
+    };
+    let p = Props(map);
+    let Some(Value::String(is)) = map.get("is") else {
+        return Err("a part has no `is`; use the functions of `ui`".to_owned());
+    };
+    let text = |p: &Props| -> Result<Text, String> {
+        Ok(Text {
+            text: p.words("text"),
+            size: p.number("size", 9., 48.),
+            colour: p.colour("colour")?,
+            bold: p.words("weight") == "bold",
+            mono: p.on("mono"),
+            cut: p.on("cut"),
+            grow: p.on("grow"),
+        })
+    };
+    Ok(Some(match is.as_str() {
+        "column" | "row" | "scroll" => {
+            let mut of = Vec::new();
+            if let Some(Value::Array(parts)) = map.get("of") {
+                for inner in parts {
+                    of.extend(part(inner, depth + 1, count)?);
+                }
+            }
+            let align = [("stretch", Align::Stretch), ("start", Align::Start), ("middle", Align::Middle), ("end", Align::End)];
+            let spread =
+                [("start", Spread::Start), ("middle", Spread::Middle), ("end", Spread::End), ("between", Spread::Between)];
+            Part::Group(Box::new(Group {
+                of,
+                down: is != "row",
+                scroll: is == "scroll",
+                wrap: p.on("wrap"),
+                grow: p.on("grow") || is == "scroll",
+                gap: p.number("gap", 0., 200.).unwrap_or(0.),
+                pad: p.number("pad", 0., 200.).unwrap_or(0.),
+                width: p.number("width", 0., 2000.),
+                height: p.number("height", 0., 2000.),
+                align: p.one_of("align", &align)?,
+                spread: p.one_of("spread", &spread)?,
+                back: p.colour("back")?,
+                border: p.colour("border")?,
+                radius: p.number("radius", 0., 40.).unwrap_or(0.),
+                press: p.does("press"),
+                tip: p.some_words("tip"),
+            }))
+        }
+        "text" => Part::Text(text(&p)?),
+        "badge" => Part::Badge(text(&p)?),
+        "button" => Part::Button(Button {
+            text: p.words("text"),
+            main: p.on("main"),
+            danger: p.on("danger"),
+            off: p.on("off"),
+            press: p.does("press"),
+        }),
+        "icon" => Part::Icon(Icon {
+            name: p.words("name"),
+            size: p.number("size", 8., 64.).unwrap_or(16.),
+            colour: p.colour("colour")?,
+            label: p.some_words("label"),
+            press: p.does("press"),
+        }),
+        "sign" => Part::Sign(p.words("state")),
+        "bar" => Part::Bar(Bar { value: p.number("value", 0., 1.).unwrap_or(0.), colour: p.colour("colour")? }),
+        "field" => Part::Field(Field {
+            id: p.words("id"),
+            label: p.words("label"),
+            hint: p.words("hint"),
+            value: p.words("value"),
+            change: p.does("change"),
+            enter: p.does("enter"),
+        }),
+        "switch" => Part::Switch(Switch { label: p.words("label"), on: p.on("on"), press: p.does("press") }),
+        "line" => Part::Line,
+        "space" => Part::Space,
+        other => return Err(format!("`{other}` is not a part that Weavr knows")),
+    }))
+}
