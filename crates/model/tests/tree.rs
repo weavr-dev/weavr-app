@@ -59,7 +59,16 @@ fn a_terminal_that_ended_stays_where_it_was() {
         t.place = Some(tab);
     }
     let b = list.remove(1);
-    let ended = [Ended { id: b.id, name: b.name, project: b.project, tab: Some(1), place: Some(1), started_ms: 2, left: false, code: None }];
+    let ended = [Ended {
+        id: b.id,
+        name: b.name,
+        project: b.project,
+        tab: Some(1),
+        place: Some(1),
+        started_ms: 2,
+        left: false,
+        code: None,
+    }];
     let all = rows(&[project("api")], &list, &ended, &HashSet::new());
     assert_eq!(shown(&all), ["-api", "  a", "  (b)", "  c", "  x"]);
     assert!(matches!(&all[0], Row::Project { running: 3, .. }));

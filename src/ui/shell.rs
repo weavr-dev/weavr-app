@@ -521,6 +521,7 @@ impl Shell {
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
+        self.tell_views(cx);
         let kept: HashSet<String> =
             self.known.keys().filter(|id| running.contains(id.as_str()) || self.has_a_tab(id)).cloned().collect();
         self.known.retain(|id, _| kept.contains(id));
@@ -1007,7 +1008,16 @@ impl Shell {
             self.find = None;
         }
         self.refresh(window);
+        self.tell_views(cx);
         cx.notify();
+    }
+
+    /// In which terminals an agent is, for what their keys mean.
+    fn tell_views(&self, cx: &mut Context<Self>) {
+        for (id, (view, _)) in &self.views {
+            let agent = self.watch.agent(id).is_some();
+            view.update(cx, |view, _| view.agent = agent);
+        }
     }
 
     fn on_terminal(&mut self, id: &str, event: &TerminalEvent, window: &mut Window, cx: &mut Context<Self>) {

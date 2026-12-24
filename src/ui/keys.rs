@@ -26,6 +26,16 @@ pub fn reads_back(ev: &KeyDownEvent) -> Option<bool> {
     }
 }
 
+/// What a tool for code takes for a new line of the message. A terminal has no bytes of its own for
+/// Shift+Enter; these are the ones of Alt+Enter, which such tools know everywhere.
+pub const NEW_LINE: &[u8] = b"\x1b\r";
+
+/// Shift+Enter, and nothing else held.
+pub fn is_new_line(ev: &KeyDownEvent) -> bool {
+    let m = &ev.keystroke.modifiers;
+    ev.keystroke.key == "enter" && m.shift && !m.control && !m.alt && !m.platform
+}
+
 pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press {
     // AltGr arrives as control+alt with a character of its own: that is text, never a chord.
     if ev.prefer_character_input {

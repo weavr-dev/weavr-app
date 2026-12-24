@@ -49,6 +49,8 @@ pub struct TerminalView {
     pub name: SharedString,
     /// Keys are not passed on: the service is not there.
     pub frozen: bool,
+    /// An agent is in it: Shift+Enter begins a new line of the message to it.
+    pub agent: bool,
     screen: Arc<Screen>,
     send: UnboundedSender<Send>,
     /// Columns and rows that fit.
@@ -161,6 +163,7 @@ impl TerminalView {
             focus,
             name,
             frozen: false,
+            agent: false,
             screen,
             send,
             // Not known before the first layout; `fit` then tells it.
@@ -379,6 +382,10 @@ impl TerminalView {
             && !self.screen.parser().screen().alternate_screen()
         {
             self.read_back(up, cx);
+            return cx.stop_propagation();
+        }
+        if self.agent && keys::is_new_line(ev) {
+            self.input(keys::NEW_LINE.to_vec(), cx);
             return cx.stop_propagation();
         }
         let app_cursor = self.screen.parser().screen().application_cursor();
