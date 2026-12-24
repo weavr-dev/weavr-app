@@ -8,5 +8,6 @@ pub mod link;
 pub mod links;
 pub mod program;
 pub mod shares;
+pub mod skill;
 pub mod text_scale;
 pub mod ui;

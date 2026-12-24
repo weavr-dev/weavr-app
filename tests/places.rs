@@ -6,9 +6,11 @@ mod support;
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 use support::*;
+use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
+use weavr_app_model::keymap::Command;
 use weavr_app_model::tree::Row;
-use weavr_client::Request;
+use weavr_client::{RemoteConnected, RemoteStatus, Request};
 use weavr_types::SessionId;
 
 fn bounds(cx: &mut VisualTestContext, selector: &str) -> gpui::Bounds<Pixels> {
@@ -153,8 +155,8 @@ fn the_menu_and_the_keys_move_a_workspace(cx: &mut TestAppContext) {
     let at = bounds(cx, "cut shop-api").center();
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
-    assert!(!there(cx, "cut Move the workspace up"), "it is the first");
-    let at = bounds(cx, "cut Move the workspace down").center();
+    assert!(!there(cx, "cut Move up"), "it is the first");
+    let at = bounds(cx, "cut Move down").center();
     cx.simulate_click(at, Modifiers::default());
     fake.run(cx);
     assert_eq!(names(&shell, cx), ["shop-web", "shop-api"]);
@@ -238,8 +240,8 @@ fn the_keys_and_the_menu_move_a_tab(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     fake.run(cx);
-    assert!(!there(cx, "cut Move the tab to the right"));
-    let at = bounds(cx, "cut Move the tab to the left").center();
+    assert!(!there(cx, "cut Move to the right"));
+    let at = bounds(cx, "cut Move to the left").center();
     cx.simulate_click(at, Modifiers::default());
     fake.run(cx);
     assert_eq!(tabs(&fake), ["api", "one", "three", "two"]);
@@ -379,4 +381,107 @@ fn the_bars_are_in_the_order_of_the_rows(cx: &mut TestAppContext) {
         assert!(bar.left() > before.0 && row.top() > before.1, "{n}");
         before = (bar.left(), row.top());
     }
+}
+
+/// The rows of each workspace, by the names of the terminals.
+fn listed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    let one = |row: Row| match row {
+        Row::Project { project, .. } => Some(project.name),
+        Row::Terminal(terminal) => Some(format!("  {}", terminal.name)),
+        Row::Ended(ended) => Some(format!("  ({})", ended.name)),
+        _ => None,
+    };
+    shell.read_with(cx, |s, _| s.tree_rows().into_iter().filter_map(one).collect())
+}
+
+#[gpui::test]
+fn opening_another_workspace_moves_no_terminal(cx: &mut TestAppContext) {
+    // In both the tabs are not in the order in which their programs were started.
+    let (mut fake, shell, cx) = at_work_after(cx, |f| {
+        for (project, path, n, name) in [(1, WEB, 6, "pay"), (1, WEB, 4, "shop"), (0, API, 7, "docs"), (0, API, 5, "logs")] {
+            let pane = f.layouts[project].1.new_tab(name);
+            f.layouts[project].1.assign(pane, SessionId::parse(&id(n)).unwrap());
+            f.look.sessions.push(session(n, name, path));
+        }
+        for one in &mut f.look.workspaces {
+            (one.tabs, one.sessions_running) = (3, 3);
+        }
+        f.look.sessions.sort_by_key(|s| s.id.clone());
+        for (at, one) in f.look.sessions.iter_mut().enumerate() {
+            one.started_at_ms = at as i64;
+        }
+        f.layouts[0].1.active_tab = 0;
+        f.layouts[1].1.active_tab = 0;
+    });
+    let before = listed(&shell, cx);
+    let in_tabs = ["  cart", "  pay", "  shop"];
+    assert!(before.windows(3).any(|rows| rows == in_tabs), "{before:?}");
+    for n in [3, 1, 4, 5] {
+        shell.update_in(cx, |s, window, cx| s.choose(&id(n), window, cx));
+        fake.run(cx);
+        assert_eq!(listed(&shell, cx), before, "after {n}");
+    }
+}
+
+// ---- the title bar ----
+
+/// It is where it was whatever happens to the tabs, so that it can be pressed without looking.
+#[gpui::test]
+fn the_button_for_a_new_terminal_stays_left_of_the_tabs(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let button = bounds(cx, "new tab");
+    assert!(button.right() <= bounds(cx, "tab 0").left(), "{button:?}");
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(3, window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::CloseTab, window, cx));
+    fake.run(cx);
+    assert_eq!(bounds(cx, "new tab"), button);
+    // Without the column it is beside the button that shows it, and before the bars of the weave.
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
+    let button = bounds(cx, "new tab");
+    assert!(button.left() < px(48.), "{button:?}");
+    fake.look.sessions.push(session(7, "four", API));
+    fake.show(cx);
+    assert_eq!(bounds(cx, "new tab"), button);
+    cx.simulate_resize(size(px(640.), px(420.)));
+    assert_eq!(bounds(cx, "new tab").left(), button.left());
+    let at = button.center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::New(_)))));
+}
+
+/// The chosen tab is told by its colour alone; the ribbon says where something goes on.
+#[gpui::test]
+fn the_ribbon_of_a_tab_says_that_an_agent_works_or_asks(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let ribbons = |cx: &mut VisualTestContext| {
+        let names = (0..4).flat_map(|i| ["works", "waits"].map(|what| format!("ribbon {i} {what}")));
+        names.filter(|name| there(cx, name)).collect::<Vec<_>>()
+    };
+    fake.stage(&[(1, "idle"), (4, "idle")]);
+    fake.show(cx);
+    assert!(ribbons(cx).is_empty(), "nothing goes on: {:?}", ribbons(cx));
+    fake.stage(&[(1, "working"), (4, "tool"), (5, "waiting")]);
+    fake.show(cx);
+    assert_eq!(ribbons(cx), ["ribbon 0 works", "ribbon 1 works", "ribbon 2 waits"]);
+    // A question matters more than work in the same tab.
+    fake.stage(&[(1, "working"), (2, "waiting")]);
+    fake.show(cx);
+    assert_eq!(ribbons(cx), ["ribbon 0 waits"]);
+}
+
+#[gpui::test]
+fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let one = |n: u8, label: &str| RemoteConnected { browser_id: format!("b{n}"), label: label.into(), since_ms: 1 };
+    let status = |connected| Some(RemoteStatus { on: true, connected, ..RemoteStatus::default() });
+    fake.look.remote = status(vec![one(1, "Chrome · Windows")]);
+    fake.show(cx);
+    assert!(there(cx, "cut Chrome") && there(cx, "button Disconnect"));
+    let sign = bounds(cx, "browser marker");
+    assert!(sign.size.width < px(210.), "{sign:?}");
+    assert!(sign.right() <= bounds(cx, "control minimise").left());
+    fake.look.remote = status(vec![one(1, "Chrome · Windows"), one(2, "Safari · iPhone")]);
+    fake.show(cx);
+    assert!(there(cx, "cut Chrome +1"));
 }

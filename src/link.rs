@@ -1,6 +1,7 @@
 //! The app's side of the local channel. The calls need a Tokio reactor and the interface has an
 //! executor of its own, so everything here runs on a small runtime; the interface sees only
 //! channels and shared screens. In tests the other ends of the channels are the service.
+use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,7 +14,7 @@ use weavr_client::{
     Account, AttachEvent, ConnectError, Connection, Held, LinkState, QuestionView, RemoteStatus, Request, Response, SessionView,
     StageView, StatePaths, WorkspaceView, connect, connect_or_start, held_grants, load_account,
 };
-use weavr_types::Continues;
+use weavr_types::{ApprovalMode, Continues};
 
 /// Lines kept above the screen of a terminal.
 pub const HISTORY: usize = 10_000;
@@ -42,6 +43,9 @@ pub struct Look {
     pub account: Option<Account>,
     /// What this computer shares.
     pub shares: Vec<Held>,
+    /// What the owner approves of each, by its id. The service leaves that out of the list, which
+    /// earlier apps read too.
+    pub approvals: HashMap<String, ApprovalMode>,
     /// The running service may lack something this app asks for.
     pub older: bool,
     /// What it can be asked, as a number (`weavr_client::CONTRACT`).
@@ -548,6 +552,8 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
         // The same list as an older service wrote it: a share never goes unmarked.
         look.shares = held_grants(paths);
     }
+    let kept = held_grants(paths);
+    look.approvals = kept.into_iter().map(|g| (g.id, g.approval_mode)).collect();
     Ok(look)
 }
 

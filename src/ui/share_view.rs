@@ -1,5 +1,7 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
+use std::path::Path;
+
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
 use weavr_app_model::time::from_iso;
@@ -21,6 +23,17 @@ impl Shell {
         let project = self.projects().into_iter().find(|p| p.key == terminal.project);
         let mut places = vec![What::Terminal { id: terminal.id, name: terminal.name }];
         places.extend(project.map(|p| What::Project { folder: p.folder, name: p.name }));
+        self.open_share_of(places, window, cx);
+    }
+
+    /// The same for a whole workspace: that is what is chosen, and no single terminal is offered.
+    pub fn open_share_project(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let key = weavr_types::workspace_key(folder);
+        let Some(project) = self.projects().into_iter().find(|p| p.key == key) else { return };
+        self.open_share_of(vec![What::Project { folder: project.folder, name: project.name }], window, cx);
+    }
+
+    fn open_share_of(&mut self, mut places: Vec<What>, window: &mut Window, cx: &mut Context<Self>) {
         places.push(What::Computer);
         self.open_overlay(Overlay::Share(Form::new(places)), window, cx);
         self.settle_share();
@@ -262,6 +275,10 @@ impl Shell {
                 None => t(cx, "questions.unknown"),
             };
             let may = t(cx, if may_ask(g) { "share.may_ask" } else { "share.may_see" });
+            let approves = self.look.approvals.get(&g.id).filter(|_| may_ask(g)).map(|mode| {
+                let kept = APPROVALS.iter().find(|(m, ..)| m == mode).map_or(APPROVALS[0].1, |(_, name, _)| name);
+                tf(cx, "share.approves", &[("what", &t(cx, kept))])
+            });
             let id = g.id.clone();
             let end = button(format!("end-share {id}"), t(cx, "share.end"), Kind::Danger, cx)
                 .when(self.ending.contains(&id), |d| d.opacity(0.5))
@@ -271,7 +288,8 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .child(cut(format!("{who} · {what}")))
-                .child(small(cx).child(cut(format!("{may} · {until}"))));
+                .child(small(cx).child(cut(format!("{may} · {until}"))))
+                .children(approves.map(|words| small(cx).child(cut(words))));
             let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
             out.push(row.child(icon("shared", 14., c(t_.accent))).child(words).child(end));
         }

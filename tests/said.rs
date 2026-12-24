@@ -81,7 +81,7 @@ fn the_arrows_say_where_they_are(cx: &mut TestAppContext) {
     assert!(Said::now(&shell, cx).chosen().starts_with("tests"), "{}", Said::now(&shell, cx).chosen());
     shell.update_in(cx, |s, window, cx| s.open_new_terminal(Place::Tab, window, cx));
     assert!(!Said::now(&shell, cx).chosen().contains("nothing"));
-    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), Default::default(), window, cx));
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), true, Default::default(), window, cx));
     press(cx, "down");
     assert!(Said::now(&shell, cx).chosen().starts_with("Find"));
 }
@@ -191,7 +191,7 @@ fn the_menu_key_opens_what_the_right_button_does(cx: &mut TestAppContext) {
     press(cx, "home");
     for key in ["menu", "shift-f10"] {
         press(cx, key);
-        assert_eq!(menu(&shell, cx), 3, "of the project, by {key}");
+        assert_eq!(menu(&shell, cx), 4, "of the project, by {key}");
         press(cx, "escape");
         shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
         press(cx, "home");

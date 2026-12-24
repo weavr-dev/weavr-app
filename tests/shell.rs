@@ -566,11 +566,11 @@ fn the_keyboard_stays_in_the_open_window(cx: &mut TestAppContext) {
     }
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Alerts, window, cx));
     fake.run(cx);
-    let before = shell.read_with(cx, |s, _| s.settings.messages);
+    let before = shell.read_with(cx, |s, _| s.settings.offer_skill);
     press(cx, "shift-tab");
     press(cx, "enter");
     assert_ne!(
-        shell.read_with(cx, |s, _| s.settings.messages),
+        shell.read_with(cx, |s, _| s.settings.offer_skill),
         before,
         "the last switch of the page comes before the first part"
     );

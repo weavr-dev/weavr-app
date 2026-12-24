@@ -37,6 +37,10 @@ pub struct Terminal {
     pub shared: bool,
     /// The number of its tab, from 0, in the open project.
     pub tab: Option<usize>,
+    /// The number of its tab in its own project, open or not: what the rows are ordered by.
+    pub place: Option<usize>,
+    /// The name of its project where it stands among the pinned ones and not below that project.
+    pub pinned_from: Option<String>,
 }
 
 impl Terminal {
@@ -59,17 +63,21 @@ pub struct Ended {
     pub id: String,
     pub name: String,
     pub project: String,
-    /// The number of its tab, from 0, in the open project.
+    /// As with one that runs.
     pub tab: Option<usize>,
+    pub place: Option<usize>,
     pub started_ms: i64,
     /// It ended with the service, not by itself.
     pub left: bool,
     /// With what code its program ended, if that is known.
     pub code: Option<i32>,
+    pub pinned_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
+    /// The heading over the pinned terminals.
+    Pinned,
     Project {
         project: Project,
         running: usize,
@@ -93,6 +101,7 @@ impl Row {
     /// The same for the same thing, wherever its row is.
     pub fn id(&self) -> String {
         match self {
+            Row::Pinned => "pinned".to_owned(),
             Row::Project { project, .. } => format!("project {}", project.key),
             Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => id.clone(),
             Row::TeamShares { .. } => "team shares".to_owned(),
@@ -123,21 +132,32 @@ fn with_folders(projects: &[Project], terminals: &[Terminal]) -> Vec<Project> {
 }
 
 /// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
-pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folded: &HashSet<String>) -> Vec<Row> {
-    let mut out = Vec::new();
-    for project in with_folders(projects, terminals) {
-        let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
+/// `pinned` are ids, in their order; one that is nowhere takes no row.
+pub fn rows(
+    projects: &[Project],
+    terminals: &[Terminal],
+    ended: &[Ended],
+    folded: &HashSet<String>,
+    pinned: &[String],
+) -> Vec<Row> {
+    let projects = with_folders(projects, terminals);
+    let mut out = pinned_rows(&projects, terminals, ended, pinned);
+    for project in projects {
+        let running = terminals.iter().filter(|t| t.project == project.key).count();
+        let terminals = terminals.iter().filter(|t| !pinned.contains(&t.id));
+        let ended = ended.iter().filter(|t| !pinned.contains(&t.id));
+        let mut inside: Vec<&Terminal> = terminals.filter(|t| t.project == project.key).collect();
         inside.sort_by_key(|t| order(t));
-        let mut over: Vec<&Ended> = ended.iter().filter(|t| t.project == project.key).collect();
-        over.sort_by_key(|t| (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id));
+        let mut over: Vec<&Ended> = ended.filter(|t| t.project == project.key).collect();
+        over.sort_by_key(|t| (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id));
         let folded = folded.contains(&project.key);
-        out.push(Row::Project { project, running: inside.len(), folded });
+        out.push(Row::Project { project, running, folded });
         if folded {
             over.clear();
         }
         let mut over = over.into_iter().peekable();
         for t in inside {
-            while let Some(before) = over.next_if(|e| (e.tab.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t)) {
+            while let Some(before) = over.next_if(|e| (e.place.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t)) {
                 out.push(Row::Ended(before.clone()));
             }
             if folded && t.mark != Some(Mark::Waiting) {
@@ -145,7 +165,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
             }
             out.push(Row::Terminal(t.clone()));
             if !folded {
-                out.extend(t.children.iter().map(|name| Row::Child { terminal: t.id.clone(), name: name.clone() }));
+                out.extend(children(t));
             }
         }
         out.extend(over.cloned().map(Row::Ended));
@@ -153,8 +173,30 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
     out
 }
 
+/// With their heading, if there is one of them.
+fn pinned_rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], pinned: &[String]) -> Vec<Row> {
+    let name_of = |key: &str| projects.iter().find(|p| p.key == key).map(|p| p.name.clone());
+    let mut out = Vec::new();
+    for id in pinned {
+        if let Some(t) = terminals.iter().find(|t| t.id == *id) {
+            out.push(Row::Terminal(Terminal { pinned_from: name_of(&t.project), ..t.clone() }));
+            out.extend(children(t));
+        } else if let Some(t) = ended.iter().find(|t| t.id == *id) {
+            out.push(Row::Ended(Ended { pinned_from: name_of(&t.project), ..t.clone() }));
+        }
+    }
+    if !out.is_empty() {
+        out.insert(0, Row::Pinned);
+    }
+    out
+}
+
+fn children(t: &Terminal) -> impl Iterator<Item = Row> {
+    t.children.iter().map(|name| Row::Child { terminal: t.id.clone(), name: name.clone() })
+}
+
 fn order(t: &Terminal) -> (usize, i64, &String) {
-    (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id)
+    (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -171,10 +213,11 @@ pub fn counts(terminals: &[Terminal]) -> Counts {
 
 /// The terminals as the weave shows them: `most` at most, from left to right as the list has them
 /// from top to bottom. Where not all have room, the least pressing are left out.
-pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], most: usize) -> Vec<&'a Terminal> {
-    let mut all = Vec::new();
+pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], pinned: &[String], most: usize) -> Vec<&'a Terminal> {
+    let mut all: Vec<&Terminal> = pinned.iter().filter_map(|id| terminals.iter().find(|t| t.id == *id)).collect();
     for project in with_folders(projects, terminals) {
-        let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
+        let mut inside: Vec<&Terminal> =
+            terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id)).collect();
         inside.sort_by_key(|t| order(t));
         all.extend(inside);
     }

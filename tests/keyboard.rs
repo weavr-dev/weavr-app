@@ -41,6 +41,25 @@ fn in_api(cx: &mut TestAppContext) -> Window<'_> {
     (fake, shell, cx)
 }
 
+/// A tool for code sends its message with Enter, and with Shift+Enter begins a new line of it. A
+/// shell has no such line: there the key stays what it was.
+#[gpui::test]
+fn shift_enter_begins_a_new_line_where_an_agent_is(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = in_api(cx);
+    press(cx, "shift-enter");
+    assert_eq!(fake.typed(1), "\r", "a shell");
+    fake.stage(&[(1, "idle")]);
+    fake.show(cx);
+    press(cx, "shift-enter");
+    assert_eq!(fake.typed(1), "\x1b\r");
+    press(cx, "enter");
+    assert_eq!(fake.typed(1), "\r", "it is still sent");
+    fake.stage(&[]);
+    fake.show(cx);
+    press(cx, "shift-enter");
+    assert_eq!(fake.typed(1), "\r", "the agent is gone");
+}
+
 fn back_to_api(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
     cx.run_until_parked();

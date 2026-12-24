@@ -76,7 +76,7 @@ fn the_column_tells_a_terminal_without_a_tab_and_counts_no_tabs(cx: &mut TestApp
     assert!(cx.debug_bounds("words tab 1").or(cx.debug_bounds("words tab 2")).is_none());
     shell.update_in(cx, |s, window, cx| s.run(weavr_app_model::keymap::Command::CloseTab, window, cx));
     fake.run(cx);
-    assert!(cx.debug_bounds("words no tab").is_some());
+    assert!(cx.debug_bounds("cut no tab").is_some());
 }
 
 /// "Shell" says nothing to many people, and the list says where things will run.

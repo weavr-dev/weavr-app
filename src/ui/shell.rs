@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, FocusHandle, Point, ScrollHandle, SharedString, Subscription, SystemNotification, Window, WindowBounds,
-    prelude::*, px,
+    Context, Entity, FocusHandle, FontWeight, Point, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun,
+    Window, WindowBounds, prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
@@ -35,7 +35,7 @@ use super::left_behind::LookedAt;
 use super::moving::{Grip, Order};
 use super::overlay::{Dialog, Overlay};
 use super::steady::Shown;
-use super::style::{REM, Style, t, tf};
+use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
 use super::terminal::{TerminalEvent, TerminalView};
 use super::updates_view::Updates;
@@ -190,6 +190,7 @@ pub struct Shell {
     pub updates: Updates,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
+    pub teaching: super::teaching::Teaching,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
     wanted: Option<PathBuf>,
@@ -404,6 +405,7 @@ impl Shell {
             opened: 0,
             updates: Updates::default(),
             start_again: None,
+            teaching: Default::default(),
             offering: false,
             wanted,
             going_to: None,
@@ -517,10 +519,12 @@ impl Shell {
             self.look_at_team_shares(window, cx);
         }
         self.place_unseen(window, cx);
+        self.look_for_skill(cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
+        self.tell_views(cx);
         let kept: HashSet<String> =
             self.known.keys().filter(|id| running.contains(id.as_str()) || self.has_a_tab(id)).cloned().collect();
         self.known.retain(|id, _| kept.contains(id));
@@ -535,6 +539,7 @@ impl Shell {
         }
         self.shares = Shares::new(&self.look.shares, now_ms());
         let layout = self.open.as_ref().map(|o| &o.layout);
+        let place = |s: &SessionView| self.layout_of(&workspace_key(&s.workspace)).and_then(|l| panes::tab_of(l, &s.id));
         let running = self.look.sessions.iter().filter(|s| s.state == SessionState::Running);
         self.terminals = running
             .map(|s| Terminal {
@@ -551,6 +556,8 @@ impl Shell {
                 children: self.watch.children(&s.id).iter().map(child_name).collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
+                place: place(s).map(|(tab, _)| tab),
+                pinned_from: None,
             })
             .collect();
         self.agent_names = names::of_agents(&self.agent_names, &self.terminals);
@@ -623,6 +630,9 @@ impl Shell {
     pub fn command_words(&self, command: Command, about: Option<&str>, cx: &gpui::App) -> SharedString {
         if command == Command::ClosePane && about.is_some_and(|id| self.has_ended(id)) {
             return t(cx, "pane.close");
+        }
+        if command == Command::Pin && about.is_some_and(|id| self.is_pinned(id)) {
+            return t(cx, "cmd.unpin");
         }
         t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
     }
@@ -1005,7 +1015,16 @@ impl Shell {
             self.find = None;
         }
         self.refresh(window);
+        self.tell_views(cx);
         cx.notify();
+    }
+
+    /// In which terminals an agent is, for what their keys mean.
+    fn tell_views(&self, cx: &mut Context<Self>) {
+        for (id, (view, _)) in &self.views {
+            let agent = self.watch.agent(id).is_some();
+            view.update(cx, |view, _| view.agent = agent);
+        }
     }
 
     fn on_terminal(&mut self, id: &str, event: &TerminalEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1024,7 +1043,7 @@ impl Shell {
             TerminalEvent::Menu(at) => {
                 // The menu takes the keyboard before the terminal can say that it had it.
                 self.on_terminal(id, &TerminalEvent::Focused, window, cx);
-                self.open_terminal_menu(id, *at, window, cx);
+                self.open_terminal_menu(id, true, *at, window, cx);
             }
             TerminalEvent::Open(address) => self.open_link(address, cx),
             TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
@@ -1259,11 +1278,13 @@ impl Shell {
             };
             let pane = pane.unwrap_or_else(|| layout.new_tab(&fresh.to_string()));
             layout.assign(pane, id.clone());
+            let mut replaced = None;
             if let Some(before) = before {
                 if held.terminal.as_ref() == Some(&before) {
                     held.terminal = Some(session.id.clone());
                 }
-                this.again.insert(before, id);
+                this.again.insert(before.clone(), id);
+                replaced = Some(before);
             }
             if goes && let Some((tab, pane)) = panes::tab_of(layout, &session.id) {
                 layout.active_tab = tab;
@@ -1274,6 +1295,9 @@ impl Shell {
             if front && !goes {
                 let words = tf(cx, "told.runs", &[("name", &session.alias)]);
                 this.say(words, Some(session.id.clone()), false, cx);
+            }
+            if let Some(before) = replaced {
+                this.pin_instead(&before, &session.id, cx);
             }
             this.learn(vec![(*session).clone()]);
             this.look.sessions.push(*session);
@@ -1289,7 +1313,7 @@ impl Shell {
 
     /// Starts entry `index` of the list in an empty place.
     pub fn start_empty(&mut self, index: usize, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, _) = weavr_app_model::launch::choices(crate::folders::find);
+        let (choices, _) = weavr_app_model::launch::choices(weavr_client::find);
         if let Some(choice) = choices.get(index).cloned() {
             self.start_chosen(choice, place, window, cx);
         }
@@ -1368,6 +1392,14 @@ impl Shell {
         f32::from(window.viewport_size().width) / Self::scale(window)
     }
 
+    /// How wide words of the usual size are, in the lengths of `u`.
+    pub fn text_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
+        let scale = Self::scale(window);
+        let run = TextRun { len: text.len(), font: ui_font(weight), ..Default::default() };
+        let line = window.text_system().shape_line(text.to_owned().into(), px(13. * scale), &[run], None);
+        f32::from(line.width) / scale
+    }
+
     pub fn height(window: &Window) -> f32 {
         f32::from(window.viewport_size().height) / Self::scale(window)
     }
@@ -1406,7 +1438,8 @@ impl Shell {
 
     /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
-        self.open.is_some() && (matches!(self.service, Service::Down(..)) || self.has_new_app() || self.offers())
+        let up = || self.has_new_app() || self.offers() || self.untaught().is_some();
+        self.open.is_some() && (matches!(self.service, Service::Down(..)) || up())
     }
 
     /// The height of the line over the terminals; 0 while there is none.
@@ -1550,7 +1583,7 @@ impl Shell {
 
     /// Does something to one terminal: that one, whatever has the keyboard or is in front by now.
     pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy);
+        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy | Command::Pin);
         if needs_it_running && self.terminal(id).is_none() {
             self.say(t(cx, "told.gone"), None, true, cx);
             return self.focus_terminal(window, cx);
@@ -1559,6 +1592,7 @@ impl Shell {
             Command::RenameTerminal => self.open_rename(id, window, cx),
             Command::Describe => self.open_describe(id, window, cx),
             Command::Share => self.open_share(id, window, cx),
+            Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
             Command::Find => self.open_find(id, window, cx),

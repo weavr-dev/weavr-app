@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
-    TextRun, Window, div, prelude::*, px, relative,
+    Window, div, prelude::*, px, relative,
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
 use weavr_app_model::places::{goes_by, tab_width, time_to_go_by};
+use weavr_app_model::watch::Mark;
 use weavr_types::Tab;
 
 use super::closing::Spot;
@@ -15,7 +16,7 @@ use super::moving::Thing;
 use super::overlay::MenuItem;
 use super::parts::{cut, icon_button, sign, tip};
 use super::shell::Shell;
-use super::style::{c, t, theme, u, ui_font};
+use super::style::{c, t, theme, u};
 
 /// Between two tabs.
 const BETWEEN: f32 = 3.;
@@ -61,10 +62,8 @@ impl Shell {
 
         // How much of the title has no room, in pixels, with the button over its end.
         let scale = Self::scale(window);
-        let font = TextRun { len: name.len(), font: ui_font(weight), ..Default::default() };
-        let needs = window.text_system().shape_line(name.clone().into(), px(13. * scale), &[font], None).width;
         let has = width - BETWEEN - 2. * BESIDE_TITLE - 2. - if mark.is_some() { SIGN } else { 0. };
-        let over = f32::from(needs) - has * scale;
+        let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
         let title: AnyElement = if pointed && !still && over > 0. {
             let over = over + COVERED * scale;
@@ -83,15 +82,25 @@ impl Shell {
         };
 
         let back = if active { t_.screen } else { t_.tab };
-        let ribbon = div()
-            .absolute()
-            .left(u(6.))
-            .right(u(6.))
-            .top_0()
-            .h(u(3.))
-            .flex()
-            .child(div().w(relative(0.58)).h_full().bg(c(t_.accent)))
-            .child(div().flex_1().h_full().bg(c(t_.working)));
+        // In the colours of the logo while something works in it, in one that warns when somebody
+        // has to answer. The sign before the title tells the two apart without colours.
+        let ribbon = match mark {
+            Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning)),
+            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working)),
+            _ => None,
+        };
+        let ribbon = ribbon.map(|(what, first, second)| {
+            div()
+                .debug_selector(|| format!("ribbon {i} {what}"))
+                .absolute()
+                .left(u(6.))
+                .right(u(6.))
+                .top_0()
+                .h(u(3.))
+                .flex()
+                .child(div().w(relative(0.58)).h_full().bg(c(first)))
+                .child(div().flex_1().h_full().bg(c(second)))
+        });
         let face = div()
             .relative()
             .flex_1()
@@ -108,7 +117,7 @@ impl Shell {
             .rounded_t(u(7.))
             .children(mark.map(|mark| sign(Some(mark), 12., cx)))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
-            .when(active, |d| d.child(ribbon))
+            .children(ribbon)
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
             .when(pointed || window.is_a11y_active(), |d| {
                 d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))

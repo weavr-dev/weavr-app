@@ -1,8 +1,5 @@
-//! Folders on this computer: finding a project while its path is typed, and installed tools.
-use std::ffi::OsStr;
+//! Folders on this computer: finding a project while its path is typed.
 use std::path::{Path, PathBuf};
-
-use weavr_types::Provider;
 
 const MOST: usize = 7;
 
@@ -51,20 +48,6 @@ pub fn start_of(open: Option<&Path>) -> String {
     open.and_then(Path::parent).map(Path::to_path_buf).or_else(home).map(|p| inside(&p)).unwrap_or_default()
 }
 
-/// The file that an installed tool starts from.
-pub fn find(tool: Provider) -> Option<PathBuf> {
-    find_on(&std::env::var_os("PATH")?, tool.program())
-}
-
-fn find_on(path: &OsStr, program: &str) -> Option<PathBuf> {
-    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
-    // The command shell would read these in a folder's name as signs of its own.
-    let plain = |dir: &Path| !dir.to_string_lossy().contains(['&', '|', '<', '>', '^', '%', '"']);
-    let folders = std::env::split_paths(path).filter(|dir| dir.is_absolute() && plain(dir));
-    let files = folders.flat_map(|dir| endings.iter().map(move |end| dir.join(format!("{program}{end}"))));
-    files.into_iter().find(|file| file.is_file())
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -99,21 +82,6 @@ mod tests {
         assert_eq!(project(&format!("\"{}\"", inside(&dir))), Some(dir.clone()));
         assert_eq!(project("shop-api"), None);
         assert_eq!(project(&dir.join("shop.txt").display().to_string()), None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_tool_is_installed_if_its_program_or_script_is_there() {
-        let dir = place("tools");
-        let odd = dir.join("a & b");
-        std::fs::create_dir_all(&odd).unwrap();
-        let file = |dir: &Path| dir.join(if cfg!(windows) { "tool.cmd" } else { "tool" });
-        for dir in [&odd, &dir] {
-            std::fs::write(file(dir), "").unwrap();
-        }
-        let path = std::env::join_paths([Path::new("."), &odd, &dir]).unwrap();
-        assert_eq!(find_on(&path, "tool"), Some(file(&dir)), "never one from where the shell could misread it");
-        assert_eq!(find_on(&path, "shop"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

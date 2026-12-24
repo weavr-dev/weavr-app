@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
@@ -11,6 +12,7 @@ use weavr_app::door;
 use weavr_app::folders;
 use weavr_app::link::{Link, serve};
 use weavr_app::program::{Program, build_of, told_version};
+use weavr_app::skill;
 use weavr_app::text_scale::{stands_still, text_scale};
 use weavr_app::ui::agents::installed;
 use weavr_app::ui::shell::{Shell, style_for};
@@ -88,7 +90,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cx.on_system_notification_response(move |response, cx| {
                         let _ = window.update(cx, |shell, window, cx| shell.on_notification(&response.tag, window, cx));
                     });
-                    let _ = window.update(cx, |shell, _, _| shell.start_again = Some(Rc::new(start_again)));
+                    let weavr = skill::beside(program.path());
+                    let _ = window.update(cx, |shell, _, _| {
+                        shell.start_again = Some(Rc::new(start_again));
+                        shell.teaching.weavr =
+                            weavr.map(|weavr| Arc::new(move |words: &[&str]| skill::run(&weavr, words)) as Arc<_>);
+                    });
                 });
                 cx.spawn(async move |cx| {
                     while let Some(knock) = door::next(&mut knocked).await {

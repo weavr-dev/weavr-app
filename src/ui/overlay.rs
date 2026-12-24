@@ -41,6 +41,7 @@ pub enum MenuItem {
     For(Command, String),
     ForTab(Command, Spot),
     RenameProject(PathBuf),
+    ShareProject(PathBuf),
     MoveProject(PathBuf, Side),
     ForgetProject(PathBuf),
     /// A web address in a terminal.
@@ -49,6 +50,26 @@ pub enum MenuItem {
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
     Continue(String),
+}
+
+impl MenuItem {
+    /// Rows that belong together stand together, in the same order in every menu; what takes
+    /// something away is last.
+    pub fn group(&self) -> u8 {
+        let command = match self {
+            MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
+            MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) => return 0,
+            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
+            MenuItem::MoveProject(..) => return 3,
+            MenuItem::ForgetProject(_) => return 4,
+        };
+        match command {
+            Command::Paste | Command::Find => 1,
+            Command::SplitRight | Command::SplitBelow | Command::Alone | Command::MoveTab(_) => 3,
+            Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
+            _ => 2,
+        }
+    }
 }
 
 /// What a dialog with one field is for.
@@ -198,7 +219,7 @@ impl Shell {
     }
 
     pub fn open_new_terminal(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, missing) = launch::choices(folders::find);
+        let (choices, missing) = launch::choices(weavr_client::find);
         let at = choices.iter().position(|c| Some(&c.id) == self.settings.last_start.as_ref()).unwrap_or(0);
         let beside = self.spot_of_focus();
         self.open_overlay(Overlay::New(NewTerminal { place, choices, missing, at, beside }), window, cx);
@@ -211,38 +232,54 @@ impl Shell {
     pub fn project_menu(&self, folder: &Path) -> Vec<MenuItem> {
         let key = weavr_types::workspace_key(folder);
         let moves = [Side::Up, Side::Down].into_iter().filter(|side| self.beside_project(&key, *side).is_some());
-        let mut items = vec![MenuItem::RenameProject(folder.to_owned())];
+        let mut items = vec![MenuItem::RenameProject(folder.to_owned()), MenuItem::ShareProject(folder.to_owned())];
         items.extend(moves.map(|side| MenuItem::MoveProject(folder.to_owned(), side)));
         items.push(MenuItem::ForgetProject(folder.to_owned()));
         items
     }
 
-    pub fn open_terminal_menu(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut commands = vec![Command::Paste, Command::Find, Command::SplitRight, Command::SplitBelow, Command::Alone];
+    /// `in_pane`: opened over the terminal itself, where one pastes and looks for words. In the
+    /// list of terminals neither is meant, and the first row must do no harm.
+    pub fn open_terminal_menu(
+        &mut self,
+        id: &str,
+        in_pane: bool,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut commands = if in_pane { vec![Command::Paste, Command::Find] } else { Vec::new() };
         // A terminal of another project, or without a tab, has no pane to do these in.
         let has_pane = self.spot_of(id).is_some();
         if !has_pane {
-            commands = vec![Command::RenameTerminal, Command::Describe, Command::Share, Command::EndProgram];
+            commands = vec![Command::RenameTerminal, Command::Describe, Command::Share, Command::Pin, Command::EndProgram];
             if self.terminal(id).is_none() {
-                return;
+                // It ended in another workspace: it is started again where its pane is.
+                commands = vec![Command::Pin];
             }
         } else if self.terminal(id).is_some() {
             commands.extend([
                 Command::RenameTerminal,
                 Command::Describe,
                 Command::Share,
+                Command::Pin,
+                Command::SplitRight,
+                Command::SplitBelow,
+                Command::Alone,
                 Command::ClosePane,
                 Command::EndProgram,
             ]);
         } else {
-            commands = vec![Command::Find, Command::ClosePane];
+            commands.retain(|command| *command == Command::Find);
+            commands.extend([Command::Pin, Command::ClosePane]);
             commands.extend(Some(Command::CloseEndedTabs).filter(|c| self.possible(*c)));
         }
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
-        let place = commands.iter().position(|command| *command == Command::SplitRight).unwrap_or(0);
-        let mut items: Vec<_> = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned())).collect();
-        items.splice(0..0, self.ways_on(id).into_iter().map(|(_, how)| MenuItem::StartOver(id.to_owned(), how)));
-        items.splice(place..place, links.into_iter().map(MenuItem::Open));
+        let ways = self.ways_on(id).into_iter().filter(|_| has_pane);
+        let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
+        let about = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned()));
+        let mut items: Vec<_> = ways.chain(links.into_iter().map(MenuItem::Open)).chain(about).collect();
+        items.sort_by_key(MenuItem::group);
         let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
     }
@@ -507,10 +544,10 @@ impl Shell {
             self.open_menu(self.project_menu(&project.folder), at, window, cx);
         } else if let Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. })) = rows.get(self.tree_place(&rows)) {
             let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_terminal_menu(id, at, window, cx);
+            self.open_terminal_menu(id, false, at, window, cx);
         } else if in_terminal && let Some(id) = self.current() {
             let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
-            self.open_terminal_menu(&id, at, window, cx);
+            self.open_terminal_menu(&id, true, at, window, cx);
         }
         true
     }
@@ -627,6 +664,16 @@ impl Shell {
         true
     }
 
+    /// The pointer is on this row: it is the chosen one, so that only one row is marked.
+    pub fn point_at_item(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(Overlay::Menu { chosen, .. }) = &mut self.overlay
+            && *chosen != row
+        {
+            *chosen = row;
+            cx.notify();
+        }
+    }
+
     pub fn run_menu_item(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(window, cx);
         match item {
@@ -641,6 +688,7 @@ impl Shell {
                 let title = tf(cx, "rename.project", &[("name", &name)]);
                 self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
             }
+            MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),
             MenuItem::ForgetProject(path) => {
                 let name = self.project_called(&path);
@@ -875,7 +923,7 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return false;
         }
-        let (choices, _) = launch::choices(folders::find);
+        let (choices, _) = launch::choices(weavr_client::find);
         let start = match key {
             "up" => {
                 self.empty_at = self.empty_at.saturating_sub(1);
