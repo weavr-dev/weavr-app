@@ -188,3 +188,67 @@ fn pinned_terminals_stand_at_the_top_and_not_a_second_time_below() {
     let bars = |ids: &[&str]| bars(&projects, &list, &pinned(ids), 9).iter().map(|t| t.id.clone()).collect::<Vec<_>>();
     assert_eq!(bars(&["w", "b"]), ["w", "b", "a"], "as the rows below them");
 }
+
+/// Each with how far to the right it stands.
+fn steps(rows: &[Row]) -> Vec<(String, usize)> {
+    rows.iter().filter_map(|r| if let Row::Terminal(t) = r { Some((t.id.clone(), t.depth)) } else { None }).collect()
+}
+
+fn helper(id: &str, starter: &str, started_ms: i64) -> Terminal {
+    Terminal { starter: Some(starter.into()), ..terminal(id, "api", started_ms) }
+}
+
+#[test]
+fn helpers_stand_below_whoever_started_them() {
+    let list = [terminal("a", "api", 1), terminal("b", "api", 2), helper("c", "a", 3), helper("d", "c", 4), helper("e", "a", 5)];
+    let all = rows(&[project("api")], &list, &[], &HashSet::new(), &[]);
+    let at = |id: &str, depth| (id.to_owned(), depth);
+    assert_eq!(steps(&all), [at("a", 0), at("c", 1), at("d", 2), at("e", 1), at("b", 0)]);
+    let weave: Vec<_> = bars(&[project("api")], &list, &[], 9).iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(weave, ["a", "c", "d", "e", "b"]);
+}
+
+/// The starter has ended, is pinned, or is shown in another workspace.
+#[test]
+fn a_helper_without_its_starter_stands_like_any_other() {
+    let mut list = [terminal("a", "api", 1), helper("b", "gone", 2), helper("c", "a", 3)];
+    let all = rows(&[project("api")], &list, &[], &HashSet::new(), &["a".to_owned()]);
+    assert_eq!(steps(&all), [("a".to_owned(), 0), ("b".to_owned(), 0), ("c".to_owned(), 0)]);
+    list[0].project = "web".into();
+    let all = rows(&[project("api"), project("web")], &list, &[], &HashSet::new(), &[]);
+    assert!(steps(&all).iter().all(|(_, depth)| *depth == 0));
+}
+
+/// Two that name each other cannot come from the service; everyone still has a row.
+#[test]
+fn nobody_is_lost_for_a_starter_that_makes_no_sense() {
+    let list = [helper("a", "b", 1), helper("b", "a", 2), helper("c", "c", 3), terminal("d", "api", 4)];
+    assert_eq!(steps(&rows(&[project("api")], &list, &[], &HashSet::new(), &[])).len(), 4);
+}
+
+#[test]
+fn an_ended_one_does_not_come_between() {
+    let mut list = [terminal("a", "api", 1), helper("c", "a", 9)];
+    list[0].place = Some(0);
+    let ended = Ended {
+        id: "over".into(),
+        name: "over".into(),
+        project: "api".into(),
+        tab: Some(1),
+        place: Some(1),
+        started_ms: 2,
+        left: false,
+        code: None,
+        pinned_from: None,
+    };
+    let all = rows(&[project("api")], &list, &[ended], &HashSet::new(), &[]);
+    assert_eq!(shown(&all), ["-api", "  a", "  c", "  (over)"]);
+}
+
+#[test]
+fn a_share_follows_the_folder_and_not_the_place_in_the_list() {
+    let here = terminal("a", "c:/code/api", 1);
+    assert_eq!(here.shared_with(), "c:/code/api");
+    let there = Terminal { runs_in: Some("C:/code/web".into()), ..here };
+    assert_eq!(there.shared_with(), weavr_types::workspace_key(std::path::Path::new("C:/code/web")));
+}

@@ -560,15 +560,18 @@ impl Shell {
         }
         self.shares = Shares::new(&self.look.shares, now_ms());
         let layout = self.open.as_ref().map(|o| &o.layout);
-        let place = |s: &SessionView| self.layout_of(&workspace_key(&s.workspace)).and_then(|l| panes::tab_of(l, &s.id));
+        let place = |s: &SessionView| self.layout_of(&workspace_key(s.listed_in())).and_then(|l| panes::tab_of(l, &s.id));
         let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
         let running = self.look.sessions.iter().filter(there);
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
                 name: s.alias.clone(),
-                project: workspace_key(&s.workspace),
-                folder: s.workspace.clone(),
+                project: workspace_key(s.listed_in()),
+                folder: s.listed_in().to_owned(),
+                runs_in: s.home.as_ref().map(|_| s.workspace.clone()),
+                starter: s.started_by.clone(),
+                depth: 0,
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
                 agent: self.watch.agent(&s.id).map(str::to_owned),

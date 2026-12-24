@@ -17,7 +17,7 @@ use super::agents::badge;
 use super::moving::{Grip, Thing};
 use super::overlay::{About, Page};
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
-use super::shell::{Shell, TITLE_HEIGHT, now_ms};
+use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
 
@@ -30,6 +30,9 @@ pub const BAR: f32 = 17.;
 /// What is above the lists: the title, the field, the weave and the counts.
 pub const LIST_TOP: f32 = TITLE_HEIGHT + 30. + 38. + 26.;
 const FOOT_ROW: f32 = 28.;
+/// How far a helper stands to the right of its starter, and how often at most.
+const BELOW: f32 = 14.;
+const DEEPEST: usize = 3;
 
 /// "4 min", as short as it can be said.
 pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
@@ -412,8 +415,10 @@ impl Shell {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
         // Among the pinned ones its workspace is not above it.
+        let elsewhere = terminal.runs_in.as_deref().map(|folder| SharedString::from(folder_name(folder)));
         let place = match &terminal.pinned_from {
             Some(from) => Some(from.clone().into()),
+            None if elsewhere.is_some() => elsewhere,
             None => (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab")),
         };
         let thing = self.row_thing(&terminal.id, terminal.tab);
@@ -423,13 +428,16 @@ impl Shell {
         let eye = self.eye_of(&terminal.id);
         let shared = eye.as_ref().map(|eye| self.eye_words(eye, cx).to_string());
         let tab = place.as_ref().map(ToString::to_string);
-        let said = [Some(name.clone()), state, agent.clone(), shared, tab];
+        let starter = terminal.starter.as_ref().filter(|_| terminal.depth > 0).and_then(|id| self.shown_name(id));
+        let starter = starter.map(|name| tf(cx, "tree.started_by", &[("name", &name)]).to_string());
+        let said = [Some(name.clone()), state, agent.clone(), shared, tab, starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         tree_row(terminal.id.clone(), here, chosen, cx)
             .debug_selector(|| format!("row {}", terminal.id))
             .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
+            .pl(u(20. + BELOW * terminal.depth.min(DEEPEST) as f32))
             .child(sign(terminal.mark, 14., cx))
             .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(

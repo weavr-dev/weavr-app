@@ -551,6 +551,7 @@
   "tree.pinned": "Pinned",
   "tree.quiet": "No terminal waits for you.",
   "tree.running": "{n} running",
+  "tree.started_by": "started by {name}",
   "tree.waiting": "{n} waiting for you",
   "tree.working": "{n} working",
   "updates.app": "This app",

@@ -551,6 +551,7 @@
   "tree.pinned": "Sabitlenenler",
   "tree.quiet": "Seni bekleyen terminal yok.",
   "tree.running": "{n} terminal açık",
+  "tree.started_by": "{name} başlattı",
   "tree.waiting": "{n} seni bekliyor",
   "tree.working": "{n} çalışıyor",
   "updates.app": "Bu uygulama",

@@ -256,7 +256,7 @@ impl Shell {
         let mut placed = false;
         for session in self.look.sessions.iter().filter(|s| s.unplaced) {
             let Ok(id) = SessionId::parse(&session.id) else { continue };
-            let here = weavr_types::workspace_key(&session.workspace) == open.key && !open.layout.has(&id);
+            let here = weavr_types::workspace_key(session.listed_in()) == open.key && !open.layout.has(&id);
             if !here {
                 continue;
             }
