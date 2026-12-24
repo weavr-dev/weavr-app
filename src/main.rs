@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
         cx.set_app_identity(APP_ID, "Weavr");
         cx.set_global(style_for(&settings, cx.window_appearance()));
+        mac::menu(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

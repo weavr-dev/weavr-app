@@ -3,7 +3,9 @@
 //! Two paths on Windows. A key-down the element handles is turned into bytes here. One it leaves
 //! alone becomes text: the platform translates it (dead keys, AltGr, IME) and hands the
 //! characters to the element's input handler.
-use gpui::KeyDownEvent;
+use gpui::{KeyDownEvent, Modifiers};
+use weavr_app_model::keymap::{MacCommand, mac_command};
+use weavr_app_model::mac::MAC;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Press {
@@ -36,6 +38,11 @@ pub fn is_new_line(ev: &KeyDownEvent) -> bool {
     ev.keystroke.key == "enter" && m.shift && !m.control && !m.alt && !m.platform
 }
 
+/// What Cmd and this key do on a Mac.
+pub fn with_cmd(ev: &KeyDownEvent) -> Option<MacCommand> {
+    (ev.keystroke.modifiers == Modifiers::command()).then(|| mac_command(MAC, &ev.keystroke.key)).flatten()
+}
+
 pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press {
     // AltGr arrives as control+alt with a character of its own: that is text, never a chord.
     if ev.prefer_character_input {
@@ -44,7 +51,11 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
     let k = &ev.keystroke;
     let m = &k.modifiers;
     if m.platform {
-        return Press::Text;
+        return match with_cmd(ev) {
+            Some(MacCommand::Copy) => Press::Copy,
+            Some(MacCommand::Paste) => Press::Paste,
+            _ => Press::Text,
+        };
     }
     let key = k.key.as_str();
     match (m.control, m.shift, m.alt, key) {
@@ -132,7 +143,7 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Keystroke, Modifiers};
+    use gpui::Keystroke;
 
     fn down(key: &str, ch: Option<&str>, modifiers: Modifiers, text: bool) -> KeyDownEvent {
         KeyDownEvent {
@@ -148,6 +159,15 @@ mod tests {
         for (key, ch) in [("q", "@"), ("7", "{"), ("8", "["), ("9", "]"), ("0", "}"), ("*", "\\")] {
             assert_eq!(press(&down(key, Some(ch), altgr, true), false, false), Press::Text);
         }
+    }
+
+    #[test]
+    fn cmd_copies_and_pastes_only_on_a_mac() {
+        for (key, there) in [("c", Press::Copy), ("v", Press::Paste)] {
+            let expected = if MAC { there } else { Press::Text };
+            assert_eq!(press(&down(key, None, Modifiers::command(), false), false, false), expected);
+        }
+        assert_eq!(press(&down("k", None, Modifiers::command(), false), false, false), Press::Text);
     }
 
     #[test]

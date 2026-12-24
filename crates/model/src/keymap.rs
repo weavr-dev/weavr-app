@@ -137,6 +137,23 @@ pub const TABLE: &[Entry] = &[
     entry(Command::GoToTab(8), &["Ctrl+9"], "cmd.go_to_tab", Needs::Project),
 ];
 
+/// What Cmd does on a Mac, besides the keys of [`TABLE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacCommand {
+    Quit,
+    Copy,
+    Paste,
+}
+
+pub const MAC_TABLE: &[(MacCommand, &str)] =
+    &[(MacCommand::Quit, "Cmd+Q"), (MacCommand::Copy, "Cmd+C"), (MacCommand::Paste, "Cmd+V")];
+
+/// The command of a key pressed with Cmd and nothing else.
+pub fn mac_command(mac: bool, key: &str) -> Option<MacCommand> {
+    let named = |keys: &str| keys.strip_prefix("Cmd+").is_some_and(|k| k.eq_ignore_ascii_case(key));
+    MAC_TABLE.iter().find(|(_, keys)| mac && named(keys)).map(|(command, _)| *command)
+}
+
 impl Command {
     /// Done to one terminal: the one it was asked for, not whichever has the keyboard by then.
     pub fn is_for_terminal(self) -> bool {
