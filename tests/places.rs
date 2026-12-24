@@ -549,3 +549,103 @@ fn the_keys_keep_the_chosen_row_in_sight(cx: &mut TestAppContext) {
     let close = bounds(cx, "button Close this pane");
     assert!(close.top() >= px(44.) && close.bottom() <= px(150.), "what has the keyboard is seen: {close:?}");
 }
+
+// ---- more tabs than fit ----
+
+/// api with tests beside it, and so many more tabs, named after their number.
+fn many_tabs(cx: &mut TestAppContext, more: usize) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_after(cx, |f| {
+        for n in 1..=more {
+            let pane = f.layouts[0].1.new_tab(&n.to_string());
+            f.layouts[0].1.tabs[n].title = Some(format!("n{n}"));
+            f.layouts[0].1.assign(pane, SessionId::parse(&id(n as u8 + 10)).unwrap());
+            f.look.sessions.push(session(n as u8 + 10, &format!("n{n}"), API));
+        }
+        f.layouts[0].1.active_tab = 0;
+    });
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    (fake, shell, cx)
+}
+
+/// The numbers on the buttons at both ends of the row; 0 where there is none.
+fn hidden(cx: &mut VisualTestContext) -> [usize; 2] {
+    cx.run_until_parked();
+    ["left", "right"].map(|side| (1..60).find(|n| there(cx, &format!("hidden {side} {n}"))).unwrap_or(0))
+}
+
+/// The same, counted from where the tabs are.
+fn out_of_sight(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> [usize; 2] {
+    let numbers = hidden(cx);
+    let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+    let edge = |cx: &mut VisualTestContext, side: &str, n: usize| bounds(cx, &format!("hidden {side} {n}"));
+    let from = if numbers[0] > 0 { edge(cx, "left", numbers[0]).right() } else { row.left() };
+    let to = if numbers[1] > 0 { edge(cx, "right", numbers[1]).left() } else { row.right() };
+    let count = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.tabs.len());
+    let tabs: Vec<_> = (0..count).map(|i| bounds(cx, &format!("whole tab {i}"))).collect();
+    let left = tabs.iter().filter(|tab| tab.left() < from - px(1.5)).count();
+    [left, tabs.iter().filter(|tab| tab.right() > to + px(1.5)).count()]
+}
+
+#[gpui::test]
+fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
+    let (_, shell, cx) = many_tabs(cx, 23);
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (640., 1.), (640., 1.5)] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        for front in [0, 1, 11, 22, 23, 9] {
+            shell.update_in(cx, |s, window, cx| s.go_to_tab(front, window, cx));
+            let numbers = hidden(cx);
+            assert_eq!(numbers, out_of_sight(&shell, cx), "{width} x{scale}, tab {front}");
+            assert!((numbers[0]..24 - numbers[1]).contains(&front), "{front} is seen: {numbers:?}");
+            assert!(numbers[0] == 0 || front > 0, "no button at the first tab: {numbers:?}");
+            assert!(numbers[1] == 0 || front < 23, "and none at the last: {numbers:?}");
+        }
+        // Neither the wheel nor a stop in the middle of a tab makes them wrong.
+        let at = shell.read_with(cx, |s, _| s.tabs.bounds()).center();
+        for by in [90., 33., -210., -3000.] {
+            wheel(cx, at, point(px(0.), px(by)));
+            assert_eq!(hidden(cx), out_of_sight(&shell, cx), "{width} x{scale}, by {by}");
+        }
+        assert_eq!(hidden(cx)[1], 0, "the end");
+    }
+}
+
+#[gpui::test]
+fn a_click_on_the_number_goes_to_the_tabs_it_counts(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 23);
+    let before = hidden(cx);
+    assert_eq!(before[0], 0);
+    let at = bounds(cx, &format!("hidden right {}", before[1])).center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    let after = hidden(cx);
+    assert_eq!(after[0], 24 - before[1], "it begins with the first that was hidden");
+    shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().unwrap().layout.active_tab, 0, "the one in front stays"));
+    let at = bounds(cx, &format!("hidden left {}", after[0])).center();
+    cx.simulate_click(at, Modifiers::default());
+    assert_eq!(hidden(cx), before);
+}
+
+#[gpui::test]
+fn where_all_tabs_fit_there_is_no_number(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = many_tabs(cx, 3);
+    cx.simulate_resize(size(px(1400.), px(700.)));
+    fake.show(cx);
+    assert_eq!(hidden(cx), [0, 0]);
+}
+
+#[gpui::test]
+fn a_hidden_tab_that_waits_is_told_from_its_button(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 23);
+    let waits = |cx: &mut VisualTestContext| ["left", "right"].map(|side| there(cx, &format!("waits {side}")));
+    fake.stage(&[(1, "waiting"), (33, "working")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [false, false], "it is seen in the row");
+    fake.stage(&[(33, "waiting")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [false, true]);
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(20, window, cx));
+    fake.stage(&[(1, "waiting"), (33, "idle")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [true, false]);
+}

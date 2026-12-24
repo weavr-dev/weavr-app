@@ -412,6 +412,8 @@
   "stage.working": "working",
   "switch.off": "Off",
   "switch.on": "On",
+  "tab.hidden_left": "Hidden tabs on the left: {n}",
+  "tab.hidden_right": "Hidden tabs on the right: {n}",
   "tab.new": "New terminal",
   "teach.done": "The Weavr skill is installed. An agent that is already open may notice it only after a new start.",
   "teach.failed": "The Weavr skill could not be installed.",

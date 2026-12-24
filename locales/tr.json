@@ -412,6 +412,8 @@
   "stage.working": "çalışıyor",
   "switch.off": "Kapalı",
   "switch.on": "Açık",
+  "tab.hidden_left": "Solda gizli sekme: {n}",
+  "tab.hidden_right": "Sağda gizli sekme: {n}",
   "tab.new": "Yeni terminal",
   "teach.done": "Weavr becerisi yüklendi. Zaten açık olan bir ajan bunu ancak yeniden başlayınca fark edebilir.",
   "teach.failed": "Weavr becerisi yüklenemedi.",

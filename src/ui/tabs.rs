@@ -2,21 +2,22 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
-    Window, div, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString,
+    Stateful, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::places::{goes_by, tab_width, time_to_go_by};
+use weavr_app_model::places::{BEYOND, TabRow, goes_by, tab_width, time_to_go_by};
 use weavr_app_model::watch::Mark;
 use weavr_types::Tab;
 
 use super::closing::Spot;
 use super::moving::Thing;
 use super::overlay::MenuItem;
-use super::parts::{cut, icon_button, sign, tip};
+use super::parts::{cut, icon, icon_button, sign, small, tip};
 use super::shell::Shell;
-use super::style::{c, t, theme, u};
+use super::stops::stop;
+use super::style::{c, t, tf, theme, u};
 
 /// Between two tabs.
 const BETWEEN: f32 = 3.;
@@ -25,29 +26,105 @@ const BESIDE_TITLE: f32 = 12.;
 const SIGN: f32 = 19.;
 /// What the button that closes a tab covers of its title.
 const COVERED: f32 = 13.;
+/// Beside the button for hidden tabs the row fades out over this length.
+const FADE: f32 = 16.;
 
 impl Shell {
     /// Many tabs are scrolled, with the one in front in sight.
-    pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let layout = &self.open.as_ref()?.layout;
+        let mut row = self.tab_row(room, layout.tabs.len(), window);
         if self.tab_in_sight.replace(Some(layout.active_tab)) != Some(layout.active_tab) {
-            self.tabs.scroll_to_item(layout.active_tab);
+            row.at = row.with_in_sight(layout.active_tab);
+            self.scroll_tabs(row.at, window);
         }
-        let width = tab_width(room, layout.tabs.len());
+        let width = row.width;
         let tabs: Vec<_> = layout
             .tabs
             .iter()
             .enumerate()
             .map(|(i, tab)| self.draw_tab(i, tab, i == layout.active_tab, width, window, cx))
             .collect();
-        let strip = div().id("tabs").role(Role::TabList).flex_none().h_full().max_w(u(room)).flex();
-        Some(strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs))
+        let strip = div().id("tabs").role(Role::TabList).h_full().max_w(u(room)).flex();
+        let strip = strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs);
+        let ends = [Side::Left, Side::Right].map(|side| self.draw_hidden_tabs(side, row, cx));
+        Some(div().relative().flex_none().h_full().child(strip).children(ends.into_iter().flatten()))
+    }
+
+    /// As it is drawn next. Of what is scrolled only the offset is known before.
+    fn tab_row(&self, room: f32, count: usize, window: &Window) -> TabRow {
+        // Whole pixels: else each tab would be a little beside the place it is counted at.
+        let dots = Self::scale(window) * window.scale_factor();
+        let width = (tab_width(room, count) * dots).floor() / dots;
+        TabRow { room, width, count, at: -f32::from(self.tabs.offset().x) / Self::scale(window) }
+    }
+
+    fn scroll_tabs(&self, at: f32, window: &Window) {
+        self.tabs.set_offset(point(px(-at * Self::scale(window)), px(0.)));
+    }
+
+    /// At an end of the row, over it: how many tabs are hidden there, and whether one of them waits.
+    fn draw_hidden_tabs(&self, side: Side, row: TabRow, cx: &mut Context<Self>) -> Option<Div> {
+        let t_ = theme(cx);
+        let (left, right) = row.hidden();
+        let is_left = side == Side::Left;
+        let n = if is_left { left } else { right };
+        if n == 0 || !row.has_buttons() {
+            return None;
+        }
+        let tabs = &self.open.as_ref()?.layout.tabs;
+        let beyond = if is_left { &tabs[..n] } else { &tabs[tabs.len() - n..] };
+        let waits = beyond.iter().any(|tab| self.tab_mark(tab) == Some(Mark::Waiting));
+        let (name, words) = if is_left { ("left", "tab.hidden_left") } else { ("right", "tab.hidden_right") };
+        let words = tf(cx, words, &[("n", &n.to_string())]);
+        let words = if waits { format!("{words}, {}", t(cx, Mark::Waiting.text())).into() } else { words };
+        let arrow = icon(if is_left { "back" } else { "right" }, 12., c(t_.muted));
+        let number = small(cx).child(n.to_string()).when(waits, |d| d.text_color(c(t_.warning)).font_weight(FontWeight::BOLD));
+        let says = div()
+            .flex()
+            .items_center()
+            .map(|d| if is_left { d.child(arrow).child(number) } else { d.child(number).child(arrow) });
+        let id = SharedString::from(format!("hidden tabs {name}"));
+        let button = div()
+            .id(id.clone())
+            .debug_selector(|| format!("hidden {name} {n}"))
+            .role(Role::Button)
+            .aria_label(words.clone())
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.text)))
+            .hover(|d| d.bg(c(t_.select)))
+            .cursor_pointer()
+            .tooltip(tip(words))
+            .children(waits.then(|| div().debug_selector(|| format!("waits {name}")).child(sign(Some(Mark::Waiting), 12., cx))))
+            .child(says)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.scroll_tabs(row.turned(side), window);
+                cx.notify();
+            }));
+        let place =
+            div().absolute().top_0().bottom_0().w(u(BEYOND)).occlude().bg(c(t_.base)).border_b_1().border_color(c(t_.border));
+        let (first, last) = (linear_color_stop(c(t_.base), 0.), linear_color_stop(c(t_.base).opacity(0.), 1.));
+        let fade =
+            div().absolute().top_0().bottom_0().w(u(FADE)).bg(linear_gradient(if is_left { 90. } else { 270. }, first, last));
+        let place = if is_left { place.left_0() } else { place.right_0() };
+        let fade = if is_left { fade.left(u(BEYOND)) } else { fade.right(u(BEYOND)) };
+        Some(place.child(fade).child(stop(button, id.into(), cx)))
+    }
+
+    /// The most pressing of the tab's panes.
+    fn tab_mark(&self, tab: &Tab) -> Option<Mark> {
+        panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max()
     }
 
     fn draw_tab(&self, i: usize, tab: &Tab, active: bool, width: f32, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        // The most pressing of the tab's panes.
-        let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
+        let mark = self.tab_mark(tab);
         let name = panes::shown_name(tab, |id| self.shown_name(id));
         let said = match mark {
             Some(mark) => format!("{name}, {}", t(cx, mark.text())),
@@ -124,6 +201,7 @@ impl Shell {
             });
         div()
             .id(("tab", number))
+            .debug_selector(|| format!("whole tab {i}"))
             .role(Role::Tab)
             .aria_selected(active)
             .aria_label(said)

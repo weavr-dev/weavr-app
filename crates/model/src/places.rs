@@ -1,9 +1,16 @@
 //! How wide and how high the parts of the window are, and where a thing that is carried lands.
 //! Lengths are as drawn, before the text size of Windows.
+use crate::keymap::Side;
 
 /// No tab is wider or, while there is room, narrower.
 pub const TAB: f32 = 176.;
 pub const LEAST_TAB: f32 = 116.;
+/// The button at an end of the row that says how many tabs are hidden there. It lies over the row.
+pub const BEYOND: f32 = 34.;
+/// Between two of them a tab is never narrower: a short name can still be read in it.
+pub const LEAST_BETWEEN: f32 = 104.;
+/// Less than this is no part of a tab: lengths are rounded to whole pixels.
+const ROUNDED: f32 = 1.;
 
 pub const LEAST_COLUMN: f32 = 212.;
 /// In a window that is not wide.
@@ -21,8 +28,67 @@ pub const LEAST_TREE: f32 = 110.;
 /// The width of each of `count` tabs: the same for all. When they are too many for `room`, the
 /// row is scrolled.
 pub fn tab_width(room: f32, count: usize) -> f32 {
-    let least = LEAST_TAB.min(room);
+    let between = room - 2. * BEYOND;
+    // One is whole between the buttons, where there is room for them.
+    let least = LEAST_TAB.min(if count > 1 && between >= LEAST_BETWEEN { between } else { room });
     (room / count.max(1) as f32).clamp(least, TAB.max(least))
+}
+
+/// The tabs of the title bar in their place, and how far they are scrolled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabRow {
+    pub room: f32,
+    /// Of one tab.
+    pub width: f32,
+    pub count: usize,
+    /// So much of the row is beyond the left edge.
+    pub at: f32,
+}
+
+impl TabRow {
+    /// How far it can be scrolled.
+    fn end(&self) -> f32 {
+        (self.count as f32 * self.width - self.room).max(0.)
+    }
+
+    /// In the smallest window with the largest text the tab in front needs all the room there is.
+    pub fn has_buttons(&self) -> bool {
+        self.width + 2. * BEYOND <= self.room + ROUNDED
+    }
+
+    /// What a button covers.
+    fn covered(&self) -> f32 {
+        if self.has_buttons() { BEYOND } else { 0. }
+    }
+
+    /// How many tabs are not wholly seen on the left and on the right.
+    pub fn hidden(&self) -> (usize, usize) {
+        let (at, end) = (self.at.clamp(0., self.end()), self.end());
+        let (from, to) = (at + self.covered() - ROUNDED, at + self.room - self.covered() + ROUNDED);
+        let edge = |tab: usize| tab as f32 * self.width;
+        let left = (0..self.count).filter(|tab| at > ROUNDED && edge(*tab) < from).count();
+        let right = (0..self.count).filter(|tab| at < end - ROUNDED && edge(tab + 1) > to).count();
+        (left, right)
+    }
+
+    /// How far it is scrolled once this tab is wholly seen, beside the buttons.
+    pub fn with_in_sight(&self, tab: usize) -> f32 {
+        let beside = |more: bool| if more { self.covered() } else { 0. };
+        let most = tab as f32 * self.width - beside(tab > 0);
+        let least = (tab + 1) as f32 * self.width - self.room + beside(tab + 1 < self.count);
+        self.at.max(least).min(most).clamp(0., self.end())
+    }
+
+    /// How far it is scrolled after a click on one of the buttons: the first tab that was hidden
+    /// there is then the one farthest from it.
+    pub fn turned(&self, side: Side) -> f32 {
+        let (left, right) = self.hidden();
+        let to = match side {
+            Side::Left | Side::Up => left as f32 * self.width - self.room + self.covered(),
+            Side::Right | Side::Down => (self.count - right) as f32 * self.width - self.covered(),
+        };
+        to.clamp(0., self.end())
+    }
 }
 
 /// The width of the left column in a window of this width; `None` while nobody chose one.
