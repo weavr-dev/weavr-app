@@ -1,5 +1,7 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
+use std::path::Path;
+
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
 use weavr_app_model::time::from_iso;
@@ -21,6 +23,17 @@ impl Shell {
         let project = self.projects().into_iter().find(|p| p.key == terminal.project);
         let mut places = vec![What::Terminal { id: terminal.id, name: terminal.name }];
         places.extend(project.map(|p| What::Project { folder: p.folder, name: p.name }));
+        self.open_share_of(places, window, cx);
+    }
+
+    /// The same for a whole workspace: that is what is chosen, and no single terminal is offered.
+    pub fn open_share_project(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let key = weavr_types::workspace_key(folder);
+        let Some(project) = self.projects().into_iter().find(|p| p.key == key) else { return };
+        self.open_share_of(vec![What::Project { folder: project.folder, name: project.name }], window, cx);
+    }
+
+    fn open_share_of(&mut self, mut places: Vec<What>, window: &mut Window, cx: &mut Context<Self>) {
         places.push(What::Computer);
         self.open_overlay(Overlay::Share(Form::new(places)), window, cx);
         self.settle_share();

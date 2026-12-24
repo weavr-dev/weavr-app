@@ -253,6 +253,7 @@ impl Shell {
             MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
             MenuItem::Continue(id) => return SharedString::from(self.agent_name(id)).into(),
             MenuItem::RenameProject(_) => return t(cx, "menu.rename").into(),
+            MenuItem::ShareProject(_) => return t(cx, "menu.share").into(),
             MenuItem::ForgetProject(_) => return t(cx, "project.forget").into(),
         };
         let ended = about.is_some_and(|id| self.has_ended(id));

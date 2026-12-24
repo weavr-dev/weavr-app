@@ -41,6 +41,7 @@ pub enum MenuItem {
     For(Command, String),
     ForTab(Command, Spot),
     RenameProject(PathBuf),
+    ShareProject(PathBuf),
     MoveProject(PathBuf, Side),
     ForgetProject(PathBuf),
     /// A web address in a terminal.
@@ -58,7 +59,7 @@ impl MenuItem {
         let command = match self {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
             MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) => return 0,
-            MenuItem::RenameProject(_) => return 2,
+            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
             MenuItem::MoveProject(..) => return 3,
             MenuItem::ForgetProject(_) => return 4,
         };
@@ -231,7 +232,7 @@ impl Shell {
     pub fn project_menu(&self, folder: &Path) -> Vec<MenuItem> {
         let key = weavr_types::workspace_key(folder);
         let moves = [Side::Up, Side::Down].into_iter().filter(|side| self.beside_project(&key, *side).is_some());
-        let mut items = vec![MenuItem::RenameProject(folder.to_owned())];
+        let mut items = vec![MenuItem::RenameProject(folder.to_owned()), MenuItem::ShareProject(folder.to_owned())];
         items.extend(moves.map(|side| MenuItem::MoveProject(folder.to_owned(), side)));
         items.push(MenuItem::ForgetProject(folder.to_owned()));
         items
@@ -684,6 +685,7 @@ impl Shell {
                 let title = tf(cx, "rename.project", &[("name", &name)]);
                 self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
             }
+            MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),
             MenuItem::ForgetProject(path) => {
                 let name = self.project_called(&path);

@@ -8,6 +8,7 @@ use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::shell::{Shell, language};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::share::What;
 use weavr_app_model::text::Lang;
 use weavr_client::SessionView;
 use weavr_types::{Continues, SessionState, default_name};
@@ -80,6 +81,25 @@ fn the_menu_is_short_and_in_groups(cx: &mut TestAppContext) {
     // Over the terminal itself both are at hand.
     right_click(cx, &format!("header {}", id(2)));
     assert!(offers(Command::Paste, cx) && offers(Command::Find, cx));
+}
+
+/// A workspace is shared from its own menu, with nothing left to choose but with whom.
+#[gpui::test]
+fn a_workspace_is_shared_from_its_own_menu(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let (name, folder) = shell.read_with(cx, |s, _| {
+        let project = s.projects().remove(0);
+        (project.name, project.folder)
+    });
+    right_click(cx, &format!("cut {name}"));
+    let at = cx.debug_bounds(SHARE).expect("its menu offers it").center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    let places = shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Share(form)) => (form.places.clone(), form.place),
+        _ => panic!("it is not the window for sharing"),
+    });
+    assert_eq!(places, (vec![What::Project { folder, name }, What::Computer], 0));
 }
 
 #[gpui::test]
