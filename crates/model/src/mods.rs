@@ -387,6 +387,66 @@ pub fn web_address(address: &str) -> Option<String> {
     host_is_good(server).then(|| server.to_owned())
 }
 
+/// Where a mod or a design is brought in from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A folder on this computer, as it was typed.
+    Folder(String),
+    GitHub {
+        owner: String,
+        repository: String,
+        /// Inside the repository; empty for all of it.
+        folder: String,
+        /// A branch, a tag or a commit; `None`: what the repository shows first.
+        at: Option<String>,
+    },
+}
+
+impl Source {
+    /// `C:\\mods\\board`, `owner/repository/folder@v1`, or the address of a folder on GitHub.
+    pub fn read(typed: &str) -> Option<Source> {
+        let typed = typed.trim().trim_matches('"');
+        let drive = typed.as_bytes().get(1) == Some(&b':');
+        if drive || typed.starts_with(['/', '\\']) {
+            return Some(Source::Folder(typed.to_owned()));
+        }
+        let web = typed.strip_prefix("https://").unwrap_or(typed);
+        let on_github = web.strip_prefix("github.com/").or_else(|| web.strip_prefix("www.github.com/"));
+        if on_github.is_none() && web != typed {
+            return None;
+        }
+        let (path, mut at) = match on_github.unwrap_or(typed).trim_end_matches('/').rsplit_once('@') {
+            Some((path, at)) => (path, Some(at.to_owned())),
+            None => (on_github.unwrap_or(typed).trim_end_matches('/'), None),
+        };
+        let mut parts: Vec<&str> = path.split('/').collect();
+        if on_github.is_some() && parts.get(2) == Some(&"tree") {
+            at = Some((*parts.get(3)?).to_owned());
+            parts.drain(2..4);
+        }
+        let plain = |p: &str| {
+            let signs = p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+            signs && !p.is_empty() && !p.starts_with(['.', '-']) && p.len() <= 100
+        };
+        if parts.len() < 2 || !parts.iter().all(|p| plain(p)) || !at.iter().all(|at| plain(at)) {
+            return None;
+        }
+        let repository = parts[1].strip_suffix(".git").unwrap_or(parts[1]).to_owned();
+        Some(Source::GitHub { owner: parts[0].to_owned(), repository, folder: parts[2..].join("/"), at })
+    }
+
+    /// As it is shown and kept.
+    pub fn words(&self) -> String {
+        match self {
+            Source::Folder(folder) => folder.clone(),
+            Source::GitHub { owner, repository, folder, at } => {
+                let folder = if folder.is_empty() { String::new() } else { format!("/{folder}") };
+                format!("{owner}/{repository}{folder}{}", at.as_ref().map(|at| format!("@{at}")).unwrap_or_default())
+            }
+        }
+    }
+}
+
 /// Whether a mod may ask for this address: over HTTPS, and only from a server it named.
 pub fn allowed_address(address: &str, net: &BTreeSet<String>) -> bool {
     web_address(address).is_some_and(|server| net.contains(&server))

@@ -1,7 +1,7 @@
 //! What a mod says about itself, what it may do and what it draws.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
-use weavr_app_model::mods::{Kind, Manifest, Permissions, Side, Wrong, allowed_address, id_is_good, plain_line};
+use weavr_app_model::mods::{Kind, Manifest, Permissions, Side, Source, Wrong, allowed_address, id_is_good, plain_line};
 use weavr_app_model::parts::{Colour, MOST_PARTS, Part, read};
 use weavr_app_model::text::Lang;
 
@@ -137,6 +137,27 @@ fn settings_have_a_kind_and_a_value_that_fits() {
     assert_eq!(m.values(kept), json!({"own": true, "sort": "old", "repo": ""}).as_object().unwrap().clone());
     assert_eq!(m.values(&Default::default())["sort"], "new", "the first one without a default");
     assert!(manifest(json!({"settings": [{"id": "x", "title": "X", "kind": "choice"}]})).is_err(), "nothing to choose from");
+}
+
+/// AC-10: where something comes from is a folder here or one on GitHub, and nothing else.
+#[test]
+fn a_source_is_a_folder_or_a_place_on_github() {
+    let words = |typed: &str| Source::read(typed).map(|s| s.words());
+    for (typed, is) in [
+        ("example/mods", "example/mods"),
+        (" example/mods/board@v1 ", "example/mods/board@v1"),
+        ("https://github.com/example/mods", "example/mods"),
+        ("https://github.com/example/mods.git", "example/mods"),
+        ("https://github.com/example/mods/tree/main/a/board/", "example/mods/a/board@main"),
+        ("github.com/example/mods/board", "example/mods/board"),
+        ("\"C:\\mods\\board\"", "C:\\mods\\board"),
+    ] {
+        assert_eq!(words(typed).as_deref(), Some(is), "{typed}");
+    }
+    for bad in ["", "board", "example/../x", "https://example.com/a/b", "http://github.com/a/b", "a/b c", "a/b@", "a/-b", "a//b"]
+    {
+        assert_eq!(words(bad), None, "{bad}");
+    }
 }
 
 // ---- what it draws ----
