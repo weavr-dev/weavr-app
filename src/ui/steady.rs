@@ -48,7 +48,7 @@ impl Shell {
             }
             _ => {}
         }
-        if let Some(question) = self.waiting_question().filter(|_| self.overlay.is_none()) {
+        if let Some(question) = self.waiting_question().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("card", format!("{question:?}"));
         }
         let offered = if self.offers() { self.left_here().len() } else { 0 };

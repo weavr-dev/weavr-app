@@ -81,6 +81,11 @@ impl Render for Shell {
             // The window itself can have the keyboard, but a press on an empty place does not give it:
             // moving the window by its title must not take the keyboard from a terminal.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                if ev.click_count == 1 {
+                    this.clicked = None;
+                }
+            }))
             .capture_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
                 let ctrl = ev.modifiers.control && this.overlay.is_none();
@@ -691,7 +696,7 @@ impl Shell {
     // ---- over the terminals ----
 
     fn draw_messages(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let card = if self.overlay.is_some() { None } else { self.draw_card(cx) };
+        let card = if self.over_the_terminals().is_some() { None } else { self.draw_card(cx) };
         if card.is_none() && self.messages.is_empty() {
             return None;
         }
@@ -701,7 +706,7 @@ impl Shell {
         let top = top.min((Self::height(window) - 192.).max(TITLE_HEIGHT));
         // The answer buttons are at the foot of the questions: beside them, or above in a small window.
         let beside = Self::width(window) - QUESTIONS;
-        let out = match &self.overlay {
+        let out = match self.over_the_terminals() {
             None => div().right(u(12.)).top(u(top)),
             Some(Overlay::Questions(_)) if beside >= MESSAGE + 24. => div().right(u(QUESTIONS + 12.)).bottom(u(12.)),
             Some(Overlay::Questions(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
@@ -801,7 +806,7 @@ impl Shell {
         let size = window.viewport_size();
         let mut scrim = true;
         // What does not fit under the title bar is scrolled to.
-        let overlay = self.overlay.as_ref()?;
+        let overlay = self.over_the_terminals()?;
         let scroll = cx.global::<Stops>().scroll.clone();
         let high = |from: f32, inner: Stateful<Div>| {
             let inner = inner.max_h(u(Self::height(window) - TITLE_HEIGHT - from - 8.)).overflow_y_scroll();

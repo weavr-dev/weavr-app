@@ -32,7 +32,7 @@ use super::field::Field;
 use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
-use super::moving::{Grip, Order};
+use super::moving::{Grip, Order, Thing};
 use super::overlay::{Dialog, Overlay};
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
@@ -166,6 +166,8 @@ pub struct Shell {
     pub column_over: bool,
     /// What the mouse holds.
     pub drag: Option<Grip>,
+    /// The tab or the workspace that was pressed last, if nothing else was since.
+    pub clicked: Option<Thing>,
     /// Places of workspaces that were changed here a moment ago.
     pub order: Option<Order>,
     pub tree_scroll: ScrollHandle,
@@ -338,7 +340,9 @@ impl Shell {
         cx.observe_window_bounds(window, |this, window, cx| this.keep_place(window, cx)).detach();
         // What had the keyboard went away, a card with its button for example.
         cx.on_focus_lost(window, |this, window, cx| match this.overlay {
-            Some(_) => window.focus(&this.panel.clone(), cx),
+            Some(_) if this.over_the_terminals().is_some() => window.focus(&this.panel.clone(), cx),
+            // The name that was being changed went away.
+            Some(_) => this.close_overlay(window, cx),
             None if this.is_adrift() => window.focus(&this.focus.clone(), cx),
             None => this.focus_terminal(window, cx),
         })
@@ -393,6 +397,7 @@ impl Shell {
             tree_on: None,
             column_over: false,
             drag: None,
+            clicked: None,
             order: None,
             tree_scroll: ScrollHandle::new(),
             team_scroll: ScrollHandle::new(),
@@ -1511,6 +1516,9 @@ impl Shell {
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         if !self.possible(command) {
             return;
+        }
+        if self.overlay.is_some() && self.over_the_terminals().is_none() {
+            self.finish_dialog(window, cx);
         }
         self.overlay = None;
         cx.notify();

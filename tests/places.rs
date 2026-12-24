@@ -695,3 +695,190 @@ fn a_hidden_tab_that_waits_is_told_from_its_button(cx: &mut TestAppContext) {
     fake.show(cx);
     assert_eq!(waits(cx), [true, false]);
 }
+
+// ---- a name that is changed where it stands ----
+
+/// One of several presses in the same place, and letting go.
+fn click_no(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(position, None, modifiers);
+    cx.simulate_event(gpui::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { button, position, modifiers, click_count });
+    cx.run_until_parked();
+}
+
+fn click_twice(fake: &mut Fake, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    click_no(cx, at, 1);
+    fake.run(cx);
+    click_no(cx, at, 2);
+    fake.run(cx);
+}
+
+fn front(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
+    shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active_tab)
+}
+
+fn renamed(fake: &Fake) -> Vec<String> {
+    let one = |r: &Request| match r {
+        Request::Rename { target, alias } => Some(format!("{target} {alias}")),
+        Request::RenameWorkspace { path, title } => Some(format!("{} {title}", path.display())),
+        _ => None,
+    };
+    fake.asked.iter().filter_map(one).collect()
+}
+
+#[gpui::test]
+fn two_clicks_change_the_name_of_a_tab_in_its_place(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_no(cx, at, 1);
+    assert_eq!((front(&shell, cx), there(cx, "rename here")), (1, false), "the first shows it at once");
+    fake.run(cx);
+    click_no(cx, at, 2);
+    let (field, tab) = (bounds(cx, "rename here"), bounds(cx, "whole tab 1"));
+    assert!(field.left() > tab.left() && field.right() <= tab.right(), "{field:?} in {tab:?}");
+    assert!(!there(cx, "over"), "no window");
+    // All of it is selected.
+    cx.simulate_input("pay");
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    assert_eq!(tabs(&fake), ["api", "pay", "two", "three"]);
+    assert_eq!(renamed(&fake), [format!("{} pay", id(4))], "and its terminal, as from the window");
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(4), "x", "the keyboard is back in the terminal");
+}
+
+#[gpui::test]
+fn escape_keeps_the_old_name_and_an_empty_one_goes_back(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("pay");
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    // Nothing was changed: nothing is sent, and a tab without a title does not get one.
+    for i in [1, 0] {
+        let at = bounds(cx, &format!("tab {i}")).center();
+        click_twice(&mut fake, cx, at);
+        assert!(there(cx, "rename here"));
+        press(cx, "enter");
+        fake.run(cx);
+    }
+    assert_eq!((tabs(&fake), renamed(&fake).len()), (["api", "one", "two", "three"].map(String::from).to_vec(), 0));
+    assert_eq!(fake.layout(API).tabs[0].title, None);
+    click_twice(&mut fake, cx, at);
+    press(cx, "backspace");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs[1].title, None, "its own name again");
+}
+
+#[gpui::test]
+fn a_click_elsewhere_keeps_the_new_name(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let (at, other) = (bounds(cx, "tab 1").center(), bounds(cx, "tab 3").center());
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("pay");
+    // In the field itself it only moves the cursor.
+    let inside = bounds(cx, "rename here").center();
+    click_no(cx, inside, 1);
+    assert!(there(cx, "rename here"));
+    click_no(cx, other, 1);
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    assert_eq!(tabs(&fake), ["api", "pay", "two", "three"]);
+    assert_eq!(front(&shell, cx), 3, "and does what it is for");
+    // So does a command.
+    click_twice(&mut fake, cx, other);
+    cx.simulate_input("mail");
+    press(cx, "ctrl-1");
+    fake.run(cx);
+    assert_eq!((tabs(&fake)[3].as_str(), front(&shell, cx)), ("mail", 0));
+}
+
+#[gpui::test]
+fn two_clicks_on_the_cross_rename_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let title = bounds(cx, "tab 1").center();
+    // The tab that comes there was pressed before.
+    let two = bounds(cx, "tab 2").center();
+    click_no(cx, two, 1);
+    fake.run(cx);
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    let cross = bounds(cx, "close tab 1").center();
+    click_twice(&mut fake, cx, cross);
+    assert_eq!(tabs(&fake), ["api", "two", "three"]);
+    assert!(!there(cx, "rename here"));
+    // Nor when the second is beside the cross of the tab that came.
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    let cross = bounds(cx, "close tab 1").center();
+    click_no(cx, cross, 1);
+    fake.run(cx);
+    click_no(cx, title, 2);
+    assert!(!there(cx, "rename here"));
+}
+
+#[gpui::test]
+fn the_second_press_moves_no_tab(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let (at, far) = (bounds(cx, "tab 1").center(), bounds(cx, "tab 3").center() + point(px(40.), px(0.)));
+    click_no(cx, at, 1);
+    fake.run(cx);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent { button, position: at, modifiers, click_count: 2, first_mouse: false });
+    pull_to(cx, far);
+    assert!(!there(cx, "drop mark"));
+    let_go(&mut fake, cx, far);
+    assert_eq!(tabs(&fake), ["api", "one", "two", "three"]);
+}
+
+/// The first click opens it, and that may take longer than the second click.
+#[gpui::test]
+fn two_clicks_change_the_name_of_a_workspace_in_its_place(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let at = bounds(cx, "cut shop-web").center();
+    click_no(cx, at, 1);
+    let mut opens = fake.hold(|r| matches!(r, Request::OpenWorkspace { .. }), cx);
+    assert_eq!(opens.len(), 1, "at once");
+    click_no(cx, at, 2);
+    assert!(there(cx, "rename here"));
+    cx.simulate_input("we");
+    opens.remove(0).go_on(&mut fake, cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.project_name(), "shop-web", "it is open"));
+    cx.simulate_input("b");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(renamed(&fake), [format!("{WEB} web")]);
+    assert_eq!([1, 2, 3].map(|n| fake.typed(n)), [""; 3]);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(3), "x", "the keyboard goes to what was opened");
+}
+
+#[gpui::test]
+fn a_name_that_is_refused_in_its_place_is_told(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let at = bounds(cx, "cut shop-web").center();
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("web");
+    press(cx, "enter");
+    for one in fake.hold(|r| matches!(r, Request::RenameWorkspace { .. }), cx) {
+        one.answer(weavr_client::Response::Error { code: "invalid_request".into() }, cx);
+    }
+    shell.read_with(cx, |s, _| assert!(s.messages[0].failure && s.messages[0].text.contains("shop-web")));
+}
+
+/// It was closed in the terminal interface: the keyboard does not stay in a field that is gone.
+#[gpui::test]
+fn a_tab_that_goes_takes_its_field_with_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_twice(&mut fake, cx, at);
+    shell.update_in(cx, |s, window, cx| s.close_tab(1, window, cx));
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
+    assert_eq!(renamed(&fake).len(), 0);
+}

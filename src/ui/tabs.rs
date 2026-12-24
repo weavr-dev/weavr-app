@@ -14,7 +14,7 @@ use weavr_types::Tab;
 use super::agents::badge;
 use super::closing::Spot;
 use super::moving::Thing;
-use super::overlay::MenuItem;
+use super::overlay::{About, MenuItem};
 use super::parts::{cut, icon, icon_button, sign, small, tip};
 use super::shell::Shell;
 use super::stops::stop;
@@ -107,6 +107,8 @@ impl Shell {
             .children(waits.then(|| div().debug_selector(|| format!("waits {name}")).child(sign(Some(Mark::Waiting), 12., cx))))
             .child(says)
             .on_click(cx.listener(move |this, _, window, cx| {
+                // Where the button goes away a tab comes: this was no first click on it.
+                this.clicked = None;
                 this.scroll_tabs(row.turned(side), window);
                 cx.notify();
             }));
@@ -138,6 +140,7 @@ impl Shell {
         let Some(spot) = self.spot_of_tab(i) else { return div().id(("tab", number)) };
         let pointed = self.tab_under == Some(number);
         let (to_show, to_ask, to_take, taken_name) = (spot.clone(), spot.clone(), Thing::Tab(spot.clone()), name.clone());
+        let clicked = to_take.clone();
         let weight = if active { FontWeight::BOLD } else { FontWeight::NORMAL };
 
         // How much of the title has no room, in pixels, with the button over its end.
@@ -146,7 +149,11 @@ impl Shell {
         let has = width - BETWEEN - 2. * beside - 2. - ICON;
         let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
-        let title: AnyElement = if pointed && !still && over > 0. {
+        let field = self.draw_in_place(|about| matches!(about, About::RenameTab(spot) if self.tab_at(spot) == Some(i)), cx);
+        let renames = field.is_some();
+        let title: AnyElement = if let Some(field) = field {
+            field.into_any_element()
+        } else if pointed && !still && over > 0. {
             let over = over + COVERED * scale;
             let time = Duration::from_secs_f32(time_to_go_by(over / scale));
             div()
@@ -205,7 +212,7 @@ impl Shell {
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .children(ribbon)
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
-            .when(pointed || window.is_a11y_active(), |d| {
+            .when((pointed || window.is_a11y_active()) && !renames, |d| {
                 d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))
             });
         div()
@@ -236,15 +243,14 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(index) = this.tab_at(&to_show) {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if this.is_second_click(&clicked, ev) {
+                    this.rename_tab_here(to_show.clone(), window, cx);
+                } else if let Some(index) = this.tab_at(&to_show) {
                     this.go_to_tab(index, window, cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, _| this.take(to_take.clone(), taken_name.clone(), ev.position)),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev, _, _| this.press_name(&to_take, &taken_name, true, ev)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
