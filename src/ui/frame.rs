@@ -268,7 +268,8 @@ impl Shell {
         self.open.as_ref()?;
         let Service::Down(trouble, since) = &self.service else {
             let new = self.has_new_app().then(|| self.draw_new_app(window, cx)).flatten();
-            return new.or_else(|| self.offers().then(|| self.draw_offer(window, cx)));
+            let go_on = || self.offers().then(|| self.draw_offer(window, cx));
+            return new.or_else(go_on).or_else(|| self.draw_teaching(window, cx));
         };
         let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
             0 => t(cx, "service.just_now"),

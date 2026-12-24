@@ -216,7 +216,8 @@ pub fn counts(terminals: &[Terminal]) -> Counts {
 pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], pinned: &[String], most: usize) -> Vec<&'a Terminal> {
     let mut all: Vec<&Terminal> = pinned.iter().filter_map(|id| terminals.iter().find(|t| t.id == *id)).collect();
     for project in with_folders(projects, terminals) {
-        let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id)).collect();
+        let mut inside: Vec<&Terminal> =
+            terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id)).collect();
         inside.sort_by_key(|t| order(t));
         all.extend(inside);
     }

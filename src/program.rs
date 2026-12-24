@@ -57,6 +57,10 @@ impl Program {
         Program { path, seen }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The build in the file, if the file is another one than at the last look. A file that is
     /// missing or does not answer yet is looked at again the next time.
     pub fn replaced(&mut self, build_of: impl Fn(&Path) -> Option<String>) -> Option<String> {

@@ -13,6 +13,8 @@ The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows t
 - **One look tells who needs you.** Every terminal has a sign and a word for what its agent does, and an icon for which agent it is. The bars above the list are in the order of the list. `Ctrl+Shift+G` goes to the next one. Windows tells you too, without showing what the terminal says.
 - **Workspaces.** A workspace is a project folder with its tabs and panes, the same ones that the `weavr` command shows in a terminal.
 - **Things stay where you put them.** Drag tabs and workspaces to the place you want, or move them with their menu and the command list, a tab also with `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`. Nothing moves by itself. The left column and the team's part in it are as large as you drag them.
+- **Pin what you go back to.** A terminal of any workspace can stand at the top of the list: from its menu, or dragged there.
+- **Your agents learn to use Weavr.** When an agent runs that does not have the Weavr skill, a line offers to install it. Nothing is installed without your click.
 - **Keyboard first.** `F1` finds every terminal and every command. All of it works with the mouse as well.
 - **Questions from teammates.** A teammate can ask the agent in a terminal that you shared. You see who asks and what they may do, and nothing leaves your computer before you agree.
 - **Dark and light, English and Turkish,** as Windows is set until you choose, and larger when text is larger in Windows.

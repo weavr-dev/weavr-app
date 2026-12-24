@@ -142,6 +142,7 @@ impl Shell {
             .child(self.flag("asked", "alerts.questions", "", |s| &mut s.tell_questions, cx))
             .child(self.flag("finished", "alerts.finished", "", |s| &mut s.tell_finished, cx))
             .child(self.flag("messages", "alerts.messages", "alerts.messages_hint", |s| &mut s.messages, cx))
+            .child(self.flag("skill", "alerts.skill", "alerts.skill_hint", |s| &mut s.offer_skill, cx))
             .child(note(t(cx, "alerts.never"), cx))
     }
 

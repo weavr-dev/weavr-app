@@ -38,6 +38,8 @@ pub struct Settings {
     pub tell_finished: bool,
     /// Lines inside the window.
     pub messages: bool,
+    /// Agents without the Weavr skill are offered it.
+    pub offer_skill: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// The project that was open.
@@ -68,6 +70,7 @@ impl Default for Settings {
             tell_questions: true,
             tell_finished: false,
             messages: true,
+            offer_skill: true,
             last_start: None,
             project: None,
             folded: Vec::new(),
@@ -101,6 +104,7 @@ impl Settings {
         take(&mut from, "tell_questions", &mut s.tell_questions);
         take(&mut from, "tell_finished", &mut s.tell_finished);
         take(&mut from, "messages", &mut s.messages);
+        take(&mut from, "offer_skill", &mut s.offer_skill);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);

@@ -10,6 +10,14 @@ fn what_was_chosen_is_kept() {
 }
 
 #[test]
+fn pins_and_the_offer_of_the_skill_are_kept() {
+    let pinned = vec!["ses_2".to_owned(), "ses_1".to_owned()];
+    let chosen = Settings { pinned, offer_skill: false, ..Settings::default() };
+    assert_eq!(Settings::read(&chosen.write()), chosen);
+    assert!(Settings::read("{}").offer_skill, "also in a file of before");
+}
+
+#[test]
 fn sizes_are_kept_and_go_back_to_what_they_were() {
     let chosen = Settings { column_width: Some(311), shares_height: Some(140), ..Settings::default() };
     assert_eq!(Settings::read(&chosen.write()), chosen);

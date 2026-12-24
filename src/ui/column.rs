@@ -250,8 +250,10 @@ impl Shell {
 
     /// One bar for each terminal in the order of the list below, `most` at most.
     pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
-        let bars: Vec<_> =
-            tree::bars(&self.projects(), &self.terminals, &self.settings.pinned, most).iter().map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
+        let bars: Vec<_> = tree::bars(&self.projects(), &self.terminals, &self.settings.pinned, most)
+            .iter()
+            .map(|t| (t.id.clone(), t.full_name(), t.mark))
+            .collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
             div()

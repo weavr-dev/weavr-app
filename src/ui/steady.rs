@@ -52,7 +52,7 @@ impl Shell {
             now.insert("card", format!("{question:?}"));
         }
         let offered = if self.offers() { self.left_here().len() } else { 0 };
-        now.insert("band", format!("{} {offered}", self.has_new_app()));
+        now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
         now
     }
 

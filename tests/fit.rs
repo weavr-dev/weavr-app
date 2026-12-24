@@ -5,6 +5,7 @@
 mod support;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
 use serde_json::json;
@@ -128,12 +129,43 @@ fn every_text_has_the_room_it_needs() {
             look_at_all(&mut room, size(px(width), px(height)), &mut cx);
             room.behind.clear();
             look_after_a_restart(&mut room, size(px(width), px(height)), &mut cx);
+            room.behind.clear();
+            look_at_teaching(&mut room, size(px(width), px(height)), &mut cx);
             look_at_shut(&mut room, &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
         }
     }
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// An agent without the skill, and one with the skill of another version: a line with three buttons.
+fn look_at_teaching(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    for (state, key) in [("missing", "teach.missing"), ("outdated", "teach.outdated")] {
+        let (mut fake, shell, cx) = at_work_as(room.lang, cx, |_| {});
+        cx.simulate_resize(window_size);
+        shell.update_in(cx, |s, window, cx| {
+            s.follow_text_scale(scale, window, cx);
+            s.teaching.weavr =
+                Some(Arc::new(move |_: &[&str]| Some(format!(r#"[{{"tools": ["antigravity"], "state": "{state}"}}]"#))));
+        });
+        fake.stage(&[(1, "idle")]);
+        for agent in fake.look.agents.iter_mut().flatten() {
+            agent.name = "Antigravity".into();
+        }
+        fake.show(cx);
+        room.look(state, cx);
+        let words = Texts::new(room.lang).with(key, &[("tool", "Antigravity")]);
+        room.whole(state, format!("cut {words}"), &words, cx);
+        let bottom = cx.debug_bounds("tab 0").unwrap().bottom();
+        for part in [format!("cut {words}"), format!("button {}", Texts::new(room.lang).get("teach.never"))] {
+            let found = cx.debug_bounds(part.clone().leak());
+            if found.is_none_or(|b| b.top() < bottom) {
+                room.tell(state, &format!("{part} is not below the tabs: {found:?}, {bottom:?}"));
+            }
+        }
+    }
 }
 
 /// Two agents that ended with the service, side by side: three buttons below each.

@@ -27,6 +27,7 @@ pub mod steady;
 pub mod stops;
 pub mod style;
 pub mod tabs;
+pub mod teaching;
 pub mod team_shares;
 pub mod team_view;
 pub mod terminal;

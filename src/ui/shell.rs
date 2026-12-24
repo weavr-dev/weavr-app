@@ -190,6 +190,7 @@ pub struct Shell {
     pub updates: Updates,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
+    pub teaching: super::teaching::Teaching,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
     wanted: Option<PathBuf>,
@@ -404,6 +405,7 @@ impl Shell {
             opened: 0,
             updates: Updates::default(),
             start_again: None,
+            teaching: Default::default(),
             offering: false,
             wanted,
             going_to: None,
@@ -517,6 +519,7 @@ impl Shell {
             self.look_at_team_shares(window, cx);
         }
         self.place_unseen(window, cx);
+        self.look_for_skill(cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -1435,7 +1438,8 @@ impl Shell {
 
     /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
-        self.open.is_some() && (matches!(self.service, Service::Down(..)) || self.has_new_app() || self.offers())
+        let up = || self.has_new_app() || self.offers() || self.untaught().is_some();
+        self.open.is_some() && (matches!(self.service, Service::Down(..)) || up())
     }
 
     /// The height of the line over the terminals; 0 while there is none.
