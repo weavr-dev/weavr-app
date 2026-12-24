@@ -81,7 +81,8 @@ fn the_line_covers_neither_the_tabs_nor_the_terminals(cx: &mut TestAppContext) {
     let (_fake, shell, _, cx) = with("missing", "Claude Code", true, cx);
     let below = |cx: &mut VisualTestContext| shell.update_in(cx, |s, window, _| s.panes_area(window).height);
     assert!(there(cx, MISSING));
-    let (line, tab) = (cx.debug_bounds("cut Claude Code does not have the Weavr skill.").unwrap(), cx.debug_bounds("tab 0").unwrap());
+    let (line, tab) =
+        (cx.debug_bounds("cut Claude Code does not have the Weavr skill.").unwrap(), cx.debug_bounds("tab 0").unwrap());
     let button = cx.debug_bounds("button Install").unwrap();
     assert!(line.top() >= tab.bottom() && button.top() >= tab.bottom(), "{line:?} {button:?} {tab:?}");
     let with_it = below(cx);
