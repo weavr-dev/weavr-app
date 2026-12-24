@@ -10,7 +10,6 @@ use weavr_types::Provider;
 
 use super::parts::{icon, tip};
 use super::style::{c, theme, u};
-use crate::folders;
 
 /// By the agent's name.
 #[derive(Default)]
@@ -22,7 +21,7 @@ impl Global for AgentIcons {}
 pub fn installed() -> AgentIcons {
     let of = |tool: Provider| {
         // What starts something else through the command shell has the icon of another program.
-        let path = folders::find(tool).filter(|path| path.extension().is_some_and(|end| end.eq_ignore_ascii_case("exe")))?;
+        let path = weavr_client::find(tool).filter(|path| path.extension().is_some_and(|end| end.eq_ignore_ascii_case("exe")))?;
         let icon = program_icon::of(&mut std::fs::File::open(path).ok()?, tool.name())?;
         Some((tool.name(), Arc::new(Image::from_bytes(ImageFormat::Ico, icon))))
     };

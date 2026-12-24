@@ -626,7 +626,7 @@ impl Shell {
 
     /// A place without a terminal: what can be started, and what runs without a place.
     fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
-        let (choices, _) = launch::choices(crate::folders::find);
+        let (choices, _) = launch::choices(weavr_client::find);
         let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
         let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(6.)));
         if let Some(open) = &self.open {

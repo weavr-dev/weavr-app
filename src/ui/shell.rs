@@ -1301,7 +1301,7 @@ impl Shell {
 
     /// Starts entry `index` of the list in an empty place.
     pub fn start_empty(&mut self, index: usize, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, _) = weavr_app_model::launch::choices(crate::folders::find);
+        let (choices, _) = weavr_app_model::launch::choices(weavr_client::find);
         if let Some(choice) = choices.get(index).cloned() {
             self.start_chosen(choice, place, window, cx);
         }

@@ -219,7 +219,7 @@ impl Shell {
     }
 
     pub fn open_new_terminal(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, missing) = launch::choices(folders::find);
+        let (choices, missing) = launch::choices(weavr_client::find);
         let at = choices.iter().position(|c| Some(&c.id) == self.settings.last_start.as_ref()).unwrap_or(0);
         let beside = self.spot_of_focus();
         self.open_overlay(Overlay::New(NewTerminal { place, choices, missing, at, beside }), window, cx);
@@ -920,7 +920,7 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return false;
         }
-        let (choices, _) = launch::choices(folders::find);
+        let (choices, _) = launch::choices(weavr_client::find);
         let start = match key {
             "up" => {
                 self.empty_at = self.empty_at.saturating_sub(1);
