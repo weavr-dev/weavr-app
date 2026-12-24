@@ -19,3 +19,40 @@ pub fn bar_left(mac: bool, fullscreen: bool, usual: f32) -> f32 {
 pub fn option_types(mac: bool, key: &str) -> bool {
     mac && key != "space"
 }
+
+/// What a press in the title bar becomes: macOS leaves moving the window to the app.
+#[derive(Debug, Default)]
+pub struct BarPress {
+    /// The last single press was on an empty place.
+    empty: bool,
+    /// So is the one that is held, and nothing came of it yet.
+    held: bool,
+}
+
+impl BarPress {
+    /// On a button, a tab or anywhere else in the window.
+    pub fn elsewhere(&mut self, clicks: usize) {
+        self.held = false;
+        self.empty &= clicks > 1;
+    }
+
+    /// On an empty place of the bar. `true`: twice, and both times there; after a click on a button
+    /// that went away the second press means nothing.
+    pub fn on_empty(&mut self, clicks: usize) -> bool {
+        let twice = clicks == 2 && self.empty;
+        (self.empty, self.held) = (true, !twice);
+        twice
+    }
+
+    /// A button was let go. The toolkit reports a file that is dragged over the window as a move with
+    /// the button held, and no press before it.
+    pub fn released(&mut self) {
+        self.held = false;
+    }
+
+    /// The mouse moved with the button held: whether the window begins to move now. Not at the press,
+    /// for then macOS may keep the release, and a click there closes a menu.
+    pub fn begins(&mut self) -> bool {
+        std::mem::take(&mut self.held)
+    }
+}

@@ -1,5 +1,5 @@
 use weavr_app_model::keymap::{MAC_TABLE, MacCommand, TABLE, mac_command};
-use weavr_app_model::mac::{LIGHT, LIGHTS_LEFT, bar_left, option_types};
+use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, option_types};
 
 #[test]
 fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
@@ -28,4 +28,31 @@ fn cmd_means_something_only_on_a_mac() {
         assert!(mac_command(true, &key).is_some() && mac_command(false, &key).is_none(), "{keys}");
     }
     assert!(TABLE.iter().flat_map(|e| e.keys).all(|keys| !keys.contains("Cmd")));
+}
+
+#[test]
+fn the_window_moves_only_from_an_empty_place_of_the_bar() {
+    let mut press = BarPress::default();
+    assert!(!press.begins(), "nothing was pressed");
+    assert!(!press.on_empty(1));
+    assert!(press.begins() && !press.begins(), "once for each press");
+    // Pressed there and let go; then a file is dragged over it.
+    press.on_empty(1);
+    press.released();
+    assert!(!press.begins());
+    assert!(press.on_empty(2), "still the second of two");
+    // A tab is dragged over it.
+    press.on_empty(1);
+    press.elsewhere(1);
+    assert!(!press.begins());
+}
+
+#[test]
+fn two_presses_count_only_when_both_were_on_an_empty_place() {
+    let mut press = BarPress::default();
+    press.on_empty(1);
+    assert!(press.on_empty(2) && !press.begins());
+    // The button under the first press went away.
+    press.elsewhere(1);
+    assert!(!press.on_empty(2));
 }

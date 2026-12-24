@@ -1,16 +1,56 @@
-//! What only a Mac has: the place of its window buttons, and the menu with `Quit`.
-use gpui::{App, KeyBinding, Menu, MenuItem, Pixels, Point, actions, point, px};
+//! What only a Mac has: the place of its window buttons, how its window is moved, and the menu with
+//! `Quit`.
+use gpui::{App, Div, Global, KeyBinding, Menu, MenuItem, MouseButton, Pixels, Point, actions, point, prelude::*, px};
 use weavr_app_model::keymap::{MAC_TABLE, MacCommand};
-use weavr_app_model::mac::{LIGHT, LIGHTS_LEFT, MAC};
+use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, MAC};
 
 use super::shell::TITLE_HEIGHT;
 use super::style::{Style, t};
 
 actions!(mac, [Quit]);
 
+#[derive(Default)]
+struct Bar(BarPress);
+
+impl Global for Bar {}
+
 /// Where macOS draws its window buttons: in the middle of the title bar.
 pub fn lights() -> Option<Point<Pixels>> {
     MAC.then(|| point(px(LIGHTS_LEFT), px((TITLE_HEIGHT - LIGHT) / 2.)))
+}
+
+/// An empty part of the title bar: it moves the window, and twice pressed does what is chosen in the
+/// settings of macOS. Elsewhere `WindowControlArea` does that. macOS itself is told to keep out
+/// (`app_owns_titlebar_drag`), or it would move the window with a tab that is dragged.
+pub fn moves_window(part: Div) -> Div {
+    part.when(MAC, |d| {
+        d.on_mouse_down_out(|ev, _, cx| cx.default_global::<Bar>().0.elsewhere(ev.click_count))
+            .on_mouse_down(MouseButton::Left, |ev, window, cx| {
+                if cx.default_global::<Bar>().0.on_empty(ev.click_count) && !window.is_fullscreen() {
+                    window.titlebar_double_click();
+                }
+            })
+            .capture_any_mouse_up(|_, _, cx| cx.default_global::<Bar>().0.released())
+            .on_mouse_up_out(MouseButton::Left, |_, _, cx| cx.default_global::<Bar>().0.released())
+            // With Ctrl it comes as the right one.
+            .on_mouse_up_out(MouseButton::Right, |_, _, cx| cx.default_global::<Bar>().0.released())
+            .on_mouse_move(|ev, window, cx| {
+                let held = ev.pressed_button == Some(MouseButton::Left);
+                if held && cx.default_global::<Bar>().0.begins() && !window.is_fullscreen() {
+                    window.start_window_move();
+                }
+            })
+    })
+}
+
+/// A button on such a part: a press on it is its own.
+pub fn keeps_press<E: InteractiveElement + FluentBuilder>(button: E) -> E {
+    button.when(MAC, |d| {
+        d.on_mouse_down(MouseButton::Left, |ev, _, cx| {
+            cx.default_global::<Bar>().0.elsewhere(ev.click_count);
+            cx.stop_propagation();
+        })
+    })
 }
 
 /// Cmd+Q, and the menu it belongs to. Like closing the window it ends nothing: the terminals go on

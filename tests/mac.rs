@@ -52,3 +52,46 @@ fn quitting_keeps_what_was_not_saved_yet_and_ends_no_terminal(cx: &mut TestAppCo
     fake.run(cx);
     assert!(fake.asked.is_empty(), "{:?}", fake.asked);
 }
+
+/// The window of a test cannot be moved: what would do it fails the test.
+#[gpui::test]
+fn a_button_or_a_tab_does_not_move_the_window(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let press = |what: &'static str, cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}")).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+    };
+    let column = |cx: &mut gpui::VisualTestContext| shell.read_with(cx, |s, _| s.settings.column);
+    press("hide column", cx);
+    assert!(!column(cx));
+    fake.show(cx);
+    press(format!("bar {}", id(2)).leak(), cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(2)));
+    press("tab 0", cx);
+    // Dragged along the bar, beyond the last tab.
+    let tab = cx.debug_bounds("tab 0").unwrap().center();
+    let left = Some(gpui::MouseButton::Left);
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_down(tab, gpui::MouseButton::Left, none);
+    for x in [20., 300., 600.] {
+        cx.simulate_mouse_move(tab + gpui::point(gpui::px(x), gpui::px(0.)), left, none);
+    }
+    cx.simulate_mouse_up(tab, gpui::MouseButton::Left, none);
+    // Pressed and let go on an empty place, then a file is dragged over it.
+    let empty = gpui::point(gpui::px(900.), gpui::px(40.));
+    cx.simulate_click(empty, none);
+    cx.simulate_mouse_move(empty, left, none);
+    press("show column", cx);
+    assert!(column(cx));
+}
+
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_an_empty_place_of_the_bar_moves_the_window(cx: &mut TestAppContext) {
+    let (_fake, _shell, cx) = at_work(cx);
+    let (at, none) = (|x| gpui::point(gpui::px(x), gpui::px(40.)), gpui::Modifiers::default());
+    cx.simulate_mouse_down(at(900.), gpui::MouseButton::Left, none);
+    cx.simulate_mouse_move(at(910.), Some(gpui::MouseButton::Left), none);
+}
