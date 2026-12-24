@@ -18,6 +18,7 @@ pub mod search;
 pub mod settings;
 pub mod share;
 pub mod spoken;
+pub mod talk;
 pub mod team;
 pub mod text;
 pub mod theme;

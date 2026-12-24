@@ -210,6 +210,7 @@ pub struct Shell {
     pub pressed: Option<PaneId>,
     pub keyboard: Keyboard,
     pub mods: super::mods::Mods,
+    pub talks: super::talk::Talks,
 }
 
 pub fn now_ms() -> i64 {
@@ -246,6 +247,9 @@ const REFUSALS: &[(&str, &str)] = &[
     ("login_expired", "refused.login_expired"),
     ("login_refused", "refused.login_denied"),
     ("earlier_grant_kept", "refused.earlier_kept"),
+    ("empty_message", "refused.message_empty"),
+    ("message_too_long", "refused.message_long"),
+    ("server_too_old", "refused.server_old"),
     ("not_waiting", "refused.question_over"),
     ("no_draft", "refused.question_over"),
     ("gone", "refused.question_over"),
@@ -308,6 +312,7 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
+        let talks = super::talk::Talks::beside(&settings_file);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {
@@ -427,6 +432,7 @@ impl Shell {
             pressed: None,
             keyboard: Keyboard::default(),
             mods: Default::default(),
+            talks,
         }
     }
 
@@ -533,6 +539,7 @@ impl Shell {
         }
         self.on_questions(window, cx);
         self.on_answers(window, cx);
+        self.on_talk(window, cx);
         // Later ones come with the time.
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);
@@ -690,7 +697,7 @@ impl Shell {
         }
     }
 
-    fn notify_windows(&self, tag: &str, title: SharedString, window: &Window, cx: &mut Context<Self>) {
+    pub fn notify_windows(&self, tag: &str, title: SharedString, window: &Window, cx: &mut Context<Self>) {
         window.request_attention();
         cx.show_system_notification(SystemNotification {
             tag: tag.to_owned().into(),
@@ -707,7 +714,7 @@ impl Shell {
         if tag.starts_with("mod:") {
             return;
         }
-        if !self.open_if_question(tag, window, cx) {
+        if !self.open_if_question(tag, window, cx) && !self.open_if_message(tag, window, cx) {
             self.go_to(tag, window, cx);
         }
     }
@@ -1644,6 +1651,7 @@ impl Shell {
             }
             Command::OpenProject => self.open_project_field(window, cx),
             Command::Questions => self.open_questions(None, window, cx),
+            Command::Team => self.open_team(None, window, cx),
             Command::CutBrowsers => self.cut_browsers(window, cx),
             Command::Settings => self.open_settings(window, cx),
             Command::LargerText => self.grow_text(1, cx),

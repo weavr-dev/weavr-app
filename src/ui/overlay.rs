@@ -160,6 +160,8 @@ pub enum Overlay {
         name: String,
     },
     Questions(QuestionsPanel),
+    /// The people of the team and what they write.
+    Team(super::talk::TeamPanel),
     Share(Form),
     /// A tab or pane in which something goes on, or could go on.
     Close(Box<Leaving>),
@@ -689,6 +691,7 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
+            Some(Overlay::Team(_)) => self.team_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
         }

@@ -15,7 +15,7 @@ use weavr_types::workspace_key;
 
 use super::agents::badge;
 use super::moving::{Grip, Thing};
-use super::overlay::{About, Page};
+use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::style::{c, t, tf, theme, u};
@@ -575,9 +575,10 @@ impl Shell {
                 )
             })
             .child(
-                self.foot_row("team", "people", t(cx, team), cx)
+                self.foot_row("team", "people", self.team_label(t(cx, team), cx), cx)
+                    .when(self.unread_messages() > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
                     .when(trouble, |d| d.text_color(c(t_.warning)))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Page::Team, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_team(None, window, cx))),
             )
             .child(
                 self.foot_row("settings", "settings", t(cx, "cmd.settings"), cx)

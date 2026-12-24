@@ -145,6 +145,8 @@ pub struct Line {
     since: Instant,
     /// The person said yes, now or for all lines of this mod.
     pub agreed: bool,
+    /// It is the message of a teammate that the person gave to an agent, and of no mod.
+    pub message: Option<String>,
 }
 
 #[derive(Default)]
@@ -187,7 +189,22 @@ impl Mods {
     /// A line that waits for its owner's word, as if the mod had asked: for the test of the windows.
     pub fn ask_for_a_test(&mut self, id: &str, terminal: &str, line: &str) {
         let (of, terminal, line) = (id.to_owned(), terminal.to_owned(), line.to_owned());
-        self.lines.push(Line { of, run: 0, call: 0, terminal, line, since: Instant::now(), agreed: false });
+        self.lines.push(Line { of, run: 0, call: 0, terminal, line, since: Instant::now(), agreed: false, message: None });
+    }
+
+    /// A teammate's message on its way to an agent: its owner pressed.
+    pub fn give(&mut self, message: &str, terminal: &str, line: String) {
+        let (message, terminal) = (Some(message.to_owned()), terminal.to_owned());
+        self.lines.push(Line {
+            of: String::new(),
+            run: 0,
+            call: 0,
+            terminal,
+            line,
+            since: Instant::now(),
+            agreed: true,
+            message,
+        });
     }
 
     /// The design that is chosen and can be used.
@@ -914,7 +931,7 @@ impl Shell {
             return Err("too many lines wait already".to_owned());
         }
         let agreed = self.mods.kept(id).unasked;
-        self.mods.lines.push(Line { of: id.to_owned(), run, call, terminal, line, since: Instant::now(), agreed });
+        self.mods.lines.push(Line { of: id.to_owned(), run, call, terminal, line, since: Instant::now(), agreed, message: None });
         Ok(())
     }
 
@@ -949,6 +966,10 @@ impl Shell {
                 _ => None,
             };
             if let Some(why) = over {
+                if let Some(message) = &line.message {
+                    self.on_given(message, &line.terminal, false, cx);
+                    continue;
+                }
                 self.answer(&line.of, line.run, line.call, Err(why.to_owned()));
                 continue;
             }
@@ -962,6 +983,10 @@ impl Shell {
             // One at a time: the agent works after the first.
             busy.push(line.terminal.clone());
             self.type_line(&line.terminal, line.line.clone(), cx);
+            if let Some(message) = &line.message {
+                self.on_given(message, &line.terminal, true, cx);
+                continue;
+            }
             self.answer(&line.of, line.run, line.call, Ok(true.into()));
         }
     }

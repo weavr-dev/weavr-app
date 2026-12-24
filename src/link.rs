@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use weavr_client::{
     Account, AttachEvent, ConnectError, Connection, Held, LinkState, QuestionView, RemoteStatus, Request, Response, SessionView,
-    StageView, StatePaths, WorkspaceView, connect, connect_or_start, held_grants, load_account,
+    StageView, StatePaths, TalkList, WorkspaceView, connect, connect_or_start, held_grants, load_account,
 };
 use weavr_types::{ApprovalMode, Continues};
 
@@ -43,6 +43,8 @@ pub struct Look {
     pub account: Option<Account>,
     /// What this computer shares.
     pub shares: Vec<Held>,
+    /// What people of the teams wrote; `None`: the service does not know such messages.
+    pub talk: Option<TalkList>,
     /// What the owner approves of each, by its id. The service leaves that out of the list, which
     /// earlier apps read too.
     pub approvals: HashMap<String, ApprovalMode>,
@@ -482,6 +484,9 @@ struct Unknown {
     questions: usize,
     remote: bool,
     shares: bool,
+    talk: bool,
+    /// The messages of the last look: they come only when they changed.
+    messages: Option<TalkList>,
 }
 
 fn is_unknown(reply: &Response) -> bool {
@@ -540,6 +545,21 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
         && let Response::Json { value } = conn.call(Request::Conversations).await?
     {
         look.asked = Some(value);
+    }
+    if look.account.is_some() && !unknown.talk {
+        let known = unknown.messages.as_ref().map(|t| t.revision);
+        let reply = conn.call(Request::Talk { known }).await?;
+        unknown.talk = is_unknown(&reply);
+        if let Response::Talk(mut news) = reply {
+            if news.messages.is_none() {
+                news.messages = unknown.messages.take().and_then(|before| before.messages);
+            }
+            unknown.messages = Some(*news);
+        }
+    }
+    look.talk.clone_from(&unknown.messages);
+    if look.account.is_none() {
+        (look.talk, unknown.messages) = (None, None);
     }
     if !unknown.shares {
         let reply = conn.call(Request::SharesHere).await?;

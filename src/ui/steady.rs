@@ -65,6 +65,14 @@ impl Shell {
         if let Some(line) = self.asked_line().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("line", format!("{} {} {}", line.of, line.terminal, line.line));
         }
+        // Which message a button is about, where its line would go, and what stands above it.
+        let panel = match &self.overlay {
+            Some(Overlay::Team(panel)) => format!("{:?} {:?} {}", panel.room, panel.chosen, panel.all_terminals),
+            _ => String::new(),
+        };
+        let called = self.called_card().map(|(m, command)| (m.id.clone(), self.target_of(command)));
+        let last = self.talks.messages.last().map(|m| &m.id);
+        now.insert("message", format!("{panel} {called:?} {last:?} {:?}", self.agent_in_front()));
         now.insert("step", format!("{:?}", self.next_step()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
         now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
