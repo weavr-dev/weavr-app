@@ -1,0 +1,187 @@
+# Write a mod or a design
+
+A **mod** is a folder with two files that adds something to the Weavr app: a panel, commands, notices. A **design** is a folder with one file that changes how the whole window looks. Both can be given to others, and you need no tools to write one: a text editor is enough.
+
+- [Your first mod](#your-first-mod)
+- [mod.json](#modjson) · [Permissions](#permissions) · [The script](#the-script) · [Parts of a panel](#parts-of-a-panel)
+- [Designs](#designs)
+- [Give it to others](#give-it-to-others)
+- [Limits](#limits)
+
+## Your first mod
+
+Open **Settings → Mods and designs → Open the folder**. Make a folder there with the name `who-waits`, and these two files in it.
+
+`mod.json`
+
+```json
+{
+  "format": 1,
+  "id": "who-waits",
+  "name": "Who waits",
+  "about": "The agents that wait for you.",
+  "version": "1.0.0",
+  "author": "Your name",
+  "panel": {"side": "right", "size": 260},
+  "permissions": {"terminals": true}
+}
+```
+
+`main.js`
+
+```js
+weavr.view(() => {
+  const waiting = weavr.terminals().filter((terminal) => terminal.state === "waiting");
+  return ui.scroll(
+    { pad: 12, gap: 8 },
+    ui.text(`${waiting.length} waiting`, { weight: "bold" }),
+    waiting.map((terminal) => ui.button(terminal.name, () => weavr.go(terminal))),
+  );
+});
+```
+
+The mod is on the settings page a moment later. Turn it on, agree to what it may do, and the panel is there. Now change a word in `main.js` and save: the panel follows. If something is wrong, the panel keeps what it showed and names the file and the line.
+
+`console.log(…)` writes to the details of the mod on the settings page.
+
+The mods that come with the app are in [`gallery/mods`](../gallery/mods). They use only what is described here; copy from them.
+
+## mod.json
+
+| Field | |
+| --- | --- |
+| `format` | `1` |
+| `id` | The name of the folder: small letters, digits and `-`, from 2 to 40 signs |
+| `name`, `about` | A text, or one for each language: `{"en": "To do", "tr": "Yapılacaklar"}` |
+| `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
+| `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
+| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height. A mod without a panel leaves this out |
+| `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
+| `permissions` | What it wants to do beyond drawing; see below |
+| `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the settings page |
+
+A field that is not in this table is an error, so that a mistake in writing does not stay unseen.
+
+## Permissions
+
+Whoever turns your mod on reads each of these in words first. Ask only for what you need. If a later version asks for more, the mod stops until its owner agrees.
+
+| Permission | What becomes possible |
+| --- | --- |
+| `"terminals": true` | Names of workspaces and terminals, which agent runs there and what it is doing. Never what is written in a terminal |
+| `"folders": true` | Where the workspaces are on this computer |
+| `"notify": true` | Notices, always under the name of the mod |
+| `"send": true` | A line for an agent. The owner sees every line first |
+| `"net": ["api.example.com"]` | Requests to these servers, over HTTPS only |
+| `"run": ["gh"]` | Starting these programs. They can do everything the person can, and the window says so |
+
+## The script
+
+A script is JavaScript in a sandbox of its own: there are no files, no network, no `require`, and no page. It has `weavr`, `ui`, `console`, `setTimeout`, `setInterval` (a second or more) and the language itself.
+
+### Look
+
+| | |
+| --- | --- |
+| `weavr.view(draw)` | `draw` returns the panel. It is called again whenever something changed: a terminal, a setting, a press, an answer, a timer |
+| `weavr.terminals()` | A list of `{id, name, workspace, agent, about, state, since, started, shared, current, folder}`. `state` is `waiting`, `working`, `background`, `done` or `quiet`; `agent` is `null` where none runs; `since` and `started` are times in milliseconds; `folder` needs its permission |
+| `weavr.workspace()` | The open one, `{name, folder}`, or `null` |
+| `weavr.workspaces()` | All of them, `{name, folder}`; needs `folders` |
+| `weavr.settings()` | The settings of your mod |
+| `weavr.language`, `weavr.theme` | `"en"` or `"tr"`; the colours, and `dark` |
+| `weavr.on(what, do)` | `what` is `terminals`, `settings` or `command` (`do` gets the id of the command). Returns a function that ends it |
+
+### Keep
+
+`weavr.store.get(key, otherwise)`, `set(key, value)`, `remove(key)` and `keys()`. What is kept is there after a restart, up to 1 MB.
+
+### Do
+
+All of these return a promise. It fails with a reason if the mod may not do it.
+
+| | Needs |
+| --- | --- |
+| `weavr.go(terminal)` shows a terminal | `terminals`, a press |
+| `weavr.run(command)` runs one of: `next-waiting`, `next-tab`, `previous-tab`, `commands`, `new-terminal`, `open-project`, `questions`, `settings`, `find`, `toggle-column`, `alone`, `larger-text`, `smaller-text` | a press |
+| `weavr.open(address)` opens a web page | a press |
+| `weavr.copy(text)` copies | a press |
+| `weavr.show()` shows your panel; `weavr.hide()` hides it | a press for `show` |
+| `weavr.notify(title, body)` | `notify` |
+| `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes | `send` |
+| `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
+| `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
+
+"A press" means that the person just pressed something of your mod, or ran one of its commands. A mod cannot take the window from somebody who is typing.
+
+**Words of strangers.** Text from the network can be written by anybody. Do not put it into a line for an agent: an agent may take it for a task. Say what happened, in your own words, as [`pull-requests`](../gallery/mods/pull-requests) does.
+
+## Parts of a panel
+
+A group takes how it looks first, if at all, and then what is in it. A list is taken apart, and `false` or `null` draws nothing, so `waiting && ui.text("…")` works.
+
+| Part | How it can look |
+| --- | --- |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip` |
+| `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
+| `ui.button(text, press, …)` | `main`, `danger`, `off` |
+| `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu` |
+| `ui.field(id, …)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text |
+| `ui.switch(label, on, press)` | |
+| `ui.sign(state)` | The sign of an agent, for `terminal.state` |
+| `ui.bar(value, …)` | From 0 to 1; `colour` |
+| `ui.line()`, `ui.space()` | |
+
+Colours have names, and they fit every design: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
+
+## Designs
+
+A design is `design.json` in a folder of its own, in `designs` beside `mods`. Everything but `format`, `id` and `name` can be left out, and what is left out stays as it is in Weavr.
+
+```json
+{
+  "format": 1,
+  "id": "evening",
+  "name": {"en": "Evening", "tr": "Akşam"},
+  "about": "Warm and dark.",
+  "look": "dark",
+  "colours": {
+    "dark": {"screen": "#14100c", "base": "#1a1510", "raised": "#211a13", "select": "#2e2519", "chosen": "#382d1f", "accent": "#f0b060", "on-fill": "#1a1006"}
+  },
+  "font": "Cascadia Code",
+  "column": {"width": 240, "shown": true},
+  "panes": {"gap": 6, "radius": 8},
+  "panels": [{"mod": "agent-board", "side": "right", "size": 300}]
+}
+```
+
+| Field | |
+| --- | --- |
+| `look` | `dark` or `light`; left out, it follows Windows |
+| `colours` | For `dark` and for `light`: the names above, `tab`, and `ansi`, a list of the sixteen colours of a terminal |
+| `font` | The font of the terminals, if it is installed |
+| `column` | The list of terminals: its `width`, and whether it is `shown` |
+| `panes` | The `gap` between panes, up to 32, and the `radius` of their corners, up to 24 |
+| `panels` | Which mods stand where. A mod you name is not turned on by that: its owner does it |
+
+A colour that makes text hard to read is not used, and the settings page names it. The signs that protect somebody, such as the one for a shared terminal, cannot be hidden.
+
+A design can bring the mods it needs, in a folder `mods` of its own.
+
+## Give it to others
+
+Put the folder in a public GitHub repository. Others write `account/repository` on the settings page, or `account/repository/folder` if there are several, and `@` with a tag or a branch if you want a certain one.
+
+To be found in the gallery, open a pull request that adds a line to [`gallery/list.json`](../gallery/list.json). Somebody looks at it once. Being in the list is no promise that a mod is safe, and Weavr says so to whoever brings it in.
+
+## Limits
+
+| | |
+| --- | --- |
+| Answering something that happened | half a second; for starting, two |
+| Memory | 32 MB |
+| Errors in a row | the third one stops the mod |
+| One panel | 3000 parts |
+| A request | 20 seconds; a program 30 seconds; 2 MB of answer |
+| A folder | 400 files, 20 MB |
+
+A mod that breaks one of these is stopped and says why. The terminals and the other mods notice nothing.

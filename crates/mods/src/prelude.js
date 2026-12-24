@@ -54,6 +54,10 @@
       return copy(world.terminals);
     },
     workspace: () => copy(world.workspace) ?? null,
+    workspaces() {
+      if (!world.workspaces) throw new Error("the permission `folders` is missing");
+      return copy(world.workspaces);
+    },
     settings: () => copy(settings),
     store: Object.freeze({
       get: (key, otherwise = null) => (kept.has(String(key)) ? copy(kept.get(String(key))) : otherwise),
