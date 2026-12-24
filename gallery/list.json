@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "entries": [
+    {"kind": "mod", "name": {"en": "Agent board", "tr": "Ajan panosu"}, "about": {"en": "Every agent as a card, sorted by who needs you first. A click goes there.", "tr": "Her ajan bir kart, sana ihtiyacı olan en üstte. Tıklayınca oraya gider."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/mods/agent-board", "permissions": {"terminals": true}},
+    {"kind": "mod", "name": {"en": "Pull requests", "tr": "Pull request'ler"}, "about": {"en": "Your pull requests on GitHub, in all repositories. Tells you, or the agent that works there, when one is merged, reviewed or commented on.", "tr": "GitHub'daki bütün depolarda pull request'lerin. Biri birleşince, incelenince ya da yorum gelince sana veya orada çalışan ajana haber verir."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/mods/pull-requests", "permissions": {"terminals": true, "notify": true, "send": true, "run": ["gh"]}},
+    {"kind": "mod", "name": {"en": "Status line", "tr": "Durum çizgisi"}, "about": {"en": "One line below the terminals: how many agents wait, work and are done, and the time.", "tr": "Terminallerin altında tek satır: kaç ajan bekliyor, çalışıyor ve bitirdi, bir de saat."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/mods/status-line", "permissions": {"terminals": true}},
+    {"kind": "mod", "name": {"en": "To do", "tr": "Yapılacaklar"}, "about": {"en": "A list for each workspace. One press gives an item to the agent in front.", "tr": "Her çalışma alanı için bir liste. Tek tıkla bir madde öndeki ajana verilir."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/mods/to-do", "permissions": {"terminals": true, "send": true}},
+    {"kind": "design", "name": {"en": "Control room", "tr": "Kontrol odası"}, "about": {"en": "For many agents at once: a line of numbers below, the board at the side.", "tr": "Aynı anda çok ajan için: altta sayılar, yanda pano."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/designs/control-room"},
+    {"kind": "design", "name": {"en": "Harbour", "tr": "Liman"}, "about": {"en": "Deep blue with room between the panes.", "tr": "Koyu mavi, bölmeler arasında boşluk."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/designs/harbour"},
+    {"kind": "design", "name": {"en": "Paper", "tr": "Kâğıt"}, "about": {"en": "Warm and light, for a bright room.", "tr": "Aydınlık bir oda için sıcak ve açık."}, "author": "Weavr", "from": "weavr-dev/weavr-app/gallery/designs/paper"}
+  ]
+}

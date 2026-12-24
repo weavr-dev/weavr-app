@@ -125,7 +125,7 @@ impl Shell {
                         }
                     }),
                 );
-            let panel = self.draw_panel(m, cx).size_full();
+            let panel = self.draw_panel(m, !side.is_beside(), cx).size_full();
             out.push(place.debug_selector(|| format!("panel {id}")).child(panel).child(grip).into_any_element());
         }
         out
@@ -147,8 +147,9 @@ impl Shell {
         self.mods.decided.mods.entry(id.to_owned()).or_default().size = Some(docked.side.within(size.max(0.) as u32));
     }
 
-    /// One panel with its name, for a side of the window or over the terminals.
-    pub fn draw_panel(&self, m: &Mod, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// One panel with its name, for a side of the window or over the terminals. A `flat` one lies
+    /// along the window: its buttons are beside what it shows, and a line for its name is saved.
+    pub fn draw_panel(&self, m: &Mod, flat: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let id = m.id().to_owned();
         let lang = cx.global::<Style>().texts.lang;
@@ -164,14 +165,12 @@ impl Shell {
             .debug_selector(|| format!("hide {id}"))
             .tooltip(tip(t(cx, "mods.hide_panel")))
             .on_click(cx.listener(move |this, _, window, cx| this.show_panel(&hide, false, window, cx)));
-        let header = div().h(u(HEADER)).flex_none().pl(u(12.)).pr(u(6.)).flex().items_center().gap(u(4.));
-        let header = header
-            .border_b_1()
-            .border_color(c(t_.line))
-            .child(cut(name.clone()).flex_1().text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD));
+        let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(4.)).child(menu).child(close);
         let drawing = Drawing { of: m, count: Cell::new(0) };
         let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
         let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
+        let title = cut(name.clone()).flex_1().pl(u(12.)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
+        let header = div().flex_none().flex().items_center().border_b_1().border_color(c(t_.line)).child(title);
         let trouble = m.trouble().filter(|_| m.stopped.is_none()).map(|why| {
             let words = div().flex_1().min_w_0().child(wrap(t(cx, "mods.has_error")).text_color(c(t_.danger)));
             let why = words.child(small(cx).font(mono_font(false, false, cx)).child(wrap(why)));
@@ -198,8 +197,10 @@ impl Shell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(header.child(menu).child(close))
-            .child(body)
+            .map(|d| match flat {
+                true => d.child(div().flex_1().min_h_0().flex().child(body.h_full()).child(tools)),
+                false => d.child(header.child(tools)).child(body),
+            })
             .children(trouble)
             .children(stopped)
     }

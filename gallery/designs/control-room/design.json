@@ -16,5 +16,5 @@
     }
   },
   "panes": {"gap": 4, "radius": 0},
-  "panels": [{"mod": "status-line", "side": "bottom", "size": 72}, {"mod": "agent-board", "side": "right", "size": 300}]
+  "panels": [{"mod": "status-line", "side": "bottom", "size": 48}, {"mod": "agent-board", "side": "right", "size": 300}]
 }

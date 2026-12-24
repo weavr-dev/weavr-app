@@ -4,7 +4,7 @@ import { news, question, read, sentence } from "./events.js";
 
 const WORDS = {
   en: { empty: "No open pull request of yours.", first: "Looking at GitHub…", look: "Look now", looked: "Looked", now: "just now", min: "min ago", passed: "Checks passed", failed: "Checks failed", running: "Checks run", draft: "Draft", approved: "Approved", changes: "Changes wanted", noGh: "The GitHub program `gh` is missing. Install it from cli.github.com and run `gh auth login`.", noLogin: "`gh` is not logged in. Run `gh auth login` in a terminal.", failedLook: "GitHub did not answer:" },
-  tr: { empty: "Açık pull request'iniz yok.", first: "GitHub'a bakılıyor…", look: "Şimdi bak", looked: "Bakıldı:", now: "az önce", min: "dk önce", passed: "Kontroller geçti", failed: "Kontroller kaldı", running: "Kontroller sürüyor", draft: "Taslak", approved: "Onaylandı", changes: "Değişiklik istendi", noGh: "GitHub'ın `gh` programı yok. cli.github.com adresinden kurup `gh auth login` çalıştırın.", noLogin: "`gh` giriş yapmamış. Bir terminalde `gh auth login` çalıştırın.", failedLook: "GitHub yanıt vermedi:" },
+  tr: { empty: "Açık pull request'in yok.", first: "GitHub'a bakılıyor…", look: "Şimdi bak", looked: "Bakıldı:", now: "az önce", min: "dk önce", passed: "Kontroller geçti", failed: "Kontroller kaldı", running: "Kontroller sürüyor", draft: "Taslak", approved: "Onaylandı", changes: "Değişiklik istendi", noGh: "GitHub'ın `gh` programı yok. cli.github.com adresinden kurup `gh auth login` çalıştır.", noLogin: "`gh` giriş yapmamış. Bir terminalde `gh auth login` çalıştır.", failedLook: "GitHub yanıt vermedi:" },
 };
 const OFTEN = 30000;
 const SELDOM = 300000;

@@ -4,7 +4,7 @@
   "name": {"en": "Agent board", "tr": "Ajan panosu"},
   "about": {
     "en": "Every agent as a card, sorted by who needs you first. A click goes there.",
-    "tr": "Her ajan bir kart, size ihtiyacı olan en üstte. Tıklayınca oraya gider."
+    "tr": "Her ajan bir kart, sana ihtiyacı olan en üstte. Tıklayınca oraya gider."
   },
   "version": "1.0.0",
   "author": "Weavr",

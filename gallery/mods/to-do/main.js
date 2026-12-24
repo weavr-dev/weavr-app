@@ -1,7 +1,7 @@
 // A list for each workspace, kept between two starts.
 const WORDS = {
   en: { add: "What is to be done?", hint: "Something to do, then Enter", give: "Give it to the agent in front", away: "Take it off the list", done: "Done", none: "Nothing on the list of this workspace.", no: "Open a workspace first.", clear: "Take the finished ones off" },
-  tr: { add: "Ne yapılacak?", hint: "Yapılacak bir iş, sonra Enter", give: "Öndeki ajana ver", away: "Listeden çıkar", done: "Bitti", none: "Bu çalışma alanının listesi boş.", no: "Önce bir çalışma alanı açın.", clear: "Bitenleri çıkar" },
+  tr: { add: "Ne yapılacak?", hint: "Yapılacak bir iş, sonra Enter", give: "Öndeki ajana ver", away: "Listeden çıkar", done: "Bitti", none: "Bu çalışma alanının listesi boş.", no: "Önce bir çalışma alanı aç.", clear: "Bitenleri çıkar" },
 };
 const words = () => WORDS[weavr.language] ?? WORDS.en;
 

@@ -96,6 +96,8 @@ impl Shell {
             .child(heading(t(cx, "mods.yours")))
             .children(self.draw_yours(cx))
             .children(self.draw_ours(cx))
+            .child(heading(t(cx, "mods.gallery")))
+            .children(self.draw_gallery(cx))
             .child(heading(t(cx, "mods.write")))
             .child(note(t(cx, "mods.write_what"), cx))
             .child(div().flex().flex_wrap().gap(u(8.)).child(guide).child(folder))
@@ -346,6 +348,40 @@ impl Shell {
         out
     }
 
+    /// The public list, once somebody asked for it.
+    fn draw_gallery(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let looking = self.mods.looking;
+        let label = t(cx, if looking { "mods.gallery_looking" } else { "mods.gallery_look" });
+        let look = button("mods gallery", label, Kind::Plain, cx).when(looking, |d| d.opacity(0.5));
+        let look = look.on_click(cx.listener(|this, _, _, cx| this.look_in_gallery(cx)));
+        let mut out = vec![div().child(note(t(cx, "mods.gallery_what"), cx)).child(div().flex().child(look))];
+        let entries = match &self.mods.gallery {
+            None => return out,
+            Some(None) => {
+                out.push(div().mt(u(6.)).text_color(c(theme(cx).danger)).child(wrap(t(cx, "mods.gallery_gone"))));
+                return out;
+            }
+            Some(Some(entries)) => entries,
+        };
+        let lang = lang(cx);
+        for (at, entry) in entries.iter().enumerate() {
+            let from = entry.from.words();
+            let sort = t(cx, if entry.is_design { "mods.is_design" } else { "mods.is_mod" });
+            let words = div().flex_1().min_w(u(130.)).child(wrap(entry.name.get(lang).to_owned()));
+            let words = words.child(small(cx).child(wrap(entry.about.get(lang).to_owned())));
+            let words = words.child(small(cx).child(wrap(format!("{sort} · {from}"))));
+            let source = entry.from.clone();
+            let bring = button(SharedString::from(format!("gallery {at}")), t(cx, "mods.bring"), Kind::Plain, cx)
+                .when(self.mods.bringing, |d| d.opacity(0.5))
+                .on_click(cx.listener(move |this, _, window, cx| this.bring_in(source.clone(), window, cx)));
+            out.push(row(cx).child(words).child(bring));
+        }
+        if entries.is_empty() {
+            out.push(div().child(note(t(cx, "mods.gallery_empty"), cx)));
+        }
+        out
+    }
+
     // ---- what a mod may do ----
 
     fn draw_wishes(&self, wishes: &Permissions, cx: &gpui::App) -> Div {
@@ -424,7 +460,7 @@ impl Shell {
         let width = self.mods.panel(id).map_or(640., |panel| f32::from(panel.size));
         let place = div().id("mod window").w(u(width.min(Self::width(window) - 32.)));
         let height = u((Self::height(window) - 120.).clamp(200., 620.));
-        place.children(self.mods.get(id).map(|m| self.draw_panel(m, cx).h(height)))
+        place.children(self.mods.get(id).map(|m| self.draw_panel(m, false, cx).h(height)))
     }
 }
 

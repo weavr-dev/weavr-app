@@ -9,6 +9,6 @@
   "version": "1.0.0",
   "author": "Weavr",
   "home": "https://weavr.dev",
-  "panel": {"side": "bottom", "size": 72},
+  "panel": {"side": "bottom", "size": 48},
   "permissions": {"terminals": true}
 }

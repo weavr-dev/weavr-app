@@ -1,7 +1,7 @@
 // Every agent as a card, in the order in which they need somebody.
 const WORDS = {
   en: { waiting: "Waiting for you", done: "Finished", working: "Working", quiet: "Quiet", none: "No agent is at work.", now: "now", min: "min", h: "h" },
-  tr: { waiting: "Sizi bekliyor", done: "Bitirdi", working: "Çalışıyor", quiet: "Hareketsiz", none: "Çalışan ajan yok.", now: "şimdi", min: "dk", h: "sa" },
+  tr: { waiting: "Seni bekliyor", done: "Bitirdi", working: "Çalışıyor", quiet: "Hareketsiz", none: "Çalışan ajan yok.", now: "şimdi", min: "dk", h: "sa" },
 };
 const GROUPS = [
   ["waiting", ["waiting"], "warning"],

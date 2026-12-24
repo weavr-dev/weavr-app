@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Window, prelude::*};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use weavr_app_model::calls::{self, Call, Refused};
+use weavr_app_model::calls::{self, Call, Fetch, Refused};
 use weavr_app_model::design::{Design, Placed};
+use weavr_app_model::gallery;
 use weavr_app_model::mods::{Manifest, Panel, Permissions, Side, Source, Wrong};
 use weavr_app_model::parts::{Field as FieldPart, Part};
 use weavr_app_model::text::{Lang, printable};
@@ -161,6 +162,9 @@ pub struct Mods {
     pub outcome: Option<(SharedString, bool)>,
     /// The mod whose own settings are open on the page.
     pub chosen: Option<super::mods_view::Chosen>,
+    /// The public list, once it was asked for; `Some(None)`: it did not come.
+    pub gallery: Option<Option<Vec<gallery::Entry>>>,
+    pub looking: bool,
     heard: Option<UnboundedSender<Heard>>,
     /// What they said and nobody listens to yet.
     unheard: Option<UnboundedReceiver<Heard>>,
@@ -496,6 +500,31 @@ impl Shell {
         });
     }
 
+    // ---- the public list ----
+
+    /// Only when its owner presses: the app asks nobody for it by itself.
+    pub fn look_in_gallery(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.mods.looking, true) {
+            return;
+        }
+        cx.notify();
+        let ask = Fetch { address: gallery::ADDRESS.into(), method: "GET".into(), headers: Vec::new(), body: None };
+        let answer = cx.background_executor().spawn(async move {
+            let answer = outside::fetch(&ask).ok()?;
+            let found = answer["status"] == 200;
+            gallery::read(answer["text"].as_str().filter(|_| found)?).ok()
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.mods.looking = false;
+                this.mods.gallery = Some(answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     // ---- bringing in ----
 
     pub fn bring_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -509,7 +538,7 @@ impl Shell {
         }
     }
 
-    fn bring_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn bring_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.mods.store.as_ref().map(|store| store.root().to_owned()) else { return };
         if std::mem::replace(&mut self.mods.bringing, true) {
             return;

@@ -104,7 +104,7 @@ fn the_code_and_the_catalog_agree() {
     let asked: BTreeSet<&str> = code
         .split('"')
         .filter(|s| s.split_once('.').is_some_and(|(g, rest)| groups.contains(g) && !rest.is_empty()))
-        .filter(|s| !s.ends_with(".exe"))
+        .filter(|s| !s.ends_with(".exe") && !s.ends_with(".json"))
         .filter(|s| s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.'))
         .collect();
     let missing: Vec<_> = asked.difference(&known).collect();

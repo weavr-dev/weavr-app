@@ -609,6 +609,11 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     };
     page(cx);
     room.look("nothing brought in", cx);
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(None));
+    room.look("no gallery", cx);
+    let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(Some(list)));
+    room.look("the gallery", cx);
     for one in weavr_app::mods::ours::OURS {
         shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
         cx.run_until_parked();
