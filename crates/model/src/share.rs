@@ -16,8 +16,8 @@ pub const LENGTHS: &[(Option<i64>, &str)] = &[
 /// What the owner can keep for themselves when they let somebody ask, the most first: the mode, its
 /// name in a few words and what it means.
 pub const APPROVALS: [(ApprovalMode, &str, &str); 4] = [
-    (ApprovalMode::Manual, "share.approve_both", "share.means_both"),
-    (ApprovalMode::AutoRelease, "share.approve_questions", "share.means_questions"),
+    (ApprovalMode::ManualBoth, "share.approve_both", "share.means_both"),
+    (ApprovalMode::Manual, "share.approve_questions", "share.means_questions"),
     (ApprovalMode::AutoIntake, "share.approve_answers", "share.means_answers"),
     (ApprovalMode::Auto, "share.approve_nothing", "share.means_nothing"),
 ];

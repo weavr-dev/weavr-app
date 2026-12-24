@@ -20,7 +20,7 @@ fn it_starts_narrow_one_terminal_one_person_one_hour_and_asks_each_time() {
     assert!(matches!(form.what().unwrap(), What::Terminal { .. }));
     assert_eq!(form.who(), Some(&Who::One("elif".into())));
     assert_eq!(form.seconds(), Some(3600));
-    assert_eq!(form.mode(), ApprovalMode::AutoRelease);
+    assert_eq!(form.mode(), ApprovalMode::Manual);
     assert_eq!(form.capabilities(), [Capability::Discover, Capability::Status, Capability::Ask]);
     assert!(form.means().is_empty());
 }
@@ -76,7 +76,7 @@ fn each_wider_choice_says_what_it_means() {
 #[test]
 fn the_owner_chooses_at_which_step_they_are_asked() {
     let mut form = form();
-    assert_eq!(form.mode(), ApprovalMode::AutoRelease, "each question, as sharing has always begun");
+    assert_eq!(form.mode(), ApprovalMode::Manual, "each question, as sharing has always begun");
     assert_eq!(form.means(), [""; 0]);
     for (i, (mode, _, means)) in APPROVALS.into_iter().enumerate() {
         form.approval = i;
