@@ -1,4 +1,6 @@
 {
+  "about.build": "Build {app}",
+  "about.builds": "Builds: app {app}, local service {service}",
   "about.keeps_running": "Terminals run in a local service of their own. Closing this window or updating the app does not end them.",
   "about.licence": "Free software under the Apache License 2.0.",
   "about.licences": "Licences of its parts",

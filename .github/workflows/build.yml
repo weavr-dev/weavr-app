@@ -55,6 +55,17 @@ jobs:
       - name: Licences of what is built in
         run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
 
+      # Higher than that of the app people have now (packaging/version.py). A pull request is no
+      # release and keeps the number of the source.
+      - name: The number of this release
+        run: |
+          python packaging/test-version.py
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            curl -fsS --retry 5 "https://weavr.dev/releases/app/latest.json?v=$GITHUB_RUN_ID" -o before.json
+            last=$(python -c 'import json;print(json.load(open("before.json"))["version"])' | tr -d '\r')
+            python packaging/version.py set "$(python packaging/version.py next "$last" | tr -d '\r')"
+          fi
+
       - name: Release build
         env:
           WEAVR_NOTICES: ${{ github.workspace }}/THIRD-PARTY.txt
@@ -73,7 +84,7 @@ jobs:
       - name: Release zip
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          name="weavr-app-$version-$(echo "$GITHUB_SHA" | cut -c1-7)-windows-x86_64.zip"
+          name="weavr-app-$version-windows-x86_64.zip"
           mkdir -p out
           # Only the program: this is what a running Weavr renews itself from.
           python -m zipfile -c "out/$name" target/release/weavr-app.exe

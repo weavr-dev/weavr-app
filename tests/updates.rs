@@ -32,11 +32,11 @@ fn steps(cx: &mut VisualTestContext) -> Vec<&'static str> {
 }
 
 fn newer(automatic: bool) -> UpdateView {
-    UpdateView { automatic, running: "0.1.0+aaaaaaa".into(), ..UpdateView::default() }
+    UpdateView { automatic, running: "1.0.1+aaaaaaa".into(), ..UpdateView::default() }
 }
 
 fn installed(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-    fake.newer = UpdateView { installed: Some("0.1.0+bbbbbbb".into()), ..newer(false) };
+    fake.newer = UpdateView { installed: Some("1.0.2+bbbbbbb".into()), ..newer(false) };
     page(fake, shell, cx);
 }
 
@@ -56,7 +56,7 @@ fn there_is_one_button_and_it_says_the_next_step(cx: &mut TestAppContext) {
     assert!(matches!(fake.asked.last(), Some(Request::UpdateStatus { look: false })), "opening the page asks nobody outside");
     assert_eq!(steps(cx), [LOOK]);
 
-    fake.newer.available = Some("0.1.0+bbbbbbb".into());
+    fake.newer.available = Some("1.0.2+bbbbbbb".into());
     fake.newer.checked_at_ms = now_ms();
     assert!(click_seen(cx, LOOK));
     cx.run_until_parked();
@@ -71,7 +71,7 @@ fn there_is_one_button_and_it_says_the_next_step(cx: &mut TestAppContext) {
 
     assert!(click_seen(cx, INSTALL));
     fake.newer.available = None;
-    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    fake.newer.installed = Some("1.0.2+bbbbbbb".into());
     fake.run(cx);
     assert_eq!((steps(cx), fake.count(|r| matches!(r, Request::UpdateNow))), (vec![RESTART], 1));
 }
@@ -81,7 +81,7 @@ fn with_automatic_updates_a_check_installs_what_it_finds(cx: &mut TestAppContext
     let (mut fake, shell, cx) = at_work(cx);
     fake.newer = newer(true);
     page(&mut fake, &shell, cx);
-    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    fake.newer.installed = Some("1.0.2+bbbbbbb".into());
     assert!(click_seen(cx, LOOK));
     fake.run(cx);
     assert_eq!((steps(cx), fake.count(|r| matches!(r, Request::UpdateNow))), (vec![RESTART], 1));
@@ -91,13 +91,13 @@ fn with_automatic_updates_a_check_installs_what_it_finds(cx: &mut TestAppContext
 #[gpui::test]
 fn a_newer_app_alone_can_be_installed(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    fake.newer = UpdateView { app_available: Some("0.1.0+ccccccc".into()), checked_at_ms: now_ms(), ..newer(false) };
+    fake.newer = UpdateView { app_available: Some("1.0.3+ccccccc".into()), checked_at_ms: now_ms(), ..newer(false) };
     page(&mut fake, &shell, cx);
     assert_eq!(steps(cx), [LOOK], "only a look says so");
     assert!(click_seen(cx, LOOK));
     fake.run(cx);
     assert_eq!(steps(cx), [INSTALL]);
-    assert!(cx.debug_bounds("words There is a newer app: 0.1.0+ccccccc").is_some());
+    assert!(cx.debug_bounds("words There is a newer app: 1.0.3").is_some());
 }
 
 /// Nothing ends for that, so nothing is asked.
@@ -175,7 +175,7 @@ fn the_new_service_comes_and_the_workspace_with_it(cx: &mut TestAppContext) {
         fake.run(cx);
         assert_eq!(fake.ends.wake.try_recv(), Ok(true), "it may be started");
     }
-    fake.newer = UpdateView { running: "0.1.0+bbbbbbb".into(), ..newer(false) };
+    fake.newer = UpdateView { running: "1.0.2+bbbbbbb".into(), ..newer(false) };
     let opened = fake.count(|r| matches!(r, Request::OpenWorkspace { .. }));
     fake.show(cx);
     shell.read_with(cx, |s, _| assert!(!s.is_restarting()));

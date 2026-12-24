@@ -262,8 +262,17 @@ impl Shell {
                     Err(_) => this.say(t(cx, "about.no_licences"), None, true, cx),
                 },
             ));
+        // The number does not say what it was made from; a report has to.
+        let service = self.updates.known.as_ref().map(|known| known.running.as_str());
+        let made = |build: &str| weavr_client::commit(build).unwrap_or(build).to_owned();
+        let build = match service.filter(|service| !service.is_empty()) {
+            Some(service) => tf(cx, "about.builds", &[("app", &made(BUILD)), ("service", &made(service))]),
+            None => tf(cx, "about.build", &[("app", &made(BUILD))]),
+        };
+        let version = tf(cx, "about.version", &[("version", weavr_client::number(BUILD))]);
         div()
-            .child(div().pt(u(6.)).child(wrap(tf(cx, "about.version", &[("version", BUILD)]))))
+            .child(div().pt(u(6.)).child(wrap(version)))
+            .child(note(build, cx))
             .child(note(t(cx, "about.keeps_running"), cx))
             .child(note(t(cx, "about.licence"), cx))
             .child(div().mt(u(4.)).flex().child(licences))

@@ -1,4 +1,6 @@
 {
+  "about.build": "Derleme {app}",
+  "about.builds": "Derlemeler: uygulama {app}, yerel servis {service}",
   "about.keeps_running": "Terminaller kendi yerel servislerinde çalışır. Bu pencereyi kapatmak ya da uygulamayı güncellemek onları bitirmez.",
   "about.licence": "Apache License 2.0 altında özgür yazılım.",
   "about.licences": "Parçalarının lisansları",

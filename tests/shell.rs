@@ -416,11 +416,11 @@ fn what_a_look_found_is_still_there_when_the_page_is_opened_again(cx: &mut TestA
         });
         fake.run(cx);
         cx.run_until_parked();
-        cx.debug_bounds("words There is a newer version: 0.1.0+bbbbbbb").is_some()
+        cx.debug_bounds("words There is a newer version: 1.0.2").is_some()
     };
     fake.newer = UpdateView {
-        running: "0.1.0+aaaaaaa".into(),
-        available: Some("0.1.0+bbbbbbb".into()),
+        running: "1.0.1+aaaaaaa".into(),
+        available: Some("1.0.2+bbbbbbb".into()),
         checked_at_ms: now_ms(),
         ..UpdateView::default()
     };
@@ -434,7 +434,7 @@ fn what_a_look_found_is_still_there_when_the_page_is_opened_again(cx: &mut TestA
     assert!(click_seen(cx, "Check for updates"));
     fake.run(cx);
     assert!(open(&mut fake, cx));
-    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    fake.newer.installed = Some("1.0.2+bbbbbbb".into());
     assert!(!open(&mut fake, cx));
 }
 
@@ -488,7 +488,7 @@ fn an_app_that_was_installed_is_said_on_the_page(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     let said = |cx: &mut VisualTestContext, what: &str| {
         cx.run_until_parked();
-        assert!(cx.debug_bounds("words Version 9.9.9+bbbbbbb of the app is installed").is_some());
+        assert!(cx.debug_bounds("words Version 9.9.9 of the app is installed").is_some());
         cx.debug_bounds(format!("words {what}").leak()).is_some()
     };
     fake.newer.app_available = Some("9.9.9+bbbbbbb".into());

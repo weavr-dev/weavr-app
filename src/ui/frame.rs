@@ -905,7 +905,7 @@ fn trouble_words(trouble: &Trouble, cx: &gpui::App) -> (SharedString, SharedStri
         Trouble::NoCore => (t(cx, "service.no_core"), t(cx, "service.no_core_what")),
         Trouble::NotStarted(why) => (t(cx, "service.not_started"), tf(cx, "service.not_started_what", &[("why", why)])),
         Trouble::Incompatible(version) => {
-            (t(cx, "service.incompatible"), tf(cx, "service.incompatible_what", &[("version", version)]))
+            (t(cx, "service.incompatible"), tf(cx, "service.incompatible_what", &[("version", weavr_client::number(version))]))
         }
         Trouble::Lost => (t(cx, "service.lost"), t(cx, "service.lost_what")),
     }

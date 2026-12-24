@@ -305,13 +305,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.question(|q| q["question"] = json!("Which table holds refunds, and may I add a column to it? ".repeat(3)));
     fake.newer = UpdateView {
         automatic: true,
-        running: "0.1.0+aaaaaaa".into(),
-        installed: Some("0.1.0+bbbbbbb".into()),
-        available: Some("0.1.0+ccccccc".into()),
+        running: "1.0.1+aaaaaaa".into(),
+        installed: Some("1.0.2+bbbbbbb".into()),
+        available: Some("1.0.3+ccccccc".into()),
         app_available: None,
         checked_at_ms: now_ms(),
         problem: None,
-        app: Some("0.1.0+ddddddd".into()),
+        app: Some("1.0.4+ddddddd".into()),
     };
     fake.show(cx);
     shell.update(cx, |s, cx| {

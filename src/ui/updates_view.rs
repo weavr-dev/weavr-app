@@ -176,9 +176,9 @@ impl Shell {
                 }));
             page = page.child(setting("updates.automatic", "updates.automatic_hint", flip, cx));
         }
-        page = page.child(version("updates.app", BUILD, cx));
+        page = page.child(version("updates.app", weavr_client::number(BUILD), cx));
         if !known.running.is_empty() {
-            page = page.child(version("updates.service", &known.running, cx));
+            page = page.child(version("updates.service", weavr_client::number(&known.running), cx));
         }
         if self.look.older {
             page = page.child(note(t(cx, "updates.older"), cx));
@@ -190,7 +190,7 @@ impl Shell {
     fn draw_step(&self, known: &UpdateView, by_others: bool, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let wrong = self.updates.trouble.clone().or_else(|| known.problem.as_deref().map(|code| refusal(code, cx)));
-        let with = |key: &str, build: &str| tf(cx, key, &[("build", build)]);
+        let with = |key: &str, build: &str| tf(cx, key, &[("build", weavr_client::number(build))]);
         let strong = |words: SharedString| wrap(words).font_weight(FontWeight::SEMIBOLD);
         let app = self.updates.app.as_ref().or(self.updates.installed.as_ref());
         let step = self.next_step();
