@@ -543,7 +543,6 @@ impl Shell {
         let waiting = mark == Some(Mark::Waiting);
         let name = self.full_name(id).unwrap_or_default();
         let header_of = id.to_owned();
-        let shared = terminal.as_ref().is_some_and(|t| t.shared);
         let (agent, about) = terminal.map_or((None, None), |t| (t.agent, t.about));
         let rest = [agent, about].into_iter().flatten().collect::<Vec<_>>().join(" — ");
         let edge = match (waiting, focused) {
@@ -560,17 +559,8 @@ impl Shell {
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
-        if shared {
-            // Always on the screen while teammates may reach it; a click shows with whom, and ends it.
-            let mark = small(cx).id("shared").role(Role::Button).aria_label(t(cx, "cmd.share")).flex_none().flex().items_center();
-            let mark =
-                mark.gap(u(5.)).px(u(6.)).cursor_pointer().text_color(c(t_.accent)).child(icon("shared", 14., c(t_.accent)));
-            let mark = mark.child(wrap(t(cx, "share.mark"))).on_click(cx.listener(move |this, _, window, cx| {
-                this.focus_pane(pane, window, cx);
-                this.run(Command::Share, window, cx);
-            }));
-            tools.push(mark.into_any_element());
-        }
+        // Always on the screen while teammates may reach it.
+        tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
             if let Some(home) = self.round.home().and_then(|home| self.shown_name(home)) {
                 let back = button("back", tf(cx, "pane.back_to", &[("name", &home)]), Kind::Plain, cx).h(u(22.)).px(u(8.));

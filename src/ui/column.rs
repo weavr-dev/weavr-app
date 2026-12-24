@@ -420,7 +420,8 @@ impl Shell {
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
         let state = terminal.mark.is_some().then(|| second.clone());
-        let shared = terminal.shared.then(|| t(cx, "share.mark").to_string());
+        let eye = self.eye_of(&terminal.id);
+        let shared = eye.as_ref().map(|eye| self.eye_words(eye, cx).to_string());
         let tab = place.as_ref().map(ToString::to_string);
         let said = [Some(name.clone()), state, agent.clone(), shared, tab];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
@@ -453,7 +454,7 @@ impl Shell {
                         )
                     }),
             )
-            .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
+            .children(eye.map(|eye| self.draw_eye(&terminal.id, &eye, cx)))
             .children(place.map(|place| beside(place, here, cx)))
             .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
             .on_mouse_down(

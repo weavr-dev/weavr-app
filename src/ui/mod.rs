@@ -3,6 +3,7 @@ pub mod asked_view;
 pub mod closing;
 pub mod column;
 pub mod dialogs;
+pub mod eye;
 pub mod field;
 pub mod find_view;
 pub mod frame;
