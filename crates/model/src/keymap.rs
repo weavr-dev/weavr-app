@@ -27,10 +27,14 @@ pub enum Command {
     Share,
     /// To the top of the list, or back from there.
     Pin,
+    /// Closes the pane or the tab and ends nothing.
+    ToBackground,
     ClosePane,
     EndProgram,
     RenameTab,
     CloseTab,
+    /// Brings back what was closed a moment ago.
+    TakeBack,
     CloseEndedTabs,
     ContinueAll,
     NextTab,
@@ -88,11 +92,13 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Describe, &[], "cmd.describe", Needs::Terminal),
     entry(Command::Share, &["Ctrl+Shift+S"], "cmd.share", Needs::Terminal),
     entry(Command::Pin, &[], "cmd.pin", Needs::Terminal),
+    entry(Command::ToBackground, &[], "cmd.background", Needs::Terminal),
     entry(Command::ClosePane, &["Ctrl+Shift+W"], "cmd.close_pane", Needs::Project),
     entry(Command::EndProgram, &["Ctrl+Shift+X"], "cmd.end_program", Needs::Terminal),
     entry(Command::OpenProject, &["Ctrl+Shift+O"], "cmd.open_project", Needs::Nothing),
     entry(Command::RenameTab, &[], "cmd.rename_tab", Needs::Project),
     entry(Command::CloseTab, &[], "cmd.close_tab", Needs::Project),
+    entry(Command::TakeBack, &[], "cmd.take_back", Needs::Project),
     entry(Command::CloseEndedTabs, &[], "cmd.close_ended_tabs", Needs::Project),
     entry(Command::ContinueAll, &[], "cmd.continue_all", Needs::Project),
     entry(Command::NextTab, &["Ctrl+Tab"], "cmd.next_tab", Needs::Project),
@@ -137,7 +143,18 @@ impl Command {
         use Command::*;
         matches!(
             self,
-            SplitRight | SplitBelow | Alone | RenameTerminal | Describe | Share | ClosePane | EndProgram | Find | Copy | Paste
+            SplitRight
+                | SplitBelow
+                | Alone
+                | RenameTerminal
+                | Describe
+                | Share
+                | ToBackground
+                | ClosePane
+                | EndProgram
+                | Find
+                | Copy
+                | Paste
         )
     }
 
@@ -159,6 +176,8 @@ impl Command {
             Describe => "words.describe",
             Share => "words.share",
             Pin => "words.pin",
+            ToBackground => "words.background",
+            TakeBack => "words.take_back",
             ClosePane | CloseTab => "words.close",
             CloseEndedTabs => "words.close_ended",
             EndProgram => "words.end",
@@ -190,10 +209,12 @@ impl Command {
         Command::Describe,
         Command::Share,
         Command::Pin,
+        Command::ToBackground,
         Command::ClosePane,
         Command::EndProgram,
         Command::RenameTab,
         Command::CloseTab,
+        Command::TakeBack,
         Command::CloseEndedTabs,
         Command::ContinueAll,
         Command::NextTab,

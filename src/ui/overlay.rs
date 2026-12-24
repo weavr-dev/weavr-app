@@ -2,30 +2,33 @@
 //! back to the terminal. Opening something here never ends, shares or sends anything.
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, point, prelude::*, px};
+use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, div, point, prelude::*, px};
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
-use weavr_app_model::panes::names_after_tab;
+use weavr_app_model::panes::{names_after_tab, shown_name};
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 use weavr_app_model::unsent::Begun;
 use weavr_client::{Request, Response};
+use weavr_types::Tab;
 
-use super::closing::{Part, Spot};
+use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
+use super::going_on::GOES_ON;
 use super::palette::Palette;
-use super::shell::{Place, Shell, TITLE_HEIGHT};
+use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::Stops;
-use super::style::{t, tf};
+use super::style::{c, t, tf, theme, u};
 use super::team_view::Invite;
 use crate::folders;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Look,
+    Terminals,
     Alerts,
     Keyboard,
     Team,
@@ -66,7 +69,7 @@ impl MenuItem {
         match command {
             Command::Paste | Command::Find => 1,
             Command::SplitRight | Command::SplitBelow | Command::Alone | Command::MoveTab(_) => 3,
-            Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
+            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
             _ => 2,
         }
     }
@@ -109,6 +112,8 @@ pub struct Dialog {
     pub at: Option<usize>,
     /// It was opened from the settings and goes back there.
     from_settings: bool,
+    /// No window: the field is where the name is that it changes.
+    in_place: bool,
 }
 
 impl Dialog {
@@ -155,12 +160,10 @@ pub enum Overlay {
     },
     Questions(QuestionsPanel),
     Share(Form),
-    /// A tab or pane with agents that ended and could go on.
-    Close {
-        spot: Spot,
-        part: Part,
-        names: String,
-    },
+    /// A tab or pane in which something goes on, or could go on.
+    Close(Box<Leaving>),
+    /// What goes on before Weavr starts again.
+    Restart(Vec<SharedString>),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -171,6 +174,11 @@ pub enum Overlay {
 }
 
 impl Shell {
+    /// What hides the terminals or a part of them; a name that is changed in its place does not.
+    pub fn over_the_terminals(&self) -> Option<&Overlay> {
+        self.overlay.as_ref().filter(|overlay| !matches!(overlay, Overlay::Dialog(dialog) if dialog.in_place))
+    }
+
     /// Puts `overlay` over the terminals, with the keyboard on its first part.
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Some(overlay);
@@ -194,6 +202,8 @@ impl Shell {
         };
         if of_team {
             self.open_settings_page(Page::Team, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
+            self.open_settings_page(Page::Updates, window, cx);
         } else {
             self.close_overlay(window, cx);
         }
@@ -266,9 +276,12 @@ impl Shell {
                 Command::SplitRight,
                 Command::SplitBelow,
                 Command::Alone,
+                Command::ToBackground,
+                // It asks first where something would be lost.
                 Command::ClosePane,
-                Command::EndProgram,
             ]);
+            // There closing ends nothing.
+            commands.extend((self.look.contract < GOES_ON).then_some(Command::EndProgram));
         } else {
             commands.retain(|command| *command == Command::Find);
             commands.extend([Command::Pin, Command::ClosePane]);
@@ -300,8 +313,18 @@ impl Shell {
         let from_settings = matches!(self.overlay, Some(Overlay::Settings(_)));
         let (wrong, sent, found, at) = (None, false, Vec::new(), None);
         self.opened += 1;
-        self.overlay =
-            Some(Overlay::Dialog(Dialog { about, title, field, begun: text.to_owned(), wrong, sent, found, at, from_settings }));
+        self.overlay = Some(Overlay::Dialog(Dialog {
+            about,
+            title,
+            field,
+            begun: text.to_owned(),
+            wrong,
+            sent,
+            found,
+            at,
+            from_settings,
+            in_place: false,
+        }));
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -322,6 +345,7 @@ impl Shell {
             found: Vec::new(),
             at: None,
             from_settings: false,
+            in_place: false,
         });
         if self.overlay.is_none() && !self.is_adrift() {
             window.focus(&focus, cx);
@@ -392,6 +416,54 @@ impl Shell {
         let name = tab.title.clone().unwrap_or_default();
         let title = t(cx, "rename.tab");
         self.open_dialog(About::RenameTab(spot), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
+    }
+
+    fn open_rename_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.project_called(&path);
+        let title = tf(cx, "rename.project", &[("name", &name)]);
+        self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
+    }
+
+    pub fn rename_tab_here(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab_at(&spot).and_then(|index| self.open.as_ref()?.layout.tabs.get(index));
+        let Some(tab) = tab.cloned() else { return };
+        let called = |tab: &Tab| shown_name(tab, |id| self.shown_name(id));
+        let (name, own) = (called(&tab), called(&Tab { title: None, ..tab.clone() }));
+        self.open_rename_tab(spot, window, cx);
+        self.put_in_place(name, own, cx);
+    }
+
+    pub fn rename_project_here(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, own) = (self.project_called(&path), folder_name(&path));
+        self.open_rename_project(path, window, cx);
+        self.put_in_place(name, own, cx);
+    }
+
+    /// The window for a name that was just opened becomes a field in the place of that name, all of
+    /// it selected. While it is empty it shows the name of its own that it would get.
+    fn put_in_place(&mut self, name: String, own: String, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog_mut() else { return };
+        dialog.in_place = true;
+        dialog.field.clone().update(cx, |field, cx| {
+            field.hint = own.into();
+            field.set(&name, cx);
+            field.select_all(cx);
+        });
+        dialog.begun = name;
+    }
+
+    /// The field in the place of a name, if the one that `is` meant is being changed there.
+    pub fn draw_in_place(&self, is: impl Fn(&About) -> bool, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(Overlay::Dialog(dialog)) = &self.overlay else { return None };
+        if !dialog.in_place || !is(&dialog.about) {
+            return None;
+        }
+        let t_ = theme(cx);
+        let place = div().debug_selector(|| "rename here".into()).flex_1().min_w_0().px(u(3.)).flex().items_center();
+        let place = place.bg(c(t_.screen)).border_1().border_color(c(t_.accent)).rounded(u(3.)).child(dialog.field.clone());
+        // Around the field too: a press there is not one on the tab.
+        let place = place.on_any_mouse_down(|_, _, cx| cx.stop_propagation());
+        Some(place.on_mouse_down_out(cx.listener(|this, _, window, cx| this.finish_dialog(window, cx))))
     }
 
     pub fn open_project_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -512,6 +584,7 @@ impl Shell {
         // Below a program that ended are buttons, and nothing takes Tab any more.
         if (!terminal_has_it || has_ended) && plain && ev.keystroke.key == "tab" {
             self.move_on(m.shift, window, cx);
+            self.empty_moved.set(true);
             cx.stop_propagation();
             return;
         }
@@ -683,11 +756,7 @@ impl Shell {
             MenuItem::Open(address) => self.open_link(&address, cx),
             MenuItem::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
-            MenuItem::RenameProject(path) => {
-                let name = self.project_called(&path);
-                let title = tf(cx, "rename.project", &[("name", &name)]);
-                self.open_dialog(About::RenameProject(path), title, ("rename.label", "rename.back_to_own"), &name, window, cx);
-            }
+            MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),
             MenuItem::ForgetProject(path) => {
@@ -762,6 +831,11 @@ impl Shell {
     pub fn finish_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.dialog_mut().filter(|d| !d.sent) else { return };
         let text = dialog.field.read(cx).text().trim().to_owned();
+        let in_place = dialog.in_place;
+        // It may show a name that nobody gave: that does not become one by itself.
+        if in_place && text == dialog.begun {
+            return self.close_overlay(window, cx);
+        }
         let request = match dialog.about.clone() {
             About::Project => {
                 match folders::project(&text) {
@@ -820,6 +894,10 @@ impl Shell {
         if let Some(dialog) = self.dialog_mut() {
             dialog.sent = true;
             (sent.title, sent.of_team) = (dialog.title.clone(), dialog.about.of_team());
+        }
+        if in_place {
+            // The old name is there again until the service says the new one, or why not.
+            self.close_overlay(window, cx);
         }
         let asks = match &request {
             Request::AskRemote { owner, session_id, text, .. } => {
@@ -924,6 +1002,7 @@ impl Shell {
             return false;
         }
         let (choices, _) = launch::choices(weavr_client::find);
+        self.empty_moved.set(matches!(key, "up" | "down"));
         let start = match key {
             "up" => {
                 self.empty_at = self.empty_at.saturating_sub(1);

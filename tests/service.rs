@@ -84,7 +84,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
 
     // A layout that somebody else changed meanwhile is refused, by the word that the app knows.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
     layout.tabs[0].title = Some("checkout".into());
     let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
@@ -114,7 +114,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
 
     // Its pane keeps it, but the service does not have its last screen any more, and shows that.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let Response::Workspace { sessions, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
     let kept = sessions.iter().find(|s| s.id == session.id).expect("its pane keeps it");
     assert_eq!((kept.exit_code, kept.left), (Some(3), false));
@@ -154,6 +154,7 @@ async fn places_are_kept_by_the_service() {
         rows: 24,
         empty: true,
         ended: true,
+        go_on: None,
     };
     for folder in &folders {
         assert!(matches!(link.ask(open(folder)).await.unwrap(), Ok(Response::Workspace { .. })));
@@ -161,9 +162,13 @@ async fn places_are_kept_by_the_service() {
     let Response::Workspace { revision, mut layout, .. } = link.ask(open(&folders[1])).await.unwrap().unwrap() else {
         panic!("not opened")
     };
-    layout.tabs[0].title = Some("one".into());
-    for name in ["two", "three"] {
-        layout.new_tab(name);
+    // A tab without a terminal does not come back, so each gets one.
+    for name in ["one", "two", "three"] {
+        let start =
+            Request::StartSession { alias: None, program: None, args: vec![], cwd: folders[1].clone(), cols: 80, rows: 24 };
+        let Response::Session { session } = link.ask(start).await.unwrap().unwrap() else { panic!("not started") };
+        let pane = layout.new_tab(name);
+        layout.assign(pane, weavr_types::SessionId::parse(&session.id).unwrap());
         layout.tabs.last_mut().unwrap().title = Some(name.into());
     }
     layout.move_tab(0, 2);
@@ -197,7 +202,8 @@ async fn places_are_kept_by_the_service() {
 
 /// A pretended agent that was typed in a shell when the service stopped: the app's own order,
 /// first `StartAgain` and then the layout, brings it back in its pane. `WEAVR_FAKE_AGENT` names
-/// the program, which has to be the first `claude` on the `PATH`.
+/// the program, which has to be the first `claude` on the `PATH`, and `CLAUDE_CONFIG_DIR` an empty
+/// folder for what it records.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     let Some(agent) = std::env::var_os("WEAVR_FAKE_AGENT").filter(|_| std::env::var_os("WEAVR_CORE").is_some()) else {
@@ -212,14 +218,14 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
     until(&mut updates, look).await;
     let ask = async |request| link.ask(request).await.unwrap().unwrap();
-    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let start = |session: &str, going_on| Request::StartAgain { session: session.into(), going_on, cols: 100, rows: 30 };
 
     let shell =
         Request::StartSession { alias: Some("api".into()), program: None, args: vec![], cwd: root.clone(), cols: 80, rows: 24 };
     let Response::Session { session: first } = ask(shell).await else { panic!("not started") };
     let Response::Workspace { revision, mut layout, .. } = ask(open()).await else { panic!("not opened") };
-    let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
+    let pane = layout.new_tab("1");
     layout.assign(pane, weavr_types::SessionId::parse(&first.id).unwrap());
     let save = |layout: &weavr_types::Layout, revision| Request::SaveLayout {
         path: root.clone(),
@@ -264,6 +270,66 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     see(&mut view, "Resumed").await;
     // What was started again is forgotten: a second click could not start it twice either.
     assert_eq!(ask(start(&first.id, true)).await, Response::NotFound);
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What the button "Restart Weavr now" and closing a tab do, step by step.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_an_idle_shell_goes_on_in_its_pane() {
+    if std::env::var_os("WEAVR_CORE").is_none() {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of a restart against a real core; WEAVR_CORE names none");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("weavr-app-restart-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
+    until(&mut updates, look).await;
+    let open = |go_on| Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: false, ended: true, go_on };
+    let Response::Workspace { layout, .. } = link.ask(open(None)).await.unwrap().unwrap() else { panic!("not opened") };
+    let old = weavr_app_model::panes::terminals_in(&layout.tabs[0]).remove(0);
+
+    let going = Request::GoingOn { sessions: vec![old.clone()] };
+    let quiet = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            // A shell that has just started may still be reading its settings.
+            match link.ask(going.clone()).await.unwrap().unwrap() {
+                Response::GoingOn { sessions } if sessions.is_empty() => return,
+                Response::GoingOn { .. } => tokio::time::sleep(Duration::from_millis(200)).await,
+                other => panic!("{other:?}"),
+            }
+        }
+    });
+    quiet.await.expect("nothing runs in it");
+
+    assert!(matches!(link.ask(Request::StopDaemon).await.unwrap(), Ok(Response::Stopped)));
+    until(&mut updates, |u| matches!(u, Update::Down(_)).then_some(())).await;
+    // As the window does it: until the new one answers.
+    let back = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            link.look_now();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })) {
+                return;
+            }
+        }
+    });
+    back.await.expect("it did not come back");
+    let Response::Workspace { layout, went_on, .. } = link.ask(open(Some(Vec::new()))).await.unwrap().unwrap() else {
+        panic!("not opened")
+    };
+    assert_eq!((went_on.len(), went_on[0].old.as_str(), &went_on[0].refused), (1, old.as_str(), &None));
+    let new = went_on[0].new.clone().unwrap();
+    assert_eq!(weavr_app_model::panes::terminals_in(&layout.tabs[0]), std::slice::from_ref(&new));
+    // Opened again: nothing goes on twice.
+    let Response::Workspace { went_on, .. } = link.ask(open(Some(Vec::new()))).await.unwrap().unwrap() else { panic!("no") };
+    assert!(went_on.is_empty());
+    assert!(matches!(link.ask(Request::Terminate { target: new }).await.unwrap(), Ok(Response::Session { .. })));
 
     shutdown(&paths).await.unwrap();
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));

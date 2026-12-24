@@ -293,6 +293,7 @@ impl Shell {
 fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
     let words = |page: Page| match page {
         Page::Look => "words.look",
+        Page::Terminals => "words.terminals",
         Page::Alerts => "words.alerts",
         Page::Keyboard => "words.keyboard",
         Page::Team => "words.team",
@@ -323,7 +324,7 @@ fn picture(command: Command) -> &'static str {
         Command::Settings => "settings",
         Command::ToggleColumn | Command::FocusTree => "column",
         Command::CutBrowsers => "browser",
-        Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => "close",
+        Command::ClosePane | Command::CloseTab | Command::ToBackground | Command::CloseEndedTabs | Command::EndProgram => "close",
         _ => "right",
     }
 }

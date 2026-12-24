@@ -1,4 +1,5 @@
 //! Sizes a person chose, tabs that share a row, and things that are carried to another place.
+use weavr_app_model::keymap::Side;
 use weavr_app_model::places::*;
 
 #[test]
@@ -29,6 +30,85 @@ fn tabs_are_all_as_wide_as_each_other_and_shrink_together() {
     // Where not even one has its least width, it takes what there is.
     assert_eq!(tab_width(70., 3), 70.);
     assert_eq!(tab_width(900., 0), TAB);
+}
+
+fn row(room: f32, count: usize, at: f32) -> TabRow {
+    TabRow { room, width: tab_width(room, count), count, at }
+}
+
+#[test]
+fn hidden_tabs_are_counted_on_each_side() {
+    // Eight tabs of 116 in 600: 328 are beyond the edge.
+    let row = |at| row(600., 8, at);
+    // The button lies over the end of the row: what it covers is hidden too.
+    assert_eq!(row(0.).hidden(), (0, 4));
+    assert_eq!(row(116. - BEYOND).hidden(), (1, 3));
+    assert_eq!(row(328.).hidden(), (4, 0));
+    // Not even a part of a tab is beyond an edge without a button.
+    assert_eq!(row(20.).hidden(), (1, 3));
+    assert_eq!(row(310.).hidden(), (3, 1));
+    // It was scrolled further before tabs were closed.
+    assert_eq!(row(900.).hidden(), (4, 0));
+}
+
+#[test]
+fn nothing_is_hidden_where_all_tabs_fit() {
+    for count in 0..8 {
+        assert_eq!(row(930., count, 0.).hidden(), (0, 0), "{count}");
+    }
+    assert_eq!(row(100., 1, 0.).hidden(), (0, 0));
+}
+
+#[test]
+fn a_tab_that_is_brought_into_sight_is_not_below_a_button() {
+    for room in [175., 184., 300., 517., 932.] {
+        for count in 1..30 {
+            for from in [0., 50., 400., 9000.] {
+                for tab in 0..count {
+                    let there = TabRow { at: row(room, count, from).with_in_sight(tab), ..row(room, count, 0.) };
+                    let (left, right) = there.hidden();
+                    assert!((left..count - right).contains(&tab), "{tab} of {count} in {room}: {left} and {right}");
+                }
+            }
+        }
+    }
+    // One that is seen already moves nothing.
+    assert_eq!(row(600., 8, 100.).with_in_sight(2), 100.);
+}
+
+#[test]
+fn a_click_on_a_button_goes_on_by_what_fits() {
+    let row = |at| row(600., 8, at);
+    // The first hidden one is then the first that is seen, and back again.
+    assert_eq!(row(0.).turned(Side::Right), 328.);
+    assert_eq!(row(328.).turned(Side::Left), 0.);
+    for room in [175., 184., 300., 517.] {
+        let start = TabRow { room, width: tab_width(room, 25), count: 25, at: 0. };
+        let (mut seen, mut clicks) = (25 - start.hidden().1, 0);
+        let mut now = start;
+        while now.hidden().1 > 0 {
+            now.at = now.turned(Side::Right);
+            let (left, right) = now.hidden();
+            assert!(left <= seen, "none is passed over in {room}");
+            (seen, clicks) = (25 - right, clicks + 1);
+            assert!(clicks < 25, "it comes to the end of {room}");
+        }
+        while now.hidden().0 > 0 {
+            let before = now.at;
+            now.at = now.turned(Side::Left);
+            assert!(now.at < before);
+        }
+        assert_eq!(now.at, 0.);
+    }
+}
+
+/// So little room is left beside a connected browser in the smallest window with large text.
+#[test]
+fn where_a_tab_would_not_be_read_there_are_no_buttons() {
+    let small = row(98., 3, 40.);
+    assert_eq!((small.width, small.has_buttons()), (98., false));
+    let small = row(180., 3, 40.);
+    assert!(small.has_buttons() && small.width >= LEAST_BETWEEN, "{small:?}");
 }
 
 #[test]

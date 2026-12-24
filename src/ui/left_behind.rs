@@ -54,7 +54,7 @@ impl Shell {
             if Some(&key) == open.as_ref() {
                 self.look_at_layout(window, cx);
             } else if Some(key.as_str()) != opens {
-                self.load_layout(one.path, window, cx, |this, _, window, _| this.refresh(window));
+                self.load_layout(one.path, None, window, cx, |this, _, window, _| this.refresh(window));
             }
         }
     }

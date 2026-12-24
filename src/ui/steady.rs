@@ -25,7 +25,7 @@ impl Shell {
                 let team = self.desk.team().map(|team| &team.id);
                 now.insert("share", format!("{window} {team:?} {} {:?}", form.moved, held()));
             }
-            Some(Overlay::End { .. } | Overlay::Close { .. } | Overlay::Forget { .. } | Overlay::LogOut) => {
+            Some(Overlay::End { .. } | Overlay::Close(_) | Overlay::Restart(_) | Overlay::Forget { .. } | Overlay::LogOut) => {
                 now.insert("sure", window.to_string());
             }
             Some(Overlay::Dialog(_)) => {
@@ -48,9 +48,10 @@ impl Shell {
             }
             _ => {}
         }
-        if let Some(question) = self.waiting_question().filter(|_| self.overlay.is_none()) {
+        if let Some(question) = self.waiting_question().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("card", format!("{question:?}"));
         }
+        now.insert("step", format!("{:?}", self.next_step()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
         now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
         now

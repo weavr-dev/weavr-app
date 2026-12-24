@@ -10,6 +10,7 @@ use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
 use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, SessionState};
 
@@ -137,7 +138,7 @@ fn the_pages_of_the_settings_can_be_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_end_of_a_program_and_the_offer_are_said(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+    let (mut fake, shell, cx) = at_work_with(Settings { goes_on: false, ..Settings::default() }, cx, |fake| {
         for session in fake.look.sessions.drain(..2) {
             let (state, program, continues) = (SessionState::Lost, Some("claude".into()), Some(Continues::Yes));
             fake.ended.push(SessionView { state, program, continues, left: true, ..session });
@@ -217,6 +218,49 @@ fn the_keyboard_reads_what_went_by(cx: &mut TestAppContext) {
     cx.run_until_parked();
     press(cx, "shift-pageup");
     assert_eq!(fake.typed(1), "\x1b[5;2~");
+}
+
+/// Its icon says which program is in it, and the colours above it are not for everybody.
+#[gpui::test]
+fn a_tab_says_what_its_agent_does(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for (stage, words) in [("waiting", "waiting for you"), ("working", "working")] {
+        fake.stage(&[(1, stage)]);
+        fake.show(cx);
+        let said = Said::now(&shell, cx);
+        let tab = said.nodes().find(|n| n["aria"]["role"] == "Tab").map(Said::label);
+        assert_eq!(tab, Some(format!("api, {words}")));
+    }
+}
+
+/// A number and an arrow say nothing by themselves.
+#[gpui::test]
+fn the_buttons_for_hidden_tabs_have_a_name_and_take_the_keyboard(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        for n in 1..=20 {
+            fake.layouts[0].1.new_tab(&n.to_string());
+        }
+        fake.look.sessions.push(session(9, "last", API));
+        let last = fake.layouts[0].1.tabs[20].focus;
+        fake.layouts[0].1.assign(last, weavr_types::SessionId::parse(&id(9)).unwrap());
+        fake.layouts[0].1.active_tab = 0;
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    fake.stage(&[(9, "waiting")]);
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Hidden tabs on the right: ", "waiting for you"]), "{}", said.all());
+    assert!(!said.has(&["Hidden tabs on the left"]));
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    let moved = |shell: &Entity<Shell>, cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.tabs.offset().x);
+    for _ in 0..4 {
+        press(cx, "tab");
+        press(cx, "enter");
+        if moved(&shell, cx) < gpui::px(0.) {
+            return assert!(Said::now(&shell, cx).has(&["Hidden tabs on the left: "]));
+        }
+    }
+    panic!("the keyboard does not come there");
 }
 
 /// What an agent wrote, not only that a terminal is there.

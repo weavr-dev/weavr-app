@@ -2,8 +2,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
-    WindowControlArea, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
+    Window, WindowControlArea, div, prelude::*, px,
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
@@ -11,12 +11,13 @@ use weavr_app_model::places::USUAL_COLUMN;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
+use weavr_types::workspace_key;
 
 use super::agents::badge;
 use super::moving::{Grip, Thing};
-use super::overlay::Page;
+use super::overlay::{About, Page};
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
-use super::shell::{Shell, TITLE_HEIGHT, now_ms};
+use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
 
@@ -29,6 +30,9 @@ pub const BAR: f32 = 17.;
 /// What is above the lists: the title, the field, the weave and the counts.
 pub const LIST_TOP: f32 = TITLE_HEIGHT + 30. + 38. + 26.;
 const FOOT_ROW: f32 = 28.;
+/// How far a helper stands to the right of its starter, and how often at most.
+const BELOW: f32 = 14.;
+const DEEPEST: usize = 3;
 
 /// "4 min", as short as it can be said.
 pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
@@ -317,7 +321,13 @@ impl Shell {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
                 let (thing, taken_name) = (Thing::Project(project.key.clone()), project.name.clone());
-                let stored = self.look.workspaces.iter().any(|w| weavr_types::workspace_key(&w.path) == project.key);
+                let clicked = thing.clone();
+                let stored = self.look.workspaces.iter().any(|w| workspace_key(&w.path) == project.key);
+                let is_this = |about: &About| matches!(about, About::RenameProject(path) if workspace_key(path) == project.key);
+                let name = self.draw_in_place(is_this, cx).unwrap_or_else(|| {
+                    let weight = if open { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
+                    cut(project.name.clone()).flex_1().text_color(c(if open { t_.text } else { t_.muted })).font_weight(weight)
+                });
                 div()
                     .id(id.clone())
                     .role(Role::TreeItem)
@@ -349,25 +359,20 @@ impl Shell {
                                 this.fold(&key, window, cx);
                             })),
                     )
-                    .child(cut(project.name).flex_1().text_color(c(if open { t_.text } else { t_.muted })).font_weight(if open {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::SEMIBOLD
-                    }))
+                    .child(name)
                     .when(running > 0, |d| d.child(small(cx).flex_none().child(running.to_string())))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        if this.is_second_click(&clicked, ev) {
+                            return this.rename_project_here(path.clone(), window, cx);
+                        }
                         this.round.end();
                         this.column_over = false;
                         this.open_project(path.clone(), window, cx);
                     }))
-                    .when(stored, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, ev: &MouseDownEvent, _, _| {
-                                this.take(thing.clone(), taken_name.clone(), ev.position);
-                            }),
-                        )
-                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev, _, _| this.press_name(&thing, &taken_name, stored, ev)),
+                    )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -410,23 +415,29 @@ impl Shell {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
         // Among the pinned ones its workspace is not above it.
+        let elsewhere = terminal.runs_in.as_deref().map(|folder| SharedString::from(folder_name(folder)));
         let place = match &terminal.pinned_from {
             Some(from) => Some(from.clone().into()),
+            None if elsewhere.is_some() => elsewhere,
             None => (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab")),
         };
         let thing = self.row_thing(&terminal.id, terminal.tab);
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
         let state = terminal.mark.is_some().then(|| second.clone());
-        let shared = terminal.shared.then(|| t(cx, "share.mark").to_string());
+        let eye = self.eye_of(&terminal.id);
+        let shared = eye.as_ref().map(|eye| self.eye_words(eye, cx).to_string());
         let tab = place.as_ref().map(ToString::to_string);
-        let said = [Some(name.clone()), state, agent.clone(), shared, tab];
+        let starter = terminal.starter.as_ref().filter(|_| terminal.depth > 0).and_then(|id| self.shown_name(id));
+        let starter = starter.map(|name| tf(cx, "tree.started_by", &[("name", &name)]).to_string());
+        let said = [Some(name.clone()), state, agent.clone(), shared, tab, starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         tree_row(terminal.id.clone(), here, chosen, cx)
             .debug_selector(|| format!("row {}", terminal.id))
             .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
+            .pl(u(20. + BELOW * terminal.depth.min(DEEPEST) as f32))
             .child(sign(terminal.mark, 14., cx))
             .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(
@@ -451,7 +462,7 @@ impl Shell {
                         )
                     }),
             )
-            .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
+            .children(eye.map(|eye| self.draw_eye(&terminal.id, &eye, cx)))
             .children(place.map(|place| beside(place, here, cx)))
             .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
             .on_mouse_down(

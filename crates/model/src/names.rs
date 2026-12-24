@@ -27,11 +27,16 @@ fn given(alias: &str) -> bool {
 }
 
 /// The names after agents, by terminal. One stays with its terminal for as long as the agent
-/// does, and is never the name of another terminal: a command would reach that one.
-pub fn of_agents(before: &HashMap<String, String>, terminals: &[Terminal]) -> HashMap<String, String> {
+/// does, and is never the name of another terminal: a command would reach that one. `ended`:
+/// names of some that ended and are still shown; they stay as they are.
+pub fn of_agents(
+    before: &HashMap<String, String>,
+    terminals: &[Terminal],
+    ended: &HashMap<String, String>,
+) -> HashMap<String, String> {
     let own: HashSet<&str> = terminals.iter().map(|t| t.name.as_str()).collect();
     let after = |t: &&Terminal| t.agent.is_some() && given(&t.name);
-    let mut names: HashMap<String, String> = HashMap::new();
+    let mut names = ended.clone();
     for terminal in terminals.iter().filter(after) {
         if let Some(name) = before.get(&terminal.id).filter(|name| !own.contains(name.as_str())) {
             names.insert(terminal.id.clone(), name.clone());

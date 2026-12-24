@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    Context, Deferred, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, deferred, div, point,
-    prelude::*, px,
+    ClickEvent, Context, Deferred, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+    Window, deferred, div, point, prelude::*, px,
 };
 use weavr_app_model::keymap::Side;
 use weavr_app_model::places::{gap, landing, moved};
@@ -90,6 +90,24 @@ enum Goal {
 
 impl Shell {
     // ---- with the mouse ----
+
+    /// A press on the name of a tab or a workspace. It is taken with it, if it `moves`, but not
+    /// with the second of two presses: that one changes the name.
+    pub fn press_name(&mut self, thing: &Thing, name: &str, moves: bool, ev: &MouseDownEvent) {
+        if ev.click_count > 1 {
+            return;
+        }
+        self.clicked = Some(thing.clone());
+        if moves {
+            self.take(thing.clone(), name.to_owned(), ev.position);
+        }
+    }
+
+    /// Whether this is the second click on that thing. After the first one another may have come to
+    /// its place.
+    pub fn is_second_click(&self, thing: &Thing, ev: &ClickEvent) -> bool {
+        ev.click_count() == 2 && self.clicked.as_ref() == Some(thing)
+    }
 
     /// A press on something that can be moved. Until the mouse goes further it is a click.
     pub fn take(&mut self, thing: Thing, name: impl Into<SharedString>, at: Point<Pixels>) {

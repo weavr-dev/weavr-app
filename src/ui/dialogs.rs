@@ -1,14 +1,14 @@
 //! The small windows: new terminal, one field, menu, end.
-use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
+use gpui::{Context, Div, ElementId, FontWeight, Role, ScrollHandle, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Choice;
 
-use super::closing::{Part, Spot};
+use super::closing::Leaving;
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
 use super::shell::{Place, Shell};
-use super::stops::{Stops, stop};
+use super::stops::{Stops, into_sight, stop};
 use super::style::{c, t, tf, theme, u};
 
 /// Wide enough for the longest row and its keys, in every language (`tests/fit.rs`).
@@ -33,11 +33,11 @@ impl From<SharedString> for MenuWords {
 }
 
 /// The body of a small window of this width.
-fn body(width: f32) -> Div {
+pub fn body(width: f32) -> Div {
     div().w(u(width)).max_w_full().px(u(18.)).py(u(16.))
 }
 
-fn buttons() -> Div {
+pub fn buttons() -> Div {
     div().mt(u(16.)).flex().flex_wrap().justify_end().gap(u(8.))
 }
 
@@ -74,15 +74,23 @@ impl Shell {
         });
         body(480.)
             .child(self.draw_title(title, cx))
-            .child(self.draw_choices(&new.choices, Some(new.at), None, cx))
+            .child(self.draw_choices(&new.choices, Some(new.at), None, None, cx))
             .children(missing)
             .children(places)
             .child(small(cx).mt(u(14.)).child(wrap(t(cx, "new.account"))))
             .child(hints(&["hint.digits", "hint.choose", "hint.where", "hint.start", "hint.close"], cx).px_0())
     }
 
-    /// What can be started, by number: in `place`, or where the open list says.
-    pub fn draw_choices(&self, choices: &[Choice], at: Option<usize>, place: Option<Place>, cx: &mut Context<Self>) -> Div {
+    /// What can be started, by number: in `place`, or where the open list says. The chosen row is
+    /// brought into sight in what is given as `scroll`.
+    pub fn draw_choices(
+        &self,
+        choices: &[Choice],
+        at: Option<usize>,
+        place: Option<Place>,
+        scroll: Option<ScrollHandle>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t_ = theme(cx);
         let mut list = div().flex().flex_col();
         for (i, choice) in choices.iter().enumerate() {
@@ -90,6 +98,7 @@ impl Shell {
             let used = self.settings.last_start.as_ref() == Some(&choice.id);
             list = list.child(
                 row(("row", i), at == Some(i), cx)
+                    .debug_selector(|| format!("start {i}"))
                     .aria_label(label.clone())
                     .h(u(38.))
                     .border_1()
@@ -99,6 +108,7 @@ impl Shell {
                     .child(small(cx).w(u(14.)).flex_none().child((i + 1).to_string()))
                     .child(cut(label).flex_1())
                     .when(used, |d| d.child(small(cx).flex_none().child(wrap(t(cx, "new.last")))))
+                    .children(scroll.clone().filter(|_| at == Some(i)).map(into_sight))
                     .on_click(cx.listener(move |this, _, window, cx| match place {
                         Some(place) => this.start_empty(i, place, window, cx),
                         None => this.start_from_list(i, window, cx),
@@ -270,8 +280,10 @@ impl Shell {
             Command::MoveTab(_) => ("menu.move_right", None),
             Command::MoveProject(Side::Up) => ("menu.move_up", None),
             Command::MoveProject(_) => ("menu.move_down", None),
-            Command::ClosePane if !ended => ("menu.hide_pane", Some("menu.keeps_running")),
-            Command::CloseTab => ("menu.close_tab", Some("menu.keep_running")),
+            Command::ToBackground if about.is_some() => ("menu.background", Some("menu.keeps_running")),
+            Command::ToBackground => ("menu.background", Some("menu.keep_running")),
+            Command::ClosePane if !ended => ("menu.close_pane", None),
+            Command::CloseTab => ("menu.close_tab", None),
             _ => return MenuWords { keys: command.shortcut().into(), ..self.command_words(command, about, cx).into() },
         };
         MenuWords { label: t(cx, key), hint: hint.map(|key| t(cx, key)), keys: command.shortcut().into() }
@@ -289,16 +301,33 @@ impl Shell {
         self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
     }
 
-    pub fn draw_close(&self, spot: &Spot, part: Part, names: &str, cx: &mut Context<Self>) -> Div {
-        let spot = spot.clone();
-        let yes = button("close", t(cx, "button.close"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+    /// End it, let it go on in the background, or leave it open.
+    pub fn draw_close(&self, leaving: &Leaving, cx: &mut Context<Self>) -> Div {
+        let runs = !leaving.running.is_empty();
+        let words = t(cx, if runs { "close.end" } else { "button.close" });
+        let answer = |this: &mut Shell, ends: bool, window: &mut Window, cx: &mut Context<Shell>| {
             if !this.steady("sure") {
                 return;
             }
+            let Some(Overlay::Close(leaving)) = this.overlay.take() else { return };
             this.close_overlay(window, cx);
-            this.close_now(&spot, part, window, cx);
-        }));
-        self.draw_sure(tf(cx, "close.title", &[("name", names)]), t(cx, "close.what"), yes, cx)
+            if ends {
+                this.end_and_close(&leaving, window, cx);
+            } else {
+                this.close_now(&leaving.spot, leaving.part, window, cx);
+            }
+        };
+        let end = button("close", words, Kind::Danger, cx);
+        let end = end.on_click(cx.listener(move |this, _, window, cx| answer(this, true, window, cx)));
+        let keep = runs.then(|| {
+            let keep = button("keep", t(cx, "close.keep"), Kind::Plain, cx);
+            keep.on_click(cx.listener(move |this, _, window, cx| answer(this, false, window, cx)))
+        });
+        let lines = leaving.lines.iter().map(|line| wrap(line.clone()).line_height(u(19.)));
+        body(440.)
+            .child(self.draw_title(tf(cx, "close.title", &[("name", &leaving.names)]), cx))
+            .child(div().flex().flex_col().gap(u(4.)).children(lines))
+            .child(buttons().child(end).children(keep).child(self.draw_cancel(cx)))
     }
 
     pub fn draw_forget(&self, path: &std::path::Path, name: &str, cx: &mut Context<Self>) -> Div {

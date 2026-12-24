@@ -68,7 +68,7 @@ fn the_menu_is_short_and_in_groups(cx: &mut TestAppContext) {
         cx.debug_bounds(format!("cut {words}").leak()).unwrap_or_else(|| panic!("no {words}")).top()
     };
     let rows = ["Rename…", "Say what it is for…", "Share…", "Pin to the top", "Split side by side", "Split top and bottom"];
-    let rows = [&rows[..], &["Show it alone", "Hide the pane", "the program keeps running", "End the program…"]].concat();
+    let rows = [&rows[..], &["Show it alone", "Put in the background", "the program keeps running", "Close the pane"]].concat();
     let tops: Vec<_> = rows.iter().map(|words| top(cx, words)).collect();
     assert!(tops.is_sorted(), "{tops:?}");
     assert!(there(cx, "menu line 4") && there(cx, "menu line 7") && !there(cx, "menu line 1"));
@@ -144,7 +144,7 @@ fn a_program_that_failed_is_told_from_one_that_ended(cx: &mut TestAppContext) {
 fn with_the_column_hidden_nothing_is_found_on_the_left(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
-    shell.update_in(cx, |s, window, cx| s.run(Command::ClosePane, window, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToBackground, window, cx));
     fake.run(cx);
     let told = shell.read_with(cx, |s, _| s.messages[0].text.to_string());
     assert_eq!(told, "api keeps running. Ctrl+Shift+B shows the list with it.");

@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-app"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -5476,7 +5476,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-app-model"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5486,7 +5486,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-client"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "serde",
@@ -5499,7 +5499,7 @@ dependencies = [
 
 [[package]]
 name = "weavr-types"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
 ]

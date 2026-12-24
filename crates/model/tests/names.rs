@@ -10,7 +10,7 @@ fn terminal(id: &str, alias: &str, agent: Option<&str>) -> Terminal {
 }
 
 fn named(before: &HashMap<String, String>, all: &[Terminal]) -> Vec<String> {
-    let names = of_agents(before, all);
+    let names = of_agents(before, all, &HashMap::new());
     all.iter().map(|t| Terminal { agent_name: names.get(&t.id).cloned(), ..t.clone() }.full_name()).collect()
 }
 
@@ -33,8 +33,20 @@ fn a_name_stays_with_its_terminal_and_is_never_that_of_another() {
     let shell = default_name().to_string();
     let second = terminal("b", &format!("{shell}-2"), Some("Codex"));
     let both = [terminal("a", &shell, Some("Codex")), second.clone()];
-    let before = of_agents(&HashMap::new(), &both);
-    assert_eq!(of_agents(&before, std::slice::from_ref(&second))["b"], "codex-2", "also when the first one has gone");
+    let before = of_agents(&HashMap::new(), &both, &HashMap::new());
+    assert_eq!(
+        of_agents(&before, std::slice::from_ref(&second), &HashMap::new())["b"],
+        "codex-2",
+        "also when the first one has gone"
+    );
     let other = [second, terminal("c", "codex-2", None)];
-    assert_eq!(of_agents(&before, &other)["b"], "codex", "a command would reach the other one");
+    assert_eq!(of_agents(&before, &other, &HashMap::new())["b"], "codex", "a command would reach the other one");
+}
+
+/// Its last screen is still in its tab, under the name it had.
+#[test]
+fn one_that_ended_keeps_its_name_and_nobody_else_gets_it() {
+    let ended = HashMap::from([("a".to_owned(), "codex".to_owned())]);
+    let names = of_agents(&ended, &[terminal("b", "cmd", Some("Codex"))], &ended);
+    assert_eq!((names["a"].as_str(), names["b"].as_str()), ("codex", "codex-2"));
 }

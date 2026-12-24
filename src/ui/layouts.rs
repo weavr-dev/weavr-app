@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Window};
 use weavr_app_model::panes;
-use weavr_client::{Request, Response, SessionView};
+use weavr_client::{Request, Response, SessionView, WentOn};
 use weavr_types::{Layout, workspace_key};
 
 use super::shell::Shell;
@@ -28,32 +28,38 @@ struct Workspace {
     layout: Layout,
     sessions: Vec<SessionView>,
     revision: u64,
+    went_on: Vec<WentOn>,
 }
 
 fn workspace(reply: Result<Response, String>) -> Result<Workspace, String> {
     match reply? {
-        Response::Workspace { path, layout, sessions, revision } => Ok(Workspace { path, layout: *layout, sessions, revision }),
+        Response::Workspace { path, layout, sessions, revision, went_on } => {
+            Ok(Workspace { path, layout: *layout, sessions, revision, went_on })
+        }
         _ => Err("invalid_request".to_owned()),
     }
 }
 
-fn open(path: PathBuf) -> Request {
+fn open(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
     // A new project begins with the list of what can be started; ended programs stay readable.
-    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true }
+    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true, go_on }
 }
 
 impl Shell {
-    /// Asks for a project's stored layout, and remembers which one it is.
+    /// Asks for a project's stored layout, and remembers which one it is. `go_on`: what stopped
+    /// with the service is started again first, except these.
     pub fn load_layout(
         &mut self,
         path: PathBuf,
+        go_on: Option<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Shell, Result<(PathBuf, Layout), String>, &mut Window, &mut Context<Shell>) + 'static,
     ) {
-        self.try_ask(open(path), window, cx, |this, reply, window, cx| {
+        self.try_ask(open(path, go_on), window, cx, |this, reply, window, cx| {
             let found = workspace(reply).map(|w| {
                 this.learn(w.sessions);
+                this.on_went_on(w.went_on, cx);
                 let stored = Stored { revision: w.revision, layout: w.layout.clone(), sending: false, next: None };
                 this.stored.insert(workspace_key(&w.path), stored);
                 (w.path, w.layout)
@@ -108,7 +114,7 @@ impl Shell {
     /// `ours` was refused: another one is stored by now. It is shown instead, and said.
     fn changed_elsewhere(&mut self, path: PathBuf, ours: Layout, window: &mut Window, cx: &mut Context<Self>) {
         let made_from = self.stored.get(&workspace_key(&path)).map(|stored| stored.layout.clone());
-        self.load_layout(path, window, cx, move |this, found, window, cx| match found {
+        self.load_layout(path, None, window, cx, move |this, found, window, cx| match found {
             // Another number for the same layout, as after an update of the service.
             Ok((path, layout)) if Some(&layout) == made_from.as_ref() => this.send_layout(path, ours, window, cx),
             Ok((path, mut layout)) => {
@@ -136,7 +142,7 @@ impl Shell {
         if busy(self) {
             return;
         }
-        self.try_ask(self::open(path), window, cx, move |this, reply, window, cx| {
+        self.try_ask(self::open(path, None), window, cx, move |this, reply, window, cx| {
             let Ok(found) = workspace(reply) else { return };
             let key = workspace_key(&found.path);
             this.learn(found.sessions);
@@ -156,6 +162,7 @@ impl Shell {
         let held = self.held(window, cx);
         let Some(open) = self.open.as_mut().filter(|o| o.key == key && o.layout != layout) else { return false };
         open.layout = layout;
+        self.closings.forget_places();
         self.alone = None;
         let there = self.keep_pane(&held);
         self.arrange(window, cx);
@@ -183,13 +190,27 @@ impl Shell {
         then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
     ) {
         let Some(path) = self.open.as_ref().map(|open| open.path.clone()) else { return };
-        self.try_ask(self::open(path), window, cx, |this, reply, window, cx| match workspace(reply) {
+        self.try_ask(self::open(path, None), window, cx, |this, reply, window, cx| match workspace(reply) {
             Ok(found) => {
                 this.learn(found.sessions);
                 then(this, window, cx);
             }
             Err(code) => this.say_refusal(&code, cx),
         });
+    }
+
+    /// Its pane goes from the tabs of a project that is not open.
+    pub fn take_from_others(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let has = |(key, layout): (&String, &Layout)| {
+            let pane = panes::tab_of(layout, id)?.1;
+            let path = self.projects().into_iter().find(|project| project.key == *key)?.folder;
+            Some((path, pane, layout.clone()))
+        };
+        let found = self.other_layouts().find_map(has);
+        if let Some((path, pane, mut layout)) = found {
+            layout.close(pane);
+            self.send_layout(path, layout, window, cx);
+        }
     }
 
     fn shows_ended(&self, cx: &Context<Self>) -> bool {

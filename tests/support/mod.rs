@@ -10,9 +10,10 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn,
+    WorkspaceView,
 };
-use weavr_types::{Layout, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
 pub struct Leftover(PathBuf);
@@ -35,6 +36,11 @@ pub struct Fake {
     pub ended: Vec<SessionView>,
     /// The code with which it refuses to start something again or to note that an answer was read.
     pub refuse: Option<&'static str>,
+    /// Whether what stopped with it goes on by itself when the app wants that, and which one cannot.
+    pub goes_on: bool,
+    pub refuse_one: Option<String>,
+    /// Where something goes on, what, and what an agent there does; `None`: it cannot tell.
+    pub going: Option<Vec<(u8, &'static str, Option<Stage>)>>,
     /// Whether it refuses a question to a teammate, and what it says to one instead.
     pub refuse_ask: bool,
     pub unreadable: Option<serde_json::Value>,
@@ -92,6 +98,8 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         args: Vec::new(),
         continues: None,
         left: false,
+        started_by: None,
+        home: None,
     }
 }
 
@@ -111,14 +119,17 @@ impl Fake {
     pub fn reply(&mut self, request: &Request) -> Response {
         let find = |path: &PathBuf| workspace_key(path);
         match request {
-            Request::OpenWorkspace { path, .. } => {
+            Request::OpenWorkspace { path, go_on, .. } => {
                 let at = self.layouts.iter().position(|(p, _)| find(p) == find(path));
                 let at = at.unwrap_or_else(|| {
                     self.layouts.push((path.clone(), Layout::new(None)));
                     self.layouts.len() - 1
                 });
+                let away = go_on.clone().filter(|_| self.goes_on);
+                let went_on = away.map(|away| self.go_on(at, &away)).unwrap_or_default();
                 let (path, layout) = self.layouts[at].clone();
-                Response::Workspace { path, layout: Box::new(layout), sessions: self.ended.clone(), revision: self.revision }
+                let (sessions, revision) = (self.ended.clone(), self.revision);
+                Response::Workspace { path, layout: Box::new(layout), sessions, revision, went_on }
             }
             Request::SaveLayout { revision, .. } if *revision != Some(self.revision) => {
                 Response::Error { code: "layout_changed".into() }
@@ -145,9 +156,25 @@ impl Fake {
                 Response::Session { session: Box::new(new) }
             }
             Request::Rename { alias, .. } if alias.contains(' ') => Response::Error { code: "invalid_alias".into() },
-            Request::Terminate { .. } | Request::Rename { .. } => {
-                Response::Session { session: Box::new(self.look.sessions[0].clone()) }
+            Request::GoingOn { sessions } => {
+                let Some(going) = &self.going else { return Response::Error { code: "invalid_request".into() } };
+                let of = |n: &u8| sessions.is_empty() || sessions.contains(&id(*n));
+                let one = |(n, what, stage): &(u8, &str, Option<Stage>)| GoingOnView {
+                    session_id: id(*n),
+                    alias: self.look.sessions.iter().find(|s| s.id == id(*n)).unwrap().alias.clone(),
+                    what: (*what).into(),
+                    stage: *stage,
+                    agent: stage.is_some(),
+                };
+                Response::GoingOn { sessions: going.iter().filter(|(n, ..)| of(n)).map(one).collect() }
             }
+            Request::Terminate { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::Terminate { target } => {
+                let Some(at) = self.look.sessions.iter().position(|s| s.id == *target) else { return Response::NotFound };
+                let session = SessionView { state: SessionState::Exited, ..self.look.sessions.remove(at) };
+                Response::Session { session: Box::new(session) }
+            }
+            Request::Rename { .. } => Response::Session { session: Box::new(self.look.sessions[0].clone()) },
             Request::Teams => match &self.relay {
                 Some(error) => Response::RelayRefused { error: error.clone() },
                 None => Response::Teams {
@@ -184,11 +211,46 @@ impl Fake {
             // What could be installed is only in the answer to a look.
             Request::UpdateStatus { look: true } => Response::Update(Box::new(self.newer.clone())),
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
-                Response::Update(Box::new(UpdateView { available: None, ..self.newer.clone() }))
+                Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
             _ => Response::Saved,
         }
+    }
+
+    /// What stopped with the service in a project and can go on for sure, except those put away.
+    fn go_on(&mut self, project: usize, away: &[String]) -> Vec<WentOn> {
+        let mut went_on = Vec::new();
+        for old in self.ended.clone() {
+            let id = SessionId::parse(&old.id).unwrap();
+            let sure = old.left && old.continues != Some(Continues::Choose);
+            if !sure || away.contains(&old.id) || !self.layouts[project].1.has(&id) {
+                continue;
+            }
+            let mut one = WentOn { old: old.id.clone(), alias: old.alias.clone(), new: None, refused: None };
+            if self.refuse_one.as_ref() == Some(&old.id) {
+                one.refused = Some("program_missing".into());
+            } else {
+                let new = SessionView {
+                    id: self::id(100 + self.look.sessions.len() as u8),
+                    state: SessionState::Running,
+                    continues: None,
+                    left: false,
+                    ..old.clone()
+                };
+                let layout = &mut self.layouts[project].1;
+                let (_, pane) = weavr_app_model::panes::tab_of(layout, &old.id).unwrap();
+                layout.assign(pane, SessionId::parse(&new.id).unwrap());
+                self.revision += 1;
+                one.new = Some(new.id.clone());
+                self.ended.retain(|s| s.id != old.id);
+                self.look.sessions.push(new);
+            }
+            went_on.push(one);
+        }
+        went_on
     }
 
     /// Logged in as Can, with a question that the core describes like this.
@@ -353,6 +415,9 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         ended: Vec::new(),
         refuse: None,
         refuse_ask: false,
+        goes_on: false,
+        refuse_one: None,
+        going: Some(Vec::new()),
         unreadable: None,
         look: Look { contract: CONTRACT, ..Look::default() },
         asked: Vec::new(),
@@ -381,7 +446,17 @@ pub fn at_work_as(
     cx: &mut TestAppContext,
     change: impl FnOnce(&mut Fake),
 ) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let (mut fake, shell, cx) = window_in(lang, cx);
+    at_work_with(Settings { language: Some(lang), ..Settings::default() }, cx, change)
+}
+
+/// The same for somebody who chose something before.
+pub fn at_work_with(
+    settings: Settings,
+    cx: &mut TestAppContext,
+    change: impl FnOnce(&mut Fake),
+) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let settings = Settings { language: settings.language.or(Some(Lang::En)), ..settings };
+    let (mut fake, shell, cx) = window_with(settings, cx);
     two_projects(&mut fake);
     change(&mut fake);
     fake.show(cx);

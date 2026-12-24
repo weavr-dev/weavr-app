@@ -41,6 +41,7 @@ fn about(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
             other => panic!("{other:?}"),
         },
         Some(Overlay::End { id, .. }) => id.clone(),
+        Some(Overlay::Close(leaving)) => leaving.running.join(" "),
         Some(Overlay::Share(form)) => match form.places.first() {
             Some(What::Terminal { id, .. }) => id.clone(),
             other => panic!("{other:?}"),
@@ -61,13 +62,15 @@ fn elsewhere(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext,
 #[gpui::test]
 fn the_menu_acts_on_the_terminal_under_the_mouse(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    for words in [RENAME, "Say what it is for…", "Share…", "End the program…"] {
+    fake.going = Some(vec![(1, "cargo", None), (2, "cargo", None)]);
+    for words in [RENAME, "Say what it is for…", "Share…", "Close the pane"] {
         shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
         right_click(&shell, 2, cx);
         let title = shell
             .read_with(cx, |s, _| if let Some(Overlay::Menu { title, .. }) = &s.overlay { title.to_string() } else { panic!() });
         assert_eq!(title, "tests", "whose menu it is");
         choose(cx, words);
+        fake.run(cx);
         assert_eq!(about(&shell, cx), id(2), "{words}");
         press(cx, "escape");
         fake.run(cx);
@@ -90,7 +93,7 @@ fn the_menu_acts_on_the_terminal_under_the_mouse(cx: &mut TestAppContext) {
 
     shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
     right_click(&shell, 2, cx);
-    choose(cx, "Hide the pane");
+    choose(cx, "Put in the background");
     fake.run(cx);
     assert_eq!(panes::terminals_in(&fake.layout(API).tabs[0]), [id(1)]);
 }
@@ -100,16 +103,18 @@ fn the_menu_acts_on_the_terminal_under_the_mouse(cx: &mut TestAppContext) {
 fn it_keeps_to_that_terminal_while_the_tabs_change(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     let cart = || SessionId::parse(&id(3)).unwrap();
+    fake.going = Some(vec![(2, "cargo", None)]);
     right_click(&shell, 2, cx);
     elsewhere(&mut fake, &shell, cx, |layout| {
         let pane = layout.new_tab("theirs");
         layout.assign(pane, cart());
         layout.active_tab = 1;
     });
-    choose(cx, "End the program…");
+    choose(cx, "Close the pane");
+    fake.run(cx);
     assert_eq!(about(&shell, cx), id(2));
     elsewhere(&mut fake, &shell, cx, |layout| layout.tabs.swap(0, 1));
-    assert!(click_seen(cx, "End the program"));
+    assert!(click_seen(cx, "End and close"));
     fake.run(cx);
     let ended: Vec<_> =
         fake.asked.iter().filter_map(|r| if let Request::Terminate { target } = r { Some(target) } else { None }).collect();
@@ -123,13 +128,13 @@ fn it_keeps_to_that_terminal_while_the_tabs_change(cx: &mut TestAppContext) {
     fake.run(cx);
     let layout = fake.layout(API);
     let with = layout.tabs.iter().find(|tab| panes::terminals_in(tab).contains(&id(1))).unwrap();
-    assert_eq!(panes::terminals_in(with).len(), 3);
+    assert_eq!(panes::terminals_in(with).len(), 2, "the pane of the one that was ended has gone");
 }
 
 /// It ended while the menu was open: nothing else is ended, shared or renamed instead.
 #[gpui::test]
 fn a_terminal_that_ended_meanwhile_is_not_replaced(cx: &mut TestAppContext) {
-    for words in [RENAME, "Share…", "End the program…"] {
+    for words in [RENAME, "Share…"] {
         let (mut fake, shell, cx) = at_work(cx);
         right_click(&shell, 2, cx);
         fake.look.sessions.retain(|s| s.id != id(2));

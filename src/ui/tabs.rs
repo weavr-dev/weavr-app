@@ -2,52 +2,134 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
-    Window, div, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString,
+    Stateful, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::places::{goes_by, tab_width, time_to_go_by};
+use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, TabRow, goes_by, tab_width, time_to_go_by};
 use weavr_app_model::watch::Mark;
 use weavr_types::Tab;
 
+use super::agents::badge;
 use super::closing::Spot;
 use super::moving::Thing;
-use super::overlay::MenuItem;
-use super::parts::{cut, icon_button, sign, tip};
+use super::overlay::{About, MenuItem};
+use super::parts::{cut, icon, icon_button, sign, small, tip};
 use super::shell::Shell;
-use super::style::{c, t, theme, u};
+use super::stops::stop;
+use super::style::{c, t, tf, theme, u};
 
 /// Between two tabs.
 const BETWEEN: f32 = 3.;
 const BESIDE_TITLE: f32 = 12.;
-/// The sign of what works in a tab, with the gap after it.
-const SIGN: f32 = 19.;
+/// In a tab with hardly any room its name needs it more.
+const BESIDE_SHORT: f32 = 8.;
+/// The icon of the program in a tab, with the gap after it.
+const ICON: f32 = 25.;
 /// What the button that closes a tab covers of its title.
 const COVERED: f32 = 13.;
+/// Beside the button for hidden tabs the row fades out over this length.
+const FADE: f32 = 16.;
 
 impl Shell {
     /// Many tabs are scrolled, with the one in front in sight.
-    pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let layout = &self.open.as_ref()?.layout;
+        let mut row = self.tab_row(room, layout.tabs.len(), window);
         if self.tab_in_sight.replace(Some(layout.active_tab)) != Some(layout.active_tab) {
-            self.tabs.scroll_to_item(layout.active_tab);
+            row.at = row.with_in_sight(layout.active_tab);
+            self.scroll_tabs(row.at, window);
         }
-        let width = tab_width(room, layout.tabs.len());
+        let width = row.width;
         let tabs: Vec<_> = layout
             .tabs
             .iter()
             .enumerate()
             .map(|(i, tab)| self.draw_tab(i, tab, i == layout.active_tab, width, window, cx))
             .collect();
-        let strip = div().id("tabs").role(Role::TabList).flex_none().h_full().max_w(u(room)).flex();
-        Some(strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs))
+        let strip = div().id("tabs").role(Role::TabList).h_full().max_w(u(room)).flex();
+        let strip = strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs);
+        let ends = [Side::Left, Side::Right].map(|side| self.draw_hidden_tabs(side, row, cx));
+        Some(div().relative().flex_none().h_full().child(strip).children(ends.into_iter().flatten()))
+    }
+
+    /// As it is drawn next. Of what is scrolled only the offset is known before.
+    fn tab_row(&self, room: f32, count: usize, window: &Window) -> TabRow {
+        // Whole pixels: else each tab would be a little beside the place it is counted at.
+        let dots = Self::scale(window) * window.scale_factor();
+        let width = (tab_width(room, count) * dots).floor() / dots;
+        TabRow { room, width, count, at: -f32::from(self.tabs.offset().x) / Self::scale(window) }
+    }
+
+    fn scroll_tabs(&self, at: f32, window: &Window) {
+        self.tabs.set_offset(point(px(-at * Self::scale(window)), px(0.)));
+    }
+
+    /// At an end of the row, over it: how many tabs are hidden there, and whether one of them waits.
+    fn draw_hidden_tabs(&self, side: Side, row: TabRow, cx: &mut Context<Self>) -> Option<Div> {
+        let t_ = theme(cx);
+        let (left, right) = row.hidden();
+        let is_left = side == Side::Left;
+        let n = if is_left { left } else { right };
+        if n == 0 || !row.has_buttons() {
+            return None;
+        }
+        let tabs = &self.open.as_ref()?.layout.tabs;
+        let beyond = if is_left { &tabs[..n] } else { &tabs[tabs.len() - n..] };
+        let waits = beyond.iter().any(|tab| self.tab_mark(tab) == Some(Mark::Waiting));
+        let (name, words) = if is_left { ("left", "tab.hidden_left") } else { ("right", "tab.hidden_right") };
+        let words = tf(cx, words, &[("n", &n.to_string())]);
+        let words = if waits { format!("{words}, {}", t(cx, Mark::Waiting.text())).into() } else { words };
+        let arrow = icon(if is_left { "back" } else { "right" }, 12., c(t_.muted));
+        let number = small(cx).child(n.to_string()).when(waits, |d| d.text_color(c(t_.warning)).font_weight(FontWeight::BOLD));
+        let says = div()
+            .flex()
+            .items_center()
+            .map(|d| if is_left { d.child(arrow).child(number) } else { d.child(number).child(arrow) });
+        let id = SharedString::from(format!("hidden tabs {name}"));
+        let button = div()
+            .id(id.clone())
+            .debug_selector(|| format!("hidden {name} {n}"))
+            .role(Role::Button)
+            .aria_label(words.clone())
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.text)))
+            .hover(|d| d.bg(c(t_.select)))
+            .cursor_pointer()
+            .tooltip(tip(words))
+            .children(waits.then(|| div().debug_selector(|| format!("waits {name}")).child(sign(Some(Mark::Waiting), 12., cx))))
+            .child(says)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // Where the button goes away a tab comes: this was no first click on it.
+                this.clicked = None;
+                this.scroll_tabs(row.turned(side), window);
+                cx.notify();
+            }));
+        let place =
+            div().absolute().top_0().bottom_0().w(u(BEYOND)).occlude().bg(c(t_.base)).border_b_1().border_color(c(t_.border));
+        let (first, last) = (linear_color_stop(c(t_.base), 0.), linear_color_stop(c(t_.base).opacity(0.), 1.));
+        let fade =
+            div().absolute().top_0().bottom_0().w(u(FADE)).bg(linear_gradient(if is_left { 90. } else { 270. }, first, last));
+        let place = if is_left { place.left_0() } else { place.right_0() };
+        let fade = if is_left { fade.left(u(BEYOND)) } else { fade.right(u(BEYOND)) };
+        Some(place.child(fade).child(stop(button, id.into(), cx)))
+    }
+
+    /// The most pressing of the tab's panes.
+    fn tab_mark(&self, tab: &Tab) -> Option<Mark> {
+        panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max()
     }
 
     fn draw_tab(&self, i: usize, tab: &Tab, active: bool, width: f32, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        // The most pressing of the tab's panes.
-        let mark = panes::terminals_in(tab).iter().filter_map(|id| self.terminal(id)?.mark).max();
+        let mark = self.tab_mark(tab);
         let name = panes::shown_name(tab, |id| self.shown_name(id));
         let said = match mark {
             Some(mark) => format!("{name}, {}", t(cx, mark.text())),
@@ -58,14 +140,20 @@ impl Shell {
         let Some(spot) = self.spot_of_tab(i) else { return div().id(("tab", number)) };
         let pointed = self.tab_under == Some(number);
         let (to_show, to_ask, to_take, taken_name) = (spot.clone(), spot.clone(), Thing::Tab(spot.clone()), name.clone());
+        let (clicked, to_close) = (to_take.clone(), spot.clone());
         let weight = if active { FontWeight::BOLD } else { FontWeight::NORMAL };
 
         // How much of the title has no room, in pixels, with the button over its end.
         let scale = Self::scale(window);
-        let has = width - BETWEEN - 2. * BESIDE_TITLE - 2. - if mark.is_some() { SIGN } else { 0. };
+        let beside = if width < LEAST_BETWEEN { BESIDE_SHORT } else { BESIDE_TITLE };
+        let has = width - BETWEEN - 2. * beside - 2. - ICON;
         let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
-        let title: AnyElement = if pointed && !still && over > 0. {
+        let field = self.draw_in_place(|about| matches!(about, About::RenameTab(spot) if self.tab_at(spot) == Some(i)), cx);
+        let renames = field.is_some();
+        let title: AnyElement = if let Some(field) = field {
+            field.into_any_element()
+        } else if pointed && !still && over > 0. {
             let over = over + COVERED * scale;
             let time = Duration::from_secs_f32(time_to_go_by(over / scale));
             div()
@@ -83,13 +171,13 @@ impl Shell {
 
         let back = if active { t_.screen } else { t_.tab };
         // In the colours of the logo while something works in it, in one that warns when somebody
-        // has to answer. The sign before the title tells the two apart without colours.
+        // has to answer. Without colours: in two parts, and in one.
         let ribbon = match mark {
-            Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning)),
-            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working)),
+            Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning, 0.)),
+            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working, 4.)),
             _ => None,
         };
-        let ribbon = ribbon.map(|(what, first, second)| {
+        let ribbon = ribbon.map(|(what, first, second, apart)| {
             div()
                 .debug_selector(|| format!("ribbon {i} {what}"))
                 .absolute()
@@ -98,15 +186,20 @@ impl Shell {
                 .top_0()
                 .h(u(3.))
                 .flex()
+                .gap(u(apart))
                 .child(div().w(relative(0.58)).h_full().bg(c(first)))
                 .child(div().flex_1().h_full().bg(c(second)))
         });
+        // As in the list on the left: of several panes the one with the focus.
+        let terminal = panes::focused(tab).unwrap_or_default();
+        let agent = self.terminal(terminal).and_then(|terminal| terminal.agent.as_deref());
+        let program = div().flex_none().debug_selector(|| format!("icon {i} {}", agent.unwrap_or("terminal")));
         let face = div()
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(u(BESIDE_TITLE))
+            .px(u(beside))
             .flex()
             .items_center()
             .gap(u(7.))
@@ -115,15 +208,16 @@ impl Shell {
             .border_b_0()
             .border_color(c(if active { t_.border } else { t_.line }))
             .rounded_t(u(7.))
-            .children(mark.map(|mark| sign(Some(mark), 12., cx)))
+            .child(program.child(badge(terminal, agent, cx)))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .children(ribbon)
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
-            .when(pointed || window.is_a11y_active(), |d| {
+            .when((pointed || window.is_a11y_active()) && !renames, |d| {
                 d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))
             });
         div()
             .id(("tab", number))
+            .debug_selector(|| format!("whole tab {i}"))
             .role(Role::Tab)
             .aria_selected(active)
             .aria_label(said)
@@ -149,15 +243,20 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(index) = this.tab_at(&to_show) {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if this.is_second_click(&clicked, ev) {
+                    this.rename_tab_here(to_show.clone(), window, cx);
+                } else if let Some(index) = this.tab_at(&to_show) {
                     this.go_to_tab(index, window, cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, _| this.take(to_take.clone(), taken_name.clone(), ev.position)),
-            )
+            // As in a browser, also one that is not in front.
+            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if ev.is_middle_click() {
+                    this.close_tab_of(to_close.clone(), window, cx);
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev, _, _| this.press_name(&to_take, &taken_name, true, ev)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -189,7 +288,8 @@ impl Shell {
 
     fn tab_menu(&self, index: usize, spot: &Spot) -> Vec<MenuItem> {
         let moves = [Side::Left, Side::Right].into_iter().filter(|side| self.beside_tab(index, *side).is_some());
-        let commands = [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::CloseTab]);
+        let commands =
+            [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
 }

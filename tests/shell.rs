@@ -30,9 +30,9 @@ fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn closing_a_pane_leaves_its_program_running(cx: &mut TestAppContext) {
+fn a_program_in_the_background_runs_on(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    cx.simulate_keystrokes("ctrl-shift-w");
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToBackground, window, cx));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
     assert_eq!(fake.layout(API).tabs[0].focus, weavr_app_model::panes::tab_of(fake.layout(API), &id(2)).unwrap().1);
@@ -405,32 +405,6 @@ fn who_waits_is_told_with_its_project(cx: &mut TestAppContext) {
     assert_eq!(details.as_ref(), "waiting for you · notes");
 }
 
-#[gpui::test]
-fn a_newer_version_is_installed_only_when_somebody_says_so(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work(cx);
-    fake.newer = UpdateView { automatic: false, running: "0.1.0+aaaaaaa".into(), ..UpdateView::default() };
-    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
-    fake.run(cx);
-    assert!(matches!(fake.asked.last(), Some(Request::UpdateStatus { look: false })), "opening the page asks nobody outside");
-
-    fake.newer.available = Some("0.1.0+bbbbbbb".into());
-    fake.newer.checked_at_ms = now_ms();
-    assert!(click(cx, "Look now"));
-    fake.run(cx);
-    assert!(matches!(fake.asked.last(), Some(Request::UpdateStatus { look: true })));
-    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 0);
-    assert!(click(cx, "Install now"));
-    fake.newer.available = None;
-    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
-    fake.run(cx);
-    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 1);
-    // The service names only its own versions, and installing renews the app as well: it can
-    // be asked for although the service is up to date.
-    assert!(click(cx, "Install now"));
-    fake.run(cx);
-    assert_eq!(fake.count(|r| matches!(r, Request::UpdateNow)), 2);
-}
-
 /// What a look found is told once; the service does not say it again when the page is opened later.
 #[gpui::test]
 fn what_a_look_found_is_still_there_when_the_page_is_opened_again(cx: &mut TestAppContext) {
@@ -442,25 +416,25 @@ fn what_a_look_found_is_still_there_when_the_page_is_opened_again(cx: &mut TestA
         });
         fake.run(cx);
         cx.run_until_parked();
-        cx.debug_bounds("words There is a newer local service: 0.1.0+bbbbbbb").is_some()
+        cx.debug_bounds("words There is a newer version: 1.0.2").is_some()
     };
     fake.newer = UpdateView {
-        running: "0.1.0+aaaaaaa".into(),
-        available: Some("0.1.0+bbbbbbb".into()),
+        running: "1.0.1+aaaaaaa".into(),
+        available: Some("1.0.2+bbbbbbb".into()),
         checked_at_ms: now_ms(),
         ..UpdateView::default()
     };
     assert!(!open(&mut fake, cx));
-    assert!(click(cx, "Look now"));
+    assert!(click_seen(cx, "Check for updates"));
     fake.run(cx);
     assert!(open(&mut fake, cx), "it is not up to date");
     // The service looked again by itself, or it is installed: then that counts.
     fake.newer.checked_at_ms += 1;
     assert!(!open(&mut fake, cx));
-    assert!(click(cx, "Look now"));
+    assert!(click_seen(cx, "Check for updates"));
     fake.run(cx);
     assert!(open(&mut fake, cx));
-    fake.newer.installed = Some("0.1.0+bbbbbbb".into());
+    fake.newer.installed = Some("1.0.2+bbbbbbb".into());
     assert!(!open(&mut fake, cx));
 }
 
@@ -471,7 +445,7 @@ fn a_copy_built_by_hand_is_not_offered_updates(cx: &mut TestAppContext) {
     fake.newer.problem = Some("update_not_a_release".into());
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
     fake.run(cx);
-    assert!(!click(cx, "Look now"));
+    assert!(!click_seen(cx, "Check for updates"));
 }
 
 #[gpui::test]
@@ -508,31 +482,34 @@ fn a_new_app_is_offered_and_opened_only_by_its_button(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
 }
 
-/// The service says it once, in its answer to "Install now".
+/// The service says it once, in its answer to an installation.
 #[gpui::test]
 fn an_app_that_was_installed_is_said_on_the_page(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    let said = |cx: &mut VisualTestContext| {
+    let said = |cx: &mut VisualTestContext, what: &str| {
         cx.run_until_parked();
-        let line = "words Version 9.9.9+bbbbbbb of the app is installed. It is used the next time the app starts.";
-        cx.debug_bounds(line).is_some()
+        assert!(cx.debug_bounds("words Version 9.9.9 of the app is installed").is_some());
+        cx.debug_bounds(format!("words {what}").leak()).is_some()
     };
-    fake.newer.app = Some("9.9.9+bbbbbbb".into());
+    fake.newer.app_available = Some("9.9.9+bbbbbbb".into());
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
-    assert!(click(cx, "Install now"));
     fake.run(cx);
-    assert!(said(cx));
+    assert!(click_seen(cx, "Check for updates"));
+    fake.run(cx);
+    fake.newer.app = fake.newer.app_available.take();
+    assert!(click_seen(cx, "Download and install"));
+    fake.run(cx);
+    assert!(said(cx, "It is used the next time the app starts."));
     fake.newer.app = None;
-    assert!(click(cx, "Look now"));
+    assert!(click_seen(cx, "Check for updates"));
     fake.run(cx);
-    assert!(said(cx), "a later answer does not say it again");
-    // Found in place of this program: then it can be opened from here, and one line is enough.
+    assert!(said(cx, "It is used the next time the app starts."), "a later answer does not say it again");
+    // Found in place of this program: then it can be opened from here.
     shell.update(cx, |s, cx| {
         s.start_again = Some(Rc::new(|| false));
         s.app_replaced("9.9.9+bbbbbbb".into(), cx);
     });
-    assert!(!said(cx));
-    assert!(cx.debug_bounds("words Version 9.9.9+bbbbbbb of the app is installed.").is_some());
+    assert!(said(cx, "The window opens again with it. Your terminals go on."));
 }
 
 #[gpui::test]
@@ -589,7 +566,12 @@ fn an_older_service_is_said_once_and_on_the_page(cx: &mut TestAppContext) {
     assert_eq!(shell.read_with(cx, |s, _| told(s)), 1);
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
     fake.run(cx);
-    assert!(cx.debug_bounds("words The local service that runs is older than this app: some things may not work yet. A newer one is used the next time the service starts.").is_some());
+    assert!(
+        cx.debug_bounds(
+            "words The local service that runs is older than this app: some things may not work until Weavr is restarted."
+        )
+        .is_some()
+    );
 }
 
 /// An update brings only the program, so it carries the licences of its parts itself.

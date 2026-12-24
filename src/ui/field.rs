@@ -17,7 +17,8 @@ pub struct Field {
     pub focus: FocusHandle,
     /// What a screen reader calls it.
     pub name: SharedString,
-    hint: SharedString,
+    /// Shown while nothing is in it.
+    pub hint: SharedString,
     mono: bool,
     text: String,
     /// Where the selection began and where the cursor is, in bytes.

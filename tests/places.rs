@@ -251,7 +251,9 @@ fn the_keys_and_the_menu_move_a_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_that_is_dragged_takes_its_tab_with_it(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = four_tabs(cx);
-    let (from, to) = (bounds(cx, "cut three").center(), bounds(cx, "cut one").center() - point(px(0.), px(8.)));
+    // By their rows: the same names are in the tabs too.
+    let mut row = |n| bounds(cx, &format!("row {}", id(n))).center();
+    let (from, to) = (row(6), row(4) - point(px(0.), px(8.)));
     drag(&mut fake, cx, from, to);
     assert_eq!(tabs(&fake), ["api", "three", "one", "two"]);
 }
@@ -470,6 +472,50 @@ fn the_ribbon_of_a_tab_says_that_an_agent_works_or_asks(cx: &mut TestAppContext)
     assert_eq!(ribbons(cx), ["ribbon 0 waits"]);
 }
 
+/// Whichever pane has the focus decides, as it does for the name.
+#[gpui::test]
+fn a_tab_has_the_icon_of_its_program(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let icons = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let of = |i: usize, what: &str| format!("icon {i} {what}");
+        [0, 1, 2, 3].map(|i| (there(cx, &of(i, "Agent")), there(cx, &of(i, "terminal"))))
+    };
+    let (agent, terminal) = ((true, false), (false, true));
+    assert_eq!(icons(cx), [terminal; 4]);
+    // The one beside api in the first tab, and one that is quiet.
+    fake.stage(&[(2, "waiting"), (4, "idle")]);
+    fake.show(cx);
+    assert_eq!(icons(cx), [terminal, agent, terminal, terminal]);
+    let pane = weavr_app_model::panes::tab_of(fake.layout(API), &id(2)).unwrap().1;
+    shell.update_in(cx, |s, window, cx| s.focus_pane(pane, window, cx));
+    assert_eq!(icons(cx), [agent, agent, terminal, terminal]);
+    // Another program is started in it.
+    fake.stage(&[(2, "waiting")]);
+    fake.show(cx);
+    assert_eq!(icons(cx), [agent, terminal, terminal, terminal]);
+}
+
+/// The icon takes its part of every tab, whether something goes on in it or not.
+#[gpui::test]
+fn a_title_goes_by_as_soon_as_it_is_cut(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let has = f32::from(bounds(cx, "tab 1").size.width);
+    let at = bounds(cx, "tab 1").center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    let mut cut = 0;
+    for long in 5..40 {
+        let title = "m".repeat(long);
+        shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
+        fake.layouts[0].1.tabs[1].title = Some(title.clone());
+        fake.show(cx);
+        let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
+        assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
+        cut += usize::from(needs > has);
+    }
+    assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
+}
+
 #[gpui::test]
 fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = four_tabs(cx);
@@ -484,4 +530,355 @@ fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     fake.look.remote = status(vec![one(1, "Chrome · Windows"), one(2, "Safari · iPhone")]);
     fake.show(cx);
     assert!(there(cx, "cut Chrome +1"));
+}
+
+// ---- the page for starting something ----
+
+/// Another tab in front, with nothing in it, in a window of this size.
+fn empty_tab(cx: &mut TestAppContext, width: f32, height: f32) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_after(cx, |f| {
+        f.layouts[0].1.new_tab("2");
+    });
+    cx.simulate_resize(size(px(width), px(height)));
+    (fake, shell, cx)
+}
+
+fn wheel(cx: &mut VisualTestContext, position: Point<Pixels>, by: Point<Pixels>) {
+    let delta = gpui::ScrollDelta::Pixels(by);
+    cx.simulate_event(gpui::ScrollEvent { position, delta, ..Default::default() });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_page_for_starting_something_is_in_the_middle_where_it_fits(cx: &mut TestAppContext) {
+    let (_, _, cx) = empty_tab(cx, 1200., 900.);
+    let (first, last) = (bounds(cx, "empty title"), bounds(cx, "button Close this pane"));
+    let (above, below) = (first.top() - px(44.), px(900.) - last.bottom());
+    assert!((above - below).abs() < px(2.), "{above:?} {below:?}");
+}
+
+#[gpui::test]
+fn in_a_low_pane_it_begins_at_its_title_and_is_scrolled(cx: &mut TestAppContext) {
+    let (_, _, cx) = empty_tab(cx, 640., 250.);
+    let title = bounds(cx, "empty title");
+    assert!(title.top() >= px(44.), "{title:?}");
+    assert!(bounds(cx, "button Close this pane").top() > px(250.), "it does not fit");
+    let middle = point(px(320.), px(150.));
+    wheel(cx, middle, point(px(0.), px(-3000.)));
+    let last = bounds(cx, "button Close this pane");
+    assert!(last.bottom() <= px(250.) && last.top() >= px(44.), "{last:?}");
+    wheel(cx, middle, point(px(0.), px(3000.)));
+    assert_eq!(bounds(cx, "empty title"), title);
+}
+
+/// How many can be started depends on the computer, so the last row may be the first one too.
+#[gpui::test]
+fn the_keys_keep_the_chosen_row_in_sight(cx: &mut TestAppContext) {
+    let (_, shell, cx) = empty_tab(cx, 640., 150.);
+    let seen = |cx: &mut VisualTestContext| {
+        let at = shell.read_with(cx, |s, _| s.empty_at);
+        let row = bounds(cx, &format!("start {at}"));
+        row.top() >= px(44.) && row.bottom() <= px(150.)
+    };
+    assert!(!seen(cx), "it begins at its title");
+    for _ in 0..9 {
+        press(cx, "down");
+        assert!(seen(cx));
+    }
+    wheel(cx, point(px(320.), px(100.)), point(px(0.), px(-3000.)));
+    assert!(!seen(cx), "the wheel goes where it is turned");
+    for _ in 0..9 {
+        press(cx, "up");
+        assert!(seen(cx));
+    }
+    press(cx, "tab");
+    let close = bounds(cx, "button Close this pane");
+    assert!(close.top() >= px(44.) && close.bottom() <= px(150.), "what has the keyboard is seen: {close:?}");
+}
+
+// ---- more tabs than fit ----
+
+/// api with tests beside it, and so many more tabs, named after their number.
+fn many_tabs(cx: &mut TestAppContext, more: usize) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_after(cx, |f| {
+        for n in 1..=more {
+            let pane = f.layouts[0].1.new_tab(&n.to_string());
+            f.layouts[0].1.tabs[n].title = Some(format!("n{n}"));
+            f.layouts[0].1.assign(pane, SessionId::parse(&id(n as u8 + 10)).unwrap());
+            f.look.sessions.push(session(n as u8 + 10, &format!("n{n}"), API));
+        }
+        f.layouts[0].1.active_tab = 0;
+    });
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    (fake, shell, cx)
+}
+
+/// The numbers on the buttons at both ends of the row; 0 where there is none.
+fn hidden(cx: &mut VisualTestContext) -> [usize; 2] {
+    cx.run_until_parked();
+    ["left", "right"].map(|side| (1..60).find(|n| there(cx, &format!("hidden {side} {n}"))).unwrap_or(0))
+}
+
+/// The same, counted from where the tabs are.
+fn out_of_sight(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> [usize; 2] {
+    let numbers = hidden(cx);
+    let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+    let edge = |cx: &mut VisualTestContext, side: &str, n: usize| bounds(cx, &format!("hidden {side} {n}"));
+    let from = if numbers[0] > 0 { edge(cx, "left", numbers[0]).right() } else { row.left() };
+    let to = if numbers[1] > 0 { edge(cx, "right", numbers[1]).left() } else { row.right() };
+    let count = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.tabs.len());
+    let tabs: Vec<_> = (0..count).map(|i| bounds(cx, &format!("whole tab {i}"))).collect();
+    let left = tabs.iter().filter(|tab| tab.left() < from - px(1.5)).count();
+    [left, tabs.iter().filter(|tab| tab.right() > to + px(1.5)).count()]
+}
+
+#[gpui::test]
+fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
+    let (_, shell, cx) = many_tabs(cx, 23);
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (640., 1.), (640., 1.5)] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        for front in [0, 1, 11, 22, 23, 9] {
+            shell.update_in(cx, |s, window, cx| s.go_to_tab(front, window, cx));
+            let numbers = hidden(cx);
+            assert_eq!(numbers, out_of_sight(&shell, cx), "{width} x{scale}, tab {front}");
+            assert!((numbers[0]..24 - numbers[1]).contains(&front), "{front} is seen: {numbers:?}");
+            assert!(numbers[0] == 0 || front > 0, "no button at the first tab: {numbers:?}");
+            assert!(numbers[1] == 0 || front < 23, "and none at the last: {numbers:?}");
+        }
+        // Neither the wheel nor a stop in the middle of a tab makes them wrong.
+        let at = shell.read_with(cx, |s, _| s.tabs.bounds()).center();
+        for by in [90., 33., -210., -3000.] {
+            wheel(cx, at, point(px(0.), px(by)));
+            assert_eq!(hidden(cx), out_of_sight(&shell, cx), "{width} x{scale}, by {by}");
+        }
+        assert_eq!(hidden(cx)[1], 0, "the end");
+    }
+}
+
+#[gpui::test]
+fn a_click_on_the_number_goes_to_the_tabs_it_counts(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 23);
+    let before = hidden(cx);
+    assert_eq!(before[0], 0);
+    let at = bounds(cx, &format!("hidden right {}", before[1])).center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    let after = hidden(cx);
+    assert_eq!(after[0], 24 - before[1], "it begins with the first that was hidden");
+    shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().unwrap().layout.active_tab, 0, "the one in front stays"));
+    let at = bounds(cx, &format!("hidden left {}", after[0])).center();
+    cx.simulate_click(at, Modifiers::default());
+    assert_eq!(hidden(cx), before);
+}
+
+#[gpui::test]
+fn where_all_tabs_fit_there_is_no_number(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = many_tabs(cx, 3);
+    cx.simulate_resize(size(px(1400.), px(700.)));
+    fake.show(cx);
+    assert_eq!(hidden(cx), [0, 0]);
+}
+
+#[gpui::test]
+fn a_hidden_tab_that_waits_is_told_from_its_button(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 23);
+    let waits = |cx: &mut VisualTestContext| ["left", "right"].map(|side| there(cx, &format!("waits {side}")));
+    fake.stage(&[(1, "waiting"), (33, "working")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [false, false], "it is seen in the row");
+    fake.stage(&[(33, "waiting")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [false, true]);
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(20, window, cx));
+    fake.stage(&[(1, "waiting"), (33, "idle")]);
+    fake.show(cx);
+    assert_eq!(waits(cx), [true, false]);
+}
+
+// ---- a name that is changed where it stands ----
+
+/// One of several presses in the same place, and letting go.
+fn click_no(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(position, None, modifiers);
+    cx.simulate_event(gpui::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { button, position, modifiers, click_count });
+    cx.run_until_parked();
+}
+
+fn click_twice(fake: &mut Fake, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    click_no(cx, at, 1);
+    fake.run(cx);
+    click_no(cx, at, 2);
+    fake.run(cx);
+}
+
+fn front(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
+    shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active_tab)
+}
+
+fn renamed(fake: &Fake) -> Vec<String> {
+    let one = |r: &Request| match r {
+        Request::Rename { target, alias } => Some(format!("{target} {alias}")),
+        Request::RenameWorkspace { path, title } => Some(format!("{} {title}", path.display())),
+        _ => None,
+    };
+    fake.asked.iter().filter_map(one).collect()
+}
+
+#[gpui::test]
+fn two_clicks_change_the_name_of_a_tab_in_its_place(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_no(cx, at, 1);
+    assert_eq!((front(&shell, cx), there(cx, "rename here")), (1, false), "the first shows it at once");
+    fake.run(cx);
+    click_no(cx, at, 2);
+    let (field, tab) = (bounds(cx, "rename here"), bounds(cx, "whole tab 1"));
+    assert!(field.left() > tab.left() && field.right() <= tab.right(), "{field:?} in {tab:?}");
+    assert!(!there(cx, "over"), "no window");
+    // All of it is selected.
+    cx.simulate_input("pay");
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    assert_eq!(tabs(&fake), ["api", "pay", "two", "three"]);
+    assert_eq!(renamed(&fake), [format!("{} pay", id(4))], "and its terminal, as from the window");
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(4), "x", "the keyboard is back in the terminal");
+}
+
+#[gpui::test]
+fn escape_keeps_the_old_name_and_an_empty_one_goes_back(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("pay");
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    // Nothing was changed: nothing is sent, and a tab without a title does not get one.
+    for i in [1, 0] {
+        let at = bounds(cx, &format!("tab {i}")).center();
+        click_twice(&mut fake, cx, at);
+        assert!(there(cx, "rename here"));
+        press(cx, "enter");
+        fake.run(cx);
+    }
+    assert_eq!((tabs(&fake), renamed(&fake).len()), (["api", "one", "two", "three"].map(String::from).to_vec(), 0));
+    assert_eq!(fake.layout(API).tabs[0].title, None);
+    click_twice(&mut fake, cx, at);
+    press(cx, "backspace");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.layout(API).tabs[1].title, None, "its own name again");
+}
+
+#[gpui::test]
+fn a_click_elsewhere_keeps_the_new_name(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let (at, other) = (bounds(cx, "tab 1").center(), bounds(cx, "tab 3").center());
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("pay");
+    // In the field itself it only moves the cursor.
+    let inside = bounds(cx, "rename here").center();
+    click_no(cx, inside, 1);
+    assert!(there(cx, "rename here"));
+    click_no(cx, other, 1);
+    fake.run(cx);
+    assert!(!there(cx, "rename here"));
+    assert_eq!(tabs(&fake), ["api", "pay", "two", "three"]);
+    assert_eq!(front(&shell, cx), 3, "and does what it is for");
+    // So does a command.
+    click_twice(&mut fake, cx, other);
+    cx.simulate_input("mail");
+    press(cx, "ctrl-1");
+    fake.run(cx);
+    assert_eq!((tabs(&fake)[3].as_str(), front(&shell, cx)), ("mail", 0));
+}
+
+#[gpui::test]
+fn two_clicks_on_the_cross_rename_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let title = bounds(cx, "tab 1").center();
+    // The tab that comes there was pressed before.
+    let two = bounds(cx, "tab 2").center();
+    click_no(cx, two, 1);
+    fake.run(cx);
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    let cross = bounds(cx, "close tab 1").center();
+    click_twice(&mut fake, cx, cross);
+    assert_eq!(tabs(&fake), ["api", "two", "three"]);
+    assert!(!there(cx, "rename here"));
+    // Nor when the second is beside the cross of the tab that came.
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    let cross = bounds(cx, "close tab 1").center();
+    click_no(cx, cross, 1);
+    fake.run(cx);
+    click_no(cx, title, 2);
+    assert!(!there(cx, "rename here"));
+}
+
+#[gpui::test]
+fn the_second_press_moves_no_tab(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let (at, far) = (bounds(cx, "tab 1").center(), bounds(cx, "tab 3").center() + point(px(40.), px(0.)));
+    click_no(cx, at, 1);
+    fake.run(cx);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent { button, position: at, modifiers, click_count: 2, first_mouse: false });
+    pull_to(cx, far);
+    assert!(!there(cx, "drop mark"));
+    let_go(&mut fake, cx, far);
+    assert_eq!(tabs(&fake), ["api", "one", "two", "three"]);
+}
+
+/// The first click opens it, and that may take longer than the second click.
+#[gpui::test]
+fn two_clicks_change_the_name_of_a_workspace_in_its_place(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let at = bounds(cx, "cut shop-web").center();
+    click_no(cx, at, 1);
+    let mut opens = fake.hold(|r| matches!(r, Request::OpenWorkspace { .. }), cx);
+    assert_eq!(opens.len(), 1, "at once");
+    click_no(cx, at, 2);
+    assert!(there(cx, "rename here"));
+    cx.simulate_input("we");
+    opens.remove(0).go_on(&mut fake, cx);
+    shell.read_with(cx, |s, _| assert_eq!(s.project_name(), "shop-web", "it is open"));
+    cx.simulate_input("b");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(renamed(&fake), [format!("{WEB} web")]);
+    assert_eq!([1, 2, 3].map(|n| fake.typed(n)), [""; 3]);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(3), "x", "the keyboard goes to what was opened");
+}
+
+#[gpui::test]
+fn a_name_that_is_refused_in_its_place_is_told(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let at = bounds(cx, "cut shop-web").center();
+    click_twice(&mut fake, cx, at);
+    cx.simulate_input("web");
+    press(cx, "enter");
+    for one in fake.hold(|r| matches!(r, Request::RenameWorkspace { .. }), cx) {
+        one.answer(weavr_client::Response::Error { code: "invalid_request".into() }, cx);
+    }
+    shell.read_with(cx, |s, _| assert!(s.messages[0].failure && s.messages[0].text.contains("shop-web")));
+}
+
+/// It was closed in the terminal interface: the keyboard does not stay in a field that is gone.
+#[gpui::test]
+fn a_tab_that_goes_takes_its_field_with_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let at = bounds(cx, "tab 1").center();
+    click_twice(&mut fake, cx, at);
+    shell.update_in(cx, |s, window, cx| s.close_tab(1, window, cx));
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
+    assert_eq!(renamed(&fake).len(), 0);
 }

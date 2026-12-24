@@ -20,7 +20,9 @@ const WIDTH: f32 = 560.;
 impl Shell {
     pub fn open_share(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminal(id).cloned() else { return };
-        let project = self.projects().into_iter().find(|p| p.key == terminal.project);
+        // Sharing a workspace reaches what runs in its folder, wherever that is listed.
+        let key = terminal.shared_with();
+        let project = self.projects().into_iter().find(|p| p.key == key);
         let mut places = vec![What::Terminal { id: terminal.id, name: terminal.name }];
         places.extend(project.map(|p| What::Project { folder: p.folder, name: p.name }));
         self.open_share_of(places, window, cx);
@@ -244,7 +246,7 @@ impl Shell {
 
     fn draw_shared_now(&self, form: &Form, cx: &mut Context<Self>) -> Option<Div> {
         let Some(What::Terminal { id, .. }) = form.places.first() else { return None };
-        let project = self.terminal(id)?.project.clone();
+        let project = self.terminal(id)?.shared_with();
         let held: Vec<Held> = self.shares.of(id, &project).into_iter().cloned().collect();
         if held.is_empty() {
             return None;

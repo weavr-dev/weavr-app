@@ -26,13 +26,13 @@ use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
-use super::closing::Spot;
+use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
 use super::field::Field;
 use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
-use super::moving::{Grip, Order};
+use super::moving::{Grip, Order, Thing};
 use super::overlay::{Dialog, Overlay};
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
@@ -51,7 +51,7 @@ const TALL_BAND_HEIGHT: f32 = 96.;
 const TIGHT: f32 = 560.;
 /// Narrower than this the column hides by itself and opens over the terminals.
 const COLUMN_FROM: f32 = 860.;
-const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
+pub const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
 const FAILURE_SHOWN: Duration = Duration::from_secs(12);
 
 pub enum Service {
@@ -166,6 +166,8 @@ pub struct Shell {
     pub column_over: bool,
     /// What the mouse holds.
     pub drag: Option<Grip>,
+    /// The tab or the workspace that was pressed last, if nothing else was since.
+    pub clicked: Option<Thing>,
     /// Places of workspaces that were changed here a moment ago.
     pub order: Option<Order>,
     pub tree_scroll: ScrollHandle,
@@ -185,14 +187,18 @@ pub struct Shell {
     pub looked_at: LookedAt,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
+    /// A key moved it or the keyboard: where it is now is brought into sight once.
+    pub empty_moved: Cell<bool>,
     /// Counts the windows over the terminals: which one a click or a reply belongs to.
     pub opened: u64,
     pub updates: Updates,
+    pub restarting: super::restarting::Restarting,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
     pub teaching: super::teaching::Teaching,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
+    pub closings: super::closing::Closings,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
     going_to: Option<(String, String)>,
@@ -336,7 +342,9 @@ impl Shell {
         cx.observe_window_bounds(window, |this, window, cx| this.keep_place(window, cx)).detach();
         // What had the keyboard went away, a card with its button for example.
         cx.on_focus_lost(window, |this, window, cx| match this.overlay {
-            Some(_) => window.focus(&this.panel.clone(), cx),
+            Some(_) if this.over_the_terminals().is_some() => window.focus(&this.panel.clone(), cx),
+            // The name that was being changed went away.
+            Some(_) => this.close_overlay(window, cx),
             None if this.is_adrift() => window.focus(&this.focus.clone(), cx),
             None => this.focus_terminal(window, cx),
         })
@@ -391,6 +399,7 @@ impl Shell {
             tree_on: None,
             column_over: false,
             drag: None,
+            clicked: None,
             order: None,
             tree_scroll: ScrollHandle::new(),
             team_scroll: ScrollHandle::new(),
@@ -402,11 +411,14 @@ impl Shell {
             stored: HashMap::new(),
             looked_at: LookedAt::default(),
             empty_at: 0,
+            empty_moved: Cell::new(false),
             opened: 0,
             updates: Updates::default(),
+            restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
             offering: false,
+            closings: Default::default(),
             wanted,
             going_to: None,
             on_its_way: Vec::new(),
@@ -427,8 +439,12 @@ impl Shell {
                     Service::Down(_, since) => *since,
                     Service::Starting => None,
                 };
-                self.service = Service::Down(trouble, since);
+                let again = self.is_restarting();
+                self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
+                if again {
+                    self.on_down_while_restarting(window, cx);
+                }
             }
             Update::Look(look) => {
                 let back = !matches!(self.service, Service::Up);
@@ -443,6 +459,7 @@ impl Shell {
                     let opens = self.next_project().map(|path| workspace_key(&path));
                     self.look_at_the_others(opens.as_deref(), window, cx);
                     self.come_back(window, cx);
+                    self.on_up_while_restarting(window, cx);
                 } else {
                     self.look_at_the_others(None, window, cx);
                 }
@@ -505,7 +522,7 @@ impl Shell {
             }
         }
         let runs: HashSet<String> = self.terminals.iter().map(|t| t.id.clone()).collect();
-        self.watch.only(|id| runs.contains(id));
+        self.watch.only(|id| runs.contains(id) || self.closings.has(id));
         // At once, for the computer may go off.
         let done = self.watch.done();
         if done != self.done {
@@ -525,8 +542,12 @@ impl Shell {
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
         self.tell_views(cx);
-        let kept: HashSet<String> =
-            self.known.keys().filter(|id| running.contains(id.as_str()) || self.has_a_tab(id)).cloned().collect();
+        let kept: HashSet<String> = self
+            .known
+            .keys()
+            .filter(|id| running.contains(id.as_str()) || self.has_a_tab(id) || self.closings.has(id))
+            .cloned()
+            .collect();
         self.known.retain(|id, _| kept.contains(id));
     }
 
@@ -539,14 +560,18 @@ impl Shell {
         }
         self.shares = Shares::new(&self.look.shares, now_ms());
         let layout = self.open.as_ref().map(|o| &o.layout);
-        let place = |s: &SessionView| self.layout_of(&workspace_key(&s.workspace)).and_then(|l| panes::tab_of(l, &s.id));
-        let running = self.look.sessions.iter().filter(|s| s.state == SessionState::Running);
+        let place = |s: &SessionView| self.layout_of(&workspace_key(s.listed_in())).and_then(|l| panes::tab_of(l, &s.id));
+        let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
+        let running = self.look.sessions.iter().filter(there);
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
                 name: s.alias.clone(),
-                project: workspace_key(&s.workspace),
-                folder: s.workspace.clone(),
+                project: workspace_key(s.listed_in()),
+                folder: s.listed_in().to_owned(),
+                runs_in: s.home.as_ref().map(|_| s.workspace.clone()),
+                starter: s.started_by.clone(),
+                depth: 0,
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
                 agent: self.watch.agent(&s.id).map(str::to_owned),
@@ -560,7 +585,10 @@ impl Shell {
                 pinned_from: None,
             })
             .collect();
-        self.agent_names = names::of_agents(&self.agent_names, &self.terminals);
+        // A tab whose program ended by itself keeps the name it had.
+        let mut kept = self.agent_names.clone();
+        kept.retain(|id, _| self.terminal(id).is_none() && self.has_a_tab(id));
+        self.agent_names = names::of_agents(&self.agent_names, &self.terminals, &kept);
         for terminal in &mut self.terminals {
             terminal.agent_name = self.agent_names.get(&terminal.id).cloned();
         }
@@ -618,12 +646,13 @@ impl Shell {
 
     /// What it is called on the screen where there is little room.
     pub fn shown_name(&self, id: &str) -> Option<String> {
-        self.terminal(id).map(|t| t.short_name().to_owned()).or_else(|| self.terminal_name(id))
+        let kept = || self.agent_names.get(id).cloned().or_else(|| self.terminal_name(id));
+        self.terminal(id).map(|t| t.short_name().to_owned()).or_else(kept)
     }
 
     /// And where there is more.
     pub fn full_name(&self, id: &str) -> Option<String> {
-        self.terminal(id).map(Terminal::full_name).or_else(|| self.terminal_name(id))
+        self.terminal(id).map(Terminal::full_name).or_else(|| self.shown_name(id))
     }
 
     /// The words for a command, about this terminal. What has ended keeps nothing running.
@@ -814,14 +843,29 @@ impl Shell {
     }
 
     pub fn say(&mut self, text: SharedString, about: Option<String>, failure: bool, cx: &mut Context<Self>) {
-        self.next_message += 1;
-        let id = self.next_message;
         // One line for each terminal, three in all.
         self.messages.retain(|m| about.is_none() || m.about != about);
-        self.messages.insert(0, Message { id, text, about, offer: None, failure });
+        let time = if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN };
+        self.show_message(Message { id: 0, text, about, offer: None, failure }, time, cx);
+    }
+
+    /// A message that does something when it is clicked.
+    pub fn say_and_offer(&mut self, text: SharedString, offer: Offer, time: Duration, cx: &mut Context<Self>) {
+        self.forget_offer(&offer);
+        self.show_message(Message { id: 0, text, about: None, offer: Some(offer), failure: false }, time, cx);
+    }
+
+    pub fn forget_offer(&mut self, offer: &Offer) {
+        self.messages.retain(|m| m.offer.as_ref() != Some(offer));
+    }
+
+    fn show_message(&mut self, message: Message, time: Duration, cx: &mut Context<Self>) {
+        self.next_message += 1;
+        let id = self.next_message;
+        self.messages.insert(0, Message { id, ..message });
         self.messages.truncate(3);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN }).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |this, cx| this.dismiss(id, cx));
         })
         .detach();
@@ -929,7 +973,7 @@ impl Shell {
         self.going_to.take_if(|(project, _)| *project != key);
         self.opening = Some(key.clone());
         let typed = self.typed();
-        self.load_layout(path, window, cx, move |this, found, window, cx| {
+        self.load_layout(path, self.those_not_to_go_on(), window, cx, move |this, found, window, cx| {
             // Another project was chosen after this one.
             if this.opening.as_ref() != Some(&key) {
                 return;
@@ -968,10 +1012,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = workspace_key(&path);
-        let held = self.held(window, cx);
+        let mut held = self.held(window, cx);
+        // The terminal with the keyboard went on as another one.
+        if let Some(new) = held.terminal.as_ref().and_then(|id| self.again.get(id)) {
+            held.terminal = Some(new.to_string());
+        }
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;
+        if self.open.as_ref().is_some_and(|open| open.key != key) {
+            self.end_what_was_closed(window, cx);
+        }
         self.open = Some(Open { path, key, layout });
         let there = goes || self.keep_pane(&held);
         if let Some(id) = going_to.filter(|_| goes) {
@@ -1326,11 +1377,6 @@ impl Shell {
         self.start(choice, place, window, cx);
     }
 
-    /// Ends the program in a terminal; the question was asked before.
-    pub fn end_program(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Request::Terminate { target: id }, window, cx, |_, _, _, _| {});
-    }
-
     // ---- settings ----
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
@@ -1488,6 +1534,7 @@ impl Shell {
         let needs = TABLE.iter().find(|e| e.command == command).map_or(Needs::Nothing, |e| e.needs);
         match needs {
             _ if command == Command::ContinueAll => self.some_left(),
+            _ if command == Command::TakeBack => self.can_take_back(),
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
             Needs::Nothing => command != Command::CutBrowsers || self.remote().is_some_and(|r| r.on),
@@ -1508,6 +1555,9 @@ impl Shell {
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         if !self.possible(command) {
             return;
+        }
+        if self.overlay.is_some() && self.over_the_terminals().is_none() {
+            self.finish_dialog(window, cx);
         }
         self.overlay = None;
         cx.notify();
@@ -1540,6 +1590,7 @@ impl Shell {
             }
             Command::CloseEndedTabs => self.close_ended_tabs(window, cx),
             Command::ContinueAll => self.continue_all(window, cx),
+            Command::TakeBack => self.take_back(None, window, cx),
             Command::NextTab => self.turn_tab(1, window, cx),
             Command::PreviousTab => self.turn_tab(-1, window, cx),
             Command::GoToTab(n) => self.go_to_tab(usize::from(n), window, cx),
@@ -1595,6 +1646,11 @@ impl Shell {
             Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::ToBackground => {
+                if let Some(spot) = self.spot_of(id) {
+                    self.close_now(&spot, Part::Pane, window, cx);
+                }
+            }
             Command::Find => self.open_find(id, window, cx),
             Command::Copy | Command::Paste => {
                 if let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) {
@@ -1632,6 +1688,7 @@ impl Shell {
                     self.put_tab(from, to, window, cx);
                 }
             }
+            Command::ToBackground => self.close_now(&spot, Part::Tab, window, cx),
             _ => self.close_tab_of(spot, window, cx),
         }
     }

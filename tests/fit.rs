@@ -12,7 +12,7 @@ use serde_json::json;
 use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
-use weavr_app::ui::closing::Part;
+use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
@@ -22,17 +22,20 @@ use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
-use weavr_types::{Continues, PaneId, SessionState};
+use weavr_types::{Continues, PaneId, SessionState, Stage};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+const PAGES: [Page; 8] =
+    [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 15] = [
+const WINDOWS: [(&str, Open); 18] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
     ("rename", |s, window, cx| s.run(Command::RenameTerminal, window, cx)),
+    ("rename a tab in its place", |s, window, cx| s.rename_tab_here(s.spot_of_tab(0).unwrap(), window, cx)),
+    ("rename a workspace in its place", |s, window, cx| s.rename_project_here("C:/code/shop-api".into(), window, cx)),
     ("describe", |s, window, cx| s.run(Command::Describe, window, cx)),
     ("project", |s, window, cx| s.open_project_field(window, cx)),
     ("end", |s, window, cx| s.run(Command::EndProgram, window, cx)),
@@ -45,7 +48,28 @@ const WINDOWS: [(&str, Open); 15] = [
     }),
     ("close", |s, window, cx| {
         let (spot, names) = (s.spot_of_tab(0).unwrap(), "api, checkout, payments".into());
-        s.open_overlay(Overlay::Close { spot, part: Part::Tab, names }, window, cx)
+        let going = |what: &str, stage| weavr_client::GoingOnView {
+            session_id: String::new(),
+            alias: "api".into(),
+            what: what.into(),
+            stage: Some(stage),
+            agent: true,
+        };
+        let going = [going("Claude Code", Stage::Working), going("", Stage::Idle), going("OpenCode", Stage::Idle)];
+        let lines = going.iter().map(|one| s.going_line(one, cx)).collect();
+        let leaving = Leaving { spot, part: Part::Tab, names, lines, running: vec![id(1)] };
+        s.open_overlay(Overlay::Close(Box::new(leaving)), window, cx)
+    }),
+    ("restart", |s, window, cx| {
+        let going = weavr_client::GoingOnView {
+            session_id: String::new(),
+            alias: "payments-and-refunds".into(),
+            what: "Claude Code".into(),
+            stage: Some(Stage::Waiting),
+            agent: true,
+        };
+        let lines = s.before_restart(&[going.clone(), going], cx);
+        s.open_overlay(Overlay::Restart(lines), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
@@ -171,7 +195,8 @@ fn look_at_teaching(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut T
 /// Two agents that ended with the service, side by side: three buttons below each.
 fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
     let scale = room.scale;
-    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+    let settings = Settings { language: Some(room.lang), goes_on: false, ..Settings::default() };
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
         for (session, how) in fake.look.sessions.drain(..2).zip([Continues::Yes, Continues::Choose]) {
             let state = SessionState::Lost;
             let (program, continues) = (Some("claude".into()), Some(how));
@@ -280,12 +305,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.question(|q| q["question"] = json!("Which table holds refunds, and may I add a column to it? ".repeat(3)));
     fake.newer = UpdateView {
         automatic: true,
-        running: "0.1.0+aaaaaaa".into(),
-        installed: Some("0.1.0+bbbbbbb".into()),
-        available: Some("0.1.0+ccccccc".into()),
+        running: "1.0.1+aaaaaaa".into(),
+        installed: Some("1.0.2+bbbbbbb".into()),
+        available: Some("1.0.3+ccccccc".into()),
+        app_available: None,
         checked_at_ms: now_ms(),
         problem: None,
-        app: Some("0.1.0+ddddddd".into()),
+        app: Some("1.0.4+ddddddd".into()),
     };
     fake.show(cx);
     shell.update(cx, |s, cx| {
@@ -360,10 +386,16 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         press(cx, "down");
     }
     shell.update_in(cx, |s, window, cx| {
-        let of_a_tab = [Command::RenameTab, Command::MoveTab(Side::Left), Command::MoveTab(Side::Right), Command::CloseTab];
+        let of_a_tab = [
+            Command::RenameTab,
+            Command::MoveTab(Side::Left),
+            Command::MoveTab(Side::Right),
+            Command::ToBackground,
+            Command::CloseTab,
+        ];
         s.open_menu(of_a_tab.map(MenuItem::Run).into(), corner, window, cx);
     });
-    for row in 0..4 {
+    for row in 0..5 {
         room.look(&format!("menu of a tab, row {row}"), cx);
         press(cx, "down");
     }
@@ -408,7 +440,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
         if page == Page::Updates {
-            assert!(click(cx, &Texts::new(room.lang).get("updates.look")));
+            let restart = format!("button {}", Texts::new(room.lang).get("updates.restart"));
+            assert!(cx.debug_bounds(restart.leak()).is_some());
+            fake.newer.installed = None;
+            shell.update(cx, |s, _| s.updates.app = None);
+            shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+            fake.run(cx);
+            assert!(click_seen(cx, &Texts::new(room.lang).get("updates.look")));
             fake.run(cx);
             room.look("a look for updates", cx);
         }

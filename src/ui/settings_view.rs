@@ -16,6 +16,7 @@ use crate::program::{BUILD, notices_file};
 
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
+    (Page::Terminals, "settings.terminals"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Team, "settings.team"),
@@ -88,6 +89,7 @@ impl Shell {
         }
         let body = match page {
             Page::Look => self.draw_look(cx),
+            Page::Terminals => self.draw_terminals(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
             Page::Team => self.draw_team(cx),
@@ -133,6 +135,19 @@ impl Shell {
             .child(setting("look.size", "look.size_hint", sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
             .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
+    }
+
+    fn draw_terminals(&self, cx: &mut Context<Self>) -> Div {
+        let asks = self.settings.ask_before_closing;
+        let ways = [(false, "terminals.close_at_once"), (true, "terminals.close_asks")];
+        let ways = ways.map(|(v, key)| (t(cx, key), asks == v, v)).to_vec();
+        let ways = segments("closing", ways, cx, |this, v, window, cx| this.set(window, cx, |s| s.ask_before_closing = v));
+        div().child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx)).child(setting(
+            "terminals.closing",
+            "terminals.closing_hint",
+            ways,
+            cx,
+        ))
     }
 
     fn draw_alerts(&self, cx: &mut Context<Self>) -> Div {
@@ -247,8 +262,17 @@ impl Shell {
                     Err(_) => this.say(t(cx, "about.no_licences"), None, true, cx),
                 },
             ));
+        // The number does not say what it was made from; a report has to.
+        let service = self.updates.known.as_ref().map(|known| known.running.as_str());
+        let made = |build: &str| weavr_client::commit(build).unwrap_or(build).to_owned();
+        let build = match service.filter(|service| !service.is_empty()) {
+            Some(service) => tf(cx, "about.builds", &[("app", &made(BUILD)), ("service", &made(service))]),
+            None => tf(cx, "about.build", &[("app", &made(BUILD))]),
+        };
+        let version = tf(cx, "about.version", &[("version", weavr_client::number(BUILD))]);
         div()
-            .child(div().pt(u(6.)).child(wrap(tf(cx, "about.version", &[("version", BUILD)]))))
+            .child(div().pt(u(6.)).child(wrap(version)))
+            .child(note(build, cx))
             .child(note(t(cx, "about.keeps_running"), cx))
             .child(note(t(cx, "about.licence"), cx))
             .child(div().mt(u(4.)).flex().child(licences))

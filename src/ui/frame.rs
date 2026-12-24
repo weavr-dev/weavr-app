@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, SharedString,
-    Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, ScrollHandle,
+    SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -24,7 +24,7 @@ use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
-use super::stops::Stops;
+use super::stops::{Stops, into_sight};
 use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
 use crate::link::{End, Trouble};
 
@@ -81,6 +81,11 @@ impl Render for Shell {
             // The window itself can have the keyboard, but a press on an empty place does not give it:
             // moving the window by its title must not take the keyboard from a terminal.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                if ev.click_count == 1 {
+                    this.clicked = None;
+                }
+            }))
             .capture_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
                 let ctrl = ev.modifiers.control && this.overlay.is_none();
@@ -311,7 +316,7 @@ impl Shell {
 
     // ---- the main area ----
 
-    fn draw_main(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn draw_main(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.open.is_some() {
             return self.draw_panes(window, cx);
         }
@@ -366,16 +371,16 @@ impl Shell {
         FirstPage { above, with_logo, folders: ((height - above - rest) / FOLDER_HEIGHT).max(1.) as usize }
     }
 
-    fn draw_panes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn draw_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else {
-            return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, cx));
+            return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, window, cx));
         };
         let content: HashMap<PaneId, Option<String>> =
             panes::panes(tab).into_iter().map(|(p, id)| (p, id.map(str::to_owned))).collect();
         let mut out = div().size_full().relative();
         for (pane, rect) in self.places(window) {
             let id = content.get(&pane).cloned().flatten();
-            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, cx));
+            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, window, cx));
         }
         if self.alone.is_none() {
             for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
@@ -409,7 +414,15 @@ impl Shell {
         )
     }
 
-    fn draw_pane(&self, pane: PaneId, rect: Rect, id: Option<String>, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_pane(
+        &self,
+        pane: PaneId,
+        rect: Rect,
+        id: Option<String>,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t_ = theme(cx);
         let place = at(rect);
         // The id keeps apart what has the same name in two panes.
@@ -427,7 +440,7 @@ impl Shell {
         let (Some(id), Some(view)) = (id, view) else {
             // The keyboard goes where the mouse was pressed; only that list shows a chosen row.
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
-            return frame.on_mouse_down(MouseButton::Left, press).child(self.draw_empty(Some(pane), focused, cx));
+            return frame.on_mouse_down(MouseButton::Left, press).child(self.draw_empty(Some(pane), focused, window, cx));
         };
         let end = view.read(cx).end().filter(|_| matches!(self.service, Service::Up));
         let scrolled = view.read(cx).scrolled();
@@ -530,7 +543,6 @@ impl Shell {
         let waiting = mark == Some(Mark::Waiting);
         let name = self.full_name(id).unwrap_or_default();
         let header_of = id.to_owned();
-        let shared = terminal.as_ref().is_some_and(|t| t.shared);
         let (agent, about) = terminal.map_or((None, None), |t| (t.agent, t.about));
         let rest = [agent, about].into_iter().flatten().collect::<Vec<_>>().join(" — ");
         let edge = match (waiting, focused) {
@@ -547,17 +559,8 @@ impl Shell {
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
-        if shared {
-            // Always on the screen while teammates may reach it; a click shows with whom, and ends it.
-            let mark = small(cx).id("shared").role(Role::Button).aria_label(t(cx, "cmd.share")).flex_none().flex().items_center();
-            let mark =
-                mark.gap(u(5.)).px(u(6.)).cursor_pointer().text_color(c(t_.accent)).child(icon("shared", 14., c(t_.accent)));
-            let mark = mark.child(wrap(t(cx, "share.mark"))).on_click(cx.listener(move |this, _, window, cx| {
-                this.focus_pane(pane, window, cx);
-                this.run(Command::Share, window, cx);
-            }));
-            tools.push(mark.into_any_element());
-        }
+        // Always on the screen while teammates may reach it.
+        tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
             if let Some(home) = self.round.home().and_then(|home| self.shown_name(home)) {
                 let back = button("back", tf(cx, "pane.back_to", &[("name", &home)]), Kind::Plain, cx).h(u(22.)).px(u(8.));
@@ -626,10 +629,25 @@ impl Shell {
     }
 
     /// A place without a terminal: what can be started, and what runs without a place.
-    fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
+    /// It begins at its title where it is higher than its place, and is scrolled.
+    fn draw_empty(&self, pane: Option<PaneId>, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let (choices, _) = launch::choices(weavr_client::find);
+        let id = ("empty", pane.map_or(0, |pane| pane.0 as usize));
+        // Kept as long as this page is on the screen: another one begins at its title.
+        let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let moved = focused && self.empty_moved.take();
+        let on_close = cx.global::<Stops>().is_on("close-empty", window);
+        if moved && !on_close && self.empty_at == 0 {
+            scroll.set_offset(Default::default());
+        }
+        let to_row = (moved && !on_close).then(|| scroll.clone());
+        let to_close = (moved && on_close).then(|| scroll.clone());
         let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
-        let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(6.)));
+        let mut list = div()
+            .w(u(380.))
+            .max_w_full()
+            .px(u(12.))
+            .child(headline(t(cx, "empty.title")).mb(u(6.)).debug_selector(|| "empty title".into()));
         if let Some(open) = &self.open {
             let place = tf(cx, "empty.where", &[("folder", &open.path.display().to_string())]);
             let account = t(cx, "new.account");
@@ -637,7 +655,7 @@ impl Shell {
             list = list.child(words.text_color(c(theme(cx).muted)));
         }
         let place = pane.map_or(super::shell::Place::Tab, super::shell::Place::Pane);
-        list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), cx));
+        list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), to_row, cx));
         list = list.children(focused.then(|| hints(&["hint.digits", "hint.choose", "hint.start"], cx).px_0()));
         let hidden: Vec<_> = self.terminals.iter().filter(|x| x.project == key && x.tab.is_none()).cloned().collect();
         if !hidden.is_empty() {
@@ -659,15 +677,16 @@ impl Shell {
                     this.focus_pane(pane, window, cx);
                     this.close_pane(window, cx);
                 }));
-            list = list.child(div().mt(u(14.)).flex().child(close));
+            list = list.child(div().relative().mt(u(14.)).flex().child(close).children(to_close.map(into_sight)));
         }
-        div().size_full().flex().items_center().justify_center().child(list)
+        let page = div().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).py(u(12.)).flex().flex_col().items_center();
+        page.child(list.flex_none().my_auto())
     }
 
     // ---- over the terminals ----
 
     fn draw_messages(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let card = if self.overlay.is_some() { None } else { self.draw_card(cx) };
+        let card = if self.over_the_terminals().is_some() { None } else { self.draw_card(cx) };
         if card.is_none() && self.messages.is_empty() {
             return None;
         }
@@ -677,7 +696,7 @@ impl Shell {
         let top = top.min((Self::height(window) - 192.).max(TITLE_HEIGHT));
         // The answer buttons are at the foot of the questions: beside them, or above in a small window.
         let beside = Self::width(window) - QUESTIONS;
-        let out = match &self.overlay {
+        let out = match self.over_the_terminals() {
             None => div().right(u(12.)).top(u(top)),
             Some(Overlay::Questions(_)) if beside >= MESSAGE + 24. => div().right(u(QUESTIONS + 12.)).bottom(u(12.)),
             Some(Overlay::Questions(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
@@ -760,7 +779,8 @@ impl Shell {
             Overlay::Menu { title, .. } => (title.clone(), t(cx, "pane.menu")),
             Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
-            Overlay::Close { names, .. } => (tf(cx, "close.title", &[("name", names)]), t(cx, "close.what")),
+            Overlay::Restart(lines) => (t(cx, "restart.title"), lines.join(" ").into()),
+            Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
             Overlay::Questions(_) => title("questions.title"),
@@ -777,7 +797,7 @@ impl Shell {
         let size = window.viewport_size();
         let mut scrim = true;
         // What does not fit under the title bar is scrolled to.
-        let overlay = self.overlay.as_ref()?;
+        let overlay = self.over_the_terminals()?;
         let scroll = cx.global::<Stops>().scroll.clone();
         let high = |from: f32, inner: Stateful<Div>| {
             let inner = inner.max_h(u(Self::height(window) - TITLE_HEIGHT - from - 8.)).overflow_y_scroll();
@@ -793,7 +813,8 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
-            Overlay::Close { spot, part, names } => high(40., named(over(self.draw_close(spot, *part, names, cx), cx))),
+            Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
+            Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Settings(page) => {
@@ -884,7 +905,7 @@ fn trouble_words(trouble: &Trouble, cx: &gpui::App) -> (SharedString, SharedStri
         Trouble::NoCore => (t(cx, "service.no_core"), t(cx, "service.no_core_what")),
         Trouble::NotStarted(why) => (t(cx, "service.not_started"), tf(cx, "service.not_started_what", &[("why", why)])),
         Trouble::Incompatible(version) => {
-            (t(cx, "service.incompatible"), tf(cx, "service.incompatible_what", &[("version", version)]))
+            (t(cx, "service.incompatible"), tf(cx, "service.incompatible_what", &[("version", weavr_client::number(version))]))
         }
         Trouble::Lost => (t(cx, "service.lost"), t(cx, "service.lost_what")),
     }
