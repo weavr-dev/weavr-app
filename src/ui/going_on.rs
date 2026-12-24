@@ -86,7 +86,7 @@ impl Shell {
         let all = tabs.flat_map(|(tab, inside)| panes::terminals_in(inside).into_iter().map(move |id| (tab, id)));
         let over = all.filter(|(_, id)| self.has_ended(id)).filter_map(|(tab, id)| {
             let known = self.known.get(&id)?;
-            let (name, project) = (known.alias.clone(), open.key.clone());
+            let (name, project) = (self.shown_name(&id)?, open.key.clone());
             let (tab, code) = (Some(tab), known.exit_code);
             Some(Ended {
                 id,

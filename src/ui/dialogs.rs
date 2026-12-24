@@ -3,7 +3,7 @@ use gpui::{Context, Div, ElementId, FontWeight, Role, ScrollHandle, SharedString
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Choice;
 
-use super::closing::{Part, Spot};
+use super::closing::Leaving;
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
@@ -280,8 +280,10 @@ impl Shell {
             Command::MoveTab(_) => ("menu.move_right", None),
             Command::MoveProject(Side::Up) => ("menu.move_up", None),
             Command::MoveProject(_) => ("menu.move_down", None),
-            Command::ClosePane if !ended => ("menu.hide_pane", Some("menu.keeps_running")),
-            Command::CloseTab => ("menu.close_tab", Some("menu.keep_running")),
+            Command::ToBackground if about.is_some() => ("menu.background", Some("menu.keeps_running")),
+            Command::ToBackground => ("menu.background", Some("menu.keep_running")),
+            Command::ClosePane if !ended => ("menu.close_pane", None),
+            Command::CloseTab => ("menu.close_tab", None),
             _ => return MenuWords { keys: command.shortcut().into(), ..self.command_words(command, about, cx).into() },
         };
         MenuWords { label: t(cx, key), hint: hint.map(|key| t(cx, key)), keys: command.shortcut().into() }
@@ -299,16 +301,33 @@ impl Shell {
         self.draw_sure(tf(cx, "end.title", &[("name", name)]), t(cx, "end.what"), yes, cx)
     }
 
-    pub fn draw_close(&self, spot: &Spot, part: Part, names: &str, cx: &mut Context<Self>) -> Div {
-        let spot = spot.clone();
-        let yes = button("close", t(cx, "button.close"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+    /// End it, let it go on in the background, or leave it open.
+    pub fn draw_close(&self, leaving: &Leaving, cx: &mut Context<Self>) -> Div {
+        let runs = !leaving.running.is_empty();
+        let words = t(cx, if runs { "close.end" } else { "button.close" });
+        let answer = |this: &mut Shell, ends: bool, window: &mut Window, cx: &mut Context<Shell>| {
             if !this.steady("sure") {
                 return;
             }
+            let Some(Overlay::Close(leaving)) = this.overlay.take() else { return };
             this.close_overlay(window, cx);
-            this.close_now(&spot, part, window, cx);
-        }));
-        self.draw_sure(tf(cx, "close.title", &[("name", names)]), t(cx, "close.what"), yes, cx)
+            if ends {
+                this.end_and_close(&leaving, window, cx);
+            } else {
+                this.close_now(&leaving.spot, leaving.part, window, cx);
+            }
+        };
+        let end = button("close", words, Kind::Danger, cx);
+        let end = end.on_click(cx.listener(move |this, _, window, cx| answer(this, true, window, cx)));
+        let keep = runs.then(|| {
+            let keep = button("keep", t(cx, "close.keep"), Kind::Plain, cx);
+            keep.on_click(cx.listener(move |this, _, window, cx| answer(this, false, window, cx)))
+        });
+        let lines = leaving.lines.iter().map(|line| wrap(line.clone()).line_height(u(19.)));
+        body(440.)
+            .child(self.draw_title(tf(cx, "close.title", &[("name", &leaving.names)]), cx))
+            .child(div().flex().flex_col().gap(u(4.)).children(lines))
+            .child(buttons().child(end).children(keep).child(self.draw_cancel(cx)))
     }
 
     pub fn draw_forget(&self, path: &std::path::Path, name: &str, cx: &mut Context<Self>) -> Div {

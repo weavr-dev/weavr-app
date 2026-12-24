@@ -140,7 +140,7 @@ impl Shell {
         let Some(spot) = self.spot_of_tab(i) else { return div().id(("tab", number)) };
         let pointed = self.tab_under == Some(number);
         let (to_show, to_ask, to_take, taken_name) = (spot.clone(), spot.clone(), Thing::Tab(spot.clone()), name.clone());
-        let clicked = to_take.clone();
+        let (clicked, to_close) = (to_take.clone(), spot.clone());
         let weight = if active { FontWeight::BOLD } else { FontWeight::NORMAL };
 
         // How much of the title has no room, in pixels, with the button over its end.
@@ -250,6 +250,12 @@ impl Shell {
                     this.go_to_tab(index, window, cx);
                 }
             }))
+            // As in a browser, also one that is not in front.
+            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if ev.is_middle_click() {
+                    this.close_tab_of(to_close.clone(), window, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev, _, _| this.press_name(&to_take, &taken_name, true, ev)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -282,7 +288,8 @@ impl Shell {
 
     fn tab_menu(&self, index: usize, spot: &Spot) -> Vec<MenuItem> {
         let moves = [Side::Left, Side::Right].into_iter().filter(|side| self.beside_tab(index, *side).is_some());
-        let commands = [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::CloseTab]);
+        let commands =
+            [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
 }

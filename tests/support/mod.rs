@@ -10,9 +10,10 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn, WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn,
+    WorkspaceView,
 };
-use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
 pub struct Leftover(PathBuf);
@@ -38,6 +39,8 @@ pub struct Fake {
     /// Whether what stopped with it goes on by itself when the app wants that, and which one cannot.
     pub goes_on: bool,
     pub refuse_one: Option<String>,
+    /// Where something goes on, what, and what an agent there does; `None`: it cannot tell.
+    pub going: Option<Vec<(u8, &'static str, Option<Stage>)>>,
     /// Whether it refuses a question to a teammate, and what it says to one instead.
     pub refuse_ask: bool,
     pub unreadable: Option<serde_json::Value>,
@@ -153,9 +156,25 @@ impl Fake {
                 Response::Session { session: Box::new(new) }
             }
             Request::Rename { alias, .. } if alias.contains(' ') => Response::Error { code: "invalid_alias".into() },
-            Request::Terminate { .. } | Request::Rename { .. } => {
-                Response::Session { session: Box::new(self.look.sessions[0].clone()) }
+            Request::GoingOn { sessions } => {
+                let Some(going) = &self.going else { return Response::Error { code: "invalid_request".into() } };
+                let of = |n: &u8| sessions.is_empty() || sessions.contains(&id(*n));
+                let one = |(n, what, stage): &(u8, &str, Option<Stage>)| GoingOnView {
+                    session_id: id(*n),
+                    alias: self.look.sessions.iter().find(|s| s.id == id(*n)).unwrap().alias.clone(),
+                    what: (*what).into(),
+                    stage: *stage,
+                    agent: stage.is_some(),
+                };
+                Response::GoingOn { sessions: going.iter().filter(|(n, ..)| of(n)).map(one).collect() }
             }
+            Request::Terminate { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::Terminate { target } => {
+                let Some(at) = self.look.sessions.iter().position(|s| s.id == *target) else { return Response::NotFound };
+                let session = SessionView { state: SessionState::Exited, ..self.look.sessions.remove(at) };
+                Response::Session { session: Box::new(session) }
+            }
+            Request::Rename { .. } => Response::Session { session: Box::new(self.look.sessions[0].clone()) },
             Request::Teams => match &self.relay {
                 Some(error) => Response::RelayRefused { error: error.clone() },
                 None => Response::Teams {
@@ -396,6 +415,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_ask: false,
         goes_on: false,
         refuse_one: None,
+        going: Some(Vec::new()),
         unreadable: None,
         look: Look { contract: CONTRACT, ..Look::default() },
         asked: Vec::new(),

@@ -10,6 +10,7 @@ use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
 use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, SessionState};
 
@@ -137,7 +138,7 @@ fn the_pages_of_the_settings_can_be_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_end_of_a_program_and_the_offer_are_said(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+    let (mut fake, shell, cx) = at_work_with(Settings { goes_on: false, ..Settings::default() }, cx, |fake| {
         for session in fake.look.sessions.drain(..2) {
             let (state, program, continues) = (SessionState::Lost, Some("claude".into()), Some(Continues::Yes));
             fake.ended.push(SessionView { state, program, continues, left: true, ..session });

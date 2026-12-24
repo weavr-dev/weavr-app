@@ -789,7 +789,7 @@ impl Shell {
             Overlay::Menu { title, .. } => (title.clone(), t(cx, "pane.menu")),
             Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
-            Overlay::Close { names, .. } => (tf(cx, "close.title", &[("name", names)]), t(cx, "close.what")),
+            Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
             Overlay::Questions(_) => title("questions.title"),
@@ -822,7 +822,7 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
-            Overlay::Close { spot, part, names } => high(40., named(over(self.draw_close(spot, *part, names, cx), cx))),
+            Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Settings(page) => {

@@ -15,8 +15,9 @@ use weavr_app_model::unsent::Begun;
 use weavr_client::{Request, Response};
 use weavr_types::Tab;
 
-use super::closing::{Part, Spot};
+use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
+use super::going_on::GOES_ON;
 use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::Stops;
@@ -68,7 +69,7 @@ impl MenuItem {
         match command {
             Command::Paste | Command::Find => 1,
             Command::SplitRight | Command::SplitBelow | Command::Alone | Command::MoveTab(_) => 3,
-            Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
+            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
             _ => 2,
         }
     }
@@ -159,12 +160,8 @@ pub enum Overlay {
     },
     Questions(QuestionsPanel),
     Share(Form),
-    /// A tab or pane with agents that ended and could go on.
-    Close {
-        spot: Spot,
-        part: Part,
-        names: String,
-    },
+    /// A tab or pane in which something goes on, or could go on.
+    Close(Box<Leaving>),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -275,9 +272,12 @@ impl Shell {
                 Command::SplitRight,
                 Command::SplitBelow,
                 Command::Alone,
+                Command::ToBackground,
+                // It asks first where something would be lost.
                 Command::ClosePane,
-                Command::EndProgram,
             ]);
+            // There closing ends nothing.
+            commands.extend((self.look.contract < GOES_ON).then_some(Command::EndProgram));
         } else {
             commands.retain(|command| *command == Command::Find);
             commands.extend([Command::Pin, Command::ClosePane]);

@@ -8,7 +8,7 @@ use weavr_app_model::panes;
 use weavr_types::workspace_key;
 
 use super::closing::{Part, Spot};
-use super::shell::{Shell, in_front};
+use super::shell::{MESSAGE_SHOWN, Shell, in_front};
 use super::style::{t, tf};
 
 #[derive(Default)]
@@ -43,6 +43,8 @@ pub struct Held {
 pub enum Offer {
     Open(PathBuf),
     Close(Spot, Part),
+    /// Closed a moment ago, by its number.
+    TakeBack(u64),
 }
 
 impl Shell {
@@ -175,11 +177,7 @@ impl Shell {
     }
 
     fn offer(&mut self, text: SharedString, offer: Offer, cx: &mut Context<Self>) {
-        self.messages.retain(|m| m.offer.as_ref() != Some(&offer));
-        self.say(text, None, false, cx);
-        if let Some(message) = self.messages.first_mut() {
-            message.offer = Some(offer);
-        }
+        self.say_and_offer(text, offer, MESSAGE_SHOWN, cx);
     }
 
     pub fn offer_to_close(&mut self, spot: Spot, part: Part, names: &str, cx: &mut Context<Self>) {
@@ -196,6 +194,7 @@ impl Shell {
             }
             Offer::Close(spot, Part::Tab) => self.close_tab_of(spot, window, cx),
             Offer::Close(spot, Part::Pane) => self.close_pane_at(spot, window, cx),
+            Offer::TakeBack(number) => self.take_back(Some(number), window, cx),
         }
     }
 }

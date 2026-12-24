@@ -30,9 +30,9 @@ fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn closing_a_pane_leaves_its_program_running(cx: &mut TestAppContext) {
+fn a_program_in_the_background_runs_on(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    cx.simulate_keystrokes("ctrl-shift-w");
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToBackground, window, cx));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
     assert_eq!(fake.layout(API).tabs[0].focus, weavr_app_model::panes::tab_of(fake.layout(API), &id(2)).unwrap().1);

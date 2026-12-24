@@ -12,7 +12,7 @@ use serde_json::json;
 use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
-use weavr_app::ui::closing::Part;
+use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
@@ -22,7 +22,7 @@ use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
-use weavr_types::{Continues, PaneId, SessionState};
+use weavr_types::{Continues, PaneId, SessionState, Stage};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
@@ -48,7 +48,17 @@ const WINDOWS: [(&str, Open); 17] = [
     }),
     ("close", |s, window, cx| {
         let (spot, names) = (s.spot_of_tab(0).unwrap(), "api, checkout, payments".into());
-        s.open_overlay(Overlay::Close { spot, part: Part::Tab, names }, window, cx)
+        let going = |what: &str, stage| weavr_client::GoingOnView {
+            session_id: String::new(),
+            alias: "api".into(),
+            what: what.into(),
+            stage: Some(stage),
+            agent: true,
+        };
+        let going = [going("Claude Code", Stage::Working), going("", Stage::Idle), going("OpenCode", Stage::Idle)];
+        let lines = going.iter().map(|one| s.going_line(one, cx)).collect();
+        let leaving = Leaving { spot, part: Part::Tab, names, lines, running: vec![id(1)] };
+        s.open_overlay(Overlay::Close(Box::new(leaving)), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
@@ -174,7 +184,8 @@ fn look_at_teaching(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut T
 /// Two agents that ended with the service, side by side: three buttons below each.
 fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
     let scale = room.scale;
-    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+    let settings = Settings { language: Some(room.lang), goes_on: false, ..Settings::default() };
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
         for (session, how) in fake.look.sessions.drain(..2).zip([Continues::Yes, Continues::Choose]) {
             let state = SessionState::Lost;
             let (program, continues) = (Some("claude".into()), Some(how));
@@ -286,6 +297,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         running: "0.1.0+aaaaaaa".into(),
         installed: Some("0.1.0+bbbbbbb".into()),
         available: Some("0.1.0+ccccccc".into()),
+        app_available: None,
         checked_at_ms: now_ms(),
         problem: None,
         app: Some("0.1.0+ddddddd".into()),
@@ -363,10 +375,16 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         press(cx, "down");
     }
     shell.update_in(cx, |s, window, cx| {
-        let of_a_tab = [Command::RenameTab, Command::MoveTab(Side::Left), Command::MoveTab(Side::Right), Command::CloseTab];
+        let of_a_tab = [
+            Command::RenameTab,
+            Command::MoveTab(Side::Left),
+            Command::MoveTab(Side::Right),
+            Command::ToBackground,
+            Command::CloseTab,
+        ];
         s.open_menu(of_a_tab.map(MenuItem::Run).into(), corner, window, cx);
     });
-    for row in 0..4 {
+    for row in 0..5 {
         room.look(&format!("menu of a tab, row {row}"), cx);
         press(cx, "down");
     }

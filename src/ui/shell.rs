@@ -26,7 +26,7 @@ use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
-use super::closing::Spot;
+use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
 use super::field::Field;
 use super::keyboard::{Keyboard, Offer};
@@ -51,7 +51,7 @@ const TALL_BAND_HEIGHT: f32 = 96.;
 const TIGHT: f32 = 560.;
 /// Narrower than this the column hides by itself and opens over the terminals.
 const COLUMN_FROM: f32 = 860.;
-const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
+pub const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
 const FAILURE_SHOWN: Duration = Duration::from_secs(12);
 
 pub enum Service {
@@ -197,6 +197,7 @@ pub struct Shell {
     pub teaching: super::teaching::Teaching,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
+    pub closings: super::closing::Closings,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
     going_to: Option<(String, String)>,
@@ -415,6 +416,7 @@ impl Shell {
             start_again: None,
             teaching: Default::default(),
             offering: false,
+            closings: Default::default(),
             wanted,
             going_to: None,
             on_its_way: Vec::new(),
@@ -513,7 +515,7 @@ impl Shell {
             }
         }
         let runs: HashSet<String> = self.terminals.iter().map(|t| t.id.clone()).collect();
-        self.watch.only(|id| runs.contains(id));
+        self.watch.only(|id| runs.contains(id) || self.closings.has(id));
         // At once, for the computer may go off.
         let done = self.watch.done();
         if done != self.done {
@@ -533,8 +535,12 @@ impl Shell {
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
         self.views.retain(|id, _| running.contains(id.as_str()) || shown.contains(id));
         self.tell_views(cx);
-        let kept: HashSet<String> =
-            self.known.keys().filter(|id| running.contains(id.as_str()) || self.has_a_tab(id)).cloned().collect();
+        let kept: HashSet<String> = self
+            .known
+            .keys()
+            .filter(|id| running.contains(id.as_str()) || self.has_a_tab(id) || self.closings.has(id))
+            .cloned()
+            .collect();
         self.known.retain(|id, _| kept.contains(id));
     }
 
@@ -548,7 +554,8 @@ impl Shell {
         self.shares = Shares::new(&self.look.shares, now_ms());
         let layout = self.open.as_ref().map(|o| &o.layout);
         let place = |s: &SessionView| self.layout_of(&workspace_key(&s.workspace)).and_then(|l| panes::tab_of(l, &s.id));
-        let running = self.look.sessions.iter().filter(|s| s.state == SessionState::Running);
+        let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
+        let running = self.look.sessions.iter().filter(there);
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
@@ -568,7 +575,10 @@ impl Shell {
                 pinned_from: None,
             })
             .collect();
-        self.agent_names = names::of_agents(&self.agent_names, &self.terminals);
+        // A tab whose program ended by itself keeps the name it had.
+        let mut kept = self.agent_names.clone();
+        kept.retain(|id, _| self.terminal(id).is_none() && self.has_a_tab(id));
+        self.agent_names = names::of_agents(&self.agent_names, &self.terminals, &kept);
         for terminal in &mut self.terminals {
             terminal.agent_name = self.agent_names.get(&terminal.id).cloned();
         }
@@ -626,12 +636,13 @@ impl Shell {
 
     /// What it is called on the screen where there is little room.
     pub fn shown_name(&self, id: &str) -> Option<String> {
-        self.terminal(id).map(|t| t.short_name().to_owned()).or_else(|| self.terminal_name(id))
+        let kept = || self.agent_names.get(id).cloned().or_else(|| self.terminal_name(id));
+        self.terminal(id).map(|t| t.short_name().to_owned()).or_else(kept)
     }
 
     /// And where there is more.
     pub fn full_name(&self, id: &str) -> Option<String> {
-        self.terminal(id).map(Terminal::full_name).or_else(|| self.terminal_name(id))
+        self.terminal(id).map(Terminal::full_name).or_else(|| self.shown_name(id))
     }
 
     /// The words for a command, about this terminal. What has ended keeps nothing running.
@@ -822,14 +833,29 @@ impl Shell {
     }
 
     pub fn say(&mut self, text: SharedString, about: Option<String>, failure: bool, cx: &mut Context<Self>) {
-        self.next_message += 1;
-        let id = self.next_message;
         // One line for each terminal, three in all.
         self.messages.retain(|m| about.is_none() || m.about != about);
-        self.messages.insert(0, Message { id, text, about, offer: None, failure });
+        let time = if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN };
+        self.show_message(Message { id: 0, text, about, offer: None, failure }, time, cx);
+    }
+
+    /// A message that does something when it is clicked.
+    pub fn say_and_offer(&mut self, text: SharedString, offer: Offer, time: Duration, cx: &mut Context<Self>) {
+        self.forget_offer(&offer);
+        self.show_message(Message { id: 0, text, about: None, offer: Some(offer), failure: false }, time, cx);
+    }
+
+    pub fn forget_offer(&mut self, offer: &Offer) {
+        self.messages.retain(|m| m.offer.as_ref() != Some(offer));
+    }
+
+    fn show_message(&mut self, message: Message, time: Duration, cx: &mut Context<Self>) {
+        self.next_message += 1;
+        let id = self.next_message;
+        self.messages.insert(0, Message { id, ..message });
         self.messages.truncate(3);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN }).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |this, cx| this.dismiss(id, cx));
         })
         .detach();
@@ -984,6 +1010,9 @@ impl Shell {
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;
+        if self.open.as_ref().is_some_and(|open| open.key != key) {
+            self.end_what_was_closed(window, cx);
+        }
         self.open = Some(Open { path, key, layout });
         let there = goes || self.keep_pane(&held);
         if let Some(id) = going_to.filter(|_| goes) {
@@ -1339,10 +1368,6 @@ impl Shell {
     }
 
     /// Ends the program in a terminal; the question was asked before.
-    pub fn end_program(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Request::Terminate { target: id }, window, cx, |_, _, _, _| {});
-    }
-
     // ---- settings ----
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
@@ -1500,6 +1525,7 @@ impl Shell {
         let needs = TABLE.iter().find(|e| e.command == command).map_or(Needs::Nothing, |e| e.needs);
         match needs {
             _ if command == Command::ContinueAll => self.some_left(),
+            _ if command == Command::TakeBack => self.can_take_back(),
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
             Needs::Nothing => command != Command::CutBrowsers || self.remote().is_some_and(|r| r.on),
@@ -1555,6 +1581,7 @@ impl Shell {
             }
             Command::CloseEndedTabs => self.close_ended_tabs(window, cx),
             Command::ContinueAll => self.continue_all(window, cx),
+            Command::TakeBack => self.take_back(None, window, cx),
             Command::NextTab => self.turn_tab(1, window, cx),
             Command::PreviousTab => self.turn_tab(-1, window, cx),
             Command::GoToTab(n) => self.go_to_tab(usize::from(n), window, cx),
@@ -1610,6 +1637,11 @@ impl Shell {
             Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::ToBackground => {
+                if let Some(spot) = self.spot_of(id) {
+                    self.close_now(&spot, Part::Pane, window, cx);
+                }
+            }
             Command::Find => self.open_find(id, window, cx),
             Command::Copy | Command::Paste => {
                 if let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) {
@@ -1647,6 +1679,7 @@ impl Shell {
                     self.put_tab(from, to, window, cx);
                 }
             }
+            Command::ToBackground => self.close_now(&spot, Part::Tab, window, cx),
             _ => self.close_tab_of(spot, window, cx),
         }
     }

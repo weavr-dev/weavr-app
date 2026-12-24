@@ -324,7 +324,7 @@ fn picture(command: Command) -> &'static str {
         Command::Settings => "settings",
         Command::ToggleColumn | Command::FocusTree => "column",
         Command::CutBrowsers => "browser",
-        Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => "close",
+        Command::ClosePane | Command::CloseTab | Command::ToBackground | Command::CloseEndedTabs | Command::EndProgram => "close",
         _ => "right",
     }
 }

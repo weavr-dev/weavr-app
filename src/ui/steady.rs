@@ -25,7 +25,7 @@ impl Shell {
                 let team = self.desk.team().map(|team| &team.id);
                 now.insert("share", format!("{window} {team:?} {} {:?}", form.moved, held()));
             }
-            Some(Overlay::End { .. } | Overlay::Close { .. } | Overlay::Forget { .. } | Overlay::LogOut) => {
+            Some(Overlay::End { .. } | Overlay::Close(_) | Overlay::Forget { .. } | Overlay::LogOut) => {
                 now.insert("sure", window.to_string());
             }
             Some(Overlay::Dialog(_)) => {

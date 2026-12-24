@@ -138,7 +138,16 @@ impl Shell {
     }
 
     fn draw_terminals(&self, cx: &mut Context<Self>) -> Div {
-        div().child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
+        let asks = self.settings.ask_before_closing;
+        let ways = [(false, "terminals.close_at_once"), (true, "terminals.close_asks")];
+        let ways = ways.map(|(v, key)| (t(cx, key), asks == v, v)).to_vec();
+        let ways = segments("closing", ways, cx, |this, v, window, cx| this.set(window, cx, |s| s.ask_before_closing = v));
+        div().child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx)).child(setting(
+            "terminals.closing",
+            "terminals.closing_hint",
+            ways,
+            cx,
+        ))
     }
 
     fn draw_alerts(&self, cx: &mut Context<Self>) -> Div {

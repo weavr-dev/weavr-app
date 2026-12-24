@@ -1,16 +1,23 @@
-//! Closing tabs and panes. What runs goes on; of an agent that ended and could go on with its
-//! conversation, the service forgets how, so that is asked first.
-use gpui::{Context, Window};
+//! Closing tabs and panes (`session-10`, 2.2). What nobody misses ends with them, after some
+//! seconds in which it can be taken back. Where something goes on a question comes first, and
+//! for an agent that ended and could go on with its conversation: the service forgets how.
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui::{Context, SharedString, Window};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
-use weavr_client::SessionView;
-use weavr_types::PaneId;
+use weavr_client::{GoingOnView, Request, Response, SessionView};
+use weavr_types::{PaneId, SessionId, Stage, Tab};
 
-use super::going_on::STARTS_AGAIN;
-use super::keyboard::Held;
+use super::going_on::{GOES_ON, STARTS_AGAIN};
+use super::keyboard::{Held, Offer};
 use super::overlay::Overlay;
 use super::shell::Shell;
-use super::style::tf;
+use super::style::{t, tf};
+
+/// How long it can be taken back; the programs run on until then.
+pub const TAKE_BACK: Duration = Duration::from_secs(8);
 
 /// A tab or a pane that is still the same one when the tabs have changed meanwhile, here or in the
 /// terminal interface.
@@ -30,6 +37,44 @@ impl Spot {
 pub enum Part {
     Tab,
     Pane,
+}
+
+/// What the question before closing is about.
+pub struct Leaving {
+    pub spot: Spot,
+    pub part: Part,
+    pub names: String,
+    pub lines: Vec<SharedString>,
+    /// What would end; none when nothing runs in it.
+    pub running: Vec<String>,
+}
+
+/// Closed a moment ago; its programs still run.
+struct Closed {
+    number: u64,
+    sessions: Vec<String>,
+    /// Where it was, unless the tabs came from somewhere else since.
+    place: Option<(usize, Tab)>,
+}
+
+#[derive(Default)]
+pub struct Closings {
+    last: u64,
+    closed: Vec<Closed>,
+    /// Asked to end. The service may still list them for a moment.
+    ended: HashSet<String>,
+}
+
+impl Closings {
+    /// Whether a terminal is gone for the person already.
+    pub fn has(&self, id: &str) -> bool {
+        self.ended.contains(id) || self.closed.iter().any(|closed| closed.sessions.iter().any(|one| one == id))
+    }
+
+    /// The tabs are not the ones it was closed in.
+    pub fn forget_places(&mut self) {
+        self.closed.iter_mut().for_each(|closed| closed.place = None);
+    }
 }
 
 impl Shell {
@@ -73,27 +118,27 @@ impl Shell {
     /// The pane with the focus.
     pub fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of_focus() {
-            self.close(spot, Part::Pane, None, window, cx);
+            self.close(spot, Part::Pane, window, cx);
         }
     }
 
     pub fn close_pane_of(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of(id) {
-            self.close(spot, Part::Pane, None, window, cx);
+            self.close(spot, Part::Pane, window, cx);
         }
     }
 
     pub fn close_pane_at(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(spot, Part::Pane, None, window, cx);
+        self.close(spot, Part::Pane, window, cx);
     }
 
     pub fn close_tab_of(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(spot, Part::Tab, None, window, cx);
+        self.close(spot, Part::Tab, window, cx);
     }
 
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spot) = self.spot_of_tab(index) {
-            self.close(spot, Part::Tab, None, window, cx);
+            self.close(spot, Part::Tab, window, cx);
         }
     }
 
@@ -106,39 +151,253 @@ impl Shell {
             .collect()
     }
 
-    /// `asked`: the service was asked what is known of those that ended, when so much was typed.
-    fn close(&mut self, spot: Spot, part: Part, asked: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        let ended: Vec<String> = self.inside(&spot, part).into_iter().filter(|id| self.has_ended(id)).collect();
+    /// The person closes it. The service says first what it knows of those that ended, and in
+    /// which of the others something goes on.
+    fn close(&mut self, spot: Spot, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         let unknown = |id: &String| self.known.get(id).is_some_and(|s: &SessionView| s.continues.is_none());
-        if asked.is_none() && self.look.contract >= STARTS_AGAIN && ended.iter().any(unknown) {
-            let typed = Some(self.typed());
-            return self.learn_ended(window, cx, move |this, window, cx| this.close(spot, part, typed, window, cx));
+        let ended = self.inside(&spot, part).into_iter().filter(|id| self.has_ended(id));
+        if self.look.contract >= STARTS_AGAIN && ended.into_iter().any(|id| unknown(&id)) {
+            let asked = Some((self.typed(), self.opened));
+            return self.learn_ended(window, cx, move |this, window, cx| this.ask_what_goes_on(spot, part, asked, window, cx));
         }
-        // The person is in the middle of a line: nothing opens over it and nothing goes from under it.
-        if asked.is_some_and(|typed| typed != self.typed()) {
-            let names: Vec<String> = ended.iter().filter_map(|id| self.terminal_name(id)).collect();
-            return self.offer_to_close(spot, part, &names.join(", "), cx);
-        }
-        let agents: Vec<String> =
-            ended.iter().filter(|id| self.goes_on(id).is_some()).filter_map(|id| self.terminal_name(id)).collect();
-        if agents.is_empty() {
-            return self.close_now(&spot, part, window, cx);
-        }
-        self.open_overlay(Overlay::Close { spot, part, names: agents.join(", ") }, window, cx);
+        self.ask_what_goes_on(spot, part, None, window, cx);
     }
 
+    /// `asked`: how much was typed and how many windows were opened when the service was asked.
+    fn ask_what_goes_on(
+        &mut self,
+        spot: Spot,
+        part: Part,
+        asked: Option<(u64, u64)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let running = self.running_in(&spot, part);
+        if running.is_empty() || self.look.contract < GOES_ON {
+            return self.close_or_ask(spot, part, asked, running, Some(Vec::new()), window, cx);
+        }
+        let asked = asked.or(Some((self.typed(), self.opened)));
+        self.try_ask(Request::GoingOn { sessions: running.clone() }, window, cx, move |this, reply, window, cx| {
+            let going = if let Ok(Response::GoingOn { sessions }) = reply { Some(sessions) } else { None };
+            this.close_or_ask(spot, part, asked, running, going, window, cx);
+        });
+    }
+
+    /// `going`: in which of `running` something goes on; `None` when that cannot be told.
+    #[allow(clippy::too_many_arguments)]
+    fn close_or_ask(
+        &mut self,
+        spot: Spot,
+        part: Part,
+        asked: Option<(u64, u64)>,
+        running: Vec<String>,
+        going: Option<Vec<GoingOnView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = self.inside(&spot, part);
+        let names = self.names_of(&inside);
+        // The person is in the middle of a line: nothing opens over it and nothing goes from under it.
+        if asked.is_some_and(|(typed, _)| typed != self.typed()) {
+            return self.offer_to_close(spot, part, &names, cx);
+        }
+        // Closed by the click before this one, or changed elsewhere, or the person is at something else.
+        if self.running_in(&spot, part) != running || asked.is_some_and(|(_, opened)| opened != self.opened) {
+            return;
+        }
+        let forgets: Vec<String> = inside.iter().filter(|id| self.has_ended(id) && self.goes_on(id).is_some()).cloned().collect();
+        let asks = !running.is_empty() && self.settings.ask_before_closing;
+        if forgets.is_empty() && !asks && going.as_ref().is_some_and(Vec::is_empty) {
+            // An older service cannot tell what goes on: with it closing ends nothing.
+            if running.is_empty() || self.look.contract < GOES_ON {
+                return self.close_now(&spot, part, window, cx);
+            }
+            return self.close_for_now(&spot, part, running, names, window, cx);
+        }
+        // An older service leaves running what runs.
+        let running = if self.look.contract < GOES_ON { Vec::new() } else { running };
+        let names = if running.is_empty() { self.names_of(&forgets) } else { names };
+        let mut lines: Vec<SharedString> = match &going {
+            _ if running.is_empty() => Vec::new(),
+            None => vec![t(cx, "close.unknown")],
+            Some(going) if going.is_empty() => vec![t(cx, "close.ask")],
+            Some(going) => going.iter().map(|one| self.going_line(one, cx)).collect(),
+        };
+        if !forgets.is_empty() {
+            lines.push(t(cx, "close.what"));
+        }
+        self.open_overlay(Overlay::Close(Box::new(Leaving { spot, part, names, lines, running })), window, cx);
+    }
+
+    /// Such as `api: Claude Code is working.`
+    pub fn going_line(&self, one: &GoingOnView, cx: &gpui::App) -> SharedString {
+        let key = match (&one.stage, one.what.is_empty()) {
+            (_, true) => "going.unknown",
+            (Some(Stage::Waiting), _) => "going.waits",
+            (Some(Stage::Idle), _) => "going.background",
+            _ if one.agent => "going.works",
+            _ => "going.runs",
+        };
+        let name = self.full_name(&one.session_id).unwrap_or_else(|| one.alias.clone());
+        tf(cx, key, &[("name", &name), ("what", &one.what)])
+    }
+
+    fn running_in(&self, spot: &Spot, part: Part) -> Vec<String> {
+        self.inside(spot, part).into_iter().filter(|id| self.terminal(id).is_some()).collect()
+    }
+
+    fn names_of(&self, ids: &[String]) -> String {
+        ids.iter().filter_map(|id| self.full_name(id)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Takes the tab or the pane away; the programs in it run on.
+    fn take_away(&mut self, spot: &Spot, part: Part) {
+        let index = self.tab_at(spot);
+        if let (Some(index), Some(open)) = (index, &mut self.open) {
+            match (part, spot.panes.first()) {
+                (Part::Pane, Some(pane)) => open.layout.close(*pane),
+                _ => open.layout.close_tab(index),
+            };
+        }
+    }
+
+    /// Closes it and ends nothing.
     pub fn close_now(&mut self, spot: &Spot, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         // Closed by the click before this one, or elsewhere.
-        let Some(index) = self.tab_at(spot) else { return };
+        if self.tab_at(spot).is_none() {
+            return;
+        }
         let inside = self.inside(spot, part);
-        let running = inside.iter().find_map(|id| self.terminal(id)).map(|t| t.full_name());
-        let Some(open) = &mut self.open else { return };
-        match (part, spot.panes.first()) {
-            (Part::Pane, Some(pane)) => open.layout.close(*pane),
-            _ => open.layout.close_tab(index),
-        };
+        let running = Some(self.names_of(&self.running_in(spot, part))).filter(|names| !names.is_empty());
+        self.take_away(spot, part);
         let view = inside.into_iter().next().filter(|_| part == Part::Pane);
         self.after_closing(running, view, None, window, cx);
+    }
+
+    /// Ends all of it after the question; only what that was about.
+    pub fn end_and_close(&mut self, leaving: &Leaving, window: &mut Window, cx: &mut Context<Self>) {
+        let Leaving { spot, part, running, .. } = leaving;
+        if self.running_in(spot, *part) != *running {
+            return self.close(spot.clone(), *part, window, cx);
+        }
+        for id in running {
+            self.terminate(id.clone(), window, cx);
+        }
+        self.close_now(spot, *part, window, cx);
+    }
+
+    /// Ends the program in a terminal, for good: its pane goes with it, wherever that is.
+    pub fn end_program(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Whoever is in another terminal stays there.
+        let held = (self.current().as_ref() != Some(&id)).then(|| self.held(window, cx));
+        self.terminate(id.clone(), window, cx);
+        if let Some(spot) = self.spot_of(&id) {
+            self.take_away(&spot, Part::Pane);
+            self.after_closing(None, Some(id), held, window, cx);
+        } else {
+            self.take_from_others(&id, window, cx);
+        }
+    }
+
+    /// From now on no list has it, unless the service refuses to end it.
+    fn terminate(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.closings.ended.insert(id.clone());
+        self.refresh(window);
+        self.try_ask(Request::Terminate { target: id.clone() }, window, cx, move |this, reply, window, cx| {
+            // It had ended by itself a moment before.
+            let Some(code) = reply.err().filter(|code| code != "not_found") else { return };
+            this.closings.ended.remove(&id);
+            this.refresh(window);
+            this.say_refusal(&code, cx);
+        });
+    }
+
+    // ---- taking it back ----
+
+    /// Closes what is idle. It ends only after a time in which it can be taken back.
+    fn close_for_now(
+        &mut self,
+        spot: &Spot,
+        part: Part,
+        running: Vec<String>,
+        names: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_at(spot) else { return };
+        let Some(tab) = self.open.as_ref().and_then(|open| open.layout.tabs.get(index)).cloned() else { return };
+        self.closings.last += 1;
+        let number = self.closings.last;
+        self.closings.closed.push(Closed { number, sessions: running.clone(), place: Some((index, tab)) });
+        self.take_away(spot, part);
+        let view = running.into_iter().next().filter(|_| part == Part::Pane);
+        self.after_closing(None, view, None, window, cx);
+        self.say_and_offer(tf(cx, "told.closed", &[("name", &names)]), Offer::TakeBack(number), TAKE_BACK, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TAKE_BACK).await;
+            let _ = this.update_in(cx, |this, window, cx| this.closed_for_good(number, window, cx));
+        })
+        .detach();
+    }
+
+    /// Those in which something began in the last moment go on; the others end.
+    fn closed_for_good(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.closings.closed.iter().position(|closed| closed.number == number) else { return };
+        let sessions = self.closings.closed.remove(at).sessions;
+        self.forget_offer(&Offer::TakeBack(number));
+        self.closings.ended.extend(sessions.iter().cloned());
+        self.try_ask(Request::GoingOn { sessions: sessions.clone() }, window, cx, move |this, reply, window, cx| {
+            let going = if let Ok(Response::GoingOn { sessions }) = reply { Some(sessions) } else { None };
+            for id in sessions {
+                if going.as_ref().is_some_and(|going| going.iter().all(|one| one.session_id != id)) {
+                    this.terminate(id, window, cx);
+                    continue;
+                }
+                this.closings.ended.remove(&id);
+                this.refresh(window);
+                if let Some(name) = this.terminal(&id).map(|terminal| terminal.full_name()) {
+                    this.say(tf(cx, "told.began", &[("name", &name)]), Some(id), false, cx);
+                }
+            }
+        });
+    }
+
+    /// Another workspace comes: nothing of this one can be taken back any more.
+    pub fn end_what_was_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all: Vec<u64> = self.closings.closed.iter().map(|closed| closed.number).collect();
+        for number in all {
+            self.closed_for_good(number, window, cx);
+        }
+    }
+
+    pub fn can_take_back(&self) -> bool {
+        !self.closings.closed.is_empty()
+    }
+
+    /// Brings back this one, or what was closed last.
+    pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = &mut self.closings.closed;
+        let at = match number {
+            Some(number) => closed.iter().position(|closed| closed.number == number),
+            None => closed.len().checked_sub(1),
+        };
+        let Some(closed) = at.map(|at| closed.remove(at)) else { return };
+        self.forget_offer(&Offer::TakeBack(closed.number));
+        let Some(open) = &mut self.open else { return };
+        match closed.place {
+            Some((index, tab)) => open.layout.put_back(index, tab),
+            None => {
+                for id in closed.sessions.iter().filter_map(|id| SessionId::parse(id).ok()) {
+                    let pane = open.layout.new_tab(&(open.layout.tabs.len() + 1).to_string());
+                    open.layout.assign(pane, id);
+                }
+            }
+        }
+        self.alone = None;
+        self.learn(self.look.sessions.clone());
+        self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.focus_terminal(window, cx);
     }
 
     /// `held`: what had the keyboard, if the person may have typed since.

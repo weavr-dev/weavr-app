@@ -162,6 +162,7 @@ impl Shell {
         let held = self.held(window, cx);
         let Some(open) = self.open.as_mut().filter(|o| o.key == key && o.layout != layout) else { return false };
         open.layout = layout;
+        self.closings.forget_places();
         self.alone = None;
         let there = self.keep_pane(&held);
         self.arrange(window, cx);
@@ -196,6 +197,20 @@ impl Shell {
             }
             Err(code) => this.say_refusal(&code, cx),
         });
+    }
+
+    /// Its pane goes from the tabs of a project that is not open.
+    pub fn take_from_others(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let has = |(key, layout): (&String, &Layout)| {
+            let pane = panes::tab_of(layout, id)?.1;
+            let path = self.projects().into_iter().find(|project| project.key == *key)?.folder;
+            Some((path, pane, layout.clone()))
+        };
+        let found = self.other_layouts().find_map(has);
+        if let Some((path, pane, mut layout)) = found {
+            layout.close(pane);
+            self.send_layout(path, layout, window, cx);
+        }
     }
 
     fn shows_ended(&self, cx: &Context<Self>) -> bool {
