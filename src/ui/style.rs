@@ -113,6 +113,7 @@ icons!(
     "people",
     "question",
     "shared",
+    "pin",
     "browser",
     "back",
     "terminal",

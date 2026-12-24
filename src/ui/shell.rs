@@ -554,6 +554,7 @@ impl Shell {
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
+                pinned_from: None,
             })
             .collect();
         self.agent_names = names::of_agents(&self.agent_names, &self.terminals);
@@ -626,6 +627,9 @@ impl Shell {
     pub fn command_words(&self, command: Command, about: Option<&str>, cx: &gpui::App) -> SharedString {
         if command == Command::ClosePane && about.is_some_and(|id| self.has_ended(id)) {
             return t(cx, "pane.close");
+        }
+        if command == Command::Pin && about.is_some_and(|id| self.is_pinned(id)) {
+            return t(cx, "cmd.unpin");
         }
         t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
     }
@@ -1271,11 +1275,13 @@ impl Shell {
             };
             let pane = pane.unwrap_or_else(|| layout.new_tab(&fresh.to_string()));
             layout.assign(pane, id.clone());
+            let mut replaced = None;
             if let Some(before) = before {
                 if held.terminal.as_ref() == Some(&before) {
                     held.terminal = Some(session.id.clone());
                 }
-                this.again.insert(before, id);
+                this.again.insert(before.clone(), id);
+                replaced = Some(before);
             }
             if goes && let Some((tab, pane)) = panes::tab_of(layout, &session.id) {
                 layout.active_tab = tab;
@@ -1286,6 +1292,9 @@ impl Shell {
             if front && !goes {
                 let words = tf(cx, "told.runs", &[("name", &session.alias)]);
                 this.say(words, Some(session.id.clone()), false, cx);
+            }
+            if let Some(before) = replaced {
+                this.pin_instead(&before, &session.id, cx);
             }
             this.learn(vec![(*session).clone()]);
             this.look.sessions.push(*session);
@@ -1570,7 +1579,7 @@ impl Shell {
 
     /// Does something to one terminal: that one, whatever has the keyboard or is in front by now.
     pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy);
+        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy | Command::Pin);
         if needs_it_running && self.terminal(id).is_none() {
             self.say(t(cx, "told.gone"), None, true, cx);
             return self.focus_terminal(window, cx);
@@ -1579,6 +1588,7 @@ impl Shell {
             Command::RenameTerminal => self.open_rename(id, window, cx),
             Command::Describe => self.open_describe(id, window, cx),
             Command::Share => self.open_share(id, window, cx),
+            Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
             Command::Find => self.open_find(id, window, cx),

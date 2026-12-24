@@ -252,15 +252,17 @@ impl Shell {
         // A terminal of another project, or without a tab, has no pane to do these in.
         let has_pane = self.spot_of(id).is_some();
         if !has_pane {
-            commands = vec![Command::RenameTerminal, Command::Describe, Command::Share, Command::EndProgram];
+            commands = vec![Command::RenameTerminal, Command::Describe, Command::Share, Command::Pin, Command::EndProgram];
             if self.terminal(id).is_none() {
-                return;
+                // It ended in another workspace: it is started again where its pane is.
+                commands = vec![Command::Pin];
             }
         } else if self.terminal(id).is_some() {
             commands.extend([
                 Command::RenameTerminal,
                 Command::Describe,
                 Command::Share,
+                Command::Pin,
                 Command::SplitRight,
                 Command::SplitBelow,
                 Command::Alone,
@@ -269,11 +271,12 @@ impl Shell {
             ]);
         } else {
             commands.retain(|command| *command == Command::Find);
-            commands.push(Command::ClosePane);
+            commands.extend([Command::Pin, Command::ClosePane]);
             commands.extend(Some(Command::CloseEndedTabs).filter(|c| self.possible(*c)));
         }
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
-        let ways = self.ways_on(id).into_iter().map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
+        let ways = self.ways_on(id).into_iter().filter(|_| has_pane);
+        let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
         let about = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned()));
         let mut items: Vec<_> = ways.chain(links.into_iter().map(MenuItem::Open)).chain(about).collect();
         items.sort_by_key(MenuItem::group);

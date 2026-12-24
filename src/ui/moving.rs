@@ -15,7 +15,7 @@ use weavr_client::Request;
 use weavr_types::{SplitHandle, workspace_key};
 
 use super::closing::Spot;
-use super::parts::cut;
+use super::parts::{cut, small};
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{c, t, theme, u};
 
@@ -25,6 +25,9 @@ const KEEPS_PLACES: u32 = 5;
 const A_CLICK: f32 = 5.;
 /// So far beside its row a thing can still be let go.
 const BESIDE: f32 = 40.;
+/// So much of the first workspace's heading still means the top of the list, while nothing is
+/// pinned there.
+const TOP: f32 = 10.;
 /// Near an end of a long row it is scrolled, a little with every step.
 const STEP: Duration = Duration::from_millis(16);
 const NEAR: f32 = 24.;
@@ -44,11 +47,16 @@ pub enum Thing {
     Tab(Spot),
     /// The rows of the column that stand for this tab.
     Row(Spot),
+    /// A terminal alone, by its id: one that is pinned, or that has no tab here.
+    Terminal(String),
     Project(String),
 }
 
+#[derive(Clone)]
 pub struct Carry {
     pub thing: Thing,
+    /// The terminal whose row was taken: it can go to the pinned ones.
+    terminal: Option<String>,
     name: SharedString,
     from: Point<Pixels>,
     at: Point<Pixels>,
@@ -70,21 +78,37 @@ struct Slot {
     to: f32,
 }
 
+/// What letting go does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// From which place to which.
+    Move(usize, usize),
+    /// To this place among the pinned ones.
+    Pin(usize),
+    Unpin,
+}
+
 impl Shell {
     // ---- with the mouse ----
 
     /// A press on something that can be moved. Until the mouse goes further it is a click.
     pub fn take(&mut self, thing: Thing, name: impl Into<SharedString>, at: Point<Pixels>) {
-        self.drag = Some(Grip::Thing(Carry { thing, name: name.into(), from: at, at, going: false }));
+        self.drag = Some(Grip::Thing(Carry { thing, terminal: None, name: name.into(), from: at, at, going: false }));
+    }
+
+    /// The same for the row of a terminal in the column.
+    pub fn take_row(&mut self, id: String, thing: Thing, name: impl Into<SharedString>, at: Point<Pixels>) {
+        self.drag = Some(Grip::Thing(Carry { thing, terminal: Some(id), name: name.into(), from: at, at, going: false }));
     }
 
     pub fn is_carried(&self, thing: &Thing) -> bool {
         matches!(&self.drag, Some(Grip::Thing(carry)) if carry.going && carry.thing == *thing)
     }
 
-    /// Whether a row of this project goes with what is carried.
-    pub fn goes_along(&self, thing: Option<&Thing>, project: &str) -> bool {
-        thing.is_some_and(|thing| self.is_carried(thing)) || self.is_carried(&Thing::Project(project.to_owned()))
+    /// Whether the row of this terminal goes with what is carried: its tab, or its project where
+    /// it stands below that.
+    pub fn goes_along(&self, thing: &Thing, project: &str, pinned: bool) -> bool {
+        self.is_carried(thing) || !pinned && self.is_carried(&Thing::Project(project.to_owned()))
     }
 
     /// The mouse moved with something in hand.
@@ -132,11 +156,13 @@ impl Shell {
             Some(Grip::Border(_)) => self.save_layout(window, cx),
             Some(Grip::Column(_) | Grip::Shares(_)) => self.save_settings(cx),
             Some(Grip::Thing(carry)) if carry.going => {
-                if let Some((from, to)) = self.goes_to(&carry, window).filter(|(from, to)| from != to) {
-                    match &carry.thing {
-                        Thing::Tab(_) | Thing::Row(..) => self.put_tab(from, to, window, cx),
-                        Thing::Project(key) => self.put_project(key, to, window, cx),
-                    }
+                let goal = self.goes_to(&carry, window);
+                match (goal, &carry.thing, &carry.terminal) {
+                    (Some(Goal::Pin(to)), _, Some(id)) => self.pin(id, to, window, cx),
+                    (Some(Goal::Unpin), _, Some(id)) => self.unpin(id, window, cx),
+                    (Some(Goal::Move(_, to)), Thing::Project(key), _) => self.put_project(key, to, window, cx),
+                    (Some(Goal::Move(from, to)), ..) => self.put_tab(from, to, window, cx),
+                    _ => {}
                 }
             }
             Some(Grip::Thing(_)) | None => return,
@@ -171,24 +197,33 @@ impl Shell {
                 };
                 (0..count).filter_map(one).collect()
             }
-            Thing::Row(..) | Thing::Project(_) => {
+            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) => {
                 let rows = self.tree_rows();
                 let moved = self.tree_scroll.offset().y;
                 let of_projects = matches!(thing, Thing::Project(_));
+                let of_pins = matches!(thing, Thing::Terminal(_));
                 let mut slots: Vec<Slot> = Vec::new();
-                let mut projects = 0;
+                let mut count = 0;
                 // What is below a row belongs to it.
                 let mut open = false;
                 for (i, row) in rows.iter().enumerate() {
                     let Some(b) = self.tree_scroll.bounds_for_item(i) else { break };
                     let (from, to) = (f32::from(b.top() + moved), f32::from(b.bottom() + moved));
                     let place = match row {
-                        Row::Project { .. } if of_projects => {
-                            projects += 1;
-                            Some(projects - 1)
+                        Row::Terminal(Terminal { pinned_from: Some(_), .. }) | Row::Ended(Ended { pinned_from: Some(_), .. })
+                            if of_pins =>
+                        {
+                            count += 1;
+                            Some(count - 1)
                         }
-                        Row::Terminal(Terminal { tab: Some(tab), .. }) | Row::Ended(Ended { tab: Some(tab), .. })
-                            if !of_projects =>
+                        Row::Project { .. } if of_pins => break,
+                        Row::Project { .. } if of_projects => {
+                            count += 1;
+                            Some(count - 1)
+                        }
+                        Row::Terminal(Terminal { tab: Some(tab), pinned_from: None, .. })
+                        | Row::Ended(Ended { tab: Some(tab), pinned_from: None, .. })
+                            if !of_projects && !of_pins =>
                         {
                             Some(*tab)
                         }
@@ -220,23 +255,66 @@ impl Shell {
         let (x, y) = (f32::from(carry.at.x), f32::from(carry.at.y));
         let along = match carry.thing {
             Thing::Tab(_) if y <= (TITLE_HEIGHT + BESIDE) * scale => x,
-            Thing::Row(..) | Thing::Project(_) if x <= (self.column_width(window) + BESIDE) * scale => y,
+            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (self.column_width(window) + BESIDE) * scale => y,
             _ => return None,
         };
         let middles: Vec<f32> = slots.iter().map(|slot| (slot.from + slot.to) / 2.).collect();
         Some(gap(&middles, along))
     }
 
-    /// From which place to which.
-    fn goes_to(&self, carry: &Carry, window: &Window) -> Option<(usize, usize)> {
+    /// Where the pinned ones end, or would begin.
+    fn pins_end(&self) -> Option<f32> {
+        let rows = self.tree_rows();
+        let first = rows.iter().position(|row| matches!(row, Row::Project { .. }))?;
+        let bounds = self.tree_scroll.bounds_for_item(first)?;
+        Some(f32::from(bounds.top() + self.tree_scroll.offset().y))
+    }
+
+    /// Whether a terminal is held over the pinned ones, or over the top of a list without any.
+    fn over_the_pins(&self, carry: &Carry, window: &Window) -> bool {
+        let scale = Self::scale(window);
+        let top = f32::from(self.tree_scroll.bounds().top()) - BESIDE * scale;
+        let more = if self.shown_pins().is_empty() { TOP * scale } else { 0. };
+        self.pins_end().is_some_and(|end| (top..end + more).contains(&f32::from(carry.at.y)))
+    }
+
+    /// `None`: letting go there changes nothing.
+    fn goes_to(&self, carry: &Carry, window: &Window) -> Option<Goal> {
+        if let Some(id) = &carry.terminal {
+            let pins = Thing::Terminal(id.clone());
+            let gap = self.gap_for(&Carry { thing: pins.clone(), ..carry.clone() }, &self.slots(&pins), window)?;
+            let from = self.shown_pins().iter().position(|one| one == id);
+            if self.over_the_pins(carry, window) {
+                let to = from.map_or(gap, |from| landing(from, gap));
+                return (from != Some(to)).then_some(Goal::Pin(to));
+            }
+            if from.is_some() {
+                return Some(Goal::Unpin);
+            }
+        }
         let slots = self.slots(&carry.thing);
         let gap = self.gap_for(carry, &slots, window)?;
         let from = match &carry.thing {
             Thing::Tab(spot) | Thing::Row(spot) => self.tab_at(spot)?,
             Thing::Project(key) => self.shown_projects().iter().position(|p| p.key == *key)?,
+            Thing::Terminal(_) => return None,
         };
         let before = slots.get(gap).map_or(slots.last()?.place + 1, |slot| slot.place);
-        Some((from, landing(from, before)))
+        let to = landing(from, before);
+        (from != to).then_some(Goal::Move(from, to))
+    }
+
+    /// Where along the row, or down the column, the line is drawn for it.
+    fn mark_at(&self, carry: &Carry, goal: Goal, window: &Window) -> Option<f32> {
+        let among = match (goal, &carry.terminal) {
+            (Goal::Unpin, _) => return None,
+            (Goal::Pin(_), Some(id)) => Thing::Terminal(id.clone()),
+            _ => carry.thing.clone(),
+        };
+        let slots = self.slots(&among);
+        let gap = self.gap_for(&Carry { thing: among, ..carry.clone() }, &slots, window)?;
+        let end = slots.last().map(|s| s.to).or_else(|| self.pins_end());
+        slots.get(gap).map(|s| s.from).or(end)
     }
 
     /// Over everything while something is carried: nothing below it is pointed at.
@@ -253,10 +331,13 @@ impl Shell {
             Grip::Column(_) => layer.cursor_col_resize(),
             Grip::Shares(_) => layer.cursor_row_resize(),
             Grip::Thing(carry) if carry.going => {
-                let goes = self.goes_to(carry, window).is_some_and(|(from, to)| from != to);
-                let slots = self.slots(&carry.thing);
-                let gap = self.gap_for(carry, &slots, window).filter(|_| goes);
-                let place = gap.and_then(|gap| slots.get(gap).map(|s| s.from).or(slots.last().map(|s| s.to)));
+                let goal = self.goes_to(carry, window);
+                let place = goal.and_then(|goal| self.mark_at(carry, goal, window));
+                let does = match goal {
+                    Some(Goal::Pin(_)) if carry.terminal.as_ref().is_some_and(|id| !self.is_pinned(id)) => Some("menu.pin"),
+                    Some(Goal::Unpin) => Some("menu.unpin"),
+                    _ => None,
+                };
                 let scale = Self::scale(window);
                 let mark = place.map(|along| {
                     let mark = div().absolute().bg(c(t_.accent)).rounded(u(2.)).debug_selector(|| "drop mark".into());
@@ -267,7 +348,8 @@ impl Shell {
                             .w(u(3.))
                             .h(u(TITLE_HEIGHT - 6.)),
                         _ => {
-                            let left = if matches!(carry.thing, Thing::Row(..)) { 26. } else { 8. };
+                            let among_rows = matches!(goal, Some(Goal::Pin(_))) || matches!(carry.thing, Thing::Row(..));
+                            let left = if among_rows { 26. } else { 8. };
                             let width = self.column_width(window) - left - 8.;
                             mark.top(px(along - 1.5 * scale)).left(u(left)).h(u(3.)).w(u(width))
                         }
@@ -285,7 +367,8 @@ impl Shell {
                     .border_color(c(t_.accent))
                     .rounded(u(5.))
                     .shadow_md()
-                    .child(cut(carry.name.clone()));
+                    .child(cut(carry.name.clone()))
+                    .children(does.map(|key| small(cx).child(cut(t(cx, key)))));
                 layer.cursor_grabbing().children(mark).child(name)
             }
             _ => return None,

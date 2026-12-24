@@ -317,6 +317,7 @@ fn picture(command: Command) -> &'static str {
         Command::Find => "find",
         Command::SplitRight | Command::SplitBelow | Command::Alone => "split",
         Command::Share => "shared",
+        Command::Pin => "pin",
         Command::OpenProject => "folder",
         Command::Questions => "question",
         Command::Settings => "settings",

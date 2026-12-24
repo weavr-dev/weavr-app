@@ -44,7 +44,7 @@ pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
 impl Shell {
     pub fn tree_rows(&self) -> Vec<Row> {
         let folded: HashSet<String> = self.settings.folded.iter().cloned().collect();
-        let mut rows = tree::rows(&self.projects(), &self.terminals, &self.ended(), &folded);
+        let mut rows = tree::rows(&self.projects(), &self.terminals, &self.ended(), &folded, &self.settings.pinned);
         let shares = self.their_shares();
         if !shares.is_empty() {
             let folded = folded.contains(GROUP);
@@ -251,7 +251,7 @@ impl Shell {
     /// One bar for each terminal in the order of the list below, `most` at most.
     pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
         let bars: Vec<_> =
-            tree::bars(&self.projects(), &self.terminals, most).iter().map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
+            tree::bars(&self.projects(), &self.terminals, &self.settings.pinned, most).iter().map(|t| (t.id.clone(), t.full_name(), t.mark)).collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
             div()
@@ -310,6 +310,7 @@ impl Shell {
         // Not the place in the list: rows come and go.
         let id = SharedString::from(row.id());
         match row {
+            Row::Pinned => self.draw_pins_heading(chosen, cx).into_any_element(),
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
@@ -406,8 +407,12 @@ impl Shell {
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
-        let place = (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab"));
-        let thing = self.row_in_tab(terminal.tab);
+        // Among the pinned ones its workspace is not above it.
+        let place = match &terminal.pinned_from {
+            Some(from) => Some(from.clone().into()),
+            None => (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab")),
+        };
+        let thing = self.row_thing(&terminal.id, terminal.tab);
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
         let state = terminal.mark.is_some().then(|| second.clone());
@@ -417,7 +422,7 @@ impl Shell {
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         tree_row(terminal.id.clone(), here, chosen, cx)
             .debug_selector(|| format!("row {}", terminal.id))
-            .when(self.goes_along(thing.as_ref(), &terminal.project), |d| d.opacity(0.4))
+            .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
             .child(sign(terminal.mark, 14., cx))
@@ -445,8 +450,8 @@ impl Shell {
                     }),
             )
             .when(terminal.shared, |d| d.child(icon("shared", 13., c(t_.accent))))
-            .children(place.map(|place| small(cx).flex_none().when(here, |d| d.text_color(c(t_.text))).child(wrap(place))))
-            .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
+            .children(place.map(|place| beside(place, here, cx)))
+            .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -466,13 +471,13 @@ impl Shell {
             None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
         };
         let said: [SharedString; 2] = [ended.name.clone().into(), word.clone()];
-        let (thing, taken_name) = (self.row_in_tab(ended.tab), ended.name.clone());
-        let (id, menu_for, ended_id) = (ended.id.clone(), ended.id.clone(), ended.id);
-        tree_row(ended_id, here, chosen, cx)
+        let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
+        let (id, menu_for, ended_for) = (ended.id.clone(), ended.id.clone(), ended.id.clone());
+        tree_row(ended.id, here, chosen, cx)
             .aria_label(said.join(", "))
             .h(u(42.))
             .text_color(c(if here { t_.text } else { t_.muted }))
-            .when(self.goes_along(thing.as_ref(), &ended.project), |d| d.opacity(0.4))
+            .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
             .child(icon("sign-quiet", 14., c(t_.muted)))
             .child(badge(&id, None, cx))
             .child(
@@ -487,7 +492,8 @@ impl Shell {
                             .child(cut(word)),
                     ),
             )
-            .on_mouse_down(MouseButton::Left, self.takes_row(thing, taken_name, cx))
+            .children(ended.pinned_from.map(|from| beside(from.into(), here, cx)))
+            .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -601,7 +607,7 @@ impl Shell {
                 }
             }
             ("left", Some(_)) => {
-                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Project { .. } | Row::TeamShares { .. }));
+                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Pinned | Row::Project { .. } | Row::TeamShares { .. }));
                 self.put_tree_at(up.unwrap_or(0), &rows);
             }
             ("enter", Some(Row::Project { project, .. })) => {
@@ -609,6 +615,7 @@ impl Shell {
                 self.round.end();
                 self.open_project(project.folder.clone(), window, cx);
             }
+            ("enter", Some(Row::Pinned)) => {}
             ("enter", Some(Row::TeamShares { .. })) => self.fold(GROUP, window, cx),
             ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
             (
@@ -640,6 +647,9 @@ impl Shell {
         };
         match row {
             Some(Row::Project { project, .. }) => self.move_project(&project.folder, side, window, cx),
+            Some(
+                Row::Terminal(Terminal { id, pinned_from: Some(_), .. }) | Row::Ended(Ended { id, pinned_from: Some(_), .. }),
+            ) => self.move_pin(&id.clone(), side, window, cx),
             Some(Row::Terminal(Terminal { tab: Some(tab), .. }) | Row::Ended(Ended { tab: Some(tab), .. })) => {
                 if let Some(to) = self.beside_tab(*tab, side) {
                     self.put_tab(*tab, to, window, cx);
@@ -650,23 +660,29 @@ impl Shell {
         true
     }
 
-    /// A row that is moved takes its tab with it; without one it has no place of its own.
-    fn row_in_tab(&self, tab: Option<usize>) -> Option<Thing> {
-        Some(Thing::Row(self.spot_of_tab(tab?)?))
+    /// A row that is moved takes its tab with it. One that is pinned, or has no tab here, goes
+    /// alone, and only to the pinned ones or away from them.
+    fn row_thing(&self, id: &str, tab: Option<usize>) -> Thing {
+        let spot = tab.filter(|_| !self.is_pinned(id)).and_then(|tab| self.spot_of_tab(tab));
+        spot.map_or_else(|| Thing::Terminal(id.to_owned()), Thing::Row)
     }
 
     fn takes_row(
         &self,
-        thing: Option<Thing>,
+        id: String,
+        thing: Thing,
         name: String,
         cx: &Context<Self>,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
         cx.listener(move |this, ev: &MouseDownEvent, _, _| {
-            if let Some(thing) = &thing {
-                this.take(thing.clone(), name.clone(), ev.position);
-            }
+            this.take_row(id.clone(), thing.clone(), name.clone(), ev.position);
         })
     }
+}
+
+/// What is said at the right end of a row. The name keeps the larger part.
+fn beside(words: SharedString, here: bool, cx: &gpui::App) -> Div {
+    small(cx).flex_none().max_w(gpui::relative(0.4)).when(here, |d| d.text_color(c(theme(cx).text))).child(cut(words))
 }
 
 /// At the left end of what is open or in front.

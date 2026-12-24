@@ -67,11 +67,11 @@ fn the_menu_is_short_and_in_groups(cx: &mut TestAppContext) {
     let top = |cx: &mut VisualTestContext, words: &str| {
         cx.debug_bounds(format!("cut {words}").leak()).unwrap_or_else(|| panic!("no {words}")).top()
     };
-    let rows = ["Rename…", "Say what it is for…", "Share…", "Split side by side", "Split top and bottom", "Show it alone"];
-    let rows = [&rows[..], &["Hide the pane", "the program keeps running", "End the program…"]].concat();
+    let rows = ["Rename…", "Say what it is for…", "Share…", "Pin to the top", "Split side by side", "Split top and bottom"];
+    let rows = [&rows[..], &["Show it alone", "Hide the pane", "the program keeps running", "End the program…"]].concat();
     let tops: Vec<_> = rows.iter().map(|words| top(cx, words)).collect();
     assert!(tops.is_sorted(), "{tops:?}");
-    assert!(there(cx, "menu line 3") && there(cx, "menu line 6") && !there(cx, "menu line 1"));
+    assert!(there(cx, "menu line 4") && there(cx, "menu line 7") && !there(cx, "menu line 1"));
     let (rename, split) = ("words Ctrl+Shift+R", "words Ctrl+Shift+D");
     assert!(there(cx, rename) && !there(cx, split));
     let at = cx.debug_bounds("cut Split side by side").unwrap().center();

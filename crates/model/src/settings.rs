@@ -44,6 +44,8 @@ pub struct Settings {
     pub project: Option<String>,
     /// Projects folded in the tree, by key.
     pub folded: Vec<String>,
+    /// The terminals at the top of the list, in their order.
+    pub pinned: Vec<String>,
     /// Agents that ended with the service and that nobody wants to continue all at once.
     pub not_continued: Vec<String>,
     /// Terminals whose agent finished, or was at work, when nobody had looked yet.
@@ -69,6 +71,7 @@ impl Default for Settings {
             last_start: None,
             project: None,
             folded: Vec::new(),
+            pinned: Vec::new(),
             not_continued: Vec::new(),
             unseen: Vec::new(),
             window: None,
@@ -101,6 +104,7 @@ impl Settings {
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);
+        take(&mut from, "pinned", &mut s.pinned);
         take(&mut from, "not_continued", &mut s.not_continued);
         take(&mut from, "unseen", &mut s.unseen);
         take(&mut from, "window", &mut s.window);

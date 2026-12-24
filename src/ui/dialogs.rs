@@ -261,6 +261,8 @@ impl Shell {
             Command::RenameTerminal | Command::RenameTab => ("menu.rename", None),
             Command::Describe => ("menu.describe", None),
             Command::Share => ("menu.share", None),
+            Command::Pin if about.is_some_and(|id| self.is_pinned(id)) => ("menu.unpin", None),
+            Command::Pin => ("menu.pin", None),
             Command::Find => ("menu.find", None),
             Command::Alone if self.alone.is_some() => ("menu.all_panes", None),
             Command::Alone => ("menu.alone", None),
