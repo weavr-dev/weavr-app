@@ -18,6 +18,7 @@ pub mod palette;
 pub mod parts;
 pub mod pins;
 pub mod questions_view;
+pub mod restarting;
 pub mod settings_view;
 pub mod share_view;
 pub mod shell;

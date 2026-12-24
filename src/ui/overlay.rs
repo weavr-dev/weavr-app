@@ -162,6 +162,8 @@ pub enum Overlay {
     Share(Form),
     /// A tab or pane in which something goes on, or could go on.
     Close(Box<Leaving>),
+    /// What goes on before Weavr starts again.
+    Restart(Vec<SharedString>),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -200,6 +202,8 @@ impl Shell {
         };
         if of_team {
             self.open_settings_page(Page::Team, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
+            self.open_settings_page(Page::Updates, window, cx);
         } else {
             self.close_overlay(window, cx);
         }

@@ -211,8 +211,10 @@ impl Fake {
             // What could be installed is only in the answer to a look.
             Request::UpdateStatus { look: true } => Response::Update(Box::new(self.newer.clone())),
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
-                Response::Update(Box::new(UpdateView { available: None, ..self.newer.clone() }))
+                Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
             _ => Response::Saved,
         }

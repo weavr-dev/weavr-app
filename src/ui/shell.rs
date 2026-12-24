@@ -192,6 +192,7 @@ pub struct Shell {
     /// Counts the windows over the terminals: which one a click or a reply belongs to.
     pub opened: u64,
     pub updates: Updates,
+    pub restarting: super::restarting::Restarting,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
     pub teaching: super::teaching::Teaching,
@@ -413,6 +414,7 @@ impl Shell {
             empty_moved: Cell::new(false),
             opened: 0,
             updates: Updates::default(),
+            restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
             offering: false,
@@ -437,8 +439,12 @@ impl Shell {
                     Service::Down(_, since) => *since,
                     Service::Starting => None,
                 };
-                self.service = Service::Down(trouble, since);
+                let again = self.is_restarting();
+                self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
+                if again {
+                    self.on_down_while_restarting(window, cx);
+                }
             }
             Update::Look(look) => {
                 let back = !matches!(self.service, Service::Up);
@@ -453,6 +459,7 @@ impl Shell {
                     let opens = self.next_project().map(|path| workspace_key(&path));
                     self.look_at_the_others(opens.as_deref(), window, cx);
                     self.come_back(window, cx);
+                    self.on_up_while_restarting(window, cx);
                 } else {
                     self.look_at_the_others(None, window, cx);
                 }
@@ -1367,7 +1374,6 @@ impl Shell {
         self.start(choice, place, window, cx);
     }
 
-    /// Ends the program in a terminal; the question was asked before.
     // ---- settings ----
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {

@@ -33,11 +33,11 @@ impl From<SharedString> for MenuWords {
 }
 
 /// The body of a small window of this width.
-fn body(width: f32) -> Div {
+pub fn body(width: f32) -> Div {
     div().w(u(width)).max_w_full().px(u(18.)).py(u(16.))
 }
 
-fn buttons() -> Div {
+pub fn buttons() -> Div {
     div().mt(u(16.)).flex().flex_wrap().justify_end().gap(u(8.))
 }
 

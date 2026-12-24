@@ -29,7 +29,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 8] =
     [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 17] = [
+const WINDOWS: [(&str, Open); 18] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -59,6 +59,17 @@ const WINDOWS: [(&str, Open); 17] = [
         let lines = going.iter().map(|one| s.going_line(one, cx)).collect();
         let leaving = Leaving { spot, part: Part::Tab, names, lines, running: vec![id(1)] };
         s.open_overlay(Overlay::Close(Box::new(leaving)), window, cx)
+    }),
+    ("restart", |s, window, cx| {
+        let going = weavr_client::GoingOnView {
+            session_id: String::new(),
+            alias: "payments-and-refunds".into(),
+            what: "Claude Code".into(),
+            stage: Some(Stage::Waiting),
+            agent: true,
+        };
+        let lines = s.before_restart(&[going.clone(), going], cx);
+        s.open_overlay(Overlay::Restart(lines), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
@@ -429,7 +440,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
         if page == Page::Updates {
-            assert!(click(cx, &Texts::new(room.lang).get("updates.look")));
+            let restart = format!("button {}", Texts::new(room.lang).get("updates.restart"));
+            assert!(cx.debug_bounds(restart.leak()).is_some());
+            fake.newer.installed = None;
+            shell.update(cx, |s, _| s.updates.app = None);
+            shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+            fake.run(cx);
+            assert!(click_seen(cx, &Texts::new(room.lang).get("updates.look")));
             fake.run(cx);
             room.look("a look for updates", cx);
         }

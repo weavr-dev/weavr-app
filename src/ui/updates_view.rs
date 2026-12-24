@@ -17,6 +17,17 @@ pub enum Doing {
     Installing,
 }
 
+/// The one step that comes next (`update-2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Look,
+    Install,
+    /// The service ends for it.
+    Restart,
+    /// Only the app is new: nothing ends.
+    Reopen,
+}
+
 #[derive(Default)]
 pub struct Updates {
     /// What the service said last.
@@ -32,6 +43,19 @@ pub struct Updates {
     pub aside: bool,
 }
 
+impl Updates {
+    /// Whether a newer app is there, beside this program or where another copy of it is.
+    pub fn has_app(&self) -> bool {
+        self.app.is_some() || self.installed.is_some()
+    }
+
+    /// This copy is renewed by whoever made it.
+    fn by_others(&self) -> bool {
+        let problem = self.known.as_ref().and_then(|known| known.problem.as_deref());
+        problem.is_some_and(|problem| BY_OTHERS.contains(&problem))
+    }
+}
+
 /// These copies are renewed by whoever made them, not by Weavr.
 const BY_OTHERS: [&str; 2] = ["update_not_a_release", "update_managed"];
 
@@ -43,15 +67,55 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(start) = self.start_again.clone() else { return };
+    /// Whether this window goes and the installed app comes.
+    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(start) = self.start_again.clone() else { return false };
         self.save_settings(cx);
         self.save_unsent(cx);
-        if start() {
+        let started = start();
+        if started {
             // The terminals are the service's: only this window goes.
             window.remove_window();
         } else {
             self.say(t(cx, "updates.not_reopened"), None, true, cx);
+        }
+        started
+    }
+
+    /// `None` while something is being done, and where there is nothing to do.
+    pub fn next_step(&self) -> Option<Step> {
+        if self.updates.doing.is_some() || self.is_restarting() {
+            return None;
+        }
+        let known = self.updates.known.as_ref()?;
+        if known.installed.is_some() {
+            return Some(Step::Restart);
+        }
+        if self.updates.app.is_some() && self.start_again.is_some() {
+            return Some(Step::Reopen);
+        }
+        if self.updates.by_others() {
+            return None;
+        }
+        let found = known.available.is_some() || known.app_available.is_some();
+        Some(if found { Step::Install } else { Step::Look })
+    }
+
+    fn take_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        // It stands where the step before it stood.
+        if self.next_step() != Some(step) || !self.steady("step") {
+            return;
+        }
+        let automatic = self.updates.known.as_ref().is_some_and(|known| known.automatic);
+        match step {
+            // With automatic updates on, a look installs what it finds.
+            Step::Look if automatic => self.ask_updates(Request::UpdateNow, Some(Doing::Looking), window, cx),
+            Step::Look => self.ask_updates(Request::UpdateStatus { look: true }, Some(Doing::Looking), window, cx),
+            Step::Install => self.ask_updates(Request::UpdateNow, Some(Doing::Installing), window, cx),
+            Step::Restart => self.restart(window, cx),
+            Step::Reopen => {
+                self.reopen(window, cx);
+            }
         }
     }
 
@@ -85,6 +149,7 @@ impl Shell {
                         && view.installed.is_none()
                     {
                         view.available = old.available.clone();
+                        view.app_available = old.app_available.clone();
                     }
                     let app = view.app.clone().filter(|app| app != BUILD);
                     this.updates.installed = app.or(this.updates.installed.take());
@@ -99,8 +164,7 @@ impl Shell {
 
     pub fn draw_updates(&self, cx: &mut Context<Self>) -> Div {
         let known = self.updates.known.clone().unwrap_or_default();
-        let problem = known.problem.as_deref();
-        let by_others = problem.is_some_and(|p| BY_OTHERS.contains(&p));
+        let by_others = self.updates.by_others();
         let mut page = div();
         if self.updates.known.is_some() && !by_others {
             let on = known.automatic;
@@ -113,77 +177,71 @@ impl Shell {
             page = page.child(setting("updates.automatic", "updates.automatic_hint", flip, cx));
         }
         page = page.child(version("updates.app", BUILD, cx));
-        if let Some(app) = &self.updates.app {
-            let again = self.reopen_button("updates", cx);
-            let words = wrap(tf(cx, "updates.app_ready", &[("build", app)])).flex_1();
-            page = page.child(div().py(u(8.)).flex().items_center().gap(u(12.)).child(words).children(again));
-        }
-        // Beside this program, or where another copy of the app is.
-        if let Some(app) = self.updates.installed.as_ref().filter(|app| self.updates.app.as_ref() != Some(app)) {
-            page = page.child(note(tf(cx, "updates.app_installed", &[("build", app)]), cx));
-        }
         if !known.running.is_empty() {
             page = page.child(version("updates.service", &known.running, cx));
         }
         if self.look.older {
             page = page.child(note(t(cx, "updates.older"), cx));
         }
-        if let Some(build) = &known.installed {
-            page = page.child(note(tf(cx, "updates.service_ready", &[("build", build)]), cx));
-        }
-        page.child(self.draw_found(&known, by_others, cx))
+        page.child(self.draw_step(&known, by_others, cx))
     }
 
-    /// What came of the last look, and the buttons for another one.
-    fn draw_found(&self, known: &UpdateView, by_others: bool, cx: &mut Context<Self>) -> Div {
+    /// How things are, and the button for what comes next.
+    fn draw_step(&self, known: &UpdateView, by_others: bool, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let doing = self.updates.doing;
         let wrong = self.updates.trouble.clone().or_else(|| known.problem.as_deref().map(|code| refusal(code, cx)));
-        let words = match (doing, wrong, &known.available) {
-            (Some(Doing::Looking), ..) => wrap(t(cx, "updates.looking")),
-            (Some(Doing::Installing), ..) => wrap(t(cx, "updates.installing")),
-            (None, Some(why), _) => {
-                let sign = div().pt(u(1.)).child(icon("sign-waiting", 14., c(if by_others { t_.muted } else { t_.warning })));
-                div().flex().gap(u(8.)).child(sign).child(wrap(why).flex_1())
+        let with = |key: &str, build: &str| tf(cx, key, &[("build", build)]);
+        let strong = |words: SharedString| wrap(words).font_weight(FontWeight::SEMIBOLD);
+        let app = self.updates.app.as_ref().or(self.updates.installed.as_ref());
+        let step = self.next_step();
+        let (words, about) = match (self.updates.doing, &known.installed) {
+            _ if self.is_restarting() => (wrap(t(cx, "updates.restarting")), None),
+            (Some(Doing::Looking), _) => (wrap(t(cx, "updates.looking")), None),
+            (Some(Doing::Installing), _) => (wrap(t(cx, "updates.installing")), None),
+            (None, Some(build)) => (strong(with("updates.ready", build)), Some("updates.ready_what")),
+            (None, None) if app.is_some() => {
+                let what = if step == Some(Step::Reopen) { "updates.app_ready_what" } else { "updates.app_installed_what" };
+                (strong(with("updates.app_ready", app.map(String::as_str).unwrap_or_default())), Some(what))
             }
-            (None, None, Some(build)) => wrap(tf(cx, "updates.available", &[("build", build)])).font_weight(FontWeight::SEMIBOLD),
-            (None, None, None) if known.checked_at_ms > 0 => wrap(t(cx, "updates.current")),
-            _ => div(),
+            (None, None) => match (wrong, &known.available, &known.app_available) {
+                (Some(why), ..) => {
+                    let sign = icon("sign-waiting", 14., c(if by_others { t_.muted } else { t_.warning }));
+                    (div().flex().gap(u(8.)).child(div().pt(u(1.)).child(sign)).child(wrap(why).flex_1()), None)
+                }
+                (None, Some(build), _) => (strong(with("updates.available", build)), Some("updates.available_what")),
+                (None, None, Some(build)) => (strong(with("updates.app_available", build)), Some("updates.available_what")),
+                (None, None, None) if known.checked_at_ms > 0 => (wrap(t(cx, "updates.current")), None),
+                _ => (div(), None),
+            },
         };
         let seen = (known.checked_at_ms > 0)
             .then(|| small(cx).child(wrap(tf(cx, "team.seen", &[("when", &ago(known.checked_at_ms, now_ms(), cx))]))));
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        if doing.is_none() && !by_others {
-            // The service tells only about itself, and renews the app too when it installs:
-            // so this can be asked for although nothing newer is known.
-            let kind = if known.available.is_some() { Kind::Main } else { Kind::Plain };
-            let install = button("install", t(cx, "updates.install"), kind, cx).on_click(
-                cx.listener(|this, _, window, cx| this.ask_updates(Request::UpdateNow, Some(Doing::Installing), window, cx)),
-            );
-            buttons.push(install.into_any_element());
-            let look = button("look", t(cx, "updates.look"), Kind::Plain, cx).on_click(cx.listener(|this, _, window, cx| {
-                this.ask_updates(Request::UpdateStatus { look: true }, Some(Doing::Looking), window, cx);
-            }));
-            buttons.push(look.into_any_element());
-        }
+        let next = step.map(|step| {
+            let (key, kind) = match step {
+                Step::Look => ("updates.look", Kind::Plain),
+                Step::Install => ("updates.install", Kind::Main),
+                Step::Restart | Step::Reopen => ("updates.restart", Kind::Main),
+            };
+            button("step", t(cx, key), kind, cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.take_step(step, window, cx)))
+        });
         div()
             .mt(u(12.))
             .line_height(u(18.))
             .child(words)
+            .children(about.map(|key| small(cx).mt(u(4.)).child(wrap(t(cx, key)))))
             .children(seen)
-            .children((!buttons.is_empty()).then(|| small(cx).mt(u(6.)).child(wrap(t(cx, "updates.with_app")))))
-            .child(div().mt(u(10.)).flex().flex_wrap().gap(u(8.)).children(buttons))
+            .child(div().mt(u(10.)).flex().children(next))
     }
 
-    fn reopen_button(&self, place: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn reopen_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.start_again.as_ref()?;
-        let again =
-            button("reopen", t(cx, "updates.reopen"), Kind::Main, cx).on_click(cx.listener(move |this, _, window, cx| {
-                // The line comes by itself, over what somebody was about to click.
-                if place != "band" || this.steady(place) {
-                    this.reopen(window, cx);
-                }
-            }));
+        let again = button("reopen", t(cx, "updates.reopen"), Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
+            // The line comes by itself, over what somebody was about to click.
+            if this.steady("band") {
+                this.reopen(window, cx);
+            }
+        }));
         Some(again.into_any_element())
     }
 
@@ -194,7 +252,7 @@ impl Shell {
     /// A calm line over the terminals; it takes no keyboard and hides nothing.
     pub fn draw_new_app(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
-        let again = self.reopen_button("band", cx)?;
+        let again = self.reopen_button(cx)?;
         let later = button("reopen-later", t(cx, "questions.later"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
             this.updates.aside = true;
             cx.notify();

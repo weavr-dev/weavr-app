@@ -58,12 +58,12 @@ fn after_a_restart_with<'a>(
 }
 
 /// The same with a service that lets it go on when it is asked to.
-fn back_by_itself<'a>(
+fn back_by_itself(
     settings: Settings,
-    cx: &'a mut TestAppContext,
+    cx: &mut TestAppContext,
     ended: Vec<SessionView>,
     change: impl FnOnce(&mut Fake),
-) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     at_work_with(settings, cx, |fake| {
         put_in_tabs(fake, ended);
         fake.goes_on = true;
