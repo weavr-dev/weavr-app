@@ -4,7 +4,6 @@ use gpui::{ClipboardItem, Context, Div, FontWeight, MouseButton, SharedString, S
 use weavr_app_model::talk::{Message, Room, TeamCommand};
 use weavr_client::TalkState;
 
-use super::asked_view::part;
 use super::column::ago;
 use super::overlay::Page;
 use super::palette::row;
@@ -168,7 +167,13 @@ impl Shell {
         let (no, yes) = (m.id.clone(), m.id.clone());
         let no = button(SharedString::from(format!("{place} aside {no}")), t(cx, "talk.not_now"), Kind::Plain, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.put_message_aside(&no, cx)));
-        let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(no);
+        let read = (place == "card").then(|| {
+            let id = m.id.clone();
+            button("card read", t(cx, "questions.read"), Kind::Plain, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.open_if_message(&id, window, cx);
+            }))
+        });
+        let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(no).children(read);
         if let Ok(terminal) = target {
             let give = button(SharedString::from(format!("{place} give {yes}")), t(cx, "talk.give"), Kind::Main, cx);
             buttons = buttons.child(give.on_click(cx.listener(move |this, _, _, cx| {
@@ -257,14 +262,9 @@ impl Shell {
         let line_ = self.line_of(m, Some(command), cx);
         let text = div().id("card line").mt(u(8.)).p(u(10.)).max_h(u(180.)).overflow_y_scroll().rounded(u(5.)).bg(c(t_.screen));
         let text = text.font(mono_font(false, false, cx)).child(wrap(line_));
-        let id = m.id.clone();
-        let read =
-            button("card read", t(cx, "questions.read"), Kind::Plain, cx).on_click(cx.listener(move |this, _, window, cx| {
-                this.open_if_message(&id, window, cx);
-            }));
         let card = div().id("message card").w(u(440.)).max_w_full().p(u(14.));
         let card = card.child(wrap(title.clone()).font_weight(FontWeight::SEMIBOLD)).child(text);
-        Some((card.child(self.draw_called(m, command, "card", cx)).child(div().mt(u(8.)).flex().child(read)), title))
+        Some((card.child(self.draw_called(m, command, "card", cx)), title))
     }
 
     // ---- the commands ----
@@ -281,7 +281,8 @@ impl Shell {
             out = out.child(self.draw_command(command, cx));
         }
         out = out.child(line(cx).my(u(14.)));
-        out = out.child(part(if form.old.is_some() { "talk.change" } else { "talk.make" }, cx));
+        let title = t(cx, if form.old.is_some() { "talk.change" } else { "talk.make" });
+        out = out.child(div().mb(u(8.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title));
         let frame = |field: &gpui::Entity<super::field::Field>| {
             let frame = div().h(u(34.)).px(u(10.)).mt(u(4.)).mb(u(10.)).flex().items_center().bg(c(t_.screen));
             frame.border_1().border_color(c(t_.border)).rounded(u(5.)).child(field.clone())
