@@ -12,6 +12,7 @@ pub mod keyboard;
 pub mod keys;
 pub mod layouts;
 pub mod left_behind;
+pub mod mac;
 pub mod mouse;
 pub mod moving;
 pub mod overlay;

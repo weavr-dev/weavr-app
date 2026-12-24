@@ -7,6 +7,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::places::USUAL_COLUMN;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
@@ -102,7 +103,7 @@ impl Shell {
                 div()
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
-                    .pl(u(14.))
+                    .pl(u(bar_left(MAC, window.is_fullscreen(), 14.)))
                     .pr(u(10.))
                     .flex()
                     .items_center()

@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
@@ -35,7 +36,11 @@ const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
+/// All of them. macOS draws its own.
+const CONTROLS: f32 = if MAC { 0. } else { 3. * CONTROL };
 const DRAG: f32 = 24.;
+/// Before the first button of the title bar.
+const LEFT: f32 = 12.;
 /// The button for a new terminal.
 const NEW: f32 = 38.;
 /// The sign of a connected browser: its icon, what is between its parts, the inside of its button
@@ -161,7 +166,7 @@ impl Shell {
         let show = narrow.then(|| {
             let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            div().flex_none().pl(u(12.)).flex().items_center().child(show)
+            div().flex_none().pl(u(bar_left(MAC, window.is_fullscreen(), LEFT))).flex().items_center().child(show)
         });
         let weave = narrow.then(|| {
             let left = div().flex_none().px(u(4.)).flex().items_center();
@@ -186,6 +191,13 @@ impl Shell {
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
         });
         let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
+        let controls = (!MAC).then(|| {
+            [
+                control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx),
+                control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx),
+                control("close-window", "win-close", WindowControlArea::Close, "window.close", cx),
+            ]
+        });
         div()
             .h(u(TITLE_HEIGHT))
             .flex_none()
@@ -211,17 +223,16 @@ impl Shell {
                     .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
-            .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
-            .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
-            .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
+            .children(controls.into_iter().flatten())
     }
 
     /// What fits into the title bar. The name of the tab in front and the window's own buttons
     /// always do; the weave and the words give way first.
     fn bar_parts(&self, marker: Option<&Marker>, window: &Window) -> Bar {
-        let mut room = self.main_width(window) - 3. * CONTROL - DRAG - marker.map_or(0., |m| m.width);
+        let mut room = self.main_width(window) - CONTROLS - DRAG - marker.map_or(0., |m| m.width);
         room -= if self.open.is_some() { NEW } else { 0. };
         let beside = self.column_beside(window);
+        room -= if beside { 0. } else { bar_left(MAC, window.is_fullscreen(), LEFT) - LEFT };
         // Several tabs are several on the screen too.
         let tabs = match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
             0 | 1 => TAB,
