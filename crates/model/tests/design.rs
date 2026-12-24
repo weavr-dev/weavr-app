@@ -1,7 +1,7 @@
 //! How a design changes the window, and what it cannot take away.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
-use weavr_app_model::design::{Design, Side, fit};
+use weavr_app_model::design::{Design, Room, Side, dock, fit};
 use weavr_app_model::mods::Wrong;
 use weavr_app_model::places::LEAST_MAIN;
 use weavr_app_model::settings::Look;
@@ -17,7 +17,7 @@ fn design(more: Value) -> Result<Design, Wrong> {
 fn a_design_that_says_nothing_changes_nothing() {
     let d = design(json!({})).unwrap();
     assert_eq!((d.dark, d.light, d.look), (DARK, LIGHT, None));
-    assert_eq!((d.column.side, d.panes.gap, d.panes.radius), (Side::Left, 0., 0.));
+    assert_eq!((d.column, d.panes.gap, d.panes.radius), (Default::default(), 0., 0.));
     assert!(d.panels.is_empty() && d.not_used.is_empty());
     assert_eq!(Design::default().dark, DARK);
 }
@@ -28,7 +28,7 @@ fn what_it_names_is_used() {
         "look": "dark",
         "colours": {"dark": {"screen": "#101010", "accent": "#ffd479", "ansi": vec!["#cccccc"; 16]}},
         "font": "JetBrains Mono",
-        "column": {"side": "right", "width": 300, "shown": false},
+        "column": {"width": 300, "shown": false},
         "panes": {"gap": 8, "radius": 10},
         "panels": [{"mod": "agent-board", "side": "bottom", "size": 220}]
     }))
@@ -36,7 +36,7 @@ fn what_it_names_is_used() {
     assert_eq!((d.look, d.dark.screen, d.dark.accent, d.dark.ansi[3]), (Some(Look::Dark), 0x101010, 0xFFD479, 0xCCCCCC));
     assert_eq!(d.dark.text, DARK.text, "the rest stays");
     assert_eq!(d.light, LIGHT);
-    assert_eq!((d.column.side, d.column.width, d.column.shown), (Side::Right, Some(300), Some(false)));
+    assert_eq!((d.column.width, d.column.shown), (Some(300), Some(false)));
     assert_eq!((d.panes.gap, d.panes.radius, d.font.as_deref()), (8., 10., Some("JetBrains Mono")));
     assert_eq!((d.panels[0].of.as_str(), d.panels[0].size), ("agent-board", Some(220)));
 }
@@ -86,4 +86,22 @@ fn the_terminals_keep_their_room() {
     // Above and below: height counts, and width does not.
     assert_eq!(sizes(&[one(Side::Bottom, 200.)], 300., 700.), [Some(200.)]);
     assert_eq!(sizes(&[one(Side::Bottom, 200.)], 300., 280.), [None]);
+}
+
+#[test]
+fn panels_are_taken_off_the_sides_and_the_terminals_get_the_rest() {
+    let room = |x, y, width, height| Room { x, y, width, height };
+    let all = [(Side::Bottom, 100.), (Side::Right, 300.), (Side::Left, 200.), (Side::Window, 500.)];
+    let (panels, rest) = dock(&all, 1400., 800.);
+    assert_eq!(panels[0], Some(room(0., 700., 1400., 100.)));
+    assert_eq!(panels[1], Some(room(1100., 0., 300., 700.)));
+    assert_eq!(panels[2], Some(room(0., 0., 200., 700.)));
+    assert_eq!(panels[3], None);
+    assert_eq!(rest, room(200., 0., 900., 700.));
+    // Two on one side stand beside each other, the first one outside.
+    let (panels, rest) = dock(&[(Side::Right, 300.), (Side::Right, 200.)], 1400., 800.);
+    assert_eq!((panels[0], panels[1]), (Some(room(1100., 0., 300., 800.)), Some(room(900., 0., 200., 800.))));
+    assert_eq!(rest, room(0., 0., 900., 800.));
+    // Without room for a panel the terminals keep all of it.
+    assert_eq!(dock(&[(Side::Right, 300.)], 500., 800.), (vec![None], room(0., 0., 500., 800.)));
 }

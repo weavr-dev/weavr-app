@@ -25,7 +25,7 @@ use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
 use super::stops::{Stops, into_sight};
-use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
+use super::style::{Style, TITLE_FONT, c, t, tf, theme, u, ui_font};
 use crate::link::{End, Trouble};
 
 /// How wide the questions are, at the right side of the window.
@@ -61,7 +61,11 @@ impl Render for Shell {
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
+        self.tell_mods(cx);
         let main = self.draw_main(window, cx);
+        let left = self.dock(window).1;
+        let main = div().absolute().left(u(left.x)).top(u(left.y)).w(u(left.width)).h(u(left.height)).child(main);
+        let panels = self.draw_docked(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
@@ -112,7 +116,7 @@ impl Render for Shell {
                     .flex_col()
                     .child(bar)
                     .children(band)
-                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main)),
+                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main).children(panels)),
             )
             .children(over)
             .children(messages)
@@ -424,7 +428,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t_ = theme(cx);
-        let place = at(rect);
+        let place = at(rect).inset(px(self.gap() / 2.));
         // The id keeps apart what has the same name in two panes.
         let frame = div()
             .id(("pane", pane.0 as usize))
@@ -435,6 +439,7 @@ impl Shell {
             .h(place.size.height)
             .flex()
             .flex_col()
+            .rounded(u(cx.global::<Style>().radius))
             .bg(c(t_.screen));
         let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
         let (Some(id), Some(view)) = (id, view) else {
@@ -593,6 +598,7 @@ impl Shell {
             .gap(u(8.))
             // As the tab in front, which goes on in it.
             .bg(c(t_.screen))
+            .rounded_t(u(cx.global::<Style>().radius))
             .border_color(c(edge))
             .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
             .text_color(c(if focused { t_.text } else { t_.muted }))
@@ -686,8 +692,11 @@ impl Shell {
     // ---- over the terminals ----
 
     fn draw_messages(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let card = if self.over_the_terminals().is_some() { None } else { self.draw_card(cx) };
-        if card.is_none() && self.messages.is_empty() {
+        let free = self.over_the_terminals().is_none();
+        let card = if free { self.draw_card(cx) } else { None };
+        // A question of a teammate comes first.
+        let line = if free && card.is_none() { self.draw_line_card(cx) } else { None };
+        if card.is_none() && line.is_none() && self.messages.is_empty() {
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -714,6 +723,10 @@ impl Shell {
                 .max_w(u(Self::width(window) - 24.))
                 .overflow_y_scroll()
                 .track_scroll(&cx.global::<Stops>().scroll)
+        }));
+        out = out.children(line.map(|line| {
+            let words = self.asked_line().map(|line| line.line.clone()).unwrap_or_default();
+            telling(over(line, cx), words).max_w(u(Self::width(window) - 24.))
         }));
         for message in &self.messages {
             out = out.child(self.draw_message(message, window, cx));
@@ -783,6 +796,11 @@ impl Shell {
             Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
+            Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
+            Overlay::RemoveMod(id) => {
+                (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
+            }
+            Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Questions(_) => title("questions.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Share(form) => {
@@ -817,6 +835,9 @@ impl Shell {
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
+            Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
+            Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
+            Overlay::Mod(id) => high(40., named(over(self.draw_mod_window(id, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Settings(page) => {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)

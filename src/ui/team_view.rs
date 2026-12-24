@@ -357,7 +357,7 @@ impl Shell {
 
     fn draw_login(&self, login: &Login, cx: &mut Context<Self>) -> Div {
         let what = tf(cx, "team.code_what", &[("address", &login.address)]);
-        let code = div().font(mono_font(true, false)).text_size(u(26.)).line_height(u(36.)).child(login.code.clone());
+        let code = div().font(mono_font(true, false, cx)).text_size(u(26.)).line_height(u(36.)).child(login.code.clone());
         let open = self.act_button("open-page", "team.open_page", Kind::Main, cx, |this, _, cx| this.open_address(cx));
         let copy = self.copy_button("copy-code", "team.copy_code", login.code.clone(), cx);
         let stop = self.act_button("stop", "team.stop", Kind::Plain, cx, |this, _, cx| this.stop_waiting(cx));

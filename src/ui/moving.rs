@@ -39,6 +39,8 @@ pub enum Grip {
     Column(Option<u16>),
     /// The line over the team's part, and the height that was chosen before.
     Shares(Option<u16>),
+    /// The edge of a mod's panel, and the size that was chosen before.
+    Panel(String, Option<u16>),
     Thing(Carry),
 }
 
@@ -155,6 +157,10 @@ impl Shell {
                 self.settings.shares_height = Some(whole(height));
                 self.settings.shares_height = Some(whole(self.shares_height(window)));
             }
+            Some(Grip::Panel(id, _)) => {
+                let id = id.clone();
+                self.pull_panel(&id, ev.position, window);
+            }
             Some(Grip::Thing(carry)) => {
                 carry.at = ev.position;
                 let way = carry.at - carry.from;
@@ -173,6 +179,7 @@ impl Shell {
         match self.drag.take() {
             Some(Grip::Border(_)) => self.save_layout(window, cx),
             Some(Grip::Column(_) | Grip::Shares(_)) => self.save_settings(cx),
+            Some(Grip::Panel(..)) => self.keep_decisions(cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 let goal = self.goes_to(&carry, window);
                 match (goal, &carry.thing, &carry.terminal) {
@@ -194,6 +201,9 @@ impl Shell {
         match self.drag.take() {
             Some(Grip::Column(before)) => self.settings.column_width = before,
             Some(Grip::Shares(before)) => self.settings.shares_height = before,
+            Some(Grip::Panel(id, before)) => {
+                self.mods.decided.mods.entry(id).or_default().size = before;
+            }
             Some(Grip::Thing(carry)) if carry.going => {}
             other => {
                 self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_)));

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "agent-board",
+  "name": {"en": "Agent board", "tr": "Ajan panosu"},
+  "about": {
+    "en": "Every agent as a card, sorted by who needs you first. A click goes there.",
+    "tr": "Her ajan bir kart, size ihtiyacı olan en üstte. Tıklayınca oraya gider."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 300},
+  "commands": [{"id": "next", "title": {"en": "Go to who waits longest", "tr": "En uzun bekleyene git"}}],
+  "permissions": {"terminals": true},
+  "settings": [
+    {"id": "quiet", "title": {"en": "Show terminals where nothing happens", "tr": "Hareketsiz terminalleri göster"}, "kind": "switch", "default": false}
+  ]
+}

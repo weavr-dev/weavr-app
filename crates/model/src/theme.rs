@@ -102,7 +102,7 @@ impl Theme {
             "working" => &mut self.working,
             "warning" => &mut self.warning,
             "danger" => &mut self.danger,
-            "on_fill" => &mut self.on_fill,
+            "on-fill" => &mut self.on_fill,
             _ => return None,
         })
     }
@@ -154,7 +154,7 @@ pub fn unreadable(t: &Theme) -> Vec<(&'static str, &'static str)> {
     let chosen = ("chosen", t.chosen);
     pairs.extend([words[0], words[2], words[3], words[4]].map(|word| (word, chosen, 4.5)));
     pairs.push((words[1], ("tab", t.tab), 4.5));
-    pairs.extend([words[2], words[4], words[5]].map(|fill| (("on_fill", t.on_fill), fill, 4.5)));
+    pairs.extend([words[2], words[4], words[5]].map(|fill| (("on-fill", t.on_fill), fill, 4.5)));
     pairs.extend(backs[..3].iter().map(|back| (("border", t.border), *back, 3.)));
     // Black and white, and their bright ones, are used as backgrounds.
     let named = t.ansi.iter().enumerate().filter(|(i, _)| !matches!(i, 0 | 7 | 8 | 15));

@@ -9,6 +9,13 @@ pub const MOST_PARTS: usize = 3000;
 const DEEPEST: usize = 40;
 const LONGEST: usize = 8000;
 
+/// The icons a mod can use. The signs that protect a person are not among them: the eye of a
+/// shared terminal, the browser that is connected, and the window's own buttons.
+pub const ICONS: &[&str] = &[
+    "close", "split", "plus", "find", "settings", "right", "down", "up", "column", "folder", "people", "question", "pin", "back",
+    "terminal", "menu",
+];
+
 /// By what it is for, so that a panel fits every design; or as it is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Colour {
@@ -296,7 +303,9 @@ fn part(value: &Value, depth: usize, count: &mut usize) -> Result<Option<Part>, 
             press: p.does("press"),
         }),
         "icon" => Part::Icon(Icon {
-            name: p.words("name"),
+            name: Some(p.words("name"))
+                .filter(|name| ICONS.contains(&name.as_str()))
+                .ok_or_else(|| format!("`{}` is not an icon; there are: {}", p.words("name"), ICONS.join(", ")))?,
             size: p.number("size", 8., 64.).unwrap_or(16.),
             colour: p.colour("colour")?,
             label: p.some_words("label"),

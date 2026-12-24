@@ -14,9 +14,8 @@ pub use crate::mods::Side;
 /// What is left for the terminals above and below panels.
 pub const LEAST_HIGH: f32 = 240.;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Column {
-    pub side: Side,
     pub width: Option<u16>,
     pub shown: Option<bool>,
 }
@@ -68,7 +67,7 @@ impl Default for Design {
             light: LIGHT,
             not_used: Vec::new(),
             font: None,
-            column: Column { side: Side::Left, width: None, shown: None },
+            column: Column::default(),
             panes: Panes::default(),
             panels: Vec::new(),
         }
@@ -110,7 +109,6 @@ struct Colours {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct WrittenColumn {
-    side: Option<Side>,
     width: Option<u16>,
     shown: Option<bool>,
 }
@@ -181,10 +179,6 @@ impl Design {
         let light = coloured(LIGHT, &w.colours.light, &mut not_used)?;
         not_used.sort();
         not_used.dedup();
-        let side = w.column.side.unwrap_or(Side::Left);
-        if !side.is_beside() {
-            return Err(broken("column: it stands on the `left` or on the `right`".to_owned()));
-        }
         let mut panels = Vec::new();
         for panel in w.panels {
             check_id("panels", &panel.of)?;
@@ -202,7 +196,7 @@ impl Design {
             light,
             not_used,
             font: w.font.map(|font| short(&font)).filter(|font| !font.is_empty()),
-            column: Column { side, width: w.column.width, shown: w.column.shown },
+            column: Column { width: w.column.width, shown: w.column.shown },
             panes: Panes { gap: within(w.panes.gap, 32.), radius: within(w.panes.radius, 24.) },
             panels,
             id: w.id,
@@ -224,4 +218,39 @@ pub fn fit(panels: &[(Side, f32)], width: f32, height: f32) -> Vec<Option<f32>> 
         fits.then_some(size)
     };
     panels.iter().map(one).collect()
+}
+
+/// A part of the room below the title bar, in the lengths of the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Room {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Where the panels stand, each taken off a side of what the ones before it left, and the room
+/// of the terminals.
+pub fn dock(panels: &[(Side, f32)], width: f32, height: f32) -> (Vec<Option<Room>>, Room) {
+    let mut left = Room { x: 0., y: 0., width, height };
+    let one = |((side, _), size): (&(Side, f32), Option<f32>)| {
+        let size = size?;
+        let mut room = left;
+        if side.is_beside() {
+            room.width = size;
+            left.width -= size;
+        } else {
+            room.height = size;
+            left.height -= size;
+        }
+        match side {
+            Side::Left => left.x += size,
+            Side::Top => left.y += size,
+            Side::Right => room.x += left.width,
+            Side::Bottom => room.y += left.height,
+            Side::Window => {}
+        }
+        Some(room)
+    };
+    (panels.iter().zip(fit(panels, width, height)).map(one).collect(), left)
 }

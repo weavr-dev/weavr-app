@@ -50,6 +50,10 @@ pub enum Act {
     StartOver(String, bool),
     /// A question to the agent in a teammate's terminal, by its id.
     Ask(String),
+    /// Shows the panel of a mod, or hides it.
+    Panel(String, bool),
+    /// A command of a mod: the mod and the command.
+    OfMod(String, String),
     /// Closes the window; what runs goes on.
     Leave,
 }
@@ -143,7 +147,7 @@ impl Shell {
                 words: entry.command.words().map(|words| t(cx, words)).unwrap_or_default(),
             });
         }
-        for (label, detail, words, act) in elsewhere(cx) {
+        for (label, detail, words, act) in self.mod_commands(cx).into_iter().chain(elsewhere(cx)) {
             let (keys, mark) = (String::new(), None);
             items.push(Item { group: "palette.do", text: format!("{label} {detail}"), label, detail, keys, mark, act, words });
         }
@@ -182,6 +186,8 @@ impl Shell {
             Act::Page(page) => self.open_settings_page(page, window, cx),
             Act::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             Act::Ask(id) => self.choose_team_share(&id, window, cx),
+            Act::Panel(id, show) => self.show_panel(&id, show, window, cx),
+            Act::OfMod(id, command) => self.command_mod(&id, &command, cx),
             Act::Leave => self.leave(window, cx),
             Act::Open(path) => {
                 self.round.end();
@@ -238,6 +244,7 @@ impl Shell {
                 (_, Some(mark)) => sign(mark, 14., cx),
                 (Act::Run(command), _) => icon(picture(*command), 14., c(t_.muted)),
                 (Act::Ask(_), _) => icon("people", 14., c(t_.muted)),
+                (Act::Panel(..) | Act::OfMod(..), _) => icon("right", 14., c(t_.muted)),
                 (Act::Page(_), _) => icon("settings", 14., c(t_.muted)),
                 (Act::Leave, _) => icon("close", 14., c(t_.muted)),
                 _ => icon("folder", 14., c(t_.muted)),
@@ -294,6 +301,7 @@ fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, A
     let words = |page: Page| match page {
         Page::Look => "words.look",
         Page::Terminals => "words.terminals",
+        Page::Mods => "words.mods",
         Page::Alerts => "words.alerts",
         Page::Keyboard => "words.keyboard",
         Page::Team => "words.team",

@@ -19,6 +19,7 @@ fn examples() -> Vec<(&'static str, Value)> {
         ("run", json!({"command": "next-waiting"})),
         ("open", json!({"address": "https://example.com/x"})),
         ("copy", json!({"text": "x"})),
+        ("show", Value::Null),
         ("notify", json!({"title": "x", "body": ""})),
         ("send", json!({"terminal": "t1", "line": "hello"})),
         ("fetch", json!({"address": "https://api.example.com/", "method": "GET", "headers": {}, "body": null})),
@@ -32,10 +33,10 @@ fn each_call_needs_its_permission_or_a_press() {
     let none = Permissions::default();
     for (name, about) in examples() {
         assert!(read(name, &about, &all(), true).is_ok(), "{name}");
-        let needs_a_press = ["go", "run", "open", "copy"].contains(&name);
+        let needs_a_press = ["go", "run", "open", "copy", "show"].contains(&name);
         assert_eq!(read(name, &about, &all(), false) == Err(Refused::NoPress), needs_a_press, "{name}");
         let without = read(name, &about, &none, true);
-        let free = ["run", "open", "copy"].contains(&name);
+        let free = ["run", "open", "copy", "show"].contains(&name);
         assert_eq!(matches!(without, Err(Refused::NoPermission(_))), !free, "{name}: {without:?}");
     }
 }

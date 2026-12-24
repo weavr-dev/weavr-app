@@ -137,6 +137,10 @@ impl Store {
         Store { root: root.to_owned() }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn folder<T: Kind>(&self) -> PathBuf {
         self.root.join(T::FOLDER)
     }

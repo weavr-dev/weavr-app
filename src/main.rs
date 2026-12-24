@@ -70,7 +70,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx))
+            let own = settings_file.parent().map(std::path::Path::to_path_buf);
+            let shell = cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx));
+            if let Some(own) = own {
+                shell.update(cx, |shell, cx| {
+                    shell.open_mods(&own, window, cx);
+                    shell.follow_mods(window, cx);
+                });
+            }
+            shell
         });
         cx.spawn(async move |cx| match opened.await {
             Ok(window) => {

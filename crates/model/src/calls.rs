@@ -146,7 +146,11 @@ pub fn read(name: &str, about: &Value, may: &Permissions, pressed: bool) -> Resu
         |text: &str, most: usize| printable(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect();
     Ok(match name {
         "keep" => Call::Keep { key: word("key")?, value: about.get("value").cloned() },
-        "show" => Call::Show,
+        // It takes room from the terminals.
+        "show" => {
+            by_a_press()?;
+            Call::Show
+        }
         "hide" => Call::Hide,
         "go" => {
             needs(may.terminals, "terminals")?;

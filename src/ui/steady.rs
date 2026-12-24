@@ -25,8 +25,19 @@ impl Shell {
                 let team = self.desk.team().map(|team| &team.id);
                 now.insert("share", format!("{window} {team:?} {} {:?}", form.moved, held()));
             }
-            Some(Overlay::End { .. } | Overlay::Close(_) | Overlay::Restart(_) | Overlay::Forget { .. } | Overlay::LogOut) => {
+            Some(
+                Overlay::End { .. }
+                | Overlay::Close(_)
+                | Overlay::Restart(_)
+                | Overlay::Forget { .. }
+                | Overlay::LogOut
+                | Overlay::RemoveMod(_),
+            ) => {
                 now.insert("sure", window.to_string());
+            }
+            // Its manifest may change while the window is read.
+            Some(Overlay::Permit(id)) => {
+                now.insert("sure", format!("{window} {:?}", self.mods.get(id).map(|m| m.found.stamp)));
             }
             Some(Overlay::Dialog(_)) => {
                 now.insert("dialog", window.to_string());
@@ -50,6 +61,9 @@ impl Shell {
         }
         if let Some(question) = self.waiting_question().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("card", format!("{question:?}"));
+        }
+        if let Some(line) = self.asked_line().filter(|_| self.over_the_terminals().is_none()) {
+            now.insert("line", format!("{} {} {}", line.of, line.terminal, line.line));
         }
         now.insert("step", format!("{:?}", self.next_step()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };

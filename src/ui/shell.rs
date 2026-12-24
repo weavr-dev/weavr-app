@@ -209,6 +209,7 @@ pub struct Shell {
     /// The header that was pressed last.
     pub pressed: Option<PaneId>,
     pub keyboard: Keyboard,
+    pub mods: super::mods::Mods,
 }
 
 pub fn now_ms() -> i64 {
@@ -425,6 +426,7 @@ impl Shell {
             ending: HashSet::new(),
             pressed: None,
             keyboard: Keyboard::default(),
+            mods: Default::default(),
         }
     }
 
@@ -535,6 +537,8 @@ impl Shell {
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);
         }
+        self.type_lines(cx);
+        self.tell_mods(cx);
         self.place_unseen(window, cx);
         self.look_for_skill(cx);
         // Views of ended terminals stay only while they are on the screen.
@@ -699,6 +703,10 @@ impl Shell {
     /// A Windows notification was clicked.
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
+        // What a mod told is about nothing that could be opened.
+        if tag.starts_with("mod:") {
+            return;
+        }
         if !self.open_if_question(tag, window, cx) {
             self.go_to(tag, window, cx);
         }
@@ -1412,7 +1420,13 @@ impl Shell {
 
     pub fn restyle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scale = cx.global::<Style>().scale;
-        cx.set_global(Style { scale, ..style_for(&self.settings, window.appearance()) });
+        let mut style = Style { scale, ..style_for(&self.settings, window.appearance()) };
+        if let Some(design) = self.mods.design() {
+            style.theme = if style.theme.dark { design.dark } else { design.light };
+            style.font = design.font.clone().map_or(style.font, Into::into);
+            style.radius = design.panes.radius;
+        }
+        cx.set_global(style);
         cx.refresh_windows();
     }
 
@@ -1497,12 +1511,11 @@ impl Shell {
         }
     }
 
-    /// The panes' area, in pixels of the window's right part.
+    /// The panes' area, in pixels from their own corner: panels of mods take off some of it.
     pub fn panes_area(&self, window: &Window) -> Rect {
-        let width = self.main_width(window);
-        let top = TITLE_HEIGHT + self.band_height(window);
+        let left = self.dock(window).1;
         let whole = |v: f32| (v * Self::scale(window)).clamp(1., 60_000.) as u16;
-        Rect { x: 0, y: 0, width: whole(width), height: whole(Self::height(window) - top) }
+        Rect { x: 0, y: 0, width: whole(left.width), height: whole(left.height) }
     }
 
     /// The panes on the screen and where they are.
@@ -1515,10 +1528,17 @@ impl Shell {
         }
     }
 
+    /// Between two panes, in pixels, as the chosen design says.
+    pub fn gap(&self) -> f32 {
+        self.mods.design().map_or(0., |design| design.panes.gap)
+    }
+
     pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Grip::Border(handle)) = &self.drag else { return };
-        let left = if self.column_beside(window) { self.column_width(window) * Self::scale(window) } else { 0. };
-        let top = f32::from(window.viewport_size().height) - f32::from(self.panes_area(window).height);
+        let room = self.dock(window).1;
+        let column = if self.column_beside(window) { self.column_width(window) } else { 0. };
+        let left = (column + room.x) * Self::scale(window);
+        let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
         let whole = |v: f32| v.clamp(0., 60_000.) as u16;
         let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
         if let Some(open) = &mut self.open {
