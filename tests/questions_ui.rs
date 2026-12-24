@@ -39,6 +39,17 @@ fn the_card_asks_and_its_yes_is_the_last_button(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);
 }
 
+#[gpui::test]
+fn the_card_says_when_its_owner_reads_the_answer_first(cx: &mut TestAppContext) {
+    let (_, _, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.question(|q| q["approve_answer"] = json!(true));
+    });
+    let ask = weavr_app_model::text::Texts::new(weavr_app_model::text::Lang::En)
+        .with("questions.way_read", &[("terminal", "api"), ("who", "elif")]);
+    assert!(there(cx, &format!("words {ask}")));
+}
+
 /// The question ends with the share it came by.
 #[gpui::test]
 fn the_time_is_that_of_the_share_if_that_ends_first(cx: &mut TestAppContext) {

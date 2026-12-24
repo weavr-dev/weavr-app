@@ -321,6 +321,31 @@ fn sharing_starts_narrow_and_asks_for_exactly_what_the_window_says(cx: &mut Test
     shell.read_with(cx, |s, _| assert!(s.overlay.is_none()));
 }
 
+/// What was clicked is what is asked for, not only what the window begins with.
+#[gpui::test]
+fn the_step_that_was_chosen_is_the_one_that_is_asked_for(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work(cx);
+    fake.log_in();
+    fake.show(cx);
+    let modes = [
+        ("each question and each answer", ApprovalMode::ManualBoth),
+        ("each answer", ApprovalMode::AutoIntake),
+        ("nothing", ApprovalMode::Auto),
+    ];
+    for (words, expected) in modes {
+        cx.simulate_keystrokes("ctrl-shift-s");
+        fake.run(cx);
+        let place = cx.debug_bounds(format!("choice {words}").leak()).unwrap_or_else(|| panic!("{words}"));
+        cx.simulate_click(place.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        read_it();
+        assert!(click(cx, "Share"), "{words}");
+        fake.run(cx);
+        let last = fake.asked.iter().rev().find(|r| matches!(r, Request::Grant { .. }));
+        assert!(matches!(last, Some(Request::Grant { mode, .. }) if *mode == expected), "{words}: {last:?}");
+    }
+}
+
 #[gpui::test]
 fn without_an_account_no_server_is_asked_for_anything(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);

@@ -28,6 +28,8 @@ pub struct Question {
     pub state: State,
     /// How the terminal's agent would answer, if the core says so.
     pub way: Option<QuestionWay>,
+    /// Its owner reads the answer before it goes.
+    pub approve_answer: bool,
     /// When it ends unanswered; 0 if the core does not say.
     pub expires_ms: i64,
     pub updated_ms: i64,
@@ -61,6 +63,7 @@ fn one(q: &QuestionView) -> Option<Question> {
         text: printable(&q.question),
         state,
         way: q.way,
+        approve_answer: q.approve_answer,
         expires_ms: q.expires_ms,
         updated_ms: q.updated_ms,
         queued: q.queued,
@@ -92,7 +95,7 @@ impl Question {
 
     /// An agent can take it now.
     pub fn can_be_accepted(&self) -> bool {
-        self.state == State::Asked && self.is_whole() && matches!(self.way, Some(QuestionWay::Live | QuestionWay::Copy))
+        self.state == State::Asked && self.is_whole() && self.way == Some(QuestionWay::Live)
     }
 
     /// Its owner can always write the answer, whether or not an agent could.

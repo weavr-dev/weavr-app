@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::share::{Form, LENGTHS, What, Who};
+use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
 use weavr_types::{ApprovalMode, Capability};
 
 fn form() -> Form {
@@ -68,18 +68,28 @@ fn each_wider_choice_says_what_it_means() {
     form.place = 1;
     assert_eq!(form.means(), ["share.means_project"]);
     form.place = 2;
-    form.automatic = true;
+    form.approval = 3;
     form.choose(Who::Everyone);
-    assert_eq!(form.means(), ["share.means_computer", "share.means_everyone", "share.means_auto"]);
+    assert_eq!(form.means(), ["share.means_computer", "share.means_everyone", "share.means_nothing"]);
 }
 
 #[test]
-fn without_questions_nothing_is_accepted_by_itself() {
+fn the_owner_chooses_at_which_step_they_are_asked() {
     let mut form = form();
-    form.automatic = true;
-    assert_eq!(form.mode(), ApprovalMode::AutoAccept);
+    assert_eq!(form.mode(), ApprovalMode::Manual, "each question, as sharing has always begun");
+    assert_eq!(form.means(), [""; 0]);
+    for (i, (mode, _, means)) in APPROVALS.into_iter().enumerate() {
+        form.approval = i;
+        assert_eq!((form.mode(), form.approval_means()), (mode, Some(means)));
+    }
+}
+
+#[test]
+fn without_questions_there_is_nothing_to_approve() {
+    let mut form = form();
+    form.approval = 3;
     form.asks = false;
-    assert_eq!(form.mode(), ApprovalMode::Manual);
+    assert_eq!((form.mode(), form.approval_means()), (ApprovalMode::Manual, None));
     assert_eq!(form.capabilities(), [Capability::Discover, Capability::Status]);
 }
 
