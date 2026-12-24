@@ -937,7 +937,7 @@ impl Shell {
         self.going_to.take_if(|(project, _)| *project != key);
         self.opening = Some(key.clone());
         let typed = self.typed();
-        self.load_layout(path, window, cx, move |this, found, window, cx| {
+        self.load_layout(path, self.those_not_to_go_on(), window, cx, move |this, found, window, cx| {
             // Another project was chosen after this one.
             if this.opening.as_ref() != Some(&key) {
                 return;
@@ -976,7 +976,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = workspace_key(&path);
-        let held = self.held(window, cx);
+        let mut held = self.held(window, cx);
+        // The terminal with the keyboard went on as another one.
+        if let Some(new) = held.terminal.as_ref().and_then(|id| self.again.get(id)) {
+            held.terminal = Some(new.to_string());
+        }
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;

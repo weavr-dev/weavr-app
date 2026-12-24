@@ -26,7 +26,8 @@ use weavr_types::{Continues, PaneId, SessionState};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 7] = [Page::Look, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+const PAGES: [Page; 8] =
+    [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
 const WINDOWS: [(&str, Open); 17] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),

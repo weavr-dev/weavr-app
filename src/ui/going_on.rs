@@ -1,14 +1,15 @@
-//! Programs that ended: started again, with the conversation an agent had or without it, several
-//! at once after the service was restarted, or their tabs put away. Nothing starts by itself.
+//! Programs that ended. What stopped with the service goes on by itself when its workspace is
+//! opened (`adapter-13`); the rest is started again by the person, with the conversation an agent
+//! had or without it, one by one or several at once, or its tab is put away.
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, prelude::*};
 use weavr_app_model::panes;
 use weavr_app_model::tree::Ended;
-use weavr_client::{Request, SessionView};
+use weavr_client::{Request, SessionView, WentOn};
 use weavr_types::{Continues, PaneId, SessionId, SessionState, tool_in};
 
 use super::overlay::MenuItem;
 use super::parts::{Kind, button, cut, icon};
-use super::shell::{Place, Service, Shell};
+use super::shell::{Place, Service, Shell, refusal};
 use super::style::{c, t, tf, theme};
 use crate::link::End;
 
@@ -20,6 +21,9 @@ const SEVERAL: usize = 2;
 pub const STARTS_AGAIN: u32 = 4;
 /// From this one on it says what a terminal was started with.
 const TELLS_PROGRAM: u32 = 3;
+/// From this one on what stopped with it can go on by itself, and it says in which terminals
+/// something goes on.
+pub const GOES_ON: u32 = 8;
 
 impl Shell {
     /// Whether it is known what to start again in a pane whose program has ended.
@@ -99,6 +103,36 @@ impl Shell {
         over.collect()
     }
 
+    // ---- by itself ----
+
+    /// The terminals that stay as they are while the others go on by themselves; `None`: all do.
+    pub fn those_not_to_go_on(&self) -> Option<Vec<String>> {
+        let by_itself = self.settings.goes_on && self.look.contract >= GOES_ON;
+        by_itself.then(|| self.settings.not_continued.clone())
+    }
+
+    /// Each has a new terminal in the pane it had, or could not go on.
+    pub fn on_went_on(&mut self, went_on: Vec<WentOn>, cx: &mut Context<Self>) {
+        for one in &went_on {
+            if let Some(new) = one.new.as_ref().and_then(|new| SessionId::parse(new).ok()) {
+                self.pin_instead(&one.old, new.as_str(), cx);
+                self.again.insert(one.old.clone(), new);
+            }
+        }
+        let on: Vec<&WentOn> = went_on.iter().filter(|one| one.new.is_some()).collect();
+        match on[..] {
+            [] => {}
+            [one] => self.say(tf(cx, "went_on.one", &[("name", &one.alias)]), one.new.clone(), false, cx),
+            _ => self.say(tf(cx, "went_on.more", &[("n", &on.len().to_string())]), None, false, cx),
+        }
+        for one in &went_on {
+            if let Some(code) = &one.refused {
+                let why = refusal(code, cx);
+                self.say(tf(cx, "went_on.not", &[("name", &one.alias), ("why", &why)]), Some(one.old.clone()), true, cx);
+            }
+        }
+    }
+
     // ---- several at once ----
 
     /// Agents that ended with the service and can go on, tab by tab.
@@ -117,7 +151,8 @@ impl Shell {
 
     /// Once a project is open with everything in it.
     pub fn offer_to_go_on(&mut self) {
-        self.offering = self.left_here().len() >= SEVERAL;
+        // Where Weavr does it by itself the rest has its buttons, each in its pane.
+        self.offering = self.those_not_to_go_on().is_none() && self.left_here().len() >= SEVERAL;
     }
 
     /// Whether the line that offers it is shown.

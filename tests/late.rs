@@ -207,7 +207,7 @@ fn the_project_chosen_last_stays(cx: &mut TestAppContext) {
     let cart = hold(&mut fake, opened, cx).pop().unwrap();
     shell.update_in(cx, |s, window, cx| s.open_project(DOCS.into(), window, cx));
     fake.run(cx);
-    let web = fake.reply(&Request::OpenWorkspace { path: WEB.into(), cols: 1, rows: 1, empty: true, ended: true });
+    let web = fake.reply(&Request::OpenWorkspace { path: WEB.into(), cols: 1, rows: 1, empty: true, ended: true, go_on: None });
     answer(cart, web, cx);
     fake.run(cx);
     let docs = weavr_types::workspace_key(std::path::Path::new(DOCS));

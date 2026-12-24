@@ -84,7 +84,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
 
     // A layout that somebody else changed meanwhile is refused, by the word that the app knows.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
     layout.tabs[0].title = Some("checkout".into());
     let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
@@ -114,7 +114,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
 
     // Its pane keeps it, but the service does not have its last screen any more, and shows that.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let Response::Workspace { sessions, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
     let kept = sessions.iter().find(|s| s.id == session.id).expect("its pane keeps it");
     assert_eq!((kept.exit_code, kept.left), (Some(3), false));
@@ -154,6 +154,7 @@ async fn places_are_kept_by_the_service() {
         rows: 24,
         empty: true,
         ended: true,
+        go_on: None,
     };
     for folder in &folders {
         assert!(matches!(link.ask(open(folder)).await.unwrap(), Ok(Response::Workspace { .. })));
@@ -212,7 +213,7 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
     until(&mut updates, look).await;
     let ask = async |request| link.ask(request).await.unwrap().unwrap();
-    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true };
+    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
     let start = |session: &str, going_on| Request::StartAgain { session: session.into(), going_on, cols: 100, rows: 30 };
 
     let shell =

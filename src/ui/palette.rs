@@ -293,6 +293,7 @@ impl Shell {
 fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
     let words = |page: Page| match page {
         Page::Look => "words.look",
+        Page::Terminals => "words.terminals",
         Page::Alerts => "words.alerts",
         Page::Keyboard => "words.keyboard",
         Page::Team => "words.team",

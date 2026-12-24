@@ -346,6 +346,7 @@
   "settings.look": "Look and language",
   "settings.remote": "Remote access",
   "settings.team": "Team",
+  "settings.terminals": "Terminals",
   "settings.updates": "Updates",
   "share.alone": "Nobody else is in the team yet. Invite somebody on the Team page, or choose everyone.",
   "share.already": "Shared now",
@@ -483,6 +484,8 @@
   "team.unsafe_address": "The server gave an address that is not opened from here.",
   "team.use": "Use",
   "team.you_share": "You share",
+  "terminals.goes_on": "Go on after a restart",
+  "terminals.goes_on_hint": "When a workspace is opened, agents take up their conversations and shells come back in their folders. No agent begins to work by itself.",
   "told.about": "{what}: {why}",
   "told.answer": "{target} answered. Click to read.",
   "told.answer_went": "The answer went to @{who}. Click to read.",
@@ -554,6 +557,9 @@
   "updates.service_ready": "Version {build} of the service is installed. It is used the next time the service starts; what runs now goes on.",
   "updates.unreachable": "weavr.dev could not be reached. Everything on this computer goes on working.",
   "updates.with_app": "Installing renews this app too, if there is a newer one.",
+  "went_on.more": "{n} terminals went on where they were.",
+  "went_on.not": "{name} did not go on: {why}",
+  "went_on.one": "{name} went on where it was.",
   "window.close": "Close the window",
   "window.maximise": "Maximise or restore",
   "window.minimise": "Minimise",
@@ -591,5 +597,6 @@
   "words.split_below": "divide horizontal below",
   "words.split_right": "divide vertical beside",
   "words.team": "invite join member login account github connect ask question shared teammate",
+  "words.terminals": "continue restart close ask background",
   "words.updates": "update upgrade newest latest"
 }

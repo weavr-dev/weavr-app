@@ -4,10 +4,11 @@ mod support;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use support::*;
-use weavr_app::link::End;
+use weavr_app::link::{End, Trouble, Update};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
+use weavr_app_model::settings::Settings;
 use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, Layout, SessionId, SessionState};
@@ -18,9 +19,26 @@ fn left(n: u8, alias: &str, program: &str, continues: Option<Continues>) -> Sess
     SessionView { state: SessionState::Lost, left: true, continues, program, ..session(n, alias, API) }
 }
 
+/// Nothing goes on by itself.
+fn by_hand() -> Settings {
+    Settings { goes_on: false, ..Settings::default() }
+}
+
 /// shop-api with one tab for each of these, none of which runs.
 fn after_a_restart(cx: &mut TestAppContext, ended: Vec<SessionView>) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     after_a_restart_with("3 tests failed", cx, ended)
+}
+
+fn put_in_tabs(fake: &mut Fake, ended: Vec<SessionView>) {
+    let mut layout = Layout::new(Some(SessionId::parse(&ended[0].id).unwrap()));
+    for (i, one) in ended.iter().enumerate().skip(1) {
+        let pane = layout.new_tab(&(i + 1).to_string());
+        layout.assign(pane, SessionId::parse(&one.id).unwrap());
+    }
+    layout.active_tab = 0;
+    fake.layouts[0].1 = layout;
+    fake.look.sessions.retain(|s| s.id == id(3));
+    fake.ended = ended;
 }
 
 fn after_a_restart_with<'a>(
@@ -28,16 +46,8 @@ fn after_a_restart_with<'a>(
     cx: &'a mut TestAppContext,
     ended: Vec<SessionView>,
 ) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
-        let mut layout = Layout::new(Some(SessionId::parse(&ended[0].id).unwrap()));
-        for (i, one) in ended.iter().enumerate().skip(1) {
-            let pane = layout.new_tab(&(i + 1).to_string());
-            layout.assign(pane, SessionId::parse(&one.id).unwrap());
-        }
-        layout.active_tab = 0;
-        fake.layouts[0].1 = layout;
-        fake.look.sessions.retain(|s| !ended.iter().any(|e| e.id == s.id) && s.id == id(3));
-        fake.ended = ended;
+    let (mut fake, shell, cx) = at_work_with(by_hand(), cx, |fake| {
+        put_in_tabs(fake, ended);
     });
     let shown = fake.attached.last().unwrap().id.clone();
     let n = (1..200).find(|n| id(*n) == shown).unwrap();
@@ -45,6 +55,113 @@ fn after_a_restart_with<'a>(
     fake.run(cx);
     a_while_later(cx);
     (fake, shell, cx)
+}
+
+/// The same with a service that lets it go on when it is asked to.
+fn back_by_itself<'a>(
+    settings: Settings,
+    cx: &'a mut TestAppContext,
+    ended: Vec<SessionView>,
+    change: impl FnOnce(&mut Fake),
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    at_work_with(settings, cx, |fake| {
+        put_in_tabs(fake, ended);
+        fake.goes_on = true;
+        change(fake);
+    })
+}
+
+/// What is in the tabs of shop-api, by name; in brackets what does not run.
+fn in_the_tabs(fake: &Fake) -> Vec<String> {
+    let name = |id: String| match fake.look.sessions.iter().find(|s| s.id == id) {
+        Some(session) => session.alias.clone(),
+        None => format!("({})", fake.ended.iter().find(|s| s.id == id).unwrap().alias),
+    };
+    tabs(fake).into_iter().map(name).collect()
+}
+
+#[gpui::test]
+fn what_stopped_with_the_service_goes_on_by_itself(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = back_by_itself(Settings::default(), cx, two_agents_and_a_shell(), |_| {});
+    assert_eq!(in_the_tabs(&fake), ["api", "tests", "logs"]);
+    assert!(again(&fake).is_empty(), "the service did it, once");
+    assert!(cx.debug_bounds("button Continue all").is_none(), "no line to put away");
+    assert_eq!(told(&shell, cx), ["3 terminals went on where they were."]);
+    // It works at once in the pane where it was.
+    let new = tabs(&fake)[0].clone();
+    shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(new.clone())));
+    let n = (100..200).find(|n| id(*n) == new).unwrap();
+    cx.simulate_input("hi");
+    assert_eq!(fake.typed(n), "hi");
+    // Opened once more, nothing starts twice.
+    shell.update_in(cx, |s, window, cx| s.open_project(API.into(), window, cx));
+    fake.run(cx);
+    assert_eq!(fake.look.sessions.len(), 4);
+}
+
+/// The app was open the whole time: the keyboard is in the same conversation again.
+#[gpui::test]
+fn a_service_that_comes_back_brings_the_terminals_with_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.turn_pin(&id(1), window, cx));
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    fake.ended = vec![left(1, "api", "claude", Some(Continues::Yes)), left(2, "tests", "cmd.exe", None)];
+    fake.look.sessions.retain(|s| s.id == id(3));
+    fake.goes_on = true;
+    fake.show(cx);
+    assert_eq!(in_the_tabs(&fake), ["api", "tests"]);
+    let new = tabs(&fake)[0].clone();
+    shell.read_with(cx, |s, _| {
+        assert_eq!((s.current(), s.settings.pinned.clone()), (Some(new.clone()), vec![new.clone()]));
+        assert!(s.messages.iter().all(|m| !m.failure), "{:?}", s.messages.iter().map(|m| &m.text).collect::<Vec<_>>());
+    });
+}
+
+#[gpui::test]
+fn one_that_cannot_go_on_holds_up_no_other_and_says_why(cx: &mut TestAppContext) {
+    let refuse = |fake: &mut Fake| fake.refuse_one = Some(id(1));
+    let (fake, shell, cx) = back_by_itself(Settings::default(), cx, two_agents_and_a_shell(), refuse);
+    assert_eq!(in_the_tabs(&fake), ["(api)", "tests", "logs"]);
+    let said = told(&shell, cx);
+    assert!(said[0].starts_with("api did not go on: ") && said[1].starts_with("2 terminals went on"), "{said:?}");
+}
+
+#[gpui::test]
+fn what_was_put_away_or_is_not_certain_waits_for_the_person(cx: &mut TestAppContext) {
+    let mut ended = two_agents_and_a_shell();
+    ended[1].continues = Some(Continues::Choose);
+    let settings = Settings { not_continued: vec![id(1)], ..Settings::default() };
+    let (fake, shell, cx) = back_by_itself(settings, cx, ended, |_| {});
+    assert_eq!(in_the_tabs(&fake), ["(api)", "(tests)", "logs"]);
+    assert_eq!(told(&shell, cx), ["logs went on where it was."]);
+}
+
+#[gpui::test]
+fn nothing_goes_on_when_that_is_turned_off_or_the_service_is_older(cx: &mut TestAppContext) {
+    let (fake, _, _) = back_by_itself(by_hand(), cx, two_agents_and_a_shell(), |_| {});
+    assert_eq!(in_the_tabs(&fake), ["(api)", "(tests)", "(logs)"]);
+    let (_, _, cx) = back_by_itself(Settings::default(), cx, two_agents_and_a_shell(), |fake| fake.look.contract = 7);
+    assert!(cx.debug_bounds("button Continue all").is_some(), "then it is offered as before");
+}
+
+/// The tabs of workspaces that are not open are looked at too: that starts nothing.
+#[gpui::test]
+fn a_workspace_goes_on_only_when_it_is_opened(cx: &mut TestAppContext) {
+    let cart = SessionView { workspace: WEB.into(), ..left(3, "cart", "claude", Some(Continues::Yes)) };
+    let (mut fake, shell, cx) = at_work_with(Settings::default(), cx, |fake| {
+        fake.goes_on = true;
+        fake.look.sessions.pop();
+        fake.ended = vec![cart];
+    });
+    assert_eq!(fake.look.sessions.len(), 2);
+    shell.update_in(cx, |s, window, cx| s.open_project(WEB.into(), window, cx));
+    fake.run(cx);
+    assert_eq!(fake.look.sessions.last().unwrap().alias, "cart");
+}
+
+fn told(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |s, _| s.messages.iter().map(|m| m.text.to_string()).collect())
 }
 
 /// Which were started again, and whether with their conversation.

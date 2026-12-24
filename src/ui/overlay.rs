@@ -27,6 +27,7 @@ use crate::folders;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Look,
+    Terminals,
     Alerts,
     Keyboard,
     Team,

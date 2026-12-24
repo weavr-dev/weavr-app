@@ -40,6 +40,8 @@ pub struct Settings {
     pub messages: bool,
     /// Agents without the Weavr skill are offered it.
     pub offer_skill: bool,
+    /// What stopped with the service goes on when its workspace is opened.
+    pub goes_on: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// The project that was open.
@@ -48,7 +50,7 @@ pub struct Settings {
     pub folded: Vec<String>,
     /// The terminals at the top of the list, in their order.
     pub pinned: Vec<String>,
-    /// Agents that ended with the service and that nobody wants to continue all at once.
+    /// Agents that ended with the service and are not to go on by themselves.
     pub not_continued: Vec<String>,
     /// Terminals whose agent finished, or was at work, when nobody had looked yet.
     pub unseen: Vec<String>,
@@ -71,6 +73,7 @@ impl Default for Settings {
             tell_finished: false,
             messages: true,
             offer_skill: true,
+            goes_on: true,
             last_start: None,
             project: None,
             folded: Vec::new(),
@@ -105,6 +108,7 @@ impl Settings {
         take(&mut from, "tell_finished", &mut s.tell_finished);
         take(&mut from, "messages", &mut s.messages);
         take(&mut from, "offer_skill", &mut s.offer_skill);
+        take(&mut from, "goes_on", &mut s.goes_on);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);

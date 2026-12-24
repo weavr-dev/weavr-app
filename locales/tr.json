@@ -346,6 +346,7 @@
   "settings.look": "Görünüm ve dil",
   "settings.remote": "Uzaktan erişim",
   "settings.team": "Ekip",
+  "settings.terminals": "Terminaller",
   "settings.updates": "Güncellemeler",
   "share.alone": "Ekipte henüz başka kimse yok. Ekip sayfasından birini davet et ya da herkesi seç.",
   "share.already": "Şu an paylaşılan",
@@ -483,6 +484,8 @@
   "team.unsafe_address": "Sunucu buradan açılmayan bir adres verdi.",
   "team.use": "Kullan",
   "team.you_share": "Senin paylaştıkların",
+  "terminals.goes_on": "Yeniden başlayınca kaldığı yerden sür",
+  "terminals.goes_on_hint": "Çalışma alanı açılınca ajanlar konuşmalarına, kabuklar klasörlerine döner. Hiçbir ajan kendiliğinden işe başlamaz.",
   "told.about": "{what}: {why}",
   "told.answer": "{target} yanıtladı. Okumak için tıkla.",
   "told.answer_went": "Yanıt @{who} kişisine gitti. Okumak için tıkla.",
@@ -554,6 +557,9 @@
   "updates.service_ready": "Servisin {build} sürümü kuruldu. Servis bir sonraki başlayışında onu kullanır; şu an çalışanlar sürer.",
   "updates.unreachable": "weavr.dev adresine ulaşılamadı. Bu bilgisayardaki her şey çalışmayı sürdürüyor.",
   "updates.with_app": "Kurulum, yenisi varsa bu uygulamayı da yeniler.",
+  "went_on.more": "{n} terminal kaldığı yerden sürüyor.",
+  "went_on.not": "{name} sürdürülemedi: {why}",
+  "went_on.one": "{name} kaldığı yerden sürüyor.",
   "window.close": "Pencereyi kapat",
   "window.maximise": "Büyüt ya da geri al",
   "window.minimise": "Küçült",
@@ -591,5 +597,6 @@
   "words.split_below": "ikiye ayır yatay altında split",
   "words.split_right": "ikiye ayır dikey yanında split",
   "words.team": "davet katıl üye giriş hesap github bağlan team login sor soru paylaşılan arkadaş ask question",
+  "words.terminals": "devam sür yeniden başlat kapat sor arka plan",
   "words.updates": "güncelle güncelleme yükselt en son update upgrade"
 }

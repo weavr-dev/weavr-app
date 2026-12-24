@@ -16,6 +16,7 @@ use crate::program::{BUILD, notices_file};
 
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
+    (Page::Terminals, "settings.terminals"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Team, "settings.team"),
@@ -88,6 +89,7 @@ impl Shell {
         }
         let body = match page {
             Page::Look => self.draw_look(cx),
+            Page::Terminals => self.draw_terminals(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
             Page::Team => self.draw_team(cx),
@@ -133,6 +135,10 @@ impl Shell {
             .child(setting("look.size", "look.size_hint", sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
             .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
+    }
+
+    fn draw_terminals(&self, cx: &mut Context<Self>) -> Div {
+        div().child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
     }
 
     fn draw_alerts(&self, cx: &mut Context<Self>) -> Div {
