@@ -19,6 +19,7 @@ use weavr_app::ui::mac;
 use weavr_app::ui::shell::{Shell, style_for};
 use weavr_app::ui::shut_view;
 use weavr_app::ui::style::Assets;
+use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::Settings;
 use weavr_client::StatePaths;
 
@@ -73,6 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
             window_min_size: Some(size(px(640.), px(420.))),
             app_id: Some(APP_ID.into()),
+            app_owns_titlebar_drag: MAC,
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {

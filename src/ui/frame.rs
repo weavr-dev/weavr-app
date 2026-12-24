@@ -18,6 +18,7 @@ use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::mac;
 use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
@@ -164,12 +165,18 @@ impl Shell {
         // The glance at everything goes on without the column.
         let narrow = !self.column_beside(window);
         let show = narrow.then(|| {
-            let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
+            let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
+                .debug_selector(|| "show column".into())
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            div().flex_none().pl(u(bar_left(MAC, window.is_fullscreen(), LEFT))).flex().items_center().child(show)
+            mac::moves_window(div())
+                .flex_none()
+                .pl(u(bar_left(MAC, window.is_fullscreen(), LEFT)))
+                .flex()
+                .items_center()
+                .child(show)
         });
         let weave = narrow.then(|| {
-            let left = div().flex_none().px(u(4.)).flex().items_center();
+            let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
         // Before everything that comes and goes: there it stays.
@@ -220,7 +227,7 @@ impl Shell {
                     .children(new)
                     .children(weave)
                     .children(self.draw_tabs(tabs, window, cx))
-                    .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
+                    .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .children(controls.into_iter().flatten())
