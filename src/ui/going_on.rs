@@ -84,7 +84,7 @@ impl Shell {
             let known = self.known.get(&id)?;
             let (name, project) = (known.alias.clone(), open.key.clone());
             let (tab, code) = (Some(tab), known.exit_code);
-            Some(Ended { id, name, project, tab, started_ms: known.started_at_ms, left: known.left, code })
+            Some(Ended { id, name, project, tab, place: tab, started_ms: known.started_at_ms, left: known.left, code })
         });
         over.collect()
     }

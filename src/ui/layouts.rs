@@ -169,6 +169,12 @@ impl Shell {
         self.stored.iter().filter(move |(key, _)| Some(*key) != open).map(|(key, stored)| (key, &stored.layout))
     }
 
+    /// The tabs of a project as far as they are known: on the screen, or as the service had them.
+    pub fn layout_of(&self, project: &str) -> Option<&Layout> {
+        let open = self.open.as_ref().filter(|open| open.key == project).map(|open| &open.layout);
+        open.or_else(|| self.stored.get(project).map(|stored| &stored.layout))
+    }
+
     /// Asks what is known of the terminals in the open project, also of those that ended.
     pub fn learn_ended(
         &mut self,

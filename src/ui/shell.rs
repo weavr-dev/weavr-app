@@ -535,6 +535,7 @@ impl Shell {
         }
         self.shares = Shares::new(&self.look.shares, now_ms());
         let layout = self.open.as_ref().map(|o| &o.layout);
+        let place = |s: &SessionView| self.layout_of(&workspace_key(&s.workspace)).and_then(|l| panes::tab_of(l, &s.id));
         let running = self.look.sessions.iter().filter(|s| s.state == SessionState::Running);
         self.terminals = running
             .map(|s| Terminal {
@@ -551,6 +552,7 @@ impl Shell {
                 children: self.watch.children(&s.id).iter().map(child_name).collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
+                place: place(s).map(|(tab, _)| tab),
             })
             .collect();
         self.agent_names = names::of_agents(&self.agent_names, &self.terminals);

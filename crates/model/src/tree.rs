@@ -37,6 +37,8 @@ pub struct Terminal {
     pub shared: bool,
     /// The number of its tab, from 0, in the open project.
     pub tab: Option<usize>,
+    /// The number of its tab in its own project, open or not: what the rows are ordered by.
+    pub place: Option<usize>,
 }
 
 impl Terminal {
@@ -59,8 +61,9 @@ pub struct Ended {
     pub id: String,
     pub name: String,
     pub project: String,
-    /// The number of its tab, from 0, in the open project.
+    /// As with one that runs.
     pub tab: Option<usize>,
+    pub place: Option<usize>,
     pub started_ms: i64,
     /// It ended with the service, not by itself.
     pub left: bool,
@@ -129,7 +132,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
         let mut inside: Vec<&Terminal> = terminals.iter().filter(|t| t.project == project.key).collect();
         inside.sort_by_key(|t| order(t));
         let mut over: Vec<&Ended> = ended.iter().filter(|t| t.project == project.key).collect();
-        over.sort_by_key(|t| (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id));
+        over.sort_by_key(|t| (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id));
         let folded = folded.contains(&project.key);
         out.push(Row::Project { project, running: inside.len(), folded });
         if folded {
@@ -137,7 +140,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
         }
         let mut over = over.into_iter().peekable();
         for t in inside {
-            while let Some(before) = over.next_if(|e| (e.tab.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t)) {
+            while let Some(before) = over.next_if(|e| (e.place.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t)) {
                 out.push(Row::Ended(before.clone()));
             }
             if folded && t.mark != Some(Mark::Waiting) {
@@ -154,7 +157,7 @@ pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], folde
 }
 
 fn order(t: &Terminal) -> (usize, i64, &String) {
-    (t.tab.unwrap_or(usize::MAX), t.started_ms, &t.id)
+    (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

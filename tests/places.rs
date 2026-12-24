@@ -383,6 +383,46 @@ fn the_bars_are_in_the_order_of_the_rows(cx: &mut TestAppContext) {
     }
 }
 
+/// The rows of each workspace, by the names of the terminals.
+fn listed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    let one = |row: Row| match row {
+        Row::Project { project, .. } => Some(project.name),
+        Row::Terminal(terminal) => Some(format!("  {}", terminal.name)),
+        Row::Ended(ended) => Some(format!("  ({})", ended.name)),
+        _ => None,
+    };
+    shell.read_with(cx, |s, _| s.tree_rows().into_iter().filter_map(one).collect())
+}
+
+#[gpui::test]
+fn opening_another_workspace_moves_no_terminal(cx: &mut TestAppContext) {
+    // In both the tabs are not in the order in which their programs were started.
+    let (mut fake, shell, cx) = at_work_after(cx, |f| {
+        for (project, path, n, name) in [(1, WEB, 6, "pay"), (1, WEB, 4, "shop"), (0, API, 7, "docs"), (0, API, 5, "logs")] {
+            let pane = f.layouts[project].1.new_tab(name);
+            f.layouts[project].1.assign(pane, SessionId::parse(&id(n)).unwrap());
+            f.look.sessions.push(session(n, name, path));
+        }
+        for one in &mut f.look.workspaces {
+            (one.tabs, one.sessions_running) = (3, 3);
+        }
+        f.look.sessions.sort_by_key(|s| s.id.clone());
+        for (at, one) in f.look.sessions.iter_mut().enumerate() {
+            one.started_at_ms = at as i64;
+        }
+        f.layouts[0].1.active_tab = 0;
+        f.layouts[1].1.active_tab = 0;
+    });
+    let before = listed(&shell, cx);
+    let in_tabs = ["  cart", "  pay", "  shop"];
+    assert!(before.windows(3).any(|rows| rows == in_tabs), "{before:?}");
+    for n in [3, 1, 4, 5] {
+        shell.update_in(cx, |s, window, cx| s.choose(&id(n), window, cx));
+        fake.run(cx);
+        assert_eq!(listed(&shell, cx), before, "after {n}");
+    }
+}
+
 // ---- the title bar ----
 
 /// It is where it was whatever happens to the tabs, so that it can be pressed without looking.

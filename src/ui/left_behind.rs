@@ -1,5 +1,5 @@
-//! Terminals that ended in projects that are not open: the service tells of them only with the
-//! project's tabs, so those are asked for where something does not run any more.
+//! The tabs of projects that are not open. The service tells only with them which terminals ended
+//! there, and in which order the others are: they are asked for where either is not known.
 use std::collections::HashMap;
 
 use gpui::{Context, Window};
@@ -26,12 +26,13 @@ impl LookedAt {
     fn is_new(&self, key: &str, one: &WorkspaceView) -> bool {
         let before = self.0.get(key);
         let fewer = before.is_some_and(|(_, ran)| one.sessions_running < *ran);
-        before != Some(&(one.tabs, one.sessions_running)) && (one.sessions_running < one.tabs || fewer)
+        let ordered = before.is_none() && one.sessions_running > 1;
+        before != Some(&(one.tabs, one.sessions_running)) && (one.sessions_running < one.tabs || fewer || ordered)
     }
 }
 
 impl Shell {
-    /// Asks for the tabs of projects in which something ended. To the service that is using them,
+    /// Asks for the tabs of projects in which something ended or several run. To the service that is using them,
     /// and it lists the one used last first: so all that were used later are asked for as well,
     /// in their order. `opens` is asked for anyway, after these.
     pub fn look_at_the_others(&mut self, opens: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,10 +63,11 @@ impl Shell {
     pub fn ended(&self) -> Vec<Ended> {
         let mut all = self.ended_here();
         for (key, layout) in self.other_layouts() {
-            for id in layout.tabs.iter().flat_map(panes::terminals_in).filter(|id| self.has_ended(id)) {
+            let all_of = |(place, tab)| panes::terminals_in(tab).into_iter().map(move |id| (Some(place), id));
+            for (place, id) in layout.tabs.iter().enumerate().flat_map(all_of).filter(|(_, id)| self.has_ended(id)) {
                 let Some(known) = self.known.get(&id) else { continue };
                 let (name, project, code) = (known.alias.clone(), key.clone(), known.exit_code);
-                all.push(Ended { id, name, project, tab: None, started_ms: known.started_at_ms, left: known.left, code });
+                all.push(Ended { id, name, project, tab: None, place, started_ms: known.started_at_ms, left: known.left, code });
             }
         }
         all
