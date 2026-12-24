@@ -9,6 +9,7 @@ use support::*;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
 use weavr_types::SessionId;
@@ -440,7 +441,7 @@ fn the_button_for_a_new_terminal_stays_left_of_the_tabs(cx: &mut TestAppContext)
     // Without the column it is beside the button that shows it, and before the bars of the weave.
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
     let button = bounds(cx, "new tab");
-    assert!(button.left() < px(48.), "{button:?}");
+    assert!(button.left() < px(36. + bar_left(MAC, false, 12.)), "{button:?}");
     fake.look.sessions.push(session(7, "four", API));
     fake.show(cx);
     assert_eq!(bounds(cx, "new tab"), button);
@@ -526,7 +527,9 @@ fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     assert!(there(cx, "cut Chrome") && there(cx, "button Disconnect"));
     let sign = bounds(cx, "browser marker");
     assert!(sign.size.width < px(210.), "{sign:?}");
-    assert!(sign.right() <= bounds(cx, "control minimise").left());
+    // macOS draws its own buttons, at the left.
+    assert_eq!(there(cx, "control minimise"), !MAC);
+    assert!(MAC || sign.right() <= bounds(cx, "control minimise").left());
     fake.look.remote = status(vec![one(1, "Chrome · Windows"), one(2, "Safari · iPhone")]);
     fake.show(cx);
     assert!(there(cx, "cut Chrome +1"));

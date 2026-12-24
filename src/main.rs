@@ -15,6 +15,7 @@ use weavr_app::program::{Program, build_of, told_version};
 use weavr_app::skill;
 use weavr_app::text_scale::{stands_still, text_scale};
 use weavr_app::ui::agents::installed;
+use weavr_app::ui::mac;
 use weavr_app::ui::shell::{Shell, style_for};
 use weavr_app::ui::shut_view;
 use weavr_app::ui::style::Assets;
@@ -64,7 +65,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .detach();
         let options = WindowOptions {
             window_bounds: Some(place(&settings, cx)),
-            titlebar: Some(TitlebarOptions { title: Some("Weavr".into()), appears_transparent: true, ..Default::default() }),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Weavr".into()),
+                appears_transparent: true,
+                traffic_light_position: mac::lights(),
+            }),
             window_min_size: Some(size(px(640.), px(420.))),
             app_id: Some(APP_ID.into()),
             ..Default::default()
