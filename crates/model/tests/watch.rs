@@ -46,7 +46,7 @@ fn how_long_is_known_only_when_the_change_was_seen() {
 #[test]
 fn work_in_the_background_goes_on_after_the_turn() {
     let mut w = Watch::default();
-    let child = Child { kind: Kind::Shell, name: Some("cargo test".into()) };
+    let child = Child::new(Kind::Shell, Some("cargo test".into()));
     let mut busy = sample("a", Stage::Idle);
     busy.background = Some(vec![child]);
     w.observe(0, vec![busy.clone()]);

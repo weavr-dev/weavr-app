@@ -389,7 +389,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
             form.choose(weavr_app_model::share::Who::Everyone);
             form.place = form.places.len() - 1;
             form.length = weavr_app_model::share::LENGTHS.len() - 1;
-            form.automatic = true;
+            form.approval = 3;
         }
         cx.notify();
     });

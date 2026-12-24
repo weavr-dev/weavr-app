@@ -13,6 +13,15 @@ pub const LENGTHS: &[(Option<i64>, &str)] = &[
     (None, "share.no_end"),
 ];
 
+/// What the owner can keep for themselves when they let somebody ask, the most first: the mode, its
+/// name in a few words and what it means.
+pub const APPROVALS: [(ApprovalMode, &str, &str); 4] = [
+    (ApprovalMode::Manual, "share.approve_both", "share.means_both"),
+    (ApprovalMode::AutoRelease, "share.approve_questions", "share.means_questions"),
+    (ApprovalMode::AutoIntake, "share.approve_answers", "share.means_answers"),
+    (ApprovalMode::Auto, "share.approve_nothing", "share.means_nothing"),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum What {
     Terminal { id: String, name: String },
@@ -43,8 +52,8 @@ pub struct Form {
     pub length: usize,
     /// They may put questions to the agent, not only see what it does.
     pub asks: bool,
-    /// Questions are accepted without asking the owner.
-    pub automatic: bool,
+    /// What the owner approves then: an index of [`APPROVALS`].
+    pub approval: usize,
     /// The service is asked; a second click does nothing.
     pub busy: bool,
 }
@@ -52,7 +61,7 @@ pub struct Form {
 impl Form {
     pub fn new(places: Vec<What>) -> Form {
         let (who, team, gone) = (None, None, false);
-        Form { places, place: 0, who, gone, team, moved: 0, length: 0, asks: true, automatic: false, busy: false }
+        Form { places, place: 0, who, gone, team, moved: 0, length: 0, asks: true, approval: 1, busy: false }
     }
 
     pub fn choose(&mut self, who: Who) {
@@ -99,7 +108,13 @@ impl Form {
     }
 
     pub fn mode(&self) -> ApprovalMode {
-        if self.asks && self.automatic { ApprovalMode::AutoAccept } else { ApprovalMode::Manual }
+        // Who may not ask gives nothing to approve.
+        if self.asks { APPROVALS[self.approval].0 } else { ApprovalMode::Manual }
+    }
+
+    /// At which step the owner is asked, in a sentence; `None` where nobody may ask.
+    pub fn approval_means(&self) -> Option<&'static str> {
+        self.asks.then(|| APPROVALS[self.approval].2)
     }
 
     /// What a wide choice means, as texts of the catalog.
@@ -110,7 +125,9 @@ impl Form {
             _ => None,
         };
         let everyone = (self.who == Some(Who::Everyone)).then_some("share.means_everyone");
-        let automatic = (self.mode() == ApprovalMode::AutoAccept).then_some("share.means_auto");
-        [place, everyone, automatic].into_iter().flatten().collect()
+        // Nobody looks at a question first: a wide choice like the others.
+        let unseen = matches!(self.mode(), ApprovalMode::AutoIntake | ApprovalMode::Auto);
+        let unseen = unseen.then(|| self.approval_means()).flatten();
+        [place, everyone, unseen].into_iter().flatten().collect()
     }
 }

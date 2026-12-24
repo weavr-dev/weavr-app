@@ -1,7 +1,7 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
-use weavr_app_model::share::{Form, LENGTHS, What, Who};
+use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
 use weavr_app_model::time::from_iso;
 use weavr_client::{Held, Request, ShareWhat};
 
@@ -153,16 +153,15 @@ impl Shell {
         let lengths = segments("length", lengths, cx, |this, i, _, cx| this.change_form(cx, |f| f.length = i));
         let may = vec![(t(cx, "share.may_ask"), form.asks, true), (t(cx, "share.may_see"), !form.asks, false)];
         let may = segments("may", may, cx, |this, asks, _, cx| this.change_form(cx, |f| f.asks = asks));
-        let accept =
-            vec![(t(cx, "share.accept_ask"), !form.automatic, false), (t(cx, "share.accept_auto"), form.automatic, true)];
-        let accept = segments("accept", accept, cx, |this, by_itself, _, cx| this.change_form(cx, |f| f.automatic = by_itself));
+        let approve = APPROVALS.iter().enumerate().map(|(i, (_, key, _))| (t(cx, key), form.approval == i, i)).collect();
+        let approve = segments("approve", approve, cx, |this, i, _, cx| this.change_form(cx, |f| f.approval = i));
 
         let body = body
             .child(choice("share.who", people, cx))
             .child(choice("share.what", places, cx))
             .child(choice("share.length", lengths, cx))
             .child(choice("share.may", may, cx))
-            .children(form.asks.then(|| choice("share.accept", accept, cx)));
+            .children(form.asks.then(|| choice("share.approve", approve, cx)));
         let why = self.why_not(form, cx);
         let (Some(who), None) = (who, why.clone()) else {
             let why = why.unwrap_or_default();
@@ -199,9 +198,8 @@ impl Shell {
         let heading = |text: SharedString| wrap(text).font_weight(FontWeight::SEMIBOLD);
         let mut out = div().mt(u(16.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).line_height(u(18.));
         let sees = if matches!(form.what(), Some(What::Terminal { .. })) { "share.can_see" } else { "share.can_see_all" };
-        let asks = if form.automatic { "share.can_ask_alone" } else { "share.can_ask" };
         out = out.child(heading(tf(cx, "share.can", &[("who", name)]))).child(item("sign-done", t_.accent, sees));
-        out = out.children(form.asks.then(|| item("sign-done", t_.accent, asks)));
+        out = out.children(form.asks.then(|| item("sign-done", t_.accent, "share.can_ask")));
         out = out.child(heading(tf(cx, "share.cannot", &[("who", name)])).mt(u(9.)));
         out = out.children((!form.asks).then(|| item("close", t_.muted, "share.cannot_ask")));
         out = out.child(item("close", t_.muted, "share.not_watch"));
@@ -211,6 +209,9 @@ impl Shell {
             None => t(cx, "share.until_ended"),
         };
         out = out.child(wrap(until).mt(u(9.)));
+        // One that is wide stands with the others below.
+        let approval = form.approval_means().filter(|key| !form.means().contains(key));
+        out = out.children(approval.map(|key| wrap(t(cx, key)).mt(u(9.))));
         let wide = form.means().into_iter().map(|key| t(cx, key));
         for text in self.asks_nobody(form, cx).into_iter().chain(wide) {
             let sign = div().pt(u(2.)).child(icon("sign-waiting", 14., c(t_.warning)));

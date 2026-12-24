@@ -314,7 +314,7 @@ fn sharing_starts_narrow_and_asks_for_exactly_what_the_window_says(cx: &mut Test
         what: ShareWhat::Session(id(1)),
         capabilities: vec![Capability::Discover, Capability::Status, Capability::Ask],
         duration_secs: Some(3600),
-        mode: ApprovalMode::Manual,
+        mode: ApprovalMode::AutoRelease,
         team: Some("team_1".into()),
     };
     assert_eq!(grant, &expected);

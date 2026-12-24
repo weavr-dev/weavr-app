@@ -360,8 +360,8 @@ fn waits(what: Option<QuestionWait>) -> &'static str {
 /// What a yes will do.
 fn way(q: &Question, cx: &gpui::App) -> SharedString {
     let key = match q.way {
+        Some(QuestionWay::Live) if q.approve_answer => "questions.way_read",
         Some(QuestionWay::Live) => "questions.way_live",
-        Some(QuestionWay::Copy) => "questions.way_copy",
         Some(QuestionWay::Yourself) => "questions.way_yourself",
         Some(QuestionWay::None) | None => "questions.way_none",
     };
