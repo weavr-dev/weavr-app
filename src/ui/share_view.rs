@@ -275,6 +275,10 @@ impl Shell {
                 None => t(cx, "questions.unknown"),
             };
             let may = t(cx, if may_ask(g) { "share.may_ask" } else { "share.may_see" });
+            let approves = self.look.approvals.get(&g.id).filter(|_| may_ask(g)).map(|mode| {
+                let kept = APPROVALS.iter().find(|(m, ..)| m == mode).map_or(APPROVALS[0].1, |(_, name, _)| name);
+                tf(cx, "share.approves", &[("what", &t(cx, kept))])
+            });
             let id = g.id.clone();
             let end = button(format!("end-share {id}"), t(cx, "share.end"), Kind::Danger, cx)
                 .when(self.ending.contains(&id), |d| d.opacity(0.5))
@@ -284,7 +288,8 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .child(cut(format!("{who} · {what}")))
-                .child(small(cx).child(cut(format!("{may} · {until}"))));
+                .child(small(cx).child(cut(format!("{may} · {until}"))))
+                .children(approves.map(|words| small(cx).child(cut(words))));
             let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
             out.push(row.child(icon("shared", 14., c(t_.accent))).child(words).child(end));
         }

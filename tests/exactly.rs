@@ -13,6 +13,7 @@ use weavr_app::ui::overlay::Page;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_client::Request;
+use weavr_types::{ApprovalMode, Capability};
 
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.run_until_parked();
@@ -259,6 +260,23 @@ fn first_is_gone(fake: &mut Fake, cx: &mut VisualTestContext) {
     fake.look.shares.remove(0);
     fake.show(cx);
     cx.run_until_parked();
+}
+
+/// What each lets happen without its owner is said where it can be ended; without questions there
+/// is nothing to approve, and what is not known is not guessed.
+#[gpui::test]
+fn a_share_says_what_its_owner_approves(cx: &mut TestAppContext) {
+    let (mut fake, _, _, cx) = three_shares(cx);
+    assert!(cx.debug_bounds("cut You approve: each question").is_none(), "not known yet");
+    fake.look.shares[2].capabilities = vec![Capability::Discover, Capability::Status];
+    let modes = [ApprovalMode::Auto, ApprovalMode::ManualBoth, ApprovalMode::Auto];
+    fake.look.approvals = ["grt_1", "grt_2", "grt_3"].map(str::to_owned).into_iter().zip(modes).collect();
+    fake.show(cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cut You approve: each question and each answer").is_some());
+    assert!(cx.debug_bounds("cut You approve: nothing").is_some());
+    let last = place(cx, "cut @arda · api");
+    assert!(place(cx, "cut You approve: nothing").y < last.y, "that is the first one's");
 }
 
 #[gpui::test]

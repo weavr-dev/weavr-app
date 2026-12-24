@@ -191,7 +191,7 @@ fn the_menu_key_opens_what_the_right_button_does(cx: &mut TestAppContext) {
     press(cx, "home");
     for key in ["menu", "shift-f10"] {
         press(cx, key);
-        assert_eq!(menu(&shell, cx), 3, "of the project, by {key}");
+        assert_eq!(menu(&shell, cx), 4, "of the project, by {key}");
         press(cx, "escape");
         shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
         press(cx, "home");

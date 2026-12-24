@@ -348,6 +348,7 @@
   "share.approve_both": "each question and each answer",
   "share.approve_nothing": "nothing",
   "share.approve_questions": "each question",
+  "share.approves": "You approve: {what}",
   "share.can": "{who} will be able to",
   "share.can_ask": "ask its agent, which answers with the permissions you gave it there",
   "share.can_see": "see that {name} exists, and whether its agent is busy",

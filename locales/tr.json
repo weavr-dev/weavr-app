@@ -348,6 +348,7 @@
   "share.approve_both": "her soru ve her yanıt",
   "share.approve_nothing": "hiçbiri",
   "share.approve_questions": "her soru",
+  "share.approves": "Senin onayın: {what}",
   "share.can": "{who} şunları yapabilecek",
   "share.can_ask": "ajanına soru sormak; ajan, orada verdiğin izinlerle yanıtlar",
   "share.can_see": "{name} terminalinin olduğunu ve ajanının meşgul olup olmadığını görmek",
