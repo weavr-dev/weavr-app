@@ -13,3 +13,9 @@ const LIGHTS: f32 = 82.;
 pub fn bar_left(mac: bool, fullscreen: bool, usual: f32) -> f32 {
     if mac && !fullscreen { LIGHTS } else { usual }
 }
+
+/// Whether a key pressed with Option makes text, as `@` with Q on a Turkish keyboard. Elsewhere Alt
+/// is told to the program. Space stays a chord: its text is a blank that no shell understands.
+pub fn option_types(mac: bool, key: &str) -> bool {
+    mac && key != "space"
+}

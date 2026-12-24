@@ -5,7 +5,7 @@
 //! characters to the element's input handler.
 use gpui::{KeyDownEvent, Modifiers};
 use weavr_app_model::keymap::{MacCommand, mac_command};
-use weavr_app_model::mac::MAC;
+use weavr_app_model::mac::{MAC, option_types};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Press {
@@ -133,6 +133,7 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
         return Press::Bytes(Vec::new());
     }
     if m.alt
+        && !option_types(MAC, key)
         && let Some(text) = &k.key_char
     {
         return escaped(text.as_bytes());
@@ -159,6 +160,19 @@ mod tests {
         for (key, ch) in [("q", "@"), ("7", "{"), ("8", "["), ("9", "]"), ("0", "}"), ("*", "\\")] {
             assert_eq!(press(&down(key, Some(ch), altgr, true), false, false), Press::Text);
         }
+    }
+
+    #[test]
+    fn option_makes_text_on_a_mac_and_alt_a_chord_elsewhere() {
+        for (key, ch) in [("q", "@"), ("3", "#"), ("ü", "~"), ("7", "{"), ("-", "|")] {
+            let chord = Press::Bytes(format!("\x1b{ch}").into_bytes());
+            let expected = if MAC { Press::Text } else { chord };
+            assert_eq!(press(&down(key, Some(ch), Modifiers::alt(), false), false, false), expected);
+        }
+        let left = down("left", None, Modifiers::alt(), false);
+        assert_eq!(press(&left, false, false), Press::Bytes(b"\x1b[1;3D".to_vec()));
+        assert_eq!(press(&down("enter", Some("\n"), Modifiers::alt(), false), false, false), Press::Bytes(NEW_LINE.to_vec()));
+        assert_eq!(press(&down("space", Some(" "), Modifiers::alt(), false), false, false), Press::Bytes(b"\x1b ".to_vec()));
     }
 
     #[test]
