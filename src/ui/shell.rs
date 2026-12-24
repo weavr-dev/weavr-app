@@ -185,6 +185,8 @@ pub struct Shell {
     pub looked_at: LookedAt,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
+    /// A key moved it or the keyboard: where it is now is brought into sight once.
+    pub empty_moved: Cell<bool>,
     /// Counts the windows over the terminals: which one a click or a reply belongs to.
     pub opened: u64,
     pub updates: Updates,
@@ -402,6 +404,7 @@ impl Shell {
             stored: HashMap::new(),
             looked_at: LookedAt::default(),
             empty_at: 0,
+            empty_moved: Cell::new(false),
             opened: 0,
             updates: Updates::default(),
             start_again: None,

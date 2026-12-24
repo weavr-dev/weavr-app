@@ -1,5 +1,5 @@
 //! The small windows: new terminal, one field, menu, end.
-use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
+use gpui::{Context, Div, ElementId, FontWeight, Role, ScrollHandle, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Choice;
 
@@ -8,7 +8,7 @@ use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
 use super::shell::{Place, Shell};
-use super::stops::{Stops, stop};
+use super::stops::{Stops, into_sight, stop};
 use super::style::{c, t, tf, theme, u};
 
 /// Wide enough for the longest row and its keys, in every language (`tests/fit.rs`).
@@ -74,15 +74,23 @@ impl Shell {
         });
         body(480.)
             .child(self.draw_title(title, cx))
-            .child(self.draw_choices(&new.choices, Some(new.at), None, cx))
+            .child(self.draw_choices(&new.choices, Some(new.at), None, None, cx))
             .children(missing)
             .children(places)
             .child(small(cx).mt(u(14.)).child(wrap(t(cx, "new.account"))))
             .child(hints(&["hint.digits", "hint.choose", "hint.where", "hint.start", "hint.close"], cx).px_0())
     }
 
-    /// What can be started, by number: in `place`, or where the open list says.
-    pub fn draw_choices(&self, choices: &[Choice], at: Option<usize>, place: Option<Place>, cx: &mut Context<Self>) -> Div {
+    /// What can be started, by number: in `place`, or where the open list says. The chosen row is
+    /// brought into sight in what is given as `scroll`.
+    pub fn draw_choices(
+        &self,
+        choices: &[Choice],
+        at: Option<usize>,
+        place: Option<Place>,
+        scroll: Option<ScrollHandle>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t_ = theme(cx);
         let mut list = div().flex().flex_col();
         for (i, choice) in choices.iter().enumerate() {
@@ -90,6 +98,7 @@ impl Shell {
             let used = self.settings.last_start.as_ref() == Some(&choice.id);
             list = list.child(
                 row(("row", i), at == Some(i), cx)
+                    .debug_selector(|| format!("start {i}"))
                     .aria_label(label.clone())
                     .h(u(38.))
                     .border_1()
@@ -99,6 +108,7 @@ impl Shell {
                     .child(small(cx).w(u(14.)).flex_none().child((i + 1).to_string()))
                     .child(cut(label).flex_1())
                     .when(used, |d| d.child(small(cx).flex_none().child(wrap(t(cx, "new.last")))))
+                    .children(scroll.clone().filter(|_| at == Some(i)).map(into_sight))
                     .on_click(cx.listener(move |this, _, window, cx| match place {
                         Some(place) => this.start_empty(i, place, window, cx),
                         None => this.start_from_list(i, window, cx),

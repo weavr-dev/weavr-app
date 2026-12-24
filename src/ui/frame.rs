@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, SharedString,
-    Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, ScrollHandle,
+    SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -24,7 +24,7 @@ use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
-use super::stops::Stops;
+use super::stops::{Stops, into_sight};
 use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
 use crate::link::{End, Trouble};
 
@@ -311,7 +311,7 @@ impl Shell {
 
     // ---- the main area ----
 
-    fn draw_main(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn draw_main(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.open.is_some() {
             return self.draw_panes(window, cx);
         }
@@ -366,16 +366,16 @@ impl Shell {
         FirstPage { above, with_logo, folders: ((height - above - rest) / FOLDER_HEIGHT).max(1.) as usize }
     }
 
-    fn draw_panes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn draw_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else {
-            return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, cx));
+            return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, window, cx));
         };
         let content: HashMap<PaneId, Option<String>> =
             panes::panes(tab).into_iter().map(|(p, id)| (p, id.map(str::to_owned))).collect();
         let mut out = div().size_full().relative();
         for (pane, rect) in self.places(window) {
             let id = content.get(&pane).cloned().flatten();
-            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, cx));
+            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, window, cx));
         }
         if self.alone.is_none() {
             for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
@@ -409,7 +409,15 @@ impl Shell {
         )
     }
 
-    fn draw_pane(&self, pane: PaneId, rect: Rect, id: Option<String>, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_pane(
+        &self,
+        pane: PaneId,
+        rect: Rect,
+        id: Option<String>,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t_ = theme(cx);
         let place = at(rect);
         // The id keeps apart what has the same name in two panes.
@@ -427,7 +435,7 @@ impl Shell {
         let (Some(id), Some(view)) = (id, view) else {
             // The keyboard goes where the mouse was pressed; only that list shows a chosen row.
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
-            return frame.on_mouse_down(MouseButton::Left, press).child(self.draw_empty(Some(pane), focused, cx));
+            return frame.on_mouse_down(MouseButton::Left, press).child(self.draw_empty(Some(pane), focused, window, cx));
         };
         let end = view.read(cx).end().filter(|_| matches!(self.service, Service::Up));
         let scrolled = view.read(cx).scrolled();
@@ -626,10 +634,25 @@ impl Shell {
     }
 
     /// A place without a terminal: what can be started, and what runs without a place.
-    fn draw_empty(&self, pane: Option<PaneId>, focused: bool, cx: &mut Context<Self>) -> Div {
+    /// It begins at its title where it is higher than its place, and is scrolled.
+    fn draw_empty(&self, pane: Option<PaneId>, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let (choices, _) = launch::choices(weavr_client::find);
+        let id = ("empty", pane.map_or(0, |pane| pane.0 as usize));
+        // Kept as long as this page is on the screen: another one begins at its title.
+        let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let moved = focused && self.empty_moved.take();
+        let on_close = cx.global::<Stops>().is_on("close-empty", window);
+        if moved && !on_close && self.empty_at == 0 {
+            scroll.set_offset(Default::default());
+        }
+        let to_row = (moved && !on_close).then(|| scroll.clone());
+        let to_close = (moved && on_close).then(|| scroll.clone());
         let key = self.open.as_ref().map(|o| o.key.clone()).unwrap_or_default();
-        let mut list = div().w(u(380.)).max_w_full().px(u(12.)).child(headline(t(cx, "empty.title")).mb(u(6.)));
+        let mut list = div()
+            .w(u(380.))
+            .max_w_full()
+            .px(u(12.))
+            .child(headline(t(cx, "empty.title")).mb(u(6.)).debug_selector(|| "empty title".into()));
         if let Some(open) = &self.open {
             let place = tf(cx, "empty.where", &[("folder", &open.path.display().to_string())]);
             let account = t(cx, "new.account");
@@ -637,7 +660,7 @@ impl Shell {
             list = list.child(words.text_color(c(theme(cx).muted)));
         }
         let place = pane.map_or(super::shell::Place::Tab, super::shell::Place::Pane);
-        list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), cx));
+        list = list.child(self.draw_choices(&choices, focused.then_some(self.empty_at), Some(place), to_row, cx));
         list = list.children(focused.then(|| hints(&["hint.digits", "hint.choose", "hint.start"], cx).px_0()));
         let hidden: Vec<_> = self.terminals.iter().filter(|x| x.project == key && x.tab.is_none()).cloned().collect();
         if !hidden.is_empty() {
@@ -659,9 +682,10 @@ impl Shell {
                     this.focus_pane(pane, window, cx);
                     this.close_pane(window, cx);
                 }));
-            list = list.child(div().mt(u(14.)).flex().child(close));
+            list = list.child(div().relative().mt(u(14.)).flex().child(close).children(to_close.map(into_sight)));
         }
-        div().size_full().flex().items_center().justify_center().child(list)
+        let page = div().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).py(u(12.)).flex().flex_col().items_center();
+        page.child(list.flex_none().my_auto())
     }
 
     // ---- over the terminals ----

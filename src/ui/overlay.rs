@@ -512,6 +512,7 @@ impl Shell {
         // Below a program that ended are buttons, and nothing takes Tab any more.
         if (!terminal_has_it || has_ended) && plain && ev.keystroke.key == "tab" {
             self.move_on(m.shift, window, cx);
+            self.empty_moved.set(true);
             cx.stop_propagation();
             return;
         }
@@ -924,6 +925,7 @@ impl Shell {
             return false;
         }
         let (choices, _) = launch::choices(weavr_client::find);
+        self.empty_moved.set(matches!(key, "up" | "down"));
         let start = match key {
             "up" => {
                 self.empty_at = self.empty_at.saturating_sub(1);

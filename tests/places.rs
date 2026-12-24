@@ -485,3 +485,67 @@ fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     fake.show(cx);
     assert!(there(cx, "cut Chrome +1"));
 }
+
+// ---- the page for starting something ----
+
+/// Another tab in front, with nothing in it, in a window of this size.
+fn empty_tab(cx: &mut TestAppContext, width: f32, height: f32) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_after(cx, |f| {
+        f.layouts[0].1.new_tab("2");
+    });
+    cx.simulate_resize(size(px(width), px(height)));
+    (fake, shell, cx)
+}
+
+fn wheel(cx: &mut VisualTestContext, position: Point<Pixels>, by: Point<Pixels>) {
+    let delta = gpui::ScrollDelta::Pixels(by);
+    cx.simulate_event(gpui::ScrollEvent { position, delta, ..Default::default() });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_page_for_starting_something_is_in_the_middle_where_it_fits(cx: &mut TestAppContext) {
+    let (_, _, cx) = empty_tab(cx, 1200., 900.);
+    let (first, last) = (bounds(cx, "empty title"), bounds(cx, "button Close this pane"));
+    let (above, below) = (first.top() - px(44.), px(900.) - last.bottom());
+    assert!((above - below).abs() < px(2.), "{above:?} {below:?}");
+}
+
+#[gpui::test]
+fn in_a_low_pane_it_begins_at_its_title_and_is_scrolled(cx: &mut TestAppContext) {
+    let (_, _, cx) = empty_tab(cx, 640., 250.);
+    let title = bounds(cx, "empty title");
+    assert!(title.top() >= px(44.), "{title:?}");
+    assert!(bounds(cx, "button Close this pane").top() > px(250.), "it does not fit");
+    let middle = point(px(320.), px(150.));
+    wheel(cx, middle, point(px(0.), px(-3000.)));
+    let last = bounds(cx, "button Close this pane");
+    assert!(last.bottom() <= px(250.) && last.top() >= px(44.), "{last:?}");
+    wheel(cx, middle, point(px(0.), px(3000.)));
+    assert_eq!(bounds(cx, "empty title"), title);
+}
+
+/// How many can be started depends on the computer, so the last row may be the first one too.
+#[gpui::test]
+fn the_keys_keep_the_chosen_row_in_sight(cx: &mut TestAppContext) {
+    let (_, shell, cx) = empty_tab(cx, 640., 150.);
+    let seen = |cx: &mut VisualTestContext| {
+        let at = shell.read_with(cx, |s, _| s.empty_at);
+        let row = bounds(cx, &format!("start {at}"));
+        row.top() >= px(44.) && row.bottom() <= px(150.)
+    };
+    assert!(!seen(cx), "it begins at its title");
+    for _ in 0..9 {
+        press(cx, "down");
+        assert!(seen(cx));
+    }
+    wheel(cx, point(px(320.), px(100.)), point(px(0.), px(-3000.)));
+    assert!(!seen(cx), "the wheel goes where it is turned");
+    for _ in 0..9 {
+        press(cx, "up");
+        assert!(seen(cx));
+    }
+    press(cx, "tab");
+    let close = bounds(cx, "button Close this pane");
+    assert!(close.top() >= px(44.) && close.bottom() <= px(150.), "what has the keyboard is seen: {close:?}");
+}
