@@ -251,7 +251,9 @@ fn the_keys_and_the_menu_move_a_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_that_is_dragged_takes_its_tab_with_it(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = four_tabs(cx);
-    let (from, to) = (bounds(cx, "cut three").center(), bounds(cx, "cut one").center() - point(px(0.), px(8.)));
+    // By their rows: the same names are in the tabs too.
+    let mut row = |n| bounds(cx, &format!("row {}", id(n))).center();
+    let (from, to) = (row(6), row(4) - point(px(0.), px(8.)));
     drag(&mut fake, cx, from, to);
     assert_eq!(tabs(&fake), ["api", "three", "one", "two"]);
 }
@@ -468,6 +470,50 @@ fn the_ribbon_of_a_tab_says_that_an_agent_works_or_asks(cx: &mut TestAppContext)
     fake.stage(&[(1, "working"), (2, "waiting")]);
     fake.show(cx);
     assert_eq!(ribbons(cx), ["ribbon 0 waits"]);
+}
+
+/// Whichever pane has the focus decides, as it does for the name.
+#[gpui::test]
+fn a_tab_has_the_icon_of_its_program(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let icons = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let of = |i: usize, what: &str| format!("icon {i} {what}");
+        [0, 1, 2, 3].map(|i| (there(cx, &of(i, "Agent")), there(cx, &of(i, "terminal"))))
+    };
+    let (agent, terminal) = ((true, false), (false, true));
+    assert_eq!(icons(cx), [terminal; 4]);
+    // The one beside api in the first tab, and one that is quiet.
+    fake.stage(&[(2, "waiting"), (4, "idle")]);
+    fake.show(cx);
+    assert_eq!(icons(cx), [terminal, agent, terminal, terminal]);
+    let pane = weavr_app_model::panes::tab_of(fake.layout(API), &id(2)).unwrap().1;
+    shell.update_in(cx, |s, window, cx| s.focus_pane(pane, window, cx));
+    assert_eq!(icons(cx), [agent, agent, terminal, terminal]);
+    // Another program is started in it.
+    fake.stage(&[(2, "waiting")]);
+    fake.show(cx);
+    assert_eq!(icons(cx), [agent, terminal, terminal, terminal]);
+}
+
+/// The icon takes its part of every tab, whether something goes on in it or not.
+#[gpui::test]
+fn a_title_goes_by_as_soon_as_it_is_cut(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let has = f32::from(bounds(cx, "tab 1").size.width);
+    let at = bounds(cx, "tab 1").center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    let mut cut = 0;
+    for long in 5..40 {
+        let title = "m".repeat(long);
+        shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
+        fake.layouts[0].1.tabs[1].title = Some(title.clone());
+        fake.show(cx);
+        let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
+        assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
+        cut += usize::from(needs > has);
+    }
+    assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
 }
 
 #[gpui::test]

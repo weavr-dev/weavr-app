@@ -7,10 +7,11 @@ use gpui::{
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::places::{BEYOND, TabRow, goes_by, tab_width, time_to_go_by};
+use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, TabRow, goes_by, tab_width, time_to_go_by};
 use weavr_app_model::watch::Mark;
 use weavr_types::Tab;
 
+use super::agents::badge;
 use super::closing::Spot;
 use super::moving::Thing;
 use super::overlay::MenuItem;
@@ -22,8 +23,10 @@ use super::style::{c, t, tf, theme, u};
 /// Between two tabs.
 const BETWEEN: f32 = 3.;
 const BESIDE_TITLE: f32 = 12.;
-/// The sign of what works in a tab, with the gap after it.
-const SIGN: f32 = 19.;
+/// In a tab with hardly any room its name needs it more.
+const BESIDE_SHORT: f32 = 8.;
+/// The icon of the program in a tab, with the gap after it.
+const ICON: f32 = 25.;
 /// What the button that closes a tab covers of its title.
 const COVERED: f32 = 13.;
 /// Beside the button for hidden tabs the row fades out over this length.
@@ -139,7 +142,8 @@ impl Shell {
 
         // How much of the title has no room, in pixels, with the button over its end.
         let scale = Self::scale(window);
-        let has = width - BETWEEN - 2. * BESIDE_TITLE - 2. - if mark.is_some() { SIGN } else { 0. };
+        let beside = if width < LEAST_BETWEEN { BESIDE_SHORT } else { BESIDE_TITLE };
+        let has = width - BETWEEN - 2. * beside - 2. - ICON;
         let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
         let title: AnyElement = if pointed && !still && over > 0. {
@@ -160,13 +164,13 @@ impl Shell {
 
         let back = if active { t_.screen } else { t_.tab };
         // In the colours of the logo while something works in it, in one that warns when somebody
-        // has to answer. The sign before the title tells the two apart without colours.
+        // has to answer. Without colours: in two parts, and in one.
         let ribbon = match mark {
-            Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning)),
-            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working)),
+            Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning, 0.)),
+            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working, 4.)),
             _ => None,
         };
-        let ribbon = ribbon.map(|(what, first, second)| {
+        let ribbon = ribbon.map(|(what, first, second, apart)| {
             div()
                 .debug_selector(|| format!("ribbon {i} {what}"))
                 .absolute()
@@ -175,15 +179,20 @@ impl Shell {
                 .top_0()
                 .h(u(3.))
                 .flex()
+                .gap(u(apart))
                 .child(div().w(relative(0.58)).h_full().bg(c(first)))
                 .child(div().flex_1().h_full().bg(c(second)))
         });
+        // As in the list on the left: of several panes the one with the focus.
+        let terminal = panes::focused(tab).unwrap_or_default();
+        let agent = self.terminal(terminal).and_then(|terminal| terminal.agent.as_deref());
+        let program = div().flex_none().debug_selector(|| format!("icon {i} {}", agent.unwrap_or("terminal")));
         let face = div()
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(u(BESIDE_TITLE))
+            .px(u(beside))
             .flex()
             .items_center()
             .gap(u(7.))
@@ -192,7 +201,7 @@ impl Shell {
             .border_b_0()
             .border_color(c(if active { t_.border } else { t_.line }))
             .rounded_t(u(7.))
-            .children(mark.map(|mark| sign(Some(mark), 12., cx)))
+            .child(program.child(badge(terminal, agent, cx)))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .children(ribbon)
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.

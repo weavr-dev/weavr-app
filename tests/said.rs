@@ -219,6 +219,19 @@ fn the_keyboard_reads_what_went_by(cx: &mut TestAppContext) {
     assert_eq!(fake.typed(1), "\x1b[5;2~");
 }
 
+/// Its icon says which program is in it, and the colours above it are not for everybody.
+#[gpui::test]
+fn a_tab_says_what_its_agent_does(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for (stage, words) in [("waiting", "waiting for you"), ("working", "working")] {
+        fake.stage(&[(1, stage)]);
+        fake.show(cx);
+        let said = Said::now(&shell, cx);
+        let tab = said.nodes().find(|n| n["aria"]["role"] == "Tab").map(Said::label);
+        assert_eq!(tab, Some(format!("api, {words}")));
+    }
+}
+
 /// A number and an arrow say nothing by themselves.
 #[gpui::test]
 fn the_buttons_for_hidden_tabs_have_a_name_and_take_the_keyboard(cx: &mut TestAppContext) {
