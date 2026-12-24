@@ -530,6 +530,7 @@
   "told.place_gone": "Yazdığın yer artık yok. Devam etmek için bir terminale tıkla ya da Esc'ye bas.",
   "told.question": "@{who} bir terminaline soruyor",
   "told.runs": "{name} çalışıyor. Gitmek için tıkla.",
+  "told.started_more": "Burada {n} terminal başlatıldı.",
   "told.said_no": "@{who} hayır dedi. Görmek için tıkla.",
   "told.shared": "@{who}, {name} terminalini seninle paylaşıyor. Sormak için tıkla.",
   "told.shared_more": "Seninle {n} terminal daha paylaşılıyor. Ekip paylaşımları altında bulursun.",

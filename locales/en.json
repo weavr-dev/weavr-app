@@ -530,6 +530,7 @@
   "told.place_gone": "What you were typing in is gone. Click a terminal or press Esc to go on.",
   "told.question": "@{who} asks one of your terminals",
   "told.runs": "{name} is running. Click to go there.",
+  "told.started_more": "{n} terminals were started here.",
   "told.said_no": "@{who} said no. Click to see.",
   "told.shared": "@{who} shares {name} with you. Click to ask.",
   "told.shared_more": "{n} more terminals are shared with you. You find them under Team shares.",
