@@ -7,6 +7,7 @@ use gpui::{
     TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
+use super::keys::with_cmd;
 use super::style::{c, mono_font, theme, u, ui_font};
 
 pub enum FieldEvent {
@@ -118,7 +119,7 @@ impl Field {
         }
         let m = ev.keystroke.modifiers;
         let selected = self.selected();
-        match (ev.keystroke.key.as_str(), m.control) {
+        match (ev.keystroke.key.as_str(), m.control || with_cmd(ev).is_some()) {
             ("left", false) if !m.shift && !selected.is_empty() => self.go(selected.start, false, cx),
             ("right", false) if !m.shift && !selected.is_empty() => self.go(selected.end, false, cx),
             ("left", false) => self.go(self.before(self.head), m.shift, cx),
