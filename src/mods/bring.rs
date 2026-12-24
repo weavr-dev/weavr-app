@@ -70,33 +70,45 @@ pub fn bring(source: &Source, root: &Path) -> Result<Brought, Trouble> {
             put(&folder, root, &workshop.0)
         }
         Source::GitHub { owner, repository, folder, at } => {
-            let whole = download(owner, repository, at.as_deref(), &workshop.0)?;
-            let wanted = whole.join(folder);
-            // Not through a link in the archive.
-            let inside = wanted.canonicalize().ok().zip(whole.canonicalize().ok()).is_some_and(|(a, b)| a.starts_with(b));
-            if !inside || !wanted.is_dir() {
-                return Err(Trouble::NoFolder);
-            }
-            put(&wanted, root, &workshop.0)
+            download(owner, repository, at.as_deref(), &workshop.0)?;
+            put_archive(folder, root, &workshop.0)
         }
     }
 }
 
-/// The files of a repository, in a folder of the workshop.
-fn download(owner: &str, repository: &str, at: Option<&str>, workshop: &Path) -> Result<PathBuf, Trouble> {
-    let archive = workshop.join("archive.tar.gz");
+/// Unpacks what was downloaded and takes over `folder` of it.
+fn put_archive(folder: &str, root: &Path, workshop: &Path) -> Result<Brought, Trouble> {
+    let whole = unpack(workshop)?;
+    let wanted = whole.join(folder);
+    // Not through a link in the archive.
+    let inside = wanted.canonicalize().ok().zip(whole.canonicalize().ok()).is_some_and(|(a, b)| a.starts_with(b));
+    if !inside || !wanted.is_dir() {
+        return Err(Trouble::NoFolder);
+    }
+    put(&wanted, root, workshop)
+}
+
+/// The files of a repository as GitHub packs them.
+const ARCHIVE: &str = "archive.tar.gz";
+
+fn download(owner: &str, repository: &str, at: Option<&str>, workshop: &Path) -> Result<(), Trouble> {
+    let archive = workshop.join(ARCHIVE);
     let address = format!("https://codeload.github.com/{owner}/{repository}/tar.gz/{}", at.unwrap_or("HEAD"));
     let mut curl = Command::new(of_windows("curl"));
     curl.args(["--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https"]);
     curl.args(["--max-time", "80", "--max-filesize", LARGEST_DOWNLOAD, "--output"]).arg(&archive).arg(address);
     let done = run(curl, Vec::new(), TIME, 100_000).map_err(|_| Trouble::Unreachable)?;
     match done.code {
-        Some(0) if !done.cut => {}
-        Some(63) => return Err(Trouble::TooLarge),
+        Some(0) if !done.cut => Ok(()),
+        Some(63) => Err(Trouble::TooLarge),
         // It answered, and there is no such place.
-        Some(22) => return Err(Trouble::NoFolder),
-        _ => return Err(Trouble::Unreachable),
+        Some(22) => Err(Trouble::NoFolder),
+        _ => Err(Trouble::Unreachable),
     }
+}
+
+/// The files of the archive, in a folder of the workshop.
+fn unpack(workshop: &Path) -> Result<PathBuf, Trouble> {
     let whole = workshop.join("whole");
     std::fs::create_dir(&whole).map_err(not_saved)?;
     // It writes nothing outside of the folder it is in, and one top folder is taken off.
@@ -158,4 +170,47 @@ fn put_one<T: Kind>(from: &Path, store: &Store, workshop: &Path) -> Result<Strin
         return Err(not_saved(e));
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    /// What GitHub sends: everything in one folder named after the repository and the commit, and a
+    /// first entry that is no file (`pax_global_header`), which `git archive` writes as well.
+    fn as_github_packs(workshop: &Path) {
+        let mut git = Command::new("git");
+        git.current_dir(env!("CARGO_MANIFEST_DIR"));
+        git.args(["archive", "--format=tar.gz", "--prefix=weavr-app-0a1b2c3/", "-o"]).arg(workshop.join(ARCHIVE));
+        assert!(git.args(["HEAD", "gallery", "README.md"]).status().unwrap().success());
+    }
+
+    fn home(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("weavr-app-bring-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn a_mod_and_a_design_come_out_of_an_archive_of_github() {
+        let root = home("archive");
+        let take = |folder: &str| {
+            let workshop = Workshop::new(&root).unwrap();
+            as_github_packs(&workshop.0);
+            put_archive(folder, &root, &workshop.0)
+        };
+        assert_eq!(take("gallery/mods/to-do"), Ok(Brought::Mod("to-do".into())));
+        let there = Store::new(&root).folder::<Manifest>().join("to-do");
+        let mut files: Vec<_> = std::fs::read_dir(&there).unwrap().map(|f| f.unwrap().file_name()).collect();
+        files.sort();
+        assert_eq!(files, ["main.js", "mod.json"], "its files and nothing else of the repository");
+        assert!(matches!(take("gallery/designs/harbour"), Ok(Brought::Design(id, _)) if id == "harbour"));
+        assert_eq!(take("gallery"), Err(Trouble::Nothing));
+        assert_eq!(take("gallery/mods/none"), Err(Trouble::NoFolder));
+        let left = std::fs::read_dir(&root).unwrap().flatten().any(|f| f.file_name().to_string_lossy().starts_with("mods-new"));
+        assert!(!left, "the archive goes when it is done");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
