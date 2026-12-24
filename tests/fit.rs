@@ -16,7 +16,7 @@ use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
-use weavr_app_model::keymap::Command;
+use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
@@ -319,9 +319,22 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     let corner = point(px(5000.), px(5000.));
     shell.update_in(cx, |s, window, cx| {
         let id = s.terminals[0].id.clone();
-        s.open_terminal_menu(&id, corner, window, cx);
+        s.open_terminal_menu(&id, true, corner, window, cx);
     });
-    room.look("menu of a terminal", cx);
+    let rows = shell.read_with(cx, |s, _| if let Some(Overlay::Menu { items, .. }) = &s.overlay { items.len() } else { 0 });
+    // The keys are on the chosen row only: each has room for its words and them.
+    for row in 0..rows {
+        room.look(&format!("menu of a terminal, row {row}"), cx);
+        press(cx, "down");
+    }
+    shell.update_in(cx, |s, window, cx| {
+        let of_a_tab = [Command::RenameTab, Command::MoveTab(Side::Left), Command::MoveTab(Side::Right), Command::CloseTab];
+        s.open_menu(of_a_tab.map(MenuItem::Run).into(), corner, window, cx);
+    });
+    for row in 0..4 {
+        room.look(&format!("menu of a tab, row {row}"), cx);
+        press(cx, "down");
+    }
     shell.update_in(cx, |s, window, cx| {
         let project = std::path::PathBuf::from("C:/code/shop-api");
         s.open_menu(vec![MenuItem::RenameProject(project.clone()), MenuItem::ForgetProject(project)], corner, window, cx);
@@ -439,16 +452,26 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
 fn the_tab_in_front_keeps_its_name() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
-    for (scale, width, tabs, browser) in
-        [(1., 1000., 8, false), (1., 1000., 24, true), (1., 640., 8, false), (1.5, 640., 3, false), (1.5, 640., 3, true)]
-    {
+    let long = "Samsung Internet · Android";
+    for (scale, width, tabs, browser) in [
+        (1., 1000., 8, None),
+        (1., 1000., 24, Some("Firefox")),
+        (1., 640., 8, None),
+        (1.5, 640., 3, None),
+        (1.5, 640., 3, Some("Firefox")),
+        // Wide enough for all words, with tabs that take all the room there is.
+        (1., 1100., 24, Some("Chrome · Windows")),
+        (1., 1440., 24, Some("Chrome · Windows")),
+        (1.25, 1440., 24, Some(long)),
+        (1.5, 1440., 24, Some(long)),
+    ] {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
         let mut room = Room { lang: Lang::Tr, scale, problems: Vec::new(), behind: HashMap::new() };
         let (mut fake, shell, cx) = at_work_in(room.lang, &mut cx);
         cx.simulate_resize(size(px(width), px(420.)));
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
-        if browser {
-            let one = RemoteConnected { browser_id: "b1".into(), label: "Firefox".into(), since_ms: 1 };
+        if let Some(label) = browser {
+            let one = RemoteConnected { browser_id: "b1".into(), label: label.into(), since_ms: 1 };
             fake.look.remote = Some(RemoteStatus { on: true, connected: vec![one], ..RemoteStatus::default() });
         }
         fake.look.sessions.extend((10..60).map(|n| session(n, &format!("t{n}"), WEB)));
@@ -462,7 +485,7 @@ fn the_tab_in_front_keeps_its_name() {
             s.go_to_tab(tabs - 2, window, cx);
         });
         fake.run(cx);
-        let place = format!("{width} with {tabs} tabs, browser {browser}");
+        let place = format!("{width} with {tabs} tabs, browser {browser:?}");
         for (index, name) in [(tabs - 2, format!("ödeme {}", tabs - 2)), (0, "api".into())] {
             shell.update_in(cx, |s, window, cx| s.go_to_tab(index, window, cx));
             // Where it is brought into sight is known once it was drawn.

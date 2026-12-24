@@ -8,8 +8,10 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
+use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
+use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
@@ -18,7 +20,7 @@ use super::dialogs::MENU_WIDTH;
 use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
-use super::parts::{Kind, button, cut, icon, icon_button, logo, sign, small, telling, telling_with, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
@@ -34,6 +36,14 @@ const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
 const DRAG: f32 = 24.;
+/// The button for a new terminal.
+const NEW: f32 = 38.;
+/// The sign of a connected browser: its icon, what is between its parts, the inside of its button
+/// on both sides, and the most a browser's name gets.
+const MARKER_ICON: f32 = 14.;
+const MARKER_GAP: f32 = 8.;
+const MARKER_BUTTON: f32 = 10.;
+const BROWSER: f32 = 120.;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -113,11 +123,18 @@ const FOLDER_HEIGHT: f32 = 32.;
 struct Bar {
     /// So many bars of the weave.
     bars: usize,
-    /// The button for a new terminal, and whether it says so in words.
-    new: bool,
-    words: bool,
     /// For all tabs together.
     tabs: f32,
+}
+
+/// The sign of a connected browser. It is measured, for the tabs get what it leaves.
+struct Marker {
+    /// The browser in a word or two; `None` where there is no room for one.
+    name: Option<(SharedString, f32)>,
+    /// All of it, for the pointer and a screen reader.
+    whole: SharedString,
+    button: SharedString,
+    width: f32,
 }
 
 pub struct FirstPage {
@@ -132,29 +149,35 @@ impl Shell {
 
     fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let Bar { bars, words, new, tabs } = self.bar_parts(window);
+        let marker = self.browser_marker(window, cx);
+        let Bar { bars, tabs } = self.bar_parts(marker.as_ref(), window);
         // The glance at everything goes on without the column.
-        let narrow = (!self.column_beside(window)).then(|| {
+        let narrow = !self.column_beside(window);
+        let show = narrow.then(|| {
             let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            let left = div().flex_none().pl(u(12.)).pr(u(8.)).flex().items_center().gap(u(10.)).child(show);
+            div().flex_none().pl(u(12.)).flex().items_center().child(show)
+        });
+        let weave = narrow.then(|| {
+            let left = div().flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
-        let new = new.then(|| {
+        // Before everything that comes and goes: there it stays.
+        let new = self.open.is_some().then(|| {
             div()
                 .id("new")
+                .debug_selector(|| "new tab".into())
                 .role(Role::Button)
                 .aria_label(t(cx, "cmd.new_terminal"))
                 .flex_none()
-                .px(u(12.))
+                .w(u(NEW))
                 .flex()
                 .items_center()
-                .gap(u(6.))
-                .text_color(c(t_.muted))
+                .justify_center()
                 .cursor_pointer()
-                .hover(|d| d.text_color(c(t_.text)).bg(c(t_.select)))
+                .hover(|d| d.bg(c(t_.select)))
+                .tooltip(tip(t(cx, "tab.new")))
                 .child(icon("plus", 14., c(t_.muted)))
-                .when(words, |d| d.child(wrap(t(cx, "tab.new"))))
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
         });
         let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
@@ -167,11 +190,22 @@ impl Shell {
             .bg(c(t_.base))
             // Under the tabs: the one in front covers it.
             .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(c(t_.border)))
-            .children(narrow)
-            .children(self.draw_tabs(tabs, window, cx))
-            .children(new)
-            .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag))
-            .children(self.draw_browser_marker(window, cx))
+            // What has no room is cut off here: nothing moves the window's own buttons.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_stretch()
+                    .overflow_hidden()
+                    .children(show)
+                    .children(new)
+                    .children(weave)
+                    .children(self.draw_tabs(tabs, window, cx))
+                    .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
+            )
+            .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
             .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
             .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
@@ -179,18 +213,9 @@ impl Shell {
 
     /// What fits into the title bar. The name of the tab in front and the window's own buttons
     /// always do; the weave and the words give way first.
-    fn bar_parts(&self, window: &Window) -> Bar {
-        let (tight, browser) = (self.is_tight(window), self.remote().is_some_and(|r| !r.connected.is_empty()));
-        let words = !tight;
-        let crowded = tight && browser;
-        let new = self.open.is_some() && !crowded;
-        let mut room = self.main_width(window) - 3. * CONTROL - DRAG;
-        room -= if new { 38. + if words { 46. } else { 0. } } else { 0. };
-        room -= match (browser, tight) {
-            (false, _) => 0.,
-            (true, true) => 112.,
-            (true, false) => 210.,
-        };
+    fn bar_parts(&self, marker: Option<&Marker>, window: &Window) -> Bar {
+        let mut room = self.main_width(window) - 3. * CONTROL - DRAG - marker.map_or(0., |m| m.width);
+        room -= if self.open.is_some() { NEW } else { 0. };
         let beside = self.column_beside(window);
         // Several tabs are several on the screen too.
         let tabs = match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
@@ -200,25 +225,40 @@ impl Shell {
         };
         let bars = if beside { 0. } else { ((room - 56. - tabs) / BAR).clamp(0., BARS as f32).floor() };
         room -= if beside { 0. } else { 46. };
-        Bar { bars: bars as usize, words, new, tabs: (room - bars * BAR).max(60.) }
+        Bar { bars: bars as usize, tabs: (room - bars * BAR).max(60.) }
     }
 
     /// While a browser is connected, that is always on the screen and one action ends it.
-    fn draw_browser_marker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let t_ = theme(cx);
+    fn browser_marker(&self, window: &Window, cx: &gpui::App) -> Option<Marker> {
         let connected = &self.remote()?.connected;
-        let first = connected.first()?;
-        let text = match (Self::width(window) < 1100., connected.len() - 1) {
-            (true, _) => t(cx, "remote.marker_short"),
-            (_, 0) => tf(cx, "remote.marker", &[("name", &first.label)]),
-            (_, n) => tf(cx, "remote.marker_more", &[("name", &first.label), ("n", &n.to_string())]),
+        let first = printable(&connected.first()?.label);
+        let short = short_browser(&first).to_owned();
+        let (whole, name) = match connected.len() - 1 {
+            0 => (tf(cx, "remote.marker", &[("name", &first)]), short),
+            n => (tf(cx, "remote.marker_more", &[("name", &first), ("n", &n.to_string())]), format!("{short} +{n}")),
         };
-        let cut_off = button("cut-off", t(cx, "remote.cut_off"), Kind::Danger, cx)
+        let tight = self.is_tight(window);
+        let button = t(cx, if tight { "remote.cut_off" } else { "remote.cut_off_browser" });
+        let wide = |text: &str| Self::text_width(text, FontWeight::SEMIBOLD, window).ceil();
+        let name = (!tight).then(|| (SharedString::from(name.clone()), wide(&name).min(BROWSER)));
+        let words = name.as_ref().map_or(0., |(_, width)| width + MARKER_GAP);
+        // The icon, the words, the button with its inside and edges, and the room on both sides.
+        let width = MARKER_ICON + words + MARKER_GAP + wide(&button) + 2. * MARKER_BUTTON + 2. + 2. * MARKER_GAP;
+        Some(Marker { name, whole, button, width })
+    }
+
+    fn draw_browser_marker(&self, marker: Marker, cx: &mut Context<Self>) -> Stateful<Div> {
+        let danger = c(theme(cx).danger);
+        let Marker { name, whole, button: label, width } = marker;
+        let cut_off = button("cut-off", label, Kind::Danger, cx)
             .h(u(24.))
+            .px(u(MARKER_BUTTON))
             .on_click(cx.listener(|this, _, window, cx| this.cut_browsers(window, cx)));
-        let marker = div().flex_none().px(u(8.)).flex().items_center().gap(u(8.)).text_color(c(t_.danger));
-        let marker = marker.font_weight(FontWeight::SEMIBOLD).child(icon("browser", 14., c(t_.danger)));
-        Some(marker.when(!self.is_tight(window), |d| d.child(text)).child(cut_off))
+        let name = name.map(|(name, width)| cut(name).flex_none().w(u(width)));
+        let marker = div().id("browser-marker").flex_none().w(u(width)).px(u(MARKER_GAP)).flex().items_center();
+        let marker = marker.gap(u(MARKER_GAP)).text_color(danger).font_weight(FontWeight::SEMIBOLD);
+        let marker = marker.debug_selector(|| "browser marker".into()).tooltip(tip(whole.clone()));
+        said(marker, whole).child(icon("browser", MARKER_ICON, danger)).children(name).child(cut_off)
     }
 
     // ---- the service ----
@@ -526,7 +566,7 @@ impl Shell {
             let split = icon_button("split", "split", t(cx, "cmd.split_right"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::SplitRight, window, cx)));
             let menu = icon_button("more", "menu", t(cx, "pane.menu"), cx).on_click(cx.listener(
-                move |this, ev: &ClickEvent, window, cx| this.open_terminal_menu(&menu_for, ev.position(), window, cx),
+                move |this, ev: &ClickEvent, window, cx| this.open_terminal_menu(&menu_for, true, ev.position(), window, cx),
             ));
             let to_close = id.to_owned();
             let close = icon_button(("close-pane", pane.0 as usize), "close", t(cx, "cmd.close_pane"), cx);
@@ -565,7 +605,7 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_terminal_menu(&header_of, ev.position, window, cx);
+                    this.open_terminal_menu(&header_of, true, ev.position, window, cx);
                 }),
             )
             .child(sign(mark, 14., cx))
@@ -763,7 +803,7 @@ impl Shell {
                 scrim = false;
                 // It opens inside the window whatever was clicked.
                 let length = |v: f32| px(v * Self::scale(window));
-                let height = length((items.len() + usize::from(!title.is_empty())) as f32 * 28. + 10.).min(size.height - px(8.));
+                let height = length(self.menu_height(title, items, cx)).min(size.height - px(8.));
                 let left = at.x.min(size.width - length(MENU_WIDTH + 8.)).max(px(4.));
                 let top = at.y.min(size.height - height - px(4.)).max(px(4.));
                 let menu = named(over(self.draw_menu(title, items, *chosen, cx).max_h(height), cx))

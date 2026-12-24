@@ -4,7 +4,7 @@ mod support;
 
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use support::*;
-use weavr_app::ui::overlay::Overlay;
+use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::shell::{Shell, language};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
@@ -32,7 +32,7 @@ fn title(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-const SHARE: &str = "cut Share this terminal…";
+const SHARE: &str = "cut Share…";
 const SPLIT: &str = "cut Split side by side";
 
 #[gpui::test]
@@ -49,6 +49,37 @@ fn a_right_click_in_the_column_opens_the_menu_of_that_terminal(cx: &mut TestAppC
     press(cx, "shift-f10");
     assert_eq!(title(&shell, cx).as_deref(), Some("tests"));
     assert!(there(cx, SPLIT));
+}
+
+/// In the list nobody means to paste, and only the chosen row shows its keys.
+#[gpui::test]
+fn the_menu_is_short_and_in_groups(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    let offers = |command: Command, cx: &mut VisualTestContext| {
+        let one = MenuItem::For(command, id(2));
+        shell.read_with(cx, |s, _| matches!(&s.overlay, Some(Overlay::Menu { items, .. }) if items.contains(&one)))
+    };
+    shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+    press(cx, "down");
+    press(cx, "shift-f10");
+    assert!(offers(Command::Share, cx) && !offers(Command::Paste, cx) && !offers(Command::Find, cx));
+    let top = |cx: &mut VisualTestContext, words: &str| {
+        cx.debug_bounds(format!("cut {words}").leak()).unwrap_or_else(|| panic!("no {words}")).top()
+    };
+    let rows = ["Rename…", "Say what it is for…", "Share…", "Split side by side", "Split top and bottom", "Show it alone"];
+    let rows = [&rows[..], &["Hide the pane", "the program keeps running", "End the program…"]].concat();
+    let tops: Vec<_> = rows.iter().map(|words| top(cx, words)).collect();
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(there(cx, "menu line 3") && there(cx, "menu line 6") && !there(cx, "menu line 1"));
+    let (rename, split) = ("words Ctrl+Shift+R", "words Ctrl+Shift+D");
+    assert!(there(cx, rename) && !there(cx, split));
+    let at = cx.debug_bounds("cut Split side by side").unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    assert!(!there(cx, rename) && there(cx, split));
+    press(cx, "escape");
+    // Over the terminal itself both are at hand.
+    right_click(cx, &format!("header {}", id(2)));
+    assert!(offers(Command::Paste, cx) && offers(Command::Find, cx));
 }
 
 #[gpui::test]
@@ -73,7 +104,7 @@ fn one_that_ended_offers_what_its_buttons_do(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = ended(cx, None, true);
     right_click(cx, "cut api");
     assert!(there(cx, "cut Continue") && there(cx, "cut Start again") && there(cx, "cut Close the pane"));
-    assert!(!there(cx, "cut Close the pane (program keeps running)"));
+    assert!(!there(cx, "cut Hide the pane"));
     press(cx, "escape");
     shell.update_in(cx, |s, window, cx| s.open_palette(window, cx));
     cx.simulate_input("restart");

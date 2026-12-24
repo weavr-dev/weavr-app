@@ -1,6 +1,6 @@
 //! The small windows: new terminal, one field, menu, end.
 use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
-use weavr_app_model::keymap::Command;
+use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Choice;
 
 use super::closing::{Part, Spot};
@@ -11,10 +11,28 @@ use super::shell::{Place, Shell};
 use super::stops::{Stops, stop};
 use super::style::{c, t, tf, theme, u};
 
-/// The body of a small window of this width.
-/// Wide enough for the longest command and its keys, in every language (`tests/fit.rs`).
-pub const MENU_WIDTH: f32 = 380.;
+/// Wide enough for the longest row and its keys, in every language (`tests/fit.rs`).
+pub const MENU_WIDTH: f32 = 300.;
+/// The height of its rows, of one with a hint, and what a line between two groups adds.
+const ROW: f32 = 28.;
+const ROW_WITH_HINT: f32 = 42.;
+const APART: f32 = 9.;
 
+/// What a row of a menu says.
+struct MenuWords {
+    label: SharedString,
+    /// What it does not do, where one might fear it.
+    hint: Option<SharedString>,
+    keys: SharedString,
+}
+
+impl From<SharedString> for MenuWords {
+    fn from(label: SharedString) -> Self {
+        Self { label, hint: None, keys: SharedString::default() }
+    }
+}
+
+/// The body of a small window of this width.
 fn body(width: f32) -> Div {
     div().w(u(width)).max_w_full().px(u(18.)).py(u(16.))
 }
@@ -182,43 +200,78 @@ impl Shell {
             .children((!dialog.found.is_empty()).then(|| found.child(hints(&["hint.choose", "hint.open"], cx))))
     }
 
+    /// With its edges: it has to be known before it is drawn, to open inside the window.
+    pub fn menu_height(&self, title: &SharedString, items: &[MenuItem], cx: &gpui::App) -> f32 {
+        let one = |item| if self.menu_words(item, cx).hint.is_some() { ROW_WITH_HINT } else { ROW };
+        let lines = items.windows(2).filter(|two| two[0].group() != two[1].group()).count() as f32;
+        10. + if title.is_empty() { 0. } else { ROW } + items.iter().map(one).sum::<f32>() + lines * APART
+    }
+
     pub fn draw_menu(&self, title: &SharedString, items: &[MenuItem], chosen: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        // A long one in a small window is scrolled.
+        // A long one in a small window is scrolled; only its rows are, so they are counted from 0.
         let scroll = cx.global::<Stops>().scroll.clone();
-        let mut menu = div().id("menu").w(u(MENU_WIDTH)).p(u(4.)).overflow_y_scroll().track_scroll(&scroll);
-        if !title.is_empty() {
-            let name = cut(title.clone()).font_weight(FontWeight::SEMIBOLD);
-            menu = menu.child(div().h(u(28.)).flex_none().px(u(12.)).flex().items_center().child(name));
-        }
+        let mut rows = div().id("menu-rows").min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
-            let (label, keys) = match item {
-                MenuItem::Run(command) | MenuItem::ForTab(command, _) => {
-                    (self.command_words(*command, None, cx), command.shortcut())
-                }
-                MenuItem::For(command, id) => (self.command_words(*command, Some(id), cx), command.shortcut()),
-                MenuItem::StartOver(id, going_on) => {
-                    let ways = self.ways_on(id);
-                    let key = ways.iter().find(|(_, how)| how == going_on).map_or("pane.start_again", |(key, _)| key);
-                    (t(cx, key), String::new())
-                }
-                MenuItem::Open(address) => (tf(cx, "link.open", &[("address", address)]), String::new()),
-                MenuItem::Continue(id) => (self.agent_name(id).into(), String::new()),
-                MenuItem::MoveProject(_, side) => (self.command_words(Command::MoveProject(*side), None, cx), String::new()),
-                MenuItem::RenameProject(_) => (t(cx, "project.rename"), String::new()),
-                MenuItem::ForgetProject(_) => (t(cx, "project.forget"), String::new()),
-            };
+            let MenuWords { label, hint, keys } = self.menu_words(item, cx);
+            let ends = matches!(item, MenuItem::For(Command::EndProgram, _));
+            let first = i > 0 && items[i - 1].group() != item.group();
             let item = item.clone();
-            menu = menu.child(
-                row(("row", i), i == chosen, cx)
-                    .role(Role::MenuItem)
-                    .aria_label(label.clone())
-                    .h(u(28.))
-                    .child(cut(label).flex_1())
-                    .child(small(cx).flex_none().child(keys))
-                    .on_click(cx.listener(move |this, _, window, cx| this.run_menu_item(item.clone(), window, cx))),
-            );
+            let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
+            let words = words.child(cut(label.clone())).children(hint.clone().map(|hint| small(cx).child(cut(hint))));
+            let line = row(("row", i), i == chosen, cx)
+                .role(Role::MenuItem)
+                .aria_label(label)
+                .when_some(hint.clone(), |d, hint| d.aria_description(hint))
+                .h(u(if hint.is_some() { ROW_WITH_HINT } else { ROW }))
+                .child(words)
+                // On every row they are more to read than the menu itself.
+                .when(i == chosen && !keys.is_empty(), |d| d.child(small(cx).flex_none().child(wrap(keys))))
+                .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at_item(i, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.run_menu_item(item.clone(), window, cx)));
+            let apart = |d: Div| d.mt(u(4.)).pt(u(4.)).border_t_1().border_color(c(theme(cx).line));
+            let apart = div().flex_none().when(first, apart);
+            rows = rows.child(apart.when(first, |d| d.debug_selector(|| format!("menu line {i}"))).child(line));
         }
-        menu
+        let name = (!title.is_empty()).then(|| {
+            let name = cut(title.clone()).font_weight(FontWeight::SEMIBOLD);
+            div().h(u(ROW)).flex_none().px(u(12.)).flex().items_center().child(name)
+        });
+        div().id("menu").w(u(MENU_WIDTH)).p(u(4.)).flex().flex_col().children(name).child(rows)
+    }
+
+    /// Shorter than in the list of commands: whose menu it is stands above the rows.
+    fn menu_words(&self, item: &MenuItem, cx: &gpui::App) -> MenuWords {
+        let (command, about) = match item {
+            MenuItem::Run(command) | MenuItem::ForTab(command, _) => (*command, None),
+            MenuItem::For(command, id) => (*command, Some(id.as_str())),
+            MenuItem::MoveProject(_, side) => (Command::MoveProject(*side), None),
+            MenuItem::StartOver(id, going_on) => {
+                let ways = self.ways_on(id);
+                let key = ways.iter().find(|(_, how)| how == going_on).map_or("pane.start_again", |(key, _)| key);
+                return t(cx, key).into();
+            }
+            MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
+            MenuItem::Continue(id) => return SharedString::from(self.agent_name(id)).into(),
+            MenuItem::RenameProject(_) => return t(cx, "menu.rename").into(),
+            MenuItem::ForgetProject(_) => return t(cx, "project.forget").into(),
+        };
+        let ended = about.is_some_and(|id| self.has_ended(id));
+        let (key, hint) = match command {
+            Command::RenameTerminal | Command::RenameTab => ("menu.rename", None),
+            Command::Describe => ("menu.describe", None),
+            Command::Share => ("menu.share", None),
+            Command::Find => ("menu.find", None),
+            Command::Alone if self.alone.is_some() => ("menu.all_panes", None),
+            Command::Alone => ("menu.alone", None),
+            Command::MoveTab(Side::Left) => ("menu.move_left", None),
+            Command::MoveTab(_) => ("menu.move_right", None),
+            Command::MoveProject(Side::Up) => ("menu.move_up", None),
+            Command::MoveProject(_) => ("menu.move_down", None),
+            Command::ClosePane if !ended => ("menu.hide_pane", Some("menu.keeps_running")),
+            Command::CloseTab => ("menu.close_tab", Some("menu.keep_running")),
+            _ => return MenuWords { keys: command.shortcut().into(), ..self.command_words(command, about, cx).into() },
+        };
+        MenuWords { label: t(cx, key), hint: hint.map(|key| t(cx, key)), keys: command.shortcut().into() }
     }
 
     pub fn draw_end(&self, id: &str, name: &str, cx: &mut Context<Self>) -> Div {

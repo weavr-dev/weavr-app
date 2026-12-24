@@ -450,7 +450,7 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_terminal_menu(&menu_for, ev.position, window, cx);
+                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
@@ -491,7 +491,7 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_terminal_menu(&menu_for, ev.position, window, cx);
+                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))

@@ -81,7 +81,7 @@ fn the_arrows_say_where_they_are(cx: &mut TestAppContext) {
     assert!(Said::now(&shell, cx).chosen().starts_with("tests"), "{}", Said::now(&shell, cx).chosen());
     shell.update_in(cx, |s, window, cx| s.open_new_terminal(Place::Tab, window, cx));
     assert!(!Said::now(&shell, cx).chosen().contains("nothing"));
-    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), Default::default(), window, cx));
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), true, Default::default(), window, cx));
     press(cx, "down");
     assert!(Said::now(&shell, cx).chosen().starts_with("Find"));
 }

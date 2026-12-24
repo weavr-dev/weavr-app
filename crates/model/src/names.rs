@@ -7,6 +7,12 @@ use weavr_types::{Alias, Provider, default_name};
 
 use crate::tree::Terminal;
 
+/// A browser is called after itself and its system, `Chrome · Windows`: the first says enough
+/// where there is little room.
+pub fn short_browser(label: &str) -> &str {
+    label.split(" · ").next().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(label)
+}
+
 /// The short name of a tool: its command, or made from its name.
 fn short(tool: &str) -> Option<Alias> {
     match Provider::ALL.into_iter().find(|p| p.name() == tool) {

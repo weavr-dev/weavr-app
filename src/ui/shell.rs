@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, FocusHandle, Point, ScrollHandle, SharedString, Subscription, SystemNotification, Window, WindowBounds,
-    prelude::*, px,
+    Context, Entity, FocusHandle, FontWeight, Point, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun,
+    Window, WindowBounds, prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
@@ -35,7 +35,7 @@ use super::left_behind::LookedAt;
 use super::moving::{Grip, Order};
 use super::overlay::{Dialog, Overlay};
 use super::steady::Shown;
-use super::style::{REM, Style, t, tf};
+use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
 use super::terminal::{TerminalEvent, TerminalView};
 use super::updates_view::Updates;
@@ -1024,7 +1024,7 @@ impl Shell {
             TerminalEvent::Menu(at) => {
                 // The menu takes the keyboard before the terminal can say that it had it.
                 self.on_terminal(id, &TerminalEvent::Focused, window, cx);
-                self.open_terminal_menu(id, *at, window, cx);
+                self.open_terminal_menu(id, true, *at, window, cx);
             }
             TerminalEvent::Open(address) => self.open_link(address, cx),
             TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
@@ -1366,6 +1366,14 @@ impl Shell {
     /// Of the window, in the lengths of `u`.
     pub fn width(window: &Window) -> f32 {
         f32::from(window.viewport_size().width) / Self::scale(window)
+    }
+
+    /// How wide words of the usual size are, in the lengths of `u`.
+    pub fn text_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
+        let scale = Self::scale(window);
+        let run = TextRun { len: text.len(), font: ui_font(weight), ..Default::default() };
+        let line = window.text_system().shape_line(text.to_owned().into(), px(13. * scale), &[run], None);
+        f32::from(line.width) / scale
     }
 
     pub fn height(window: &Window) -> f32 {

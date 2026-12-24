@@ -13,7 +13,7 @@ use weavr_app_model::share::What;
 use weavr_client::Request;
 use weavr_types::SessionId;
 
-const RENAME: &str = "Rename this terminal…";
+const RENAME: &str = "Rename…";
 
 fn right_click(shell: &Entity<Shell>, n: u8, cx: &mut VisualTestContext) {
     let (first, cell) = shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).place());
@@ -61,7 +61,7 @@ fn elsewhere(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext,
 #[gpui::test]
 fn the_menu_acts_on_the_terminal_under_the_mouse(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    for words in [RENAME, "Say what this terminal is for…", "Share this terminal…", "End the program…"] {
+    for words in [RENAME, "Say what it is for…", "Share…", "End the program…"] {
         shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
         right_click(&shell, 2, cx);
         let title = shell
@@ -84,13 +84,13 @@ fn the_menu_acts_on_the_terminal_under_the_mouse(cx: &mut TestAppContext) {
 
     shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
     right_click(&shell, 2, cx);
-    choose(cx, "Find in this terminal");
+    choose(cx, "Find");
     assert_eq!(shell.read_with(cx, |s, _| s.find.as_ref().map(|(id, _)| id.clone())), Some(id(2)));
     press(cx, "escape");
 
     shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
     right_click(&shell, 2, cx);
-    choose(cx, "Close the pane (program keeps running)");
+    choose(cx, "Hide the pane");
     fake.run(cx);
     assert_eq!(panes::terminals_in(&fake.layout(API).tabs[0]), [id(1)]);
 }
@@ -129,7 +129,7 @@ fn it_keeps_to_that_terminal_while_the_tabs_change(cx: &mut TestAppContext) {
 /// It ended while the menu was open: nothing else is ended, shared or renamed instead.
 #[gpui::test]
 fn a_terminal_that_ended_meanwhile_is_not_replaced(cx: &mut TestAppContext) {
-    for words in [RENAME, "Share this terminal…", "End the program…"] {
+    for words in [RENAME, "Share…", "End the program…"] {
         let (mut fake, shell, cx) = at_work(cx);
         right_click(&shell, 2, cx);
         fake.look.sessions.retain(|s| s.id != id(2));
@@ -152,7 +152,7 @@ fn the_menu_of_a_tab_keeps_to_that_tab(cx: &mut TestAppContext) {
         layout.tabs.swap(0, 1);
         layout.active_tab = 1;
     });
-    choose(cx, "Close the tab (programs keep running)");
+    choose(cx, "Close the tab");
     fake.run(cx);
     assert_eq!(fake.layout(API).tabs.len(), 1);
     assert_eq!(panes::terminals_in(&fake.layout(API).tabs[0]), [id(1), id(2)]);
