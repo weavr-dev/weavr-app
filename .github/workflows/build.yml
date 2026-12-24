@@ -21,14 +21,22 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: ${{ github.actor == vars.WINDOWS_RUNNER_FOR && vars.WINDOWS_RUNNER || 'windows-latest' }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
+      - name: What was built last time
+        if: runner.environment != 'github-hosted' && runner.os == 'Windows'
+        run: |
+          mkdir -p "$WEAVR_CACHE/build/app"
+          touch "$WEAVR_CACHE/build/app"
+          MSYS_NO_PATHCONV=1 cmd /c mklink /J target "$(cygpath -w "$WEAVR_CACHE/build/app")"
+
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Format and lints
         run: |
@@ -68,7 +76,7 @@ jobs:
           name="weavr-app-$version-$(echo "$GITHUB_SHA" | cut -c1-7)-windows-x86_64.zip"
           mkdir -p out
           # Only the program: this is what a running Weavr renews itself from.
-          (cd target/release && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/out/$name" weavr-app.exe)
+          python -m zipfile -c "out/$name" target/release/weavr-app.exe
           (cd out && sha256sum "$name" > "$name.sha256")
           cp packaging/windows/app.ps1 out/app.ps1
           cp packaging/windows/uninstall.ps1 out/app-uninstall.ps1
