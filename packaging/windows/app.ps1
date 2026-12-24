@@ -54,6 +54,44 @@ function Get-Url($url, $file) {
     }
 }
 
+# As in install.ps1: starts a new program once, before it takes the place of one that works. If
+# Windows or a virus scanner does not let it start, who did is looked up in what Windows wrote
+# down, so that the person knows where to go. Weavr itself makes no exception anywhere.
+function Test-Program($file, $keptEn, $keptTr) {
+    $ask = New-Object Diagnostics.ProcessStartInfo $file, "--version"
+    $ask.UseShellExecute = $false; $ask.RedirectStandardOutput = $true; $ask.CreateNoWindow = $true
+    $since = (Get-Date).AddSeconds(-1); $ran = $null; $why = "?"
+    # A scanner that has only just seen the file may hold it for a moment.
+    foreach ($try in 1..3) {
+        try { $ran = [Diagnostics.Process]::Start($ask); break }
+        catch { $why = $_.Exception.GetBaseException().Message; if ($try -lt 3) { Start-Sleep -Seconds 1 } }
+    }
+    if ($ran) {
+        $said = $ran.StandardOutput.ReadToEndAsync()
+        if (-not $ran.WaitForExit(60000)) { $ran.Kill(); $why = "60 s" }
+        # Negative: Windows ended it (0xC0000005 and the like).
+        elseif ($ran.ExitCode -lt 0) { $why = "0x{0:X8}" -f $ran.ExitCode }
+        else { return ($said.Result.Trim() -split "\s*\n") -join " " }
+    }
+    $leaf = Split-Path -Leaf $file
+    $found = foreach ($log in @{ "Microsoft-Windows-Windows Defender/Operational" = 1116, 1117, 1121; "Microsoft-Windows-CodeIntegrity/Operational" = 3077; "Microsoft-Windows-AppLocker/EXE and DLL" = 8004 }.GetEnumerator()) {
+        try { Get-WinEvent -FilterHashtable @{ LogName = $log.Key; Id = $log.Value; StartTime = $since } -ErrorAction Stop | Where-Object { "$($_.Message)".Contains($leaf) } } catch { }
+    }
+    $ids = @($found | ForEach-Object { $_.Id })
+    $name = ($leaf -replace "\.new-\d+", "")
+    $head = Text "Windows did not let {0} start: {1}" "Windows, {0} program\u0131n\u0131 ba\u015flatmad\u0131: {1}" @($name, $why)
+    $what = if ($ids -contains 1116 -or $ids -contains 1117) {
+        Text "Microsoft Defender takes it for malware; Windows Security > Protection history says for which. That can be a mistake, but do not allow it before you have asked us." "Microsoft Defender onu zararl\u0131 yaz\u0131l\u0131m san\u0131yor; hangisi oldu\u011fu Windows G\u00fcvenli\u011fi > Koruma ge\u00e7mi\u015fi sayfas\u0131nda yazar. Bu bir yanl\u0131\u015fl\u0131k olabilir ama bize sormadan izin verme."
+    } elseif ($ids -contains 1121) {
+        Text "Microsoft Defender stopped it by a rule against programs that few computers have (attack surface reduction). Weavr is new and not signed yet. Whoever looks after this computer can make an exception for {0}; then run this again." "Microsoft Defender onu, az bilgisayarda bulunan programlara kar\u015f\u0131 bir kuralla durdurdu (sald\u0131r\u0131 y\u00fczeyi azaltma). Weavr yeni ve hen\u00fcz imzal\u0131 de\u011fil. Bu bilgisayar\u0131n y\u00f6neticisi {0} i\u00e7in istisna tan\u0131mlayabilir; sonra bunu yeniden \u00e7al\u0131\u015ft\u0131r." $dir
+    } elseif ($ids) {
+        Text "A rule of this computer lets only known or signed programs start (Smart App Control, or one of your company). Weavr is not signed yet. Whoever looks after this computer can allow {0}; then run this again." "Bu bilgisayar\u0131n bir kural\u0131 yaln\u0131zca bilinen ya da imzal\u0131 programlar\u0131 ba\u015flat\u0131yor (Ak\u0131ll\u0131 Uygulama Denetimi ya da \u015firketinin kural\u0131). Weavr hen\u00fcz imzal\u0131 de\u011fil. Bu bilgisayar\u0131n y\u00f6neticisi {0} klas\u00f6r\u00fcne izin verebilir; sonra bunu yeniden \u00e7al\u0131\u015ft\u0131r." $dir
+    } else {
+        Text "Most likely an antivirus program or a rule of your company stopped it: Weavr is new and not signed yet. The history of that program names the file. Make an exception for {0} there, without turning the protection off, and run this again." "B\u00fcy\u00fck olas\u0131l\u0131kla bir vir\u00fcs program\u0131 ya da \u015firketinin bir kural\u0131 durdurdu: Weavr yeni ve hen\u00fcz imzal\u0131 de\u011fil. O program\u0131n ge\u00e7mi\u015finde dosyan\u0131n ad\u0131 yazar. Korumay\u0131 kapatmadan orada {0} i\u00e7in istisna tan\u0131mla ve bunu yeniden \u00e7al\u0131\u015ft\u0131r." $dir
+    }
+    throw "weavr: $head`n$(Text $keptEn $keptTr)`n$what"
+}
+
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("weavr-app-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
@@ -97,6 +135,7 @@ try {
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMddHHmmssfff")
     $place = Join-Path $dir "weavr-app.exe"
     Copy-Item -LiteralPath "$tmp\unpacked\weavr-app.exe" -Destination "$dir\weavr-app.new-$stamp.exe"
+    $null = Test-Program "$dir\weavr-app.new-$stamp.exe" "The service and the command are installed; the app was left as it was." "Servis ve komut kuruldu; uygulama oldu\u011fu gibi kald\u0131."
     if (Test-Path -LiteralPath $place) { Rename-Item -LiteralPath $place -NewName "weavr-app.old-$stamp.exe" }
     Rename-Item -LiteralPath "$dir\weavr-app.new-$stamp.exe" -NewName "weavr-app.exe"
     Copy-Item -LiteralPath "$tmp\uninstall.ps1" -Destination "$dir\uninstall.ps1" -Force

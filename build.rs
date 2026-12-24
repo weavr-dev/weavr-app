@@ -1,4 +1,5 @@
-//! Notes which build this is, takes in the licences of its parts, and puts assets/weavr.ico into the program. A Windows resource
+//! Notes which build this is, takes in the licences of its parts, and puts assets/weavr.ico
+//! and the version into the program. A Windows resource
 //! file is a plain list of records, so it is written here and handed to the linker: no resource
 //! compiler and no extra crate.
 
@@ -7,6 +8,7 @@ use std::path::Path;
 
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
+const RT_VERSION: u16 = 16;
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build.rs");
@@ -41,7 +43,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Turns an .ico file into a .res file: one RT_ICON per picture, then the group that lists them.
+/// Turns an .ico file into a .res file: one RT_ICON per picture, then the group that
+/// lists them and the version.
 fn resources(ico: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let count = u16::from_le_bytes(ico.get(4..6).ok_or("assets/weavr.ico is cut short")?.try_into()?);
     // Every .res file starts with an empty record.
@@ -60,7 +63,71 @@ fn resources(ico: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         group.extend_from_slice(&id.to_le_bytes());
     }
     record(&mut res, RT_GROUP_ICON, 1, 0x1030, &group)?;
+    // Scanners trust a program less that says nothing about itself.
+    record(&mut res, RT_VERSION, 1, 0x0030, &version()?)?;
     Ok(res)
+}
+
+/// VS_VERSIONINFO: the package's version as numbers and as text, and the program's names.
+fn version() -> Result<Vec<u8>, Box<dyn Error>> {
+    let part = |name: &str| -> Result<u32, Box<dyn Error>> { Ok(u32::from(std::env::var(name)?.parse::<u16>()?)) };
+    let high = part("CARGO_PKG_VERSION_MAJOR")? << 16 | part("CARGO_PKG_VERSION_MINOR")?;
+    let low = part("CARGO_PKG_VERSION_PATCH")? << 16;
+    // VS_FIXEDFILEINFO: signature, layout, file and product version, flags, Windows, a program.
+    let fixed = [0xfeef_04bd, 0x0001_0000, high, low, high, low, 0x3f, 0, 0x0004_0004, 1, 0, 0, 0];
+    let fixed: Vec<u8> = fixed.iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
+
+    let text = std::env::var("CARGO_PKG_VERSION")?;
+    let strings = [
+        ("CompanyName", "Weavr"),
+        ("ProductName", "Weavr"),
+        ("FileDescription", "Weavr"),
+        ("FileVersion", &text),
+        ("ProductVersion", &text),
+        ("InternalName", "weavr-app"),
+        ("OriginalFilename", "weavr-app.exe"),
+    ];
+    let mut table = Vec::new();
+    for (key, value) in strings {
+        let value = wide(value);
+        child(&mut table, &node(key, 1, value.len() / 2, &value, &[])?);
+    }
+    // American English, Unicode: what programs look for first.
+    let table = node("040904B0", 1, 0, &[], &table)?;
+    let translation = [0x09, 0x04, 0xb0, 0x04];
+    let translation = node("Translation", 0, translation.len(), &translation, &[])?;
+    let mut children = Vec::new();
+    child(&mut children, &node("StringFileInfo", 1, 0, &[], &table)?);
+    child(&mut children, &node("VarFileInfo", 1, 0, &[], &translation)?);
+    node("VS_VERSION_INFO", 0, fixed.len(), &fixed, &children)
+}
+
+/// One block of a version: its length, the value's length and kind, the key, the value, what is
+/// below it. Values and what is below start at a multiple of four bytes.
+fn node(key: &str, kind: u16, value_length: usize, value: &[u8], children: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut out = vec![0, 0];
+    out.extend_from_slice(&u16::try_from(value_length)?.to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&wide(key));
+    for part in [value, children] {
+        if !part.is_empty() {
+            child(&mut out, part);
+        }
+    }
+    let length = u16::try_from(out.len())?;
+    out[..2].copy_from_slice(&length.to_le_bytes());
+    Ok(out)
+}
+
+fn child(out: &mut Vec<u8>, part: &[u8]) {
+    out.resize(out.len().next_multiple_of(4), 0);
+    out.extend_from_slice(part);
+}
+
+/// UTF-16 with a closing zero.
+fn wide(text: &str) -> Vec<u8> {
+    let units = text.encode_utf16().chain([0]);
+    units.flat_map(u16::to_le_bytes).collect()
 }
 
 /// One RESOURCEHEADER with a numeric type and name, then the data padded to four bytes.
