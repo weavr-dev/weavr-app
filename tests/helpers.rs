@@ -477,7 +477,7 @@ fn opened_after<'a>(
     at_work_with(settings, cx, |fake| {
         for (n, name, code, ago) in ends {
             let layout = &mut fake.layouts[0].1;
-            let pane = layout.new_tab(*name);
+            let pane = layout.new_tab(name);
             layout.assign(pane, SessionId::parse(&id(*n)).unwrap());
             let one = SessionView {
                 state: SessionState::Exited,
