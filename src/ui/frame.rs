@@ -48,6 +48,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_what_is_shown();
+        self.watch_finished(window, cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));

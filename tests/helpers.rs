@@ -7,8 +7,10 @@ use std::time::Duration;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::json;
 use support::*;
+use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Shell, now_ms};
+use weavr_app_model::finished::STAYS;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
 use weavr_app_model::share::What;
@@ -128,8 +130,12 @@ fn with_an_ended_helper(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut V
 
 /// The service lists it on, as one that ended.
 fn ended(fake: &mut Fake, n: u8, cx: &mut VisualTestContext) {
+    ended_with(0, fake, n, cx);
+}
+
+fn ended_with(code: i32, fake: &mut Fake, n: u8, cx: &mut VisualTestContext) {
     let one = fake.look.sessions.iter_mut().find(|s| s.id == id(n)).unwrap();
-    (one.state, one.exit_code) = (SessionState::Exited, Some(0));
+    (one.state, one.exit_code) = (SessionState::Exited, Some(code));
     fake.ended.push(one.clone());
     fake.show(cx);
 }
@@ -213,4 +219,231 @@ fn rows_are_moved_past_an_ended_helper(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     fake.run(cx);
     assert_eq!(tabs(&fake), [id(1), id(5), id(6), id(4)]);
+}
+
+// ---- one that finished leaves by itself (weavr-app#44) ----
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn later(time: Duration, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(time);
+    fake.run(cx);
+}
+
+fn tabs(fake: &Fake, project: &str) -> Vec<Vec<String>> {
+    fake.layout(project).tabs.iter().map(panes::terminals_in).collect()
+}
+
+#[gpui::test]
+fn ten_helpers_that_finished_leave_no_row_and_no_tab(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for n in 10..20 {
+        fake.look.sessions.push(SessionView { started_by: Some(id(1)), ..session(n, &format!("review-{n}"), API) });
+    }
+    fake.show(cx);
+    later(3 * SECOND, &mut fake, cx);
+    assert_eq!((listed(&shell, cx).len(), tabs(&fake, API).len()), (15, 11));
+    (10..20).for_each(|n| ended(&mut fake, n, cx));
+    later(STAYS - SECOND, &mut fake, cx);
+    assert_eq!((listed(&shell, cx).len(), tabs(&fake, API).len()), (15, 11), "a person still sees that they are done");
+    later(2 * SECOND, &mut fake, cx);
+    assert_eq!(listed(&shell, cx), ["shop-api", "api", "tests", "shop-web", "cart"]);
+    assert_eq!(tabs(&fake, API), [[id(1), id(2)]]);
+    // Whoever is in a terminal does not notice.
+    cx.simulate_keystrokes("a");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "a");
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty()));
+}
+
+#[gpui::test]
+fn what_failed_or_is_kept_or_was_started_by_hand_stays(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    let helper = |n, name, starter| SessionView { started_by: Some(id(starter)), ..session(n, name, API) };
+    fake.look.sessions.extend([session(6, "by-hand", API), helper(7, "pinned", 1), helper(8, "answered", 1)]);
+    fake.look.sessions.extend([helper(9, "lead", 1), helper(10, "below", 9)]);
+    fake.show(cx);
+    later(3 * SECOND, &mut fake, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.turn_pin(&id(7), window, cx);
+        s.go_to(&id(8), window, cx);
+    });
+    fake.run(cx);
+    cx.simulate_keystrokes("y");
+    shell.update_in(cx, |s, window, cx| s.go_to(&id(1), window, cx));
+    fake.run(cx);
+    ended_with(3, &mut fake, 4, cx);
+    ended_with(3, &mut fake, 10, cx);
+    [6, 7, 8, 9].into_iter().for_each(|n| ended(&mut fake, n, cx));
+    let all = listed(&shell, cx);
+    later(10 * STAYS, &mut fake, cx);
+    assert_eq!(listed(&shell, cx), all);
+
+    // What kept these two goes: the one that failed is closed, the other is not pinned any more.
+    shell.update_in(cx, |s, window, cx| {
+        s.close_pane_of(&id(10), window, cx);
+        s.turn_pin(&id(7), window, cx);
+    });
+    fake.run(cx);
+    later(SECOND, &mut fake, cx);
+    let without = |names: &[&str]| all.iter().filter(|one| !names.contains(&one.as_str())).cloned().collect::<Vec<_>>();
+    assert_eq!(all[..3], ["pinned", "(pinned)", "shop-api"]);
+    let mut left = without(&["> (lead)", "> > (below)", "pinned", "(pinned)"]);
+    let last_helper = left.iter().position(|one| one == "> (answered)").unwrap();
+    left.insert(last_helper, "> (pinned)".into());
+    assert_eq!(listed(&shell, cx), left, "the time of its starter was over");
+    later(STAYS, &mut fake, cx);
+    left.remove(last_helper);
+    assert_eq!(listed(&shell, cx), left);
+}
+
+/// The time begins when the person looks at something else.
+#[gpui::test]
+fn one_that_a_person_looks_at_stays_as_long(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    fake.show(cx);
+    later(3 * SECOND, &mut fake, cx);
+    let go = |n, fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.go_to(&id(n), window, cx));
+        fake.run(cx);
+    };
+    let is_there = |n, cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.has_a_tab(&id(n)));
+    ended(&mut fake, 4, cx);
+    later(STAYS - SECOND, &mut fake, cx);
+    go(4, &mut fake, cx);
+    later(10 * STAYS, &mut fake, cx);
+    assert!(is_there(4, cx), "its tab is in front");
+    go(1, &mut fake, cx);
+    later(STAYS - SECOND, &mut fake, cx);
+    assert!(is_there(4, cx));
+
+    // The keys of the list are on its row.
+    shell.update_in(cx, |s, window, cx| {
+        s.run(Command::FocusTree, window, cx);
+        let rows = s.tree_rows();
+        s.put_tree_at(rows.iter().position(|row| row.id() == id(4)).unwrap(), &rows);
+        cx.notify();
+    });
+    later(10 * STAYS, &mut fake, cx);
+    assert!(is_there(4, cx), "its row is chosen");
+    press(cx, "up");
+    later(STAYS - SECOND, &mut fake, cx);
+    assert!(is_there(4, cx));
+    later(2 * SECOND, &mut fake, cx);
+    assert!(!is_there(4, cx));
+}
+
+/// Nothing goes from under a menu; it goes when that is closed.
+#[gpui::test]
+fn while_a_menu_is_open_nothing_leaves(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    cx.run_until_parked();
+    let row = cx.debug_bounds(format!("row {}", id(4)).leak()).unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    later(2 * STAYS, &mut fake, cx);
+    shell.read_with(cx, |s, _| assert!(s.has_a_tab(&id(4)) && matches!(s.overlay, Some(Overlay::Menu { .. }))));
+    press(cx, "escape");
+    later(SECOND, &mut fake, cx);
+    shell.read_with(cx, |s, _| assert!(!s.has_a_tab(&id(4))));
+}
+
+/// The person has gone to another workspace. To store the tabs of the first one would count as using
+/// it, and `weavr` opens the one that was used last: they go when it is opened.
+#[gpui::test]
+fn it_leaves_a_workspace_that_is_not_open_too(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    ended(&mut fake, 5, cx);
+    let open = |project: &'static str, fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_project(project.into(), window, cx));
+        fake.run(cx);
+    };
+    let current = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.current());
+    open(WEB, &mut fake, cx);
+    let asked = fake.asked.len();
+    later(STAYS + SECOND, &mut fake, cx);
+    let without = ["shop-api", "api", "tests", "logs", "shop-web", "cart"];
+    assert_eq!(listed(&shell, cx), without);
+    let touched = |r: &Request| match r {
+        Request::SaveLayout { path, .. } | Request::OpenWorkspace { path, .. } => path.as_os_str() == API,
+        _ => false,
+    };
+    assert!(!fake.asked[asked..].iter().any(touched));
+    assert_eq!(current(cx), Some(id(3)));
+    open(API, &mut fake, cx);
+    assert_eq!(tabs(&fake, API), [vec![id(1), id(2)], vec![id(6)]]);
+    assert_eq!((listed(&shell, cx), current(cx)), (without.map(String::from).to_vec(), Some(id(1))));
+
+    // One whose tab was in front there is seen again, and has its time once more.
+    shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+    fake.run(cx);
+    let back = current(cx);
+    assert!(back == Some(id(4)) || back == Some(id(5)));
+    open(WEB, &mut fake, cx);
+    later(STAYS + SECOND, &mut fake, cx);
+    assert_eq!(listed(&shell, cx), without);
+    open(API, &mut fake, cx);
+    later(2 * STAYS, &mut fake, cx);
+    assert_eq!((listed(&shell, cx).len(), current(cx)), (7, back.clone()));
+    shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+    fake.run(cx);
+    assert_ne!(current(cx), back, "the other one is brought back, not the one that is there");
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::TakeBack)));
+}
+
+/// What the terminal interface changed a moment before is not undone.
+#[gpui::test]
+fn it_leaves_the_tabs_as_they_were_changed_elsewhere(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    fake.layouts[0].1.tabs[0].title = Some("money".into());
+    fake.revision += 1;
+    later(STAYS + SECOND, &mut fake, cx);
+    assert_eq!((tabs(&fake, API).len(), fake.layout(API).tabs[0].title.clone()), (3, Some("money".into())));
+    shell.read_with(cx, |s, _| assert!(s.messages.is_empty()));
+}
+
+/// A request would start a service again that its owner has stopped.
+#[gpui::test]
+fn without_the_service_nothing_leaves_and_nothing_is_asked(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    let asked = fake.asked.len();
+    later(2 * STAYS, &mut fake, cx);
+    assert_eq!(fake.asked.len(), asked);
+    shell.read_with(cx, |s, _| assert!(s.has_a_tab(&id(4))));
+    fake.show(cx);
+    later(SECOND, &mut fake, cx);
+    shell.read_with(cx, |s, _| assert!(!s.has_a_tab(&id(4)), "its time went on"));
+}
+
+/// The service keeps its last screen, so it can come back, with a tab in front.
+#[gpui::test]
+fn one_that_left_comes_back_with_undo_closing(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    ended(&mut fake, 5, cx);
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::TakeBack)));
+    later(STAYS + SECOND, &mut fake, cx);
+    for (n, name) in [(5, "> (checker)"), (4, "> (writer)")] {
+        shell.update_in(cx, |s, window, cx| {
+            assert!(s.possible(Command::TakeBack));
+            s.run(Command::TakeBack, window, cx);
+        });
+        fake.run(cx);
+        assert!(listed(&shell, cx).contains(&name.to_owned()));
+        shell.read_with(cx, |s, _| assert_eq!(s.current(), Some(id(n)), "the last one first"));
+        assert_eq!(fake.attached.last().unwrap().id, id(n));
+    }
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::TakeBack)));
+}
+
+/// What the person starts again is theirs from then on.
+#[gpui::test]
+fn one_that_a_person_started_again_stays(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    shell.update_in(cx, |s, window, cx| s.start_over(&id(4), false, false, window, cx));
+    fake.run(cx);
+    let new = fake.look.sessions.last().unwrap().id.clone();
+    ended(&mut fake, (100..200).find(|n| id(*n) == new).unwrap(), cx);
+    later(2 * STAYS, &mut fake, cx);
+    assert_eq!(listed(&shell, cx)[..3], ["shop-api", "api", "> (writer)"]);
 }
