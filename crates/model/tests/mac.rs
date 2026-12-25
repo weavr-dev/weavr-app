@@ -1,4 +1,4 @@
-use weavr_app_model::keymap::{MAC_TABLE, MacCommand, TABLE, mac_command};
+use weavr_app_model::keymap::{Command, MAC_TABLE, MacCommand, Side, TABLE, mac_command};
 use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, option_types};
 
 #[test]
@@ -22,12 +22,52 @@ fn cmd_means_something_only_on_a_mac() {
     assert_eq!(mac_command(true, "q"), Some(MacCommand::Quit));
     assert_eq!(mac_command(true, "c"), Some(MacCommand::Copy));
     assert_eq!(mac_command(true, "v"), Some(MacCommand::Paste));
-    assert_eq!(mac_command(true, "w"), None);
+    for (key, command) in [
+        ("t", Command::NewShellTab),
+        ("w", Command::CloseTab),
+        ("f", Command::Find),
+        (",", Command::Settings),
+        ("+", Command::LargerText),
+        ("=", Command::LargerText),
+        ("-", Command::SmallerText),
+    ] {
+        assert_eq!(mac_command(true, key), Some(MacCommand::Run(command)), "{key}");
+    }
+    assert_eq!(mac_command(true, "k"), None);
     for (_, keys) in MAC_TABLE {
         let key = keys.trim_start_matches("Cmd+").to_lowercase();
         assert!(mac_command(true, &key).is_some() && mac_command(false, &key).is_none(), "{keys}");
     }
     assert!(TABLE.iter().flat_map(|e| e.keys).all(|keys| !keys.contains("Cmd")));
+}
+
+#[test]
+fn a_mac_shows_the_keys_with_cmd_and_others_what_they_did() {
+    for (command, mac, elsewhere) in [
+        (Command::NewShellTab, "Cmd+T", "Ctrl+Shift+T"),
+        (Command::CloseTab, "Cmd+W", ""),
+        (Command::Find, "Cmd+F", "Ctrl+Shift+F"),
+        (Command::Settings, "Cmd+,", "Ctrl+,"),
+        (Command::Copy, "Cmd+C", "Ctrl+Shift+C"),
+        (Command::Paste, "Cmd+V", "Ctrl+Shift+V"),
+        (Command::LargerText, "Cmd++", ""),
+        (Command::SmallerText, "Cmd+-", ""),
+        (Command::ClosePane, "Ctrl+Shift+W", "Ctrl+Shift+W"),
+        (Command::Focus(Side::Left), "Ctrl+Alt+←", "Ctrl+Alt+←"),
+    ] {
+        assert_eq!((command.shortcut_on(true), command.shortcut_on(false)), (mac.into(), elsewhere.into()), "{command:?}");
+    }
+    // The old keys work on.
+    assert_eq!(Command::NewShellTab.keys(true), ["Cmd+T", "Ctrl+Shift+T"]);
+    for entry in TABLE {
+        assert_eq!(entry.command.keys(false), entry.keys);
+    }
+}
+
+#[test]
+fn no_key_is_given_twice_with_cmd() {
+    let keys: std::collections::HashSet<_> = MAC_TABLE.iter().map(|(_, keys)| keys).collect();
+    assert_eq!(keys.len(), MAC_TABLE.len());
 }
 
 #[test]

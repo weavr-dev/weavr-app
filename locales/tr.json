@@ -170,6 +170,7 @@
   "look.light": "Açık",
   "look.size": "Terminallerdeki yazı boyutu",
   "look.size_hint": "Ctrl+artı ve Ctrl+eksi aynı işi yapar.",
+  "look.size_hint_mac": "Cmd+artı ve Cmd+eksi aynı işi yapar.",
   "look.turkish": "Türkçe",
   "look.windows": "Windows gibi",
   "menu.all_panes": "Bütün panelleri göster",

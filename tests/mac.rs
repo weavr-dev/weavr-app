@@ -1,12 +1,15 @@
-//! What only a Mac does: Cmd with C, V and Q, and what is kept when the app is quit.
+//! What only a Mac does: the keys with Cmd and Option, and what is kept when the app is quit.
 #![cfg(target_os = "macos")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
-use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui::{ClipboardItem, Entity, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 use support::*;
 use weavr_app::ui::mac;
+use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
 
 #[gpui::test]
 fn cmd_v_pastes_where_the_keyboard_is(cx: &mut TestAppContext) {
@@ -96,6 +99,79 @@ fn dragging_an_empty_place_of_the_bar_moves_the_window(cx: &mut TestAppContext) 
     cx.simulate_mouse_move(at(910.), Some(gpui::MouseButton::Left), none);
 }
 
+fn tabs(shell: &Entity<Shell>, cx: &VisualTestContext) -> usize {
+    shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.tabs.len())
+}
+
+#[gpui::test]
+fn cmd_with_t_f_and_comma_open_what_they_open_on_a_mac(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let before = tabs(&shell, cx);
+    press(cx, "cmd-t");
+    fake.run(cx);
+    assert_eq!(tabs(&shell, cx), before + 1);
+    // Still held: one tab for each press.
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("cmd-t").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    fake.run(cx);
+    assert_eq!(tabs(&shell, cx), before + 1);
+    shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+    press(cx, "cmd-f");
+    assert!(shell.read_with(cx, |s, _| s.find.is_some()));
+    press(cx, "cmd-,");
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(_)))));
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "");
+}
+
+/// The page that names these keys stays open.
+#[gpui::test]
+fn cmd_with_plus_and_minus_changes_the_size_of_the_text(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    let size = |cx: &VisualTestContext| shell.read_with(cx, |s, _| s.settings.text_size);
+    let usual = size(cx);
+    press(cx, "cmd-,");
+    press(cx, "cmd-+");
+    assert_eq!(size(cx), usual + 1);
+    press(cx, "cmd-=");
+    assert_eq!(size(cx), usual + 2);
+    press(cx, "cmd--");
+    assert_eq!(size(cx), usual + 1);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(_)))));
+}
+
+#[gpui::test]
+fn cmd_w_closes_a_tab_as_its_button_does_and_never_the_window(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_with(Settings { ask_before_closing: false, ..Settings::default() }, cx, |_| {});
+    let all = tabs(&shell, cx);
+    // What lies over the terminals goes first.
+    press(cx, "cmd-,");
+    press(cx, "cmd-w");
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+    assert_eq!(tabs(&shell, cx), all);
+    // Something goes on in it: the question comes first.
+    fake.going = Some(vec![(1, "Claude Code", None)]);
+    press(cx, "cmd-w");
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Close(_)))));
+    assert_eq!(tabs(&shell, cx), all);
+    press(cx, "escape");
+    fake.going = Some(Vec::new());
+    for left in (0..all).rev() {
+        press(cx, "cmd-w");
+        fake.run(cx);
+        assert_eq!(tabs(&shell, cx), left);
+        assert!(shell.read_with(cx, |s, _| s.can_take_back()), "it can be undone, also the last one");
+    }
+    press(cx, "cmd-w");
+    fake.run(cx);
+    assert_eq!((tabs(&shell, cx), cx.windows().len()), (0, 1));
+}
+
 #[gpui::test]
 fn control_c_and_v_are_the_programs_and_cmd_copies(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
@@ -121,4 +197,37 @@ fn control_c_and_v_are_the_programs_and_cmd_copies(cx: &mut TestAppContext) {
     select(cx);
     press(cx, "cmd-c");
     assert_eq!((fake.typed(1), copied(cx)), (String::new(), "orders".into()));
+}
+
+/// With Ctrl it is the right button there.
+#[gpui::test]
+fn the_window_names_the_keys_of_a_mac(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    press(cx, "cmd-,");
+    let words = |cx: &mut VisualTestContext, words: &str| cx.debug_bounds(format!("words {words}").leak()).is_some();
+    cx.run_until_parked();
+    assert!(words(cx, "Cmd+plus and Cmd+minus do the same."));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Keyboard, window, cx));
+    cx.run_until_parked();
+    assert!(words(cx, "Cmd+click opens a web address in a terminal. The terminal's menu offers it too."));
+    assert!(words(cx, "Close the tab"), "a key of its own only here");
+}
+
+/// A name typed in its place is not a window over the terminals: it is kept, as with every command.
+#[gpui::test]
+fn cmd_w_keeps_a_name_that_was_being_typed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| {
+        let spot = s.spot_of_tab(0).unwrap();
+        s.rename_tab_here(spot, window, cx);
+    });
+    cx.run_until_parked();
+    press(cx, "cmd-a");
+    cx.simulate_input("payments");
+    let named = |fake: &Fake| fake.layouts.iter().any(|(_, l)| l.tabs.iter().any(|t| t.title.as_deref() == Some("payments")));
+    fake.going = Some(vec![(1, "Claude Code", None)]);
+    press(cx, "cmd-w");
+    fake.run(cx);
+    assert!(named(&fake));
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Close(_)))), "and the tab closes as usual");
 }

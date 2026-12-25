@@ -170,6 +170,7 @@
   "look.light": "Light",
   "look.size": "Text size in terminals",
   "look.size_hint": "Ctrl+plus and Ctrl+minus do the same.",
+  "look.size_hint_mac": "Cmd+plus and Cmd+minus do the same.",
   "look.turkish": "Türkçe",
   "look.windows": "As Windows",
   "menu.all_panes": "Show all panes",
