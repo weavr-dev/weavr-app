@@ -33,7 +33,7 @@ def following(ours, before):
 
 
 def highest(given_out):
-    """The last number: weavr.dev may not have the newest release yet."""
+    """The last number, whatever the order of the releases."""
     return max((number.removeprefix("app-") for number in given_out), key=parts)
 
 
