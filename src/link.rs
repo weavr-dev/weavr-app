@@ -489,6 +489,14 @@ struct Unknown {
     messages: Option<TalkList>,
 }
 
+/// What the service leaves out because nothing changed, from the look before.
+fn with_what_is_known(mut news: TalkList, before: Option<TalkList>) -> TalkList {
+    if let (None, Some(before)) = (&news.messages, before) {
+        (news.messages, news.commands) = (before.messages, before.commands);
+    }
+    news
+}
+
 fn is_unknown(reply: &Response) -> bool {
     matches!(reply, Response::Error { code } if code == "invalid_request" || code == "unsupported_request")
 }
@@ -550,11 +558,8 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
         let known = unknown.messages.as_ref().map(|t| t.revision);
         let reply = conn.call(Request::Talk { known }).await?;
         unknown.talk = is_unknown(&reply);
-        if let Response::Talk(mut news) = reply {
-            if news.messages.is_none() {
-                news.messages = unknown.messages.take().and_then(|before| before.messages);
-            }
-            unknown.messages = Some(*news);
+        if let Response::Talk(news) = reply {
+            unknown.messages = Some(with_what_is_known(*news, unknown.messages.take()));
         }
     }
     look.talk.clone_from(&unknown.messages);
@@ -636,7 +641,24 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
 
 #[cfg(test)]
 mod tests {
+    use weavr_client::ShownCommands;
+
     use super::*;
+
+    /// `conversation-5` G-3: the names of commands come with the messages, and both only when
+    /// something changed.
+    #[test]
+    fn a_look_at_which_nothing_changed_keeps_messages_and_names() {
+        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands };
+        let first =
+            list(Some(Vec::new()), Some(vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }]));
+        assert_eq!(with_what_is_known(list(None, None), Some(first.clone())), first);
+        // Told anew, also that nobody shows one any more, or by an older service.
+        for commands in [Some(Vec::new()), None] {
+            let news = list(Some(Vec::new()), commands);
+            assert_eq!(with_what_is_known(news.clone(), Some(first.clone())), news);
+        }
+    }
 
     /// Every line of the terminal that is not empty, the oldest first.
     fn all_lines(screen: &Screen) -> Vec<String> {

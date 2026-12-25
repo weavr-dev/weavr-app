@@ -472,7 +472,7 @@ fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
     fake.run(cx);
     let said = Said::now(&shell, cx);
-    for words in ["Name somebody (@)", "Team commands (/)", "Emojis", "Whom you write to"] {
+    for words in ["Name somebody (@)", "Commands of your teammates (/)", "Emojis", "Whom you write to"] {
         assert!(said.has(&[words]), "{words}: {}", said.all());
     }
     assert!(said.has(&["@elif, ", ": Anybody here?"]), "also one without a head of its own: {}", said.all());
@@ -485,7 +485,7 @@ fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert_eq!(Said::now(&shell, cx).node("chosen"), None);
     cx.simulate_input(" /");
-    let none = "You have no command yet. With one, such as /review, a teammate asks your agent for something.";
+    let none = "Weavr does not know yet which commands your teammates have.";
     assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some(none));
     click(cx, "Emojis");
     let said = Said::now(&shell, cx);

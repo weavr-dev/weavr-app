@@ -134,25 +134,50 @@ fn a_click_picks_and_the_keyboard_stays(cx: &mut TestAppContext) {
 }
 
 fn command(name: &str) -> TeamCommand {
-    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None }
+    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None, shown: false }
 }
 
-/// W-2, as far as this computer knows commands: its own.
+/// W-2, AC-3, D-1.
 #[gpui::test]
-fn ones_own_commands_are_offered(cx: &mut TestAppContext) {
-    let (_, shell, cx) = in_room("team_1", cx);
-    shell.update(cx, |s, _| s.settings.commands = vec![command("review"), command("deploy")]);
-    cx.simulate_input("ask me with /");
-    assert!(bounds(cx, "offered /deploy").is_some() && bounds(cx, "offered /review").is_some());
-    assert!(bounds(cx, "words Your own commands. Your teammates call them.").is_some());
+fn commands_of_teammates_are_offered_with_their_owners(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    shell.update(cx, |s, _| s.settings.commands = vec![command("own")]);
+    fake.shows(&[("elif", &["review"]), ("deniz", &["deploy"]), ("zeynep", &["left-the-team"]), ("1", &["own"])]);
+    fake.show(cx);
+    fake.run(cx);
+    cx.simulate_input("/");
+    assert!(bounds(cx, "offered /deploy, @deniz").is_some() && bounds(cx, "offered /review, @elif").is_some());
+    for not in ["offered /own, @Can", "offered /left-the-team, @zeynep"] {
+        assert!(bounds(cx, not).is_none(), "{not}");
+    }
     cx.simulate_input("rev");
     press(cx, "tab");
-    assert_eq!(there(&shell, cx), "ask me with /review |");
+    assert_eq!(there(&shell, cx), "@elif /review |");
+    shell.update_in(cx, |s, window, cx| s.show_room(Some("acc_elif".into()), window, cx));
+    fake.run(cx);
+    cx.simulate_input("/");
+    assert!(bounds(cx, "offered /deploy, @deniz").is_none(), "only those of who reads it");
+    press(cx, "enter");
+    assert_eq!(written(&shell, "acc_elif", cx), "/review ");
 }
 
-/// W-6, AC-8: without one it leads to where they are made, and Enter sends as ever.
+/// W-6, AC-8: a service from before the names, and one that knows of none.
 #[gpui::test]
-fn without_a_command_a_slash_leads_to_where_they_are_made(cx: &mut TestAppContext) {
+fn it_is_said_why_there_is_no_command_to_call(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = in_room("team_1", cx);
+    let unknown = "words Weavr does not know yet which commands your teammates have.";
+    let none = "words Nobody here shows a command yet.";
+    cx.simulate_input("/");
+    assert!(bounds(cx, unknown).is_some() && bounds(cx, none).is_none());
+    fake.shows(&[]);
+    fake.show(cx);
+    fake.run(cx);
+    assert!(bounds(cx, unknown).is_none() && bounds(cx, none).is_some());
+}
+
+/// W-6: what is offered then is the way to one's own, and Enter sends as ever.
+#[gpui::test]
+fn without_a_command_a_slash_leads_to_ones_own(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = in_room("team_1", cx);
     cx.simulate_input("/re");
     assert!(bounds(cx, "offered").is_some());
@@ -160,7 +185,10 @@ fn without_a_command_a_slash_leads_to_where_they_are_made(cx: &mut TestAppContex
     fake.run(cx);
     assert_eq!(sent(&fake), ["/re"]);
     cx.simulate_input("see /");
-    assert!(click(cx, "New command"));
+    let offered = bounds(cx, "offered").unwrap();
+    let button = bounds(cx, "button Team commands").unwrap();
+    assert!(offered.contains(&button.center()), "{offered:?} {button:?}");
+    cx.simulate_click(button.center(), Modifiers::default());
     shell.read_with(cx, |s, _| assert!(matches!(&s.overlay, Some(Overlay::Team(p)) if p.commands.is_some())));
     assert_eq!(written(&shell, "team_1", cx), "see /", "it is not lost");
 }
@@ -234,7 +262,7 @@ fn the_buttons_write_their_sign_and_open_its_list(cx: &mut TestAppContext) {
     assert!(click(cx, "Name somebody (@)"));
     assert_eq!(there(&shell, cx), "ask @|", "it is open already");
     press(cx, "enter");
-    assert!(click(cx, "Team commands (/)"));
+    assert!(click(cx, "Commands of your teammates (/)"));
     assert_eq!(there(&shell, cx), "ask @deniz /|");
     assert!(bounds(cx, "offered").is_some());
 }
@@ -369,13 +397,14 @@ fn a_conversation_reads_at_a_glance(cx: &mut TestAppContext) {
 #[gpui::test]
 fn in_the_room_of_another_team_its_people_are_offered(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = in_room("team_1", cx);
-    shell.update_in(cx, |s, window, cx| s.know_people_of("team_2", window, cx));
-    let asked = |fake: &Fake| fake.count(|r| matches!(r, Request::TeamMembers { team } if team == "team_2"));
-    fake.run(cx);
-    assert_eq!(asked(&fake), 1);
-    let people = shell.read_with(cx, |s, _| s.people_of("team_2").len());
-    assert_eq!(people, 3);
-    shell.update_in(cx, |s, window, cx| s.know_people_of("team_2", window, cx));
-    fake.run(cx);
-    assert_eq!(asked(&fake), 1, "once is enough");
+    // Asked each time its room is opened: somebody may have left meanwhile.
+    for members in [vec!["elif", "deniz"], vec!["deniz"]] {
+        let there = members.len() + 1;
+        fake.members = members;
+        shell.update_in(cx, |s, window, cx| s.know_people_of("team_2", window, cx));
+        fake.run(cx);
+        assert_eq!(shell.read_with(cx, |s, _| s.people_of("team_2").len()), there);
+    }
+    let asked = fake.count(|r| matches!(r, Request::TeamMembers { team } if team == "team_2"));
+    assert_eq!(asked, 2);
 }

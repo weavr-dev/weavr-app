@@ -7,16 +7,20 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Entity, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
-    Given, LONGEST, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
+    Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
+    shown_names,
 };
 use weavr_client::Request;
 
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
-use super::shell::{Shell, in_front};
+use super::shell::{Service, Shell, in_front, refusal};
 use super::style::{t, tf};
 use super::unsent::write_whole;
 use super::writing::Writing;
+
+/// From this contract on the service tells teammates the names of commands.
+pub const TELLS_NAMES: u32 = 15;
 
 /// The panel at the right.
 #[derive(Default)]
@@ -38,6 +42,8 @@ pub struct CommandForm {
     pub name: Entity<Field>,
     pub skill: Entity<Field>,
     pub to: Option<Place>,
+    /// Teammates see its name.
+    pub shown: bool,
     pub wrong: Option<SharedString>,
 }
 
@@ -52,6 +58,8 @@ pub struct Talks {
     pub rooms_scroll: ScrollHandle,
     /// The people of other teams than the one that is worked with, by team.
     pub people: HashMap<String, Vec<Person>>,
+    /// The names of commands that the service was told, and as whom.
+    pub told: Option<(String, String, Vec<String>)>,
 }
 
 /// The file of what was given to agents, beside that of the settings.
@@ -389,8 +397,15 @@ impl Shell {
         let name = cx.new(|cx| Field::new(t(cx, "talk.command_name"), "review".into(), &typed, false, cx));
         let skill = cx.new(|cx| Field::new(t(cx, "talk.command_file"), t(cx, "talk.command_file_hint"), &file, false, cx));
         let focus = name.read(cx).focus.clone();
-        let form =
-            CommandForm { old: old.as_ref().map(|c| c.name.clone()), name, skill, to: old.and_then(|c| c.to), wrong: None };
+        let shown = old.as_ref().is_none_or(|c| c.shown);
+        let form = CommandForm {
+            old: old.as_ref().map(|c| c.name.clone()),
+            name,
+            skill,
+            to: old.and_then(|c| c.to),
+            shown,
+            wrong: None,
+        };
         let room = self.team_panel().and_then(|panel| panel.room.clone());
         let panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
         self.open_overlay(Overlay::Team(panel), window, cx);
@@ -400,7 +415,7 @@ impl Shell {
     pub fn save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.skills_folder();
         let Some(Overlay::Team(TeamPanel { commands: Some(form), .. })) = &self.overlay else { return };
-        let (old, to) = (form.old.clone(), form.to.clone());
+        let (old, to, shown) = (form.old.clone(), form.to.clone(), form.shown);
         let file = form.skill.read(cx).text().trim().trim_matches('"').to_owned();
         let name = command_name(form.name.read(cx).text());
         let taken = |name: &String| {
@@ -410,6 +425,7 @@ impl Shell {
         let made = match (name, file.is_empty()) {
             (None, _) => Err("talk.wrong_name"),
             (Some(name), _) if taken(&name) => Err("talk.name_taken"),
+            _ if shown && self.shows_most(old.as_deref()) => Err("talk.too_many_shown"),
             (Some(name), true) => write_template(folder, &name, cx).map(|file| (name, file, true)),
             (Some(name), false) => {
                 let file = PathBuf::from(file);
@@ -427,7 +443,7 @@ impl Shell {
                 return cx.notify();
             }
         };
-        let command = TeamCommand { name, skill: skill.clone(), to };
+        let command = TeamCommand { name, skill: skill.clone(), to, shown };
         self.change_commands(window, cx, |s| {
             s.commands.retain(|c| Some(&c.name) != old.as_ref());
             s.commands.push(command);
@@ -441,6 +457,51 @@ impl Shell {
 
     fn change_commands(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         self.set(window, cx, change);
+        self.tell_names(window, cx);
+    }
+
+    /// Whether teammates see its name.
+    pub fn show_command(&mut self, name: &str, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if shown && self.shows_most(Some(name)) {
+            return self.say(t(cx, "talk.too_many_shown"), None, true, cx);
+        }
+        // It may be open in the form as well.
+        if let Some(TeamPanel { commands: Some(form), .. }) = self.team_panel()
+            && form.old.as_deref() == Some(name)
+        {
+            form.shown = shown;
+        }
+        self.change_commands(window, cx, |s| {
+            s.commands.iter_mut().filter(|c| c.name == name).for_each(|c| c.shown = shown);
+        });
+    }
+
+    /// Whether there is no room for another name beside those shown, `but` one.
+    fn shows_most(&self, but: Option<&str>) -> bool {
+        let others = self.settings.commands.iter().filter(|c| c.shown && Some(c.name.as_str()) != but);
+        others.count() >= MOST_SHOWN
+    }
+
+    /// Says to the service which names teammates may see. It tells them by itself from then on, but
+    /// has to hear it anew after it started and for another account.
+    pub fn tell_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let knows = matches!(self.service, Service::Up) && self.look.contract >= TELLS_NAMES;
+        let Some(account) = self.look.account.as_ref().filter(|_| knows) else {
+            self.talks.told = None;
+            return;
+        };
+        let names = shown_names(&self.settings.commands);
+        let now = (account.account_id.clone(), account.device_id.clone(), names.clone());
+        if self.talks.told.as_ref() == Some(&now) {
+            return;
+        }
+        // Somebody who shows none and changed nothing misses nothing.
+        let quiet = names.is_empty() && self.talks.told.is_none();
+        self.talks.told = Some(now);
+        self.try_ask(Request::TalkCommands { names }, window, cx, move |this, reply, _, cx| match reply {
+            Err(code) if !quiet => this.say(tf(cx, "talk.not_told", &[("why", &refusal(&code, cx))]), None, true, cx),
+            _ => {}
+        });
     }
 
     pub fn forget_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {

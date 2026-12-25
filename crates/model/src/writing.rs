@@ -4,9 +4,10 @@
 use std::ops::Range;
 
 use unicode_segmentation::GraphemeCursor;
+use weavr_client::ShownCommands;
 
 use crate::search;
-use crate::talk::{Person, TeamCommand, part_of_name};
+use crate::talk::{Person, Room, names, part_of_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
@@ -55,6 +56,14 @@ pub struct Written {
     pub cursor: usize,
 }
 
+/// A command that a teammate shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub owner: Person,
+    /// Without the slash.
+    pub name: String,
+}
+
 pub fn begun(text: &str, cursor: usize) -> Option<Begun<'_>> {
     let before = text.get(..cursor)?;
     let after_sign = before.trim_end_matches(part_of_name).len();
@@ -81,8 +90,11 @@ impl Begun<'_> {
         self.word(login, &format!("@{login}"))
     }
 
-    pub fn command(&self, name: &str) -> Written {
-        self.word(name, &format!("/{name}"))
+    /// In the room of a team a command calls something only at whom the message names.
+    pub fn command(&self, command: &Shown, to_all: bool) -> Written {
+        let Shown { owner, name } = command;
+        let named = !to_all || names(self.text, &owner.login);
+        self.word(name, &if named { format!("/{name}") } else { format!("@{} /{name}", owner.login) })
     }
 
     pub fn emoji(&self, sign: &str) -> Written {
@@ -120,11 +132,20 @@ pub fn people<'a>(typed: &str, all: &'a [Person], me: &str) -> Vec<&'a Person> {
     search::rank(typed, others.into_iter(), |p| (p.login.as_str(), "")).collect()
 }
 
-/// One's own commands.
-pub fn commands<'a>(typed: &str, all: &'a [TeamCommand]) -> Vec<&'a TeamCommand> {
-    let mut all: Vec<&TeamCommand> = all.iter().collect();
-    all.sort_by_key(|c| c.name.to_lowercase());
-    search::rank(typed, all.into_iter(), |c| (c.name.as_str(), "")).collect()
+/// What the readers of this room show: `people` are those of its team now. The names of somebody
+/// who left stay known for a while and are not for it. `me` is one's own account.
+pub fn shown_in(room: &Room, people: &[Person], me: &str, all: &[ShownCommands]) -> Vec<Shown> {
+    let reads = |p: &&Person| p.account != me && (room.to_all || p.account == room.id);
+    let of = |p: &Person| all.iter().filter(|c| c.account == p.account).flat_map(|c| &c.names).cloned().collect::<Vec<_>>();
+    let theirs = |p: &Person| of(p).into_iter().map(|name| Shown { owner: p.clone(), name }).collect::<Vec<_>>();
+    let mut shown: Vec<Shown> = people.iter().filter(reads).flat_map(theirs).collect();
+    shown.sort_by_key(|c| (c.name.to_lowercase(), c.owner.login.to_lowercase()));
+    shown
+}
+
+/// Those that begin like what was typed first.
+pub fn commands<'a>(typed: &str, shown: &'a [Shown]) -> Vec<&'a Shown> {
+    search::rank(typed, shown.iter(), |c| (c.name.as_str(), "")).collect()
 }
 
 /// The sign of a list written over `at`, as a word of its own so that the list opens.
