@@ -43,7 +43,7 @@ class Version(unittest.TestCase):
 
     def test_the_last_number_is_the_highest_of_those_given_out(self):
         self.assertEqual(version.highest(["1.0.9", "1.0.10", "app-1.0.2"]), "1.0.10")
-        self.assertEqual(version.highest(["1.0.4", "app-1.0.5"]), "1.0.5", "one that weavr.dev does not have yet")
+        self.assertEqual(version.highest(["1.0.4", "app-1.0.5"]), "1.0.5")
         with self.assertRaises(SystemExit):
             version.highest(["1.0.4", "app-next"])
 
