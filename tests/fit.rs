@@ -2,22 +2,27 @@
 //! no label is cut and every button can be reached, also with larger text in Windows.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[path = "support/gallery.rs"]
+mod gallery;
 mod support;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
-use serde_json::json;
+use serde_json::{Value, json};
 use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
+use weavr_app::mods::ours::{OURS, Ours};
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::mods::Manifest;
+use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
@@ -139,6 +144,24 @@ impl Room {
     fn width(&self, text: &str, cx: &mut VisualTestContext) -> Pixels {
         let run = gpui::TextRun { len: text.len(), font: ui_font(Default::default()), ..Default::default() };
         cx.update(|window, _| window.text_system().shape_line(text.to_owned().into(), px(13. * self.scale), &[run], None).width)
+    }
+
+    /// What a mod shows: nothing of it leaves its panel at the side, and what may be cut short keeps
+    /// enough to be known by.
+    fn inside(&mut self, place: &str, part: &Shown, panel: Bounds<Pixels>, cx: &mut VisualTestContext) {
+        let (how, text, least) = match part {
+            Shown::Group(group) => return group.of.iter().for_each(|part| self.inside(place, part, panel, cx)),
+            Shown::Text(text) => (if text.cut { "cut" } else { "words" }, &text.text, 40.),
+            Shown::Badge(text) => ("cut", &text.text, 40.),
+            Shown::Button(button) => ("button", &button.text, 40.),
+            _ => return,
+        };
+        // Small words are a little narrower than those that are measured here.
+        let least = px(least * self.scale).min(self.width(text, cx) * 0.8);
+        match cx.debug_bounds(format!("{how} {text}").leak()) {
+            Some(b) if b.left() >= panel.left() && b.right() <= panel.right() + px(0.5) && b.size.width >= least => {}
+            found => self.tell(place, &format!("`{text}` needs {least:?}, has {found:?} in {panel:?}")),
+        }
     }
 
     fn tell(&mut self, place: &str, what: &str) {
@@ -599,6 +622,11 @@ fn mods_and_their_windows_have_the_room_they_need() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
+/// It is a mod, and works without a program of this computer.
+fn starts_nothing(one: &Ours) -> bool {
+    Manifest::read(one.manifest()).is_ok_and(|manifest| manifest.permissions.run.is_empty())
+}
+
 fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
     let scale = room.scale;
     let (mut fake, shell, cx) = at_work_in(room.lang, cx);
@@ -621,13 +649,13 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
     shell.update_in(cx, |s, _, _| s.mods.gallery = Some(Some(list)));
     room.look("the gallery", cx);
-    for one in weavr_app::mods::ours::OURS {
+    for one in OURS {
         shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
         cx.run_until_parked();
         if !one.is_design {
             room.look(&format!("may {} be turned on", one.id), cx);
-            // Not the one that would ask GitHub.
-            if one.id != "pull-requests" {
+            // Not one that would ask GitHub or git.
+            if starts_nothing(one) {
                 shell.update_in(cx, |s, _, cx| s.permit_mod(one.id, cx));
             }
         }
@@ -635,14 +663,15 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
         shell.update_in(cx, |s, _, cx| s.choose_mod(Some(one.id), cx));
         room.look(&format!("the settings of {}", one.id), cx);
     }
+    let run = OURS.iter().filter(|one| starts_nothing(one)).count();
+    let seen = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count());
     let begun = std::time::Instant::now();
-    while begun.elapsed().as_secs() < 10 && shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count() < 3)
-    {
+    while begun.elapsed().as_secs() < 10 && seen(cx) < run {
         shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
         fake.run(cx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!(shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count()), 3);
+    assert_eq!(seen(cx), run);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("panels", cx);
     let agent = id(2);
@@ -654,4 +683,94 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a line for an agent", cx);
     assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
+}
+
+/// What a mod of the gallery shows at its fullest: a part, not the mod itself, so that nothing asks
+/// GitHub or git.
+fn fullest(id: &str, lang: Lang) -> Option<Shown> {
+    let tr = lang == Lang::Tr;
+    let word = |en: &'static str, of_tr: &'static str| if tr { of_tr } else { en };
+    let yes = |_: &str, _: &Value| Ok(Value::Null);
+    let new = |settings, store| gallery::Trial::new(id, gallery::world(word("en", "tr")), settings, store);
+    let nothing = || json!({});
+    Some(match id {
+        "github" => {
+            let answer = |_: &str, about: &Value| Ok(gallery::gh(about));
+            let trial = new(json!({"news": true}), nothing());
+            trial.until(word("Unread notifications", "Okunmamış bildirimler"), answer);
+            trial.press(word("Give it to an agent: example/shop #13", "Bir ajana ver: example/shop #13"));
+            trial.until(word("Which agent?", "Hangi ajan?"), answer);
+            trial.view()
+        }
+        "changes" => {
+            let answer = |_: &str, about: &Value| Ok(gallery::git(about));
+            let trial = new(nothing(), nothing());
+            trial.until_all(&[word("1 without git", "1 git'siz"), "shop"], answer);
+            trial.press(word("What it is: shop", "Neler olduğu: shop"));
+            trial.until("Cargo.lock", answer);
+            trial.view()
+        }
+        "snippets" => {
+            let trial = new(nothing(), nothing());
+            trial.until("api", yes);
+            trial.press(word("To api", "Kime: api"));
+            trial.until("cart-and-checkout-pages", yes);
+            trial.view()
+        }
+        "day" => {
+            let one = |name: &str, agent: &str, worked: u64| json!({"name": name, "workspace": "shop", "agent": agent, "worked": worked, "waited": 41_000_000, "times": 23, "finished": 18});
+            let agents = [one("cart-and-checkout-pages", "Claude Code", 39_000_000), one("api", "OpenCode", 500)];
+            let day = json!({"since": 0, "agents": {"a": agents[0], "b": agents[1]}});
+            let trial = new(nothing(), json!({"2020-01-01": day, "2020-01-02": day, "2020-01-03": day}));
+            trial.until(word("Today", "Bugün"), yes);
+            trial.press(word("The day before", "Önceki gün"));
+            trial.until("23", yes);
+            trial.press(word("The day before", "Önceki gün"));
+            trial.until(word("2020-01-02", "02.01.2020"), yes);
+            trial.view()
+        }
+        _ => return None,
+    })
+}
+
+/// In its own width and in the least one, in both languages and with larger text.
+#[test]
+fn panels_of_the_gallery_keep_their_words_inside() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for one in OURS {
+            let Some(view) = fullest(one.id, lang) else { continue };
+            for (scale, width) in [(1., 300), (1., 160), (1.5, 200)] {
+                let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+                let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+                let home = std::env::temp_dir().join(format!("weavr-fit-gallery-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&home);
+                show_panel(&mut room, one, width, &view, &home, &mut cx);
+                problems.append(&mut room.problems);
+                cx.quit();
+                let _ = std::fs::remove_dir_all(&home);
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+fn show_panel(room: &mut Room, one: &Ours, width: u16, view: &Shown, home: &std::path::Path, cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(room.scale, window, cx);
+        s.open_mods(home, window, cx);
+        s.bring_ours(one, window, cx);
+        s.close_overlay(window, cx);
+        let kept = s.mods.decided.mods.entry(one.id.into()).or_default();
+        (kept.on, kept.size) = (true, Some(width));
+        s.mods.all.iter_mut().for_each(|m| m.view = Some(view.clone()));
+    });
+    fake.run(cx);
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
+    room.inside(&format!("{} {width}", one.id), view, panel, cx);
 }

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "day",
+  "name": {"en": "The day", "tr": "Günün özeti"},
+  "about": {
+    "en": "How long each agent worked today, how long it waited for you, and how often. Counted only while Weavr is open, and kept for seven days on this computer.",
+    "tr": "Her ajan bugün ne kadar çalıştı, seni ne kadar ve kaç kez bekledi. Yalnızca Weavr açıkken sayılır, yedi gün bu bilgisayarda tutulur."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 300},
+  "permissions": {"terminals": true}
+}
