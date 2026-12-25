@@ -21,7 +21,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
-use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView};
+use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
 use weavr_types::{Continues, PaneId, SessionState, Stage};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
@@ -29,7 +29,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 8] =
     [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 18] = [
+const WINDOWS: [(&str, Open); 19] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -72,6 +72,13 @@ const WINDOWS: [(&str, Open); 18] = [
         s.open_overlay(Overlay::Restart(lines), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
+    ("which did not go on", |s, window, cx| {
+        let went = |alias: &str| WentOn { old: id(1), alias: alias.into(), new: None, refused: Some("program_missing".into()) };
+        let all = ["api", "checkout", "payments"].map(|alias| ("C:/code/shop-web".into(), went(alias)));
+        s.say_went_on(&all, cx);
+        let offer = s.messages[0].offer.clone().unwrap();
+        s.take_offer(offer, window, cx)
+    }),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
 ];
 

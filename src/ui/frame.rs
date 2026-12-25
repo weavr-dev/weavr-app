@@ -783,6 +783,7 @@ impl Shell {
             Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
+            Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Share(form) => {
@@ -817,6 +818,7 @@ impl Shell {
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
+            Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
             Overlay::Settings(page) => {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)

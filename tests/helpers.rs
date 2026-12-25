@@ -14,7 +14,7 @@ use weavr_app_model::panes;
 use weavr_app_model::share::What;
 use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
-use weavr_types::SessionState;
+use weavr_types::{Child, Kind, SessionState};
 
 const DOCS: &str = if cfg!(windows) { "C:\\code\\docs" } else { "/code/docs" };
 
@@ -45,6 +45,26 @@ fn a_helper_is_below_its_starter_and_opens_no_workspace(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("cut docs").is_some(), "the folder it runs in");
     let [api, writer] = [1, 4].map(|n| cx.debug_bounds(format!("row {}", id(n)).leak()).unwrap());
     assert!(writer.top() > api.top());
+}
+
+/// "writer" and the command with which "api" waits for it are one job (weavr#10).
+#[gpui::test]
+fn a_command_that_waits_for_a_listed_helper_has_no_row_of_its_own(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    let command = |name: &str| Child::new(Kind::Shell, Some(name.into()));
+    let waits = Child { waits_for: Some(id(4)), ..command("Wait for the writer") };
+    fake.stage(&[(1, "idle")]);
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![waits, command("cargo test")]);
+    fake.show(cx);
+    let of_api = |rows: Vec<String>| rows[1..5].to_vec();
+    let test = format!("{} $ cargo test", id(1));
+    assert_eq!(of_api(listed(&shell, cx)), ["api", &test, "> writer", "> checker"]);
+
+    // Nothing else says what it waits for once the helper is not in the list.
+    fake.look.sessions.retain(|s| s.id != id(4));
+    fake.show(cx);
+    let wait = format!("{} $ Wait for the writer", id(1));
+    assert_eq!(of_api(listed(&shell, cx)), ["api", &wait, &test, "> checker"]);
 }
 
 /// Its workspace is the one that lists it.

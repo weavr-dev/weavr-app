@@ -27,10 +27,15 @@ fn rows(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// The projects that were asked for, in this order.
+/// The projects that were asked for, in this order; in brackets those that nobody looks at. Not
+/// those in which something was to go on: `tests/going_on.rs`.
 fn asked(fake: &Fake) -> Vec<String> {
     let one = |r: &Request| match r {
-        Request::OpenWorkspace { path, .. } => Some(workspace_key(path).rsplit('/').next().unwrap().to_owned()),
+        Request::OpenWorkspace { go_on: Some(_), unseen: true, .. } => None,
+        Request::OpenWorkspace { path, unseen, .. } => {
+            let name = workspace_key(path).rsplit('/').next().unwrap().to_owned();
+            Some(if *unseen { format!("({name})") } else { name })
+        }
         _ => None,
     };
     fake.asked.iter().filter_map(one).collect()
@@ -48,11 +53,27 @@ fn after_a_restart(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut Visual
 fn they_are_under_every_project_from_the_start(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = after_a_restart(cx);
     assert_eq!(rows(&shell, cx), ["shop-api", "(api)", "(tests)", "shop-web", "(cart)"]);
-    // Asking for a project makes it the one used last: the order stays as it was.
-    assert_eq!(asked(&fake), ["shop-web", "shop-api"]);
+    assert_eq!(asked(&fake), ["(shop-web)", "shop-api"]);
     fake.look.sessions.push(session(9, "new", API));
     fake.show(cx);
     assert_eq!(asked(&fake).len(), 2, "once");
+}
+
+/// To a service that knows no look at a project, asking for one is using it: those used later are
+/// asked for after it, so that their order stays.
+#[gpui::test]
+fn an_older_service_is_asked_in_the_order_in_which_they_were_used(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.look.contract = 8;
+        fake.look.workspaces[0].sessions_running = 2;
+        fake.look.workspaces[1].sessions_running = 1;
+    });
+    let cart = fake.look.sessions.pop().unwrap();
+    fake.ended = vec![SessionView { state: SessionState::Exited, exit_code: Some(0), ..cart }];
+    fake.look.workspaces[1].sessions_running = 0;
+    fake.show(cx);
+    assert_eq!(rows(&shell, cx), ["shop-api", "api", "tests", "shop-web", "(cart)"]);
+    assert_eq!(asked(&fake), ["shop-api", "shop-web", "shop-api"]);
 }
 
 #[gpui::test]
@@ -94,7 +115,7 @@ fn one_that_ends_elsewhere_stays_in_the_column(cx: &mut TestAppContext) {
     fake.look.workspaces[1].sessions_running = 0;
     fake.show(cx);
     assert_eq!(rows(&shell, cx), ["shop-api", "api", "tests", "shop-web", "(cart)"]);
-    assert_eq!(asked(&fake)[1..], ["shop-web", "shop-api"]);
+    assert_eq!(asked(&fake)[1..], ["(shop-web)"]);
 }
 
 /// Going to one and back leaves nothing behind that is not there.
