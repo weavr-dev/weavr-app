@@ -19,6 +19,8 @@ pub struct Unsent {
     /// By the question they answer.
     pub answers: BTreeMap<String, String>,
     pub questions: Vec<Begun>,
+    /// Messages to the team, by the room.
+    pub messages: BTreeMap<String, String>,
 }
 
 impl Unsent {
@@ -37,6 +39,14 @@ impl Unsent {
             self.answers.remove(question);
         } else {
             self.answers.insert(question.to_owned(), text.to_owned());
+        }
+    }
+
+    pub fn message(&mut self, room: &str, text: &str) {
+        if text.trim().is_empty() {
+            self.messages.remove(room);
+        } else {
+            self.messages.insert(room.to_owned(), text.to_owned());
         }
     }
 

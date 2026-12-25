@@ -9,7 +9,7 @@ mod support;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
+use gpui::{Bounds, Entity, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
 use serde_json::{Value, json};
 use support::*;
 use weavr_app::door::Shut;
@@ -24,6 +24,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mods::Manifest;
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
@@ -438,6 +439,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]}]);
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
+    look_at_team(room, &mut fake, &shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     room.look("nobody can answer it", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
@@ -683,6 +685,47 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a line for an agent", cx);
     assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
+}
+
+/// The panel for the team: the rooms, a message with a command and its actions, the commands.
+fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
+    let command = |name: &str, to| TeamCommand { name: name.into(), skill: "C:/skills/how-we-review.md".into(), to };
+    let there = Target { project, name: "a-terminal-with-a-long-name".into() };
+    shell.update(cx, |s, _| {
+        s.settings.commands = vec![command("review", None), command("ask-the-one-who-knows-the-ledger", Some(there))];
+    });
+    let long = "could you look at my three pull requests in the ledger, please? ".repeat(4);
+    let long = format!("@can {long}https://example.com/{} /review", "pull/".repeat(14));
+    fake.wrote(&[("elif", true, "Good morning"), ("elif", true, &long), ("elif", false, "/ask-the-one-who-knows-the-ledger?")]);
+    fake.stage(&[(1, "idle")]);
+    fake.show(cx);
+    fake.run(cx);
+    room.look("card, a message calls a command", cx);
+    for id in ["team_1", "acc_elif", "acc_deniz"] {
+        shell.update_in(cx, |s, window, cx| s.open_team(Some(id.into()), window, cx));
+        fake.run(cx);
+        room.look(&format!("team, room {id}"), cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    cx.simulate_input("a message that is longer than the field in which somebody writes it");
+    shell.update(cx, |s, cx| {
+        let panel = s.team_panel().unwrap();
+        (panel.chosen, panel.all_terminals) = (Some("msg_1".into()), true);
+        cx.notify();
+    });
+    fake.run(cx);
+    room.look("team, a message and its actions", cx);
+    shell.update_in(cx, |s, window, cx| s.open_command(Some("review"), window, cx));
+    shell.update_in(cx, |s, window, cx| s.save_command(window, cx));
+    room.look("team commands", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    fake.look.talk = None;
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    room.look("team, an older service", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
 }
 
 /// What a mod of the gallery shows at its fullest: a part, not the mod itself, so that nothing asks

@@ -329,6 +329,7 @@ fn picture(command: Command) -> &'static str {
         Command::Pin => "pin",
         Command::OpenProject => "folder",
         Command::Questions => "question",
+        Command::Team => "people",
         Command::Settings => "settings",
         Command::ToggleColumn | Command::FocusTree => "column",
         Command::CutBrowsers => "browser",

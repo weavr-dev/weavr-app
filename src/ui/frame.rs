@@ -697,7 +697,8 @@ impl Shell {
         let card = if free { self.draw_card(cx) } else { None };
         // A question of a teammate comes first.
         let line = if free && card.is_none() { self.draw_line_card(cx) } else { None };
-        if card.is_none() && line.is_none() && self.messages.is_empty() {
+        let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
+        if card.is_none() && line.is_none() && called.is_none() && self.messages.is_empty() {
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -708,8 +709,10 @@ impl Shell {
         let beside = Self::width(window) - QUESTIONS;
         let out = match self.over_the_terminals() {
             None => div().right(u(12.)).top(u(top)),
-            Some(Overlay::Questions(_)) if beside >= MESSAGE + 24. => div().right(u(QUESTIONS + 12.)).bottom(u(12.)),
-            Some(Overlay::Questions(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
+            Some(Overlay::Questions(_) | Overlay::Team(_)) if beside >= MESSAGE + 24. => {
+                div().right(u(QUESTIONS + 12.)).bottom(u(12.))
+            }
+            Some(Overlay::Questions(_) | Overlay::Team(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
             Some(_) => div().right(u(12.)).bottom(u(12.)),
         }
         .absolute();
@@ -729,6 +732,7 @@ impl Shell {
             let words = self.asked_line().map(|line| line.line.clone()).unwrap_or_default();
             telling(over(line, cx), words).max_w(u(Self::width(window) - 24.))
         }));
+        out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
         for message in &self.messages {
             out = out.child(self.draw_message(message, window, cx));
         }
@@ -777,7 +781,7 @@ impl Shell {
                 let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss(id, cx);
-                    if !this.open_if_question(&about, window, cx) {
+                    if !this.open_if_question(&about, window, cx) && !this.open_if_message(&about, window, cx) {
                         this.choose(&about, window, cx);
                     }
                 }))
@@ -804,6 +808,7 @@ impl Shell {
             Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
+            Overlay::Team(_) => title("talk.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Share(form) => {
                 let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
@@ -857,9 +862,14 @@ impl Shell {
                     .role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
-            Overlay::Questions(panel) => {
+            Overlay::Questions(_) | Overlay::Team(_) => {
                 scrim = false;
-                let panel = named(over(self.draw_questions(panel, cx), cx)).size_full().rounded(u(0.));
+                let panel = match overlay {
+                    Overlay::Team(panel) => self.draw_team_panel(panel, cx),
+                    Overlay::Questions(panel) => self.draw_questions(panel, cx),
+                    _ => div(),
+                };
+                let panel = named(over(panel, cx)).size_full().rounded(u(0.));
                 div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)
             }
         };

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app::link::{End, Link, Look, Send, Trouble, Update, serve};
-use weavr_client::{Request, Response, StatePaths, shutdown};
+use weavr_client::{CONTRACT, Request, Response, StatePaths, shutdown};
 
 async fn until<T>(updates: &mut UnboundedReceiver<Update>, wanted: impl Fn(&Update) -> Option<T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -213,6 +213,38 @@ async fn places_are_kept_by_the_service() {
     until(&mut updates, &in_order).await;
     let Response::Workspace { layout, .. } = link.ask(open(&folders[1])).await.unwrap().unwrap() else { panic!("not opened") };
     assert_eq!(layout.tabs.iter().map(|t| t.title.as_deref().unwrap()).collect::<Vec<_>>(), ["two", "three", "one"]);
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// `conversation-4` AC-9: a service knows messages between people from contract 10 on. An earlier
+/// one refuses them by name, and everything else is looked at as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_are_there_when_the_service_knows_them() {
+    if std::env::var_os("WEAVR_CORE").is_none() {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of messages against a real core; WEAVR_CORE names none");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("weavr-app-messages-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let account = serde_json::json!({"server": "http://127.0.0.1:9", "account_id": "acc_1", "login": "deniz",
+        "device_id": "dev_1", "device_name": "deniz-pc", "team": null});
+    std::fs::write(root.join("account.json"), account.to_string()).unwrap();
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
+    let seen = until(&mut updates, look).await;
+    assert_eq!(seen.talk.is_some(), seen.contract >= 10, "contract {}", seen.contract);
+    assert_eq!(seen.older, seen.contract < CONTRACT);
+    assert!(seen.account.is_some() && seen.link.is_some());
+    // The same connection goes on, and a surface that asks all the same is told why not.
+    let reply = link.ask(Request::Talk { known: None }).await.unwrap().unwrap();
+    let refused = matches!(&reply, Response::Error { code } if code == "unsupported_request");
+    assert_eq!(refused, seen.contract < 10, "{reply:?}");
+    assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
 
     shutdown(&paths).await.unwrap();
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));

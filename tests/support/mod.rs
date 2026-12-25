@@ -10,8 +10,8 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn,
-    WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, TalkList, TalkState,
+    TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
 
@@ -22,6 +22,7 @@ impl Drop for Leftover {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
         let _ = std::fs::remove_file(weavr_app::ui::unsent::file_beside(&self.0));
+        let _ = std::fs::remove_file(weavr_app::ui::talk::given_file(&self.0));
     }
 }
 
@@ -195,13 +196,15 @@ impl Fake {
                 },
             },
             Request::TeamMembers { .. } => {
-                let member = |login: &str, role: &str| json!({"login": login, "role": role});
+                let account = |login: &str| if login == "Can" { "acc_1".to_owned() } else { format!("acc_{login}") };
+                let member = |login: &str, role: &str| json!({"login": login, "role": role, "account_id": account(login)});
                 let others = self.members.iter().map(|login| member(login, "member"));
                 Response::Json { value: std::iter::once(member("Can", "owner")).chain(others).collect() }
             }
             Request::TeamInvite { .. } => {
                 Response::TeamInvited { invite: json!({}), link: "https://weavr.example/join/abc".into() }
             }
+            Request::TalkSend { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
             Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::Conversation { request_id } => {
@@ -294,6 +297,25 @@ impl Fake {
             device_name: text("desk"),
             team: None,
         });
+    }
+
+    /// What teammates wrote and Can has not read, the oldest first: the writer, whether to all, the text.
+    pub fn wrote(&mut self, messages: &[(&str, bool, &str)]) {
+        let one = |(n, (login, to_all, text)): (usize, &(&str, bool, &str))| TalkView {
+            id: format!("msg_{n}"),
+            team: "team_1".into(),
+            room: if *to_all { "team_1".into() } else { format!("acc_{login}") },
+            login: (*login).into(),
+            mine: false,
+            text: (*text).into(),
+            at_ms: now_ms() - 60_000,
+            unread: true,
+            state: TalkState::Sent,
+            waits_for: Vec::new(),
+        };
+        let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
+        let messages = Some(messages.iter().enumerate().map(one).collect());
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages });
     }
 
     /// Answers until nothing is asked any more.

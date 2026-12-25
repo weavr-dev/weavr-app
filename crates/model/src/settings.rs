@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::talk::TeamCommand;
 use crate::text::Lang;
 
 pub const SMALLEST_TEXT: u8 = 9;
@@ -56,6 +57,8 @@ pub struct Settings {
     pub not_continued: Vec<String>,
     /// Terminals whose agent finished, or was at work, when nobody had looked yet.
     pub unseen: Vec<String>,
+    /// What a teammate's `/name` means here.
+    pub commands: Vec<TeamCommand>,
     /// Left, top, width, height, and whether the window was maximised.
     pub window: Option<(i32, i32, i32, i32, bool)>,
 }
@@ -83,6 +86,7 @@ impl Default for Settings {
             pinned: Vec::new(),
             not_continued: Vec::new(),
             unseen: Vec::new(),
+            commands: Vec::new(),
             window: None,
         }
     }
@@ -119,6 +123,7 @@ impl Settings {
         take(&mut from, "pinned", &mut s.pinned);
         take(&mut from, "not_continued", &mut s.not_continued);
         take(&mut from, "unseen", &mut s.unseen);
+        take(&mut from, "commands", &mut s.commands);
         take(&mut from, "window", &mut s.window);
         s.grow_text(0);
         s
