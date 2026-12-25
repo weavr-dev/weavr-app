@@ -1,5 +1,6 @@
 //! A made-up service behind a window, for the tests of the window.
 #![allow(dead_code)]
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
@@ -13,7 +14,7 @@ use weavr_client::{
     Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, TalkList, TalkState,
     TalkView, UpdateView, WentOn, WorkspaceView,
 };
-use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
+use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
 pub struct Leftover(PathBuf);
@@ -60,6 +61,8 @@ pub struct Fake {
     pub sent: Vec<serde_json::Value>,
     /// What it knows of newer versions.
     pub newer: UpdateView,
+    /// The background work it can tell about, by its id.
+    pub works: HashMap<String, Work>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -228,6 +231,10 @@ impl Fake {
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
                 Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::Work { id } => match self.works.get(id) {
+                Some(work) => Response::Work { work: work.clone() },
+                None => Response::NotFound,
+            },
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
@@ -471,6 +478,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         shared: json!([]),
         sent: Vec::new(),
         newer: UpdateView::default(),
+        works: HashMap::new(),
     };
     (fake, shell, cx)
 }

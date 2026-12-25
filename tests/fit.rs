@@ -20,6 +20,7 @@ use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
+use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mods::Manifest;
 use weavr_app_model::parts::Part as Shown;
@@ -27,15 +28,16 @@ use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
+use weavr_app_model::tree::Background;
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
-use weavr_types::{Continues, PaneId, SessionState, Stage};
+use weavr_types::{Child, Continues, Kind, PaneId, SessionState, Stage, Work};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 19] = [
+const WINDOWS: [(&str, Open); 20] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -86,6 +88,12 @@ const WINDOWS: [(&str, Open); 19] = [
         s.take_offer(offer, window, cx)
     }),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
+    ("background work", |s, window, cx| {
+        let child = Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into()));
+        let of = Background { terminal: id(1), agent: Some("Claude Code".into()), depth: 0, child };
+        let work = Work { kind: Kind::Subagent, name: None, about: Some("Which tables?".into()), rows: vec![], running: true };
+        s.open_overlay(Overlay::Work(Looked::new(of, &work)), window, cx)
+    }),
 ];
 
 struct Room {

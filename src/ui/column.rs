@@ -61,7 +61,10 @@ impl Shell {
 
     /// The row the keys are on: rows come and go while they rest there.
     pub fn tree_place(&self, rows: &[Row]) -> usize {
-        let same = self.tree_on.as_ref().and_then(|on| rows.iter().position(|row| row.id() == *on));
+        let is_on = |row: &Row| self.tree_on.as_ref() == Some(&row.id());
+        // Work without a name can look like the piece beside it: then the place says which one.
+        let there = rows.get(self.tree_at).is_some_and(is_on);
+        let same = if there { None } else { rows.iter().position(is_on) };
         same.unwrap_or(self.tree_at).min(rows.len().saturating_sub(1))
     }
 
@@ -386,20 +389,7 @@ impl Shell {
             Row::Ended(ended) => self.draw_ended_row(ended, chosen, cx).into_any_element(),
             Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).into_any_element(),
             Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).into_any_element(),
-            Row::Child { terminal, name } => small(cx)
-                .id((id, index))
-                .role(Role::TreeItem)
-                .aria_label(name.as_ref().map_or_else(|| t(cx, "tree.child"), |n| format!("{n}, {}", t(cx, "tree.child")).into()))
-                .when(chosen, |d| d.aria_active_descendant())
-                .h(u(22.))
-                .pl(u(66.))
-                .pr(u(8.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .child(cut(name.map_or_else(|| t(cx, "tree.child"), SharedString::from)))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(&terminal, window, cx)))
-                .into_any_element(),
+            Row::Child(work) => self.draw_work_row((id, index), work, chosen, cx).into_any_element(),
         }
     }
 
@@ -638,10 +628,10 @@ impl Shell {
             ("enter", Some(Row::Pinned)) => {}
             ("enter", Some(Row::TeamShares { .. })) => self.fold(GROUP, window, cx),
             ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
-            (
-                "enter",
-                Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) | Row::Child { terminal: id, .. }),
-            ) => self.choose(&id.clone(), window, cx),
+            ("enter", Some(Row::Child(work))) => self.look_into(work.clone(), window, cx),
+            ("enter", Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }))) => {
+                self.choose(&id.clone(), window, cx)
+            }
             ("escape", _) => {
                 self.column_over = false;
                 self.focus_terminal(window, cx);
@@ -701,7 +691,7 @@ impl Shell {
 }
 
 /// Where the row of a terminal begins with so many starters above it.
-fn below(depth: usize) -> Rems {
+pub fn below(depth: usize) -> Rems {
     u(20. + BELOW * depth.min(DEEPEST) as f32)
 }
 

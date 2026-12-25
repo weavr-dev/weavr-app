@@ -796,5 +796,14 @@
   "talk.name_taken": "Bu adda bir komut zaten var.",
   "talk.wrong_file": "Bu yolda bir .md ya da .txt dosyası yok. Tam yolunu yaz ya da boş bırak.",
   "talk.not_written": "Dosya yazılamadı.",
-  "talk.template": "# /{command}\n\nBir ekip arkadaşın /{command} dediğinde ajanının ne yapacağını buraya yaz.\n\n1. Ekip arkadaşının ne istediğini oku.\n2. Ne yapacağını birkaç satırda söyle.\n3. Yap ve bulduklarını yaz.\n\nBir şeyi değiştirmeden, yayımlamadan ya da silmeden önce bana sor.\n"
+  "talk.template": "# /{command}\n\nBir ekip arkadaşın /{command} dediğinde ajanının ne yapacağını buraya yaz.\n\n1. Ekip arkadaşının ne istediğini oku.\n2. Ne yapacağını birkaç satırda söyle.\n3. Yap ve bulduklarını yaz.\n\nBir şeyi değiştirmeden, yayımlamadan ya da silmeden önce bana sor.\n",
+  "work.command": "komut",
+  "work.ended": "bitti",
+  "work.monitor": "izleyici",
+  "work.no_output": "Hiçbir şey yazmadı.",
+  "work.nothing": "Henüz bir şey yok.",
+  "work.running": "çalışıyor",
+  "work.subagent": "{tool} alt ajanı",
+  "work.terminal": "Terminaline git",
+  "work.title": "Arka plan işi"
 }

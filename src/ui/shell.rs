@@ -24,7 +24,7 @@ use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Direction, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
@@ -609,7 +609,7 @@ impl Shell {
                 agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
-                children: self.watch.children(&s.id).iter().filter(own).map(child_name).collect(),
+                children: self.watch.children(&s.id).iter().filter(own).cloned().collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
@@ -1836,11 +1836,6 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
 
 pub fn shell_choice() -> Choice {
     Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), name: None }
-}
-
-fn child_name(child: &weavr_types::Child) -> Option<String> {
-    let sign = if child.kind == Kind::Shell { "$ " } else { "" };
-    child.name.as_ref().map(|n| format!("{sign}{n}"))
 }
 
 fn sample(agent: &StageView) -> Sample {
