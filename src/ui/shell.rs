@@ -575,6 +575,9 @@ impl Shell {
         let place = |s: &SessionView| self.layout_of(&workspace_key(s.listed_in())).and_then(|l| panes::tab_of(l, &s.id));
         let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
         let running = self.look.sessions.iter().filter(there);
+        let ids: HashSet<&str> = running.clone().map(|s| s.id.as_str()).collect();
+        // A command that only waits for a terminal of the list is the same job as that one.
+        let own = |c: &&weavr_types::Child| !c.waits_for.as_deref().is_some_and(|id| ids.contains(id));
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
@@ -590,7 +593,7 @@ impl Shell {
                 agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
-                children: self.watch.children(&s.id).iter().map(child_name).collect(),
+                children: self.watch.children(&s.id).iter().filter(own).map(child_name).collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
