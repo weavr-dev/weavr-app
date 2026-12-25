@@ -637,5 +637,8 @@
   "words.take_back": "undo reopen restore bring back",
   "words.team": "invite join member login account github connect ask question shared teammate",
   "words.terminals": "continue restart close ask background",
-  "words.updates": "update upgrade newest latest"
+  "words.updates": "update upgrade newest latest",
+  "work.command": "command",
+  "work.monitor": "monitor",
+  "work.subagent": "sub-agent of {tool}"
 }

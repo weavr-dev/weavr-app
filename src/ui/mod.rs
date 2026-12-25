@@ -37,3 +37,4 @@ pub mod team_view;
 pub mod terminal;
 pub mod unsent;
 pub mod updates_view;
+pub mod work;

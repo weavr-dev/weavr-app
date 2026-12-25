@@ -12,7 +12,7 @@ use weavr_app::ui::shell::{Place, Shell};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
 use weavr_client::{Request, SessionView};
-use weavr_types::{Continues, SessionState};
+use weavr_types::{Child, Continues, Kind, SessionState};
 
 /// What a screen reader knows of the window now.
 struct Said(Value);
@@ -72,6 +72,25 @@ fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
     assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
     assert!(said.has(&["tests", "ended"]), "{}", said.all());
     assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+/// The icon is never the only thing that says it.
+#[gpui::test]
+fn background_work_says_its_kind(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let of = |kind, name: &str| Child::new(kind, Some(name.into()));
+    let all = vec![of(Kind::Shell, "cargo test"), of(Kind::Subagent, "Find the tables"), of(Kind::Task, "Something else")];
+    fake.look.agents.as_mut().unwrap()[0].background = Some(all);
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    for words in [
+        "cargo test, command, runs in the background",
+        "Find the tables, sub-agent of Agent, runs in the background",
+        "Something else, runs in the background",
+    ] {
+        assert!(said.has(&[words]), "{words}: {}", said.all());
+    }
 }
 
 #[gpui::test]

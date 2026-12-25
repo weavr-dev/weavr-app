@@ -59,13 +59,13 @@ fn a_command_that_waits_for_a_listed_helper_has_no_row_of_its_own(cx: &mut TestA
     fake.look.agents.as_mut().unwrap()[0].background = Some(vec![waits, command("cargo test")]);
     fake.show(cx);
     let of_api = |rows: Vec<String>| rows[1..5].to_vec();
-    let test = format!("{} $ cargo test", id(1));
+    let test = format!("{} cargo test", id(1));
     assert_eq!(of_api(listed(&shell, cx)), ["api", &test, "> writer", "> checker"]);
 
     // Nothing else says what it waits for once the helper is not in the list.
     fake.look.sessions.retain(|s| s.id != id(4));
     fake.show(cx);
-    let wait = format!("{} $ Wait for the writer", id(1));
+    let wait = format!("{} Wait for the writer", id(1));
     assert_eq!(of_api(listed(&shell, cx)), ["api", &wait, &test, "> checker"]);
 }
 

@@ -637,5 +637,8 @@
   "words.take_back": "geri al aç getir undo",
   "words.team": "davet katıl üye giriş hesap github bağlan team login sor soru paylaşılan arkadaş ask question",
   "words.terminals": "devam sür yeniden başlat kapat sor arka plan",
-  "words.updates": "güncelle güncelleme yükselt en son update upgrade"
+  "words.updates": "güncelle güncelleme yükselt en son update upgrade",
+  "work.command": "komut",
+  "work.monitor": "izleyici",
+  "work.subagent": "{tool} alt ajanı"
 }
