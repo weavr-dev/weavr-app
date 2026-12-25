@@ -134,6 +134,9 @@ icons!(
     "mark-b",
     "switch-on",
     "switch-off",
+    "at",
+    "slash",
+    "smile",
 );
 
 /// The icon a mod names, if it may use it.

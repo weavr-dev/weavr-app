@@ -1,0 +1,145 @@
+//! How a conversation is read at a glance (`conversation-5`, L-1 to L-3).
+#![allow(clippy::unwrap_used)]
+use weavr_app_model::conversation::{Day, Line, day, is_large, letter, lines, marks};
+use weavr_app_model::talk::Message;
+use weavr_app_model::theme::{DARK, LIGHT, Theme, contrast};
+use weavr_client::TalkState;
+
+const MINUTE: i64 = 60_000;
+const DAY: i64 = 24 * 60 * MINUTE;
+
+fn wrote(login: &str, at_ms: i64) -> Message {
+    Message {
+        id: format!("{login}{at_ms}"),
+        team: "team_1".into(),
+        room: "team_1".into(),
+        login: login.into(),
+        mine: login == "can",
+        text: "hi".into(),
+        at_ms,
+        unread: false,
+        state: TalkState::Sent,
+        waits_for: Vec::new(),
+    }
+}
+
+/// `-` for a day, a name for a head, `.` for what stands below one.
+fn seen(messages: &[Message], local: impl Fn(i64) -> i64) -> String {
+    let all: Vec<&Message> = messages.iter().collect();
+    let one = |line: Line| match line {
+        Line::Day(_) => "-".to_owned(),
+        Line::Message { of, head: true } => of.login.clone(),
+        Line::Message { .. } => ".".to_owned(),
+    };
+    lines(&all, local).into_iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// L-1, just before five minutes, at them and after.
+#[test]
+fn what_one_person_writes_within_five_minutes_has_one_head() {
+    let at = |login: &str, ms: i64| wrote(login, 10 * DAY + ms);
+    let all = [at("elif", 0), at("elif", MINUTE), at("elif", 5 * MINUTE - 1), at("elif", 5 * MINUTE)];
+    assert_eq!(seen(&all, |ms| ms), "- elif . . elif", "counted from the head, whose time is read for all of them");
+    let all = [at("elif", 0), at("deniz", 1), at("elif", 2), at("can", 3), at("can", 4)];
+    assert_eq!(seen(&all, |ms| ms), "- elif deniz elif can .");
+    // A clock that is behind.
+    assert_eq!(seen(&[at("elif", 6 * MINUTE), at("elif", 0)], |ms| ms), "- elif elif");
+}
+
+#[test]
+fn a_line_names_each_new_day() {
+    let night = 11 * DAY;
+    let all = [wrote("elif", night - 2), wrote("elif", night - 1), wrote("elif", night), wrote("elif", night + 1)];
+    assert_eq!(seen(&all, |ms| ms), "- elif . - elif .", "a head begins again on a new day");
+    // Three hours further east it was the same day all along.
+    assert_eq!(seen(&all, |ms| ms + 3 * 60 * MINUTE), "- elif . . .");
+    assert_eq!(seen(&[], |ms| ms), "");
+}
+
+#[test]
+fn days_are_named_as_people_name_them() {
+    let of = |text: &str| weavr_app_model::time::from_iso(text).unwrap().div_euclid(DAY);
+    let today = of("2026-03-01T00:00:00Z");
+    assert_eq!(day(today, today), Day::Today);
+    assert_eq!(day(of("2026-02-28T23:59:59Z"), today), Day::Yesterday);
+    assert_eq!(day(of("2026-02-27T10:00:00Z"), today), Day::On { day: 27, month: 2, year: None });
+    assert_eq!(day(of("2024-02-29T10:00:00Z"), today), Day::On { day: 29, month: 2, year: Some(2024) });
+    assert_eq!(day(of("2025-12-31T10:00:00Z"), today), Day::On { day: 31, month: 12, year: Some(2025) });
+    assert_eq!(day(today + 1, today), Day::On { day: 2, month: 3, year: None }, "a clock that is ahead");
+}
+
+/// L-2.
+#[test]
+fn names_and_commands_are_set_off() {
+    let known = ["elif", "deniz", "deniz-k", "can"];
+    let commands = ["review", "Deploy"];
+    let seen = |text: &str| {
+        let all = marks(text, "Can", &known, &commands);
+        all.into_iter().map(|(at, mark)| format!("{mark:?} {}", &text[at])).collect::<Vec<_>>()
+    };
+    assert_eq!(seen("@elif and @CAN: /review, please"), ["Person @elif", "Me @CAN", "Command /review"]);
+    assert_eq!(seen("(@deniz-k) @deniz. /deploy!"), ["Person @deniz-k", "Person @deniz", "Command /deploy"]);
+    assert_eq!(seen("me@elif @nobody @elifx src/review /reviews /etc https://x.example/review"), [""; 0]);
+    assert_eq!(seen("🎉@elif\n/review"), ["Person @elif", "Command /review"]);
+    assert_eq!(marks("@ / ", "", &known, &commands), []);
+}
+
+/// L-3, with those of others too, which are not offered here.
+#[test]
+fn up_to_three_emojis_alone_are_drawn_larger() {
+    for large in ["🎉", "🎉🎉", " 🎉 ❤️ 👍🏽 ", "🫠", "🇹🇷", "✅", "❤", "☕\n"] {
+        assert!(is_large(large), "{large}");
+    }
+    for usual in ["", " ", "🎉🎉🎉🎉", "ok 🎉", "1", "12", "#", "©", "→", "…", ":)", "a"] {
+        assert!(!is_large(usual), "{usual}");
+    }
+}
+
+#[test]
+fn a_person_has_the_same_circle_everywhere() {
+    assert_eq!(
+        (letter("elif").as_str(), letter("ömer").as_str(), letter("7up").as_str(), letter("").as_str()),
+        ("E", "Ö", "7", "?")
+    );
+    for theme in [&DARK, &LIGHT] {
+        assert_eq!(theme.circle("elif"), theme.circle("Elif"), "capital letters are the same name");
+        let all: std::collections::BTreeSet<_> =
+            ["elif", "deniz", "can", "zeynep", "omer", "ayse", "mert", "selin", "kerem", "ece"].map(|n| theme.circle(n)).into();
+        assert!(all.len() >= 4, "they differ: {all:?}");
+    }
+}
+
+/// Whatever colours somebody gives a design: the letter can be read, and it is not for `unreadable`
+/// to say so, since no colour of a file would mend it.
+#[test]
+fn the_letter_in_a_circle_can_be_read() {
+    let odd = Theme { ansi: [0x777777; 16], ..DARK };
+    let grey = Theme { ansi: [0x808080; 16], raised: 0x707070, ..LIGHT };
+    for theme in [&DARK, &LIGHT, &odd, &grey] {
+        for name in ["elif", "deniz", "can", "zeynep", "omer", "ayse", "mert", "selin", "kerem", "ece"] {
+            let (ground, letter) = theme.circle(name);
+            let c = contrast(letter, ground);
+            assert!(c >= 4.5, "{} {name}: {letter:06X} on {ground:06X} is {c:.2}", theme.name);
+        }
+    }
+}
+
+/// L-2: what is set off can be read where it stands, also in a message that is new or chosen.
+#[test]
+fn what_is_set_off_can_be_read() {
+    for t in [&DARK, &LIGHT] {
+        let (message, name) = t.called();
+        for (what, on) in [
+            (t.text, message),
+            (t.text, name),
+            (t.muted, message),
+            (t.accent, message),
+            (t.accent, t.raised),
+            (t.accent, t.select),
+        ] {
+            let c = contrast(what, on);
+            assert!(c >= 4.5, "{}: {what:06X} on {on:06X} is {c:.2}", t.name);
+        }
+        assert!(contrast(name, message) > 1.1 && contrast(message, t.raised) > 1.03, "{}: they differ", t.name);
+    }
+}

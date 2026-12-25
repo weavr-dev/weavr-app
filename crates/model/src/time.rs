@@ -13,9 +13,30 @@ pub fn from_iso(text: &str) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    // Days since 1970-01-01, with years that begin in March.
+    Some(ms_of(year, month, day, hour, minute) + second * 1000)
+}
+
+pub const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// Milliseconds from the beginning of 1970 to this date and time of day, on the same clock.
+pub fn ms_of(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> i64 {
+    // With years that begin in March.
     let year = if month <= 2 { year - 1 } else { year };
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     let days = year * 365 + year / 4 - year / 100 + year / 400 + day_of_year - 719_468;
-    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000)
+    days * DAY + (hour * 60 + minute) * 60_000
+}
+
+/// The year, month and day so many days after 1970-01-01.
+pub fn date(days: i64) -> (i32, u32, u32) {
+    // Counted in spans of 400 years, which are all equally long, from a March.
+    let days = days + 719_468;
+    let (span, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day_of_year = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + span * 400 + i64::from(month <= 2);
+    (year as i32, month as u32, day as u32)
 }

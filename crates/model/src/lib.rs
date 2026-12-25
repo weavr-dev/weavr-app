@@ -2,7 +2,9 @@
 //! so all of it is tested quickly.
 pub mod asked;
 pub mod calls;
+pub mod conversation;
 pub mod design;
+pub mod emojis;
 pub mod gallery;
 pub mod keymap;
 pub mod launch;
@@ -26,3 +28,4 @@ pub mod time;
 pub mod tree;
 pub mod unsent;
 pub mod watch;
+pub mod writing;
