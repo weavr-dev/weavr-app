@@ -363,7 +363,7 @@ impl Shell {
             list = list.child(part.debug_selector(|| format!("offered {words}")).aria_label(words).on_click(press));
         }
         let chosen = offered.items.get(offered.chosen).map(|item| said_chosen(Self::item_words(item, cx)));
-        let keys = roomy.then(|| hints(&["hint.choose", "hint.pick", "hint.close"], cx));
+        let keys = roomy.then(|| hints(&["hint.move", "hint.pick", "hint.close"], cx));
         let about = (offered.list == List::Commands).then(|| t(cx, "talk.own_commands"));
         let about = about.map(|words| small(cx).px(u(12.)).pt(u(4.)).pb(u(6.)).child(wrap(words)));
         Some(sheet("offered", cx).children(about).child(list).children(chosen).children(keys).into_any_element())
