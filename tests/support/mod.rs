@@ -106,6 +106,7 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         left: false,
         started_by: None,
         home: None,
+        ended_at_ms: None,
     }
 }
 
