@@ -69,6 +69,11 @@ impl Desk {
         &self.teams
     }
 
+    /// The team whose people are known.
+    pub fn members_of(&self) -> Option<&str> {
+        self.members_of.as_deref()
+    }
+
     pub fn people(&self) -> &[Person] {
         &self.people
     }

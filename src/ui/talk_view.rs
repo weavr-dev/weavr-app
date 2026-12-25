@@ -1,49 +1,75 @@
 //! The panel for the team: rooms, messages, what can be done with one, and the team commands.
 //! A message is somebody else's text: it is shown as plain text and does nothing by itself.
-use gpui::{ClipboardItem, Context, Div, FontWeight, MouseButton, SharedString, Stateful, div, prelude::*};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Div, FontWeight, HighlightStyle, MouseButton, Role, SharedString, Stateful, StyledText,
+    Window, div, prelude::*, px,
+};
+use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::talk::{Message, Room, TeamCommand};
+use weavr_app_model::time::DAY;
 use weavr_client::TalkState;
 
-use super::column::ago;
 use super::overlay::Page;
 use super::palette::row;
-use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
 use super::shell::{Shell, now_ms};
-use super::style::{c, mono_font, t, tf, theme, u};
+use super::stops::{Stops, stop_in, watch};
+use super::style::{c, mono_font, t, tf, theme, u, ui_font};
 use super::talk::{Carried, CommandForm, TeamPanel};
+use crate::clock::{local, time_of_day};
 
 /// More of a room is not drawn: whoever looks for older ones asks their author.
 const DRAWN: usize = 200;
-/// A message as long as this is shown whole over the field, which shows one line.
-const FITS: usize = 44;
+/// The circle at the left of what somebody writes.
+const CIRCLE: f32 = 28.;
+
+/// The first letter of somebody's name, in the colour that is theirs. Always beside the name.
+pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
+    let (ground, colour) = theme(cx).circle(name);
+    let part = div().size(u(size)).flex_none().rounded_full().flex().items_center().justify_center().bg(c(ground));
+    part.text_color(c(colour)).text_size(u(size * 0.46)).font_weight(FontWeight::SEMIBOLD).child(letter(name))
+}
+
+/// What is set off in the messages of a room.
+struct Known {
+    me: String,
+    people: Vec<String>,
+    commands: Vec<String>,
+}
 
 impl Shell {
-    pub fn draw_team_panel(&self, panel: &TeamPanel, cx: &mut Context<Self>) -> Div {
+    pub fn draw_team_panel(&self, panel: &TeamPanel, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let out = div().size_full().px(u(20.)).py(u(16.)).flex().flex_col();
         if let Some(form) = &panel.commands {
-            return out.child(self.draw_commands(form, cx));
+            return out.child(self.draw_commands(form, cx)).into_any_element();
         }
         let rooms = self.rooms();
         let commands = button("team-commands", t(cx, "talk.commands"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
         let manage = button("team-manage", t(cx, "talk.manage"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Page::Team, window, cx)));
+        // In a low window all of it scrolls: the field is always within reach.
+        let scroll = cx.global::<Stops>().scroll.clone();
+        let out = out.id("team").overflow_y_scroll().track_scroll(&scroll);
         let out = out
-            .child(self.draw_title(t(cx, "talk.title"), cx))
-            .child(div().flex().flex_wrap().gap(u(8.)).mb(u(12.)).child(commands).child(manage));
+            .child(self.draw_title(t(cx, "talk.title"), cx).flex_none())
+            .child(div().flex_none().flex().flex_wrap().gap(u(8.)).mb(u(12.)).child(commands).child(manage));
         if rooms.is_empty() {
             let key = if self.desk.loading { "team.loading" } else { "talk.no_team" };
-            return out.child(wrap(t(cx, key)).flex_1().line_height(u(19.)).text_color(c(theme(cx).muted)));
+            let none = wrap(t(cx, key)).flex_1().line_height(u(19.)).text_color(c(theme(cx).muted));
+            return out.child(none).into_any_element();
         }
-        let mut list = div().id("rooms").max_h(u(164.)).overflow_y_scroll().flex_none();
+        let list = div().id("rooms").role(Role::ListBox).aria_label(t(cx, "talk.rooms")).max_h(u(164.)).flex_none();
+        let mut list = list.overflow_y_scroll().track_scroll(&self.talks.rooms_scroll);
         for room in &rooms {
             list = list.child(self.draw_room(room, panel.room.as_ref() == Some(&room.id), cx));
         }
         let out = out.child(list).child(line(cx).my(u(10.)));
-        match rooms.iter().find(|room| Some(&room.id) == panel.room.as_ref()) {
-            Some(room) => out.child(self.draw_messages_of(room, panel, cx)).child(self.draw_composer(room, cx)),
+        let out = match rooms.iter().find(|room| Some(&room.id) == panel.room.as_ref()) {
+            Some(room) => out.child(self.draw_messages_of(room, panel, cx)).child(self.draw_composer(room, window, cx)),
             None => out.child(wrap(t(cx, "talk.choose")).text_color(c(theme(cx).muted))),
-        }
+        };
+        out.into_any_element()
     }
 
     fn draw_room(&self, room: &Room, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -53,65 +79,132 @@ impl Shell {
         let count = new.then(|| tf(cx, "talk.new", &[("n", &room.unread.to_string())]));
         let said = count.as_ref().map_or(name.to_string(), |count| format!("{name}, {count}"));
         let id = room.id.clone();
-        row(format!("room {}", room.id), chosen, cx)
+        let picture = if room.to_all {
+            let people = icon("people", 14., c(if new { t_.accent } else { t_.muted }));
+            div().size(u(20.)).flex_none().flex().items_center().justify_center().child(people)
+        } else {
+            circle(&room.name, 20., cx)
+        };
+        let part = row(format!("room {}", room.id), chosen, cx)
             .aria_label(said)
             .h(u(30.))
-            .child(icon(if room.to_all { "people" } else { "right" }, 14., c(if new { t_.accent } else { t_.muted })))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.text)))
+            .child(picture)
             .child(cut(name).flex_1().when(new, |d| d.font_weight(FontWeight::SEMIBOLD)))
             .children(count.map(|count| small(cx).flex_none().text_color(c(t_.accent)).child(wrap(count))))
-            .on_click(cx.listener(move |this, _, window, cx| this.show_room(Some(id.clone()), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.show_room(Some(id.clone()), window, cx)));
+        stop_in(part, SharedString::from(format!("room {}", room.id)).into(), Some(self.talks.rooms_scroll.clone()), cx)
     }
 
     fn draw_messages_of(&self, room: &Room, panel: &TeamPanel, cx: &mut Context<Self>) -> Stateful<Div> {
         let all: Vec<&Message> = self.talks.messages.iter().filter(|m| m.room == room.id).collect();
         let shown = &all[all.len().saturating_sub(DRAWN)..];
-        let list = div().id("messages").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.talks.scroll);
+        let scroll = &self.talks.scroll;
+        // The field grows, or something opens below a message: whoever read the last one still does.
+        if scroll.offset().y <= px(1.) - scroll.max_offset().y {
+            scroll.scroll_to_bottom();
+        }
+        let list = div().id("messages").flex_1().min_h(u(110.)).overflow_y_scroll().track_scroll(scroll);
         if shown.is_empty() {
             let none = tf(cx, if room.to_all { "talk.none_team" } else { "talk.none" }, &[("who", &room.name)]);
             return list.child(wrap(none).line_height(u(19.)).text_color(c(theme(cx).muted)));
         }
+        let known = self.known_in(room, shown);
         // What has just come is said to somebody who hears the screen.
         let last = shown.last().filter(|m| !m.mine).map(|m| format!("@{}: {}", m.login, m.text)).unwrap_or_default();
         let mut list = telling(list, last);
-        for m in shown {
-            list = list.child(self.draw_written(m, panel, cx));
+        for line in lines(shown, local) {
+            list = match line {
+                Line::Day(day) => list.child(draw_day(day, cx)),
+                Line::Message { of, head } => list.child(self.draw_written(of, head, panel, &known, cx)),
+            };
         }
         list
     }
 
-    fn draw_written(&self, m: &Message, panel: &TeamPanel, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Also whoever left the team and still stands here.
+    fn known_in(&self, room: &Room, messages: &[&Message]) -> Known {
+        let mut people: Vec<String> = self.people_of(&room.team).iter().map(|p| p.login.clone()).collect();
+        people.extend(messages.iter().map(|m| m.login.clone()));
+        people.sort_unstable();
+        people.dedup();
+        let commands = self.settings.commands.iter().map(|c| c.name.clone()).collect();
+        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, commands }
+    }
+
+    fn draw_written(&self, m: &Message, head: bool, panel: &TeamPanel, known: &Known, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let chosen = panel.chosen.as_ref() == Some(&m.id);
         let who = if m.mine { t(cx, "talk.you") } else { format!("@{}", m.login).into() };
-        let head = div().flex().items_center().gap(u(8.)).child(cut(who.clone()).font_weight(FontWeight::SEMIBOLD));
-        let head = head.child(small(cx).flex_1().child(cut(ago(m.at_ms, now_ms(), cx))));
-        let more = t(cx, "talk.actions");
+        let when = time_of_day(m.at_ms);
+        let more = SharedString::from(format!("more {}", m.id));
         let id = m.id.clone();
-        let head = head.child(
-            icon_button(SharedString::from(format!("more {}", m.id)), "menu", more, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_message(&id, cx))),
-        );
-        let state = self.state_of_message(m, cx);
+        let button = icon_button(more.clone(), "menu", t(cx, "talk.actions"), cx)
+            .debug_selector(|| format!("more {}", m.id))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|d| d.border_color(c(t_.text)).opacity(1.))
+            // Quiet until somebody looks at the message; the right mouse button does the same.
+            .when(!chosen, |d| d.opacity(0.).group_hover("message", |d| d.opacity(1.)))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_message(&id, cx)));
+        let button = stop_in(button, more.into(), Some(self.talks.scroll.clone()), cx);
+        let gutter = div().w(u(CIRCLE)).flex_none();
+        let (gutter, top) = if head {
+            let name = div().flex_1().min_w_0().flex().items_baseline().gap(u(8.));
+            let name = name.child(cut(who.clone()).font_weight(FontWeight::SEMIBOLD));
+            let name = name.child(small(cx).flex_none().child(when.clone()));
+            (gutter.child(circle(&m.login, CIRCLE, cx)), Some(div().flex().items_center().child(name).child(button)))
+        } else {
+            (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
+        };
+        // One's own command is called by others, not by oneself.
+        let commands = if m.mine { &[][..] } else { &known.commands };
+        let marks = marks(&m.text, &known.me, &known.people, commands);
+        let for_me = !m.mine && marks.iter().any(|(_, mark)| *mark == Mark::Me);
+        let (ground, behind_name) = t_.called();
+        let looks = marks.into_iter().map(|(at, mark)| {
+            let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
+            let look = match mark {
+                Mark::Me => HighlightStyle { color: Some(c(t_.text)), background_color: Some(c(behind_name)), ..bold },
+                Mark::Person | Mark::Command => HighlightStyle { color: Some(c(t_.accent)), ..bold },
+            };
+            (at, look)
+        });
+        let text = StyledText::new(m.text.clone()).with_highlights(looks);
+        let text = div().min_w_0().debug_selector(|| format!("words {}", m.text)).line_height(u(19.)).child(text);
+        let text = text.when(is_large(&m.text), |d| {
+            d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))
+        });
+        let state = self
+            .state_of_message(m, cx)
+            .map(|(text, trouble)| small(cx).mt(u(3.)).when(trouble, |d| d.text_color(c(t_.warning))).child(wrap(text)));
+        let called = self.called_by(m).cloned().map(|command| self.draw_called(m, &command, "strip", cx));
+        let actions = chosen.then(|| self.draw_actions(m, panel.all_terminals, cx));
+        let body = div().flex_1().min_w_0().children(top).child(text).children(state).children(called).children(actions);
         let id = m.id.clone();
-        let part = div()
+        div()
             .id(SharedString::from(m.id.clone()))
             .debug_selector(|| format!("message {}", m.id))
+            .role(Role::ListItem)
+            .aria_label(format!("{who}, {when}: {}", m.text))
+            .group("message")
+            .relative()
+            .flex()
+            .gap(u(10.))
             .px(u(8.))
-            .py(u(6.))
-            .mb(u(4.))
+            .py(u(if head { 4. } else { 2. }))
+            .mt(u(if head { 6. } else { 0. }))
             .rounded(u(5.))
+            .when(for_me, |d| {
+                let bar = div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).rounded(u(2.)).bg(c(t_.accent));
+                d.py(u(6.)).bg(c(ground)).child(bar)
+            })
             .when(chosen || m.unread, |d| d.bg(c(t_.select)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.choose_message(&id, cx)))
-            .child(head)
-            .child(wrap(m.text.clone()).line_height(u(19.)))
-            .children(
-                state.map(|(text, trouble)| small(cx).mt(u(3.)).when(trouble, |d| d.text_color(c(t_.warning))).child(wrap(text))),
-            );
-        let part = match self.called_by(m) {
-            Some(command) => part.child(self.draw_called(m, command, "strip", cx)),
-            None => part,
-        };
-        if chosen { part.child(self.draw_actions(m, panel.all_terminals, cx)) } else { part }
+            .child(gutter)
+            .child(body)
     }
 
     /// How far a message came, and whether that is worth a look.
@@ -128,15 +221,15 @@ impl Shell {
         }
         match &m.state {
             TalkState::Sending => Some((t(cx, "talk.sending"), false)),
-            TalkState::GivenUp => Some((tf(cx, "talk.given_up", &[("who", &self.people_called(&m.waits_for, cx))]), true)),
+            TalkState::GivenUp => Some((tf(cx, "talk.given_up", &[("who", &self.people_called(m, cx))]), true)),
             TalkState::Refused(_) => Some((t(cx, "talk.refused"), true)),
             TalkState::Sent if m.waits_for.is_empty() => None,
-            TalkState::Sent => Some((tf(cx, "talk.waits_for", &[("who", &self.people_called(&m.waits_for, cx))]), false)),
+            TalkState::Sent => Some((tf(cx, "talk.waits_for", &[("who", &self.people_called(m, cx))]), false)),
         }
     }
 
-    fn people_called(&self, accounts: &[String], cx: &gpui::App) -> String {
-        let people = self.desk.people();
+    fn people_called(&self, m: &Message, cx: &gpui::App) -> String {
+        let (people, accounts) = (self.people_of(&m.team), &m.waits_for);
         let name = |id: &String| people.iter().find(|p| p.account == *id).map(|p| format!("@{}", p.login));
         let known: Vec<String> = accounts.iter().filter_map(name).collect();
         if known.len() == accounts.len() { known.join(", ") } else { t(cx, "talk.somebody").to_string() }
@@ -230,26 +323,45 @@ impl Shell {
         div().child(buttons).children(none)
     }
 
-    fn draw_composer(&self, room: &Room, cx: &mut Context<Self>) -> Div {
+    fn draw_composer(&self, room: &Room, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let out = div().flex_none().mt(u(10.));
+        let out = div().relative().flex_none().mt(u(10.));
         if let Carried::No(why) = self.carried() {
             let sign = div().pt(u(1.)).child(icon("sign-waiting", 14., c(t_.warning)));
             let words = wrap(t(cx, why)).flex_1().line_height(u(18.)).text_color(c(t_.muted));
             return out.child(div().flex().gap(u(8.)).child(sign).child(words));
         }
         let Some(field) = self.talks.begun.get(&room.id) else { return out };
-        let text = field.read(cx).text().trim().to_owned();
-        let long = (text.chars().count() > FITS).then(|| {
-            let whole = div().id("whole").max_h(u(120.)).overflow_y_scroll().mb(u(6.)).p(u(8.)).rounded(u(5.)).bg(c(t_.screen));
-            whole.child(wrap(text.clone()).line_height(u(18.)))
-        });
-        let frame = div().h(u(34.)).flex_1().min_w_0().px(u(10.)).flex().items_center().bg(c(t_.screen));
-        let frame = frame.border_1().border_color(c(t_.accent)).rounded(u(5.)).child(field.clone());
+        let writes = self.writes_in(window, cx).is_some();
+        let focus = field.read(cx).focus.clone();
+        // The search of the emojis stands on top of it.
+        let sight = watch(self.search_of_emojis(window, cx).unwrap_or(focus.clone()), None);
         let send = button("send-message", t(cx, "talk.send"), Kind::Main, cx)
+            .tooltip(tip(t(cx, "talk.enter_sends")))
             .on_click(cx.listener(|this, _, window, cx| this.send_message(window, cx)));
+        let below = div().mt(u(6.)).flex().items_center().justify_between().child(self.draw_signs(cx)).child(send);
+        let frame = div()
+            .relative()
+            .pl(u(10.))
+            .pr(u(6.))
+            .pt(u(8.))
+            .pb(u(6.))
+            .bg(c(t_.screen))
+            .border_1()
+            .border_color(c(if writes { t_.accent } else { t_.border }))
+            .rounded(u(8.))
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if !window.default_prevented() {
+                    window.focus(&focus, cx);
+                    window.prevent_default();
+                }
+            })
+            .child(div().flex().child(field.clone()))
+            .child(below)
+            .children(self.draw_offered(window, cx));
         let passes = small(cx).mt(u(6.)).child(wrap(t(cx, "talk.passes")));
-        out.children(long).child(div().flex().items_center().gap(u(8.)).child(frame).child(send)).child(passes)
+        out.child(sight).child(frame).child(passes)
     }
 
     // ---- over the terminals ----
@@ -364,4 +476,23 @@ impl Shell {
             n => tf(cx, "talk.unread", &[("n", &n.to_string())]),
         }
     }
+}
+
+/// A line with the name of a day.
+fn draw_day(which: i64, cx: &gpui::App) -> Div {
+    let today = local(now_ms()).div_euclid(DAY);
+    let name = match day(which, today) {
+        Day::Today => t(cx, "talk.today"),
+        Day::Yesterday => t(cx, "talk.yesterday"),
+        Day::On { day, month, year } => {
+            let months = t(cx, "talk.months");
+            let month = months.split_whitespace().nth(month as usize - 1).unwrap_or_default();
+            let year = year.map(|year| year.to_string()).unwrap_or_default();
+            let key = if year.is_empty() { "talk.day" } else { "talk.day_of_year" };
+            tf(cx, key, &[("day", &day.to_string()), ("month", month), ("year", &year)])
+        }
+    };
+    let side = || line(cx).flex_1();
+    let words = super::parts::read(small(cx).flex_none(), name.clone()).child(wrap(name));
+    div().flex_none().flex().items_center().gap(u(10.)).pt(u(10.)).pb(u(4.)).child(side()).child(words).child(side())
 }

@@ -4,16 +4,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, ScrollHandle, SharedString, Window, prelude::*};
+use gpui::{Context, Entity, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
 use weavr_app_model::settings::Settings;
-use weavr_app_model::talk::{Given, LONGEST, Message, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms};
+use weavr_app_model::talk::{
+    Given, LONGEST, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
+};
 use weavr_client::Request;
 
-use super::field::Field;
+use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
 use super::shell::{Shell, in_front};
 use super::style::{t, tf};
 use super::unsent::write_whole;
+use super::writing::Writing;
 
 /// The panel at the right.
 #[derive(Default)]
@@ -25,6 +28,7 @@ pub struct TeamPanel {
     pub all_terminals: bool,
     /// The team commands, instead of the messages.
     pub commands: Option<CommandForm>,
+    pub writing: Writing,
 }
 
 /// A command that is made or changed.
@@ -45,6 +49,9 @@ pub struct Talks {
     pub begun: HashMap<String, Entity<Field>>,
     pub given: Given,
     pub scroll: ScrollHandle,
+    pub rooms_scroll: ScrollHandle,
+    /// The people of other teams than the one that is worked with, by team.
+    pub people: HashMap<String, Vec<Person>>,
 }
 
 /// The file of what was given to agents, beside that of the settings.
@@ -104,6 +111,7 @@ impl Shell {
     pub fn on_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(talk) = self.look.talk.as_ref().filter(|_| self.logged_in()) else {
             (self.talks.messages, self.talks.revision) = (Vec::new(), None);
+            self.talks.people.clear();
             return;
         };
         if self.talks.revision == Some(talk.revision) {
@@ -190,6 +198,9 @@ impl Shell {
         self.open_overlay(Overlay::Team(TeamPanel { room: room.clone(), ..TeamPanel::default() }), window, cx);
         self.talks.scroll.scroll_to_bottom();
         self.read_room(window, cx);
+        if let Some(team) = self.rooms().into_iter().find(|r| Some(&r.id) == room.as_ref()).map(|r| r.team) {
+            self.know_people_of(&team, window, cx);
+        }
         if let Some(room) = room.filter(|_| matches!(self.carried(), Carried::Yes)) {
             let field = self.message_field(&room, cx);
             window.focus(&field.read(cx).focus.clone(), cx);
@@ -208,8 +219,9 @@ impl Shell {
             return field.clone();
         }
         let begun = self.unsent.messages.get(room).cloned().unwrap_or_default();
-        let field = cx.new(|cx| Field::new(t(cx, "talk.label"), t(cx, "talk.hint"), &begun, false, cx));
+        let field = cx.new(|cx| Field::of_rows(t(cx, "talk.label"), t(cx, "talk.hint"), &begun, cx));
         self.hear_unsent(&field, cx);
+        cx.subscribe(&field, |this, field, _: &FieldEvent, cx| this.on_written(&field, cx)).detach();
         self.talks.begun.insert(room.to_owned(), field.clone());
         field
     }
@@ -238,11 +250,15 @@ impl Shell {
         });
     }
 
-    /// Enter, while the keyboard is in one of the panel's fields.
-    pub fn team_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Enter, while the keyboard is in one of the panel's fields. With Shift it begins a row, which
+    /// is the field's to do, and a key that stays down sends nothing.
+    pub fn team_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Overlay::Team(panel)) = &self.overlay else { return false };
-        if key != "enter" {
+        if ev.keystroke.key != "enter" || ev.keystroke.modifiers.shift {
             return false;
+        }
+        if ev.is_held {
+            return true;
         }
         if let Some(form) = &panel.commands {
             let fields = [&form.name, &form.skill];
@@ -252,12 +268,12 @@ impl Shell {
             }
             return typed;
         }
-        let field = panel.room.as_ref().and_then(|room| self.talks.begun.get(room));
-        let typed = field.is_some_and(|field| field.read(cx).focus.is_focused(window));
-        if typed {
+        let Some(field) = self.writes_in(window, cx) else { return false };
+        // What an input method is still making is not written yet.
+        if !field.read(cx).is_marked() {
             self.send_message(window, cx);
         }
-        typed
+        true
     }
 
     // ---- to an agent ----

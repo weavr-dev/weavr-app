@@ -811,7 +811,29 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         room.look(&format!("team, room {id}"), cx);
     }
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
-    cx.simulate_input("a message that is longer than the field in which somebody writes it");
+    // The field is within reach also in a low window, and what comes up over it stands in the panel.
+    let above = |room: &mut Room, place: &str, what: &'static str, cx: &mut VisualTestContext| {
+        room.look(place, cx);
+        let over = cx.debug_bounds("over").unwrap();
+        match cx.debug_bounds(what) {
+            Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.top() >= over.top() => {}
+            found => room.tell(place, &format!("{what} is at {found:?} in {over:?}")),
+        }
+    };
+    for (typed, place) in [("@", "team, people to name"), (" /", "team, commands to call"), (" :he", "team, emojis by name")] {
+        cx.simulate_input(typed);
+        above(room, place, "offered", cx);
+    }
+    let commands = shell.update(cx, |s, _| std::mem::take(&mut s.settings.commands));
+    cx.simulate_input(" /");
+    above(room, "team, no commands to call", "offered", cx);
+    shell.update(cx, |s, _| s.settings.commands = commands);
+    assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));
+    above(room, "team, all emojis", "picker", cx);
+    press(cx, "escape");
+    cx.simulate_input(" a message that is longer than the field in which somebody writes it, so it has several rows");
+    (0..6).for_each(|_| cx.simulate_keystrokes("shift-enter"));
+    above(room, "team, six rows", format!("field {}", Texts::new(room.lang).get("talk.label")).leak(), cx);
     shell.update(cx, |s, cx| {
         let panel = s.team_panel().unwrap();
         (panel.chosen, panel.all_terminals) = (Some("msg_1".into()), true);
