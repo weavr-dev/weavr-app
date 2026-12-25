@@ -7,6 +7,7 @@ pub mod elsewhere;
 pub mod eye;
 pub mod field;
 pub mod find_view;
+pub mod finished;
 pub mod frame;
 pub mod going_on;
 pub mod keyboard;

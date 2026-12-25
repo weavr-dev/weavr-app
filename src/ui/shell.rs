@@ -205,6 +205,7 @@ pub struct Shell {
     pub offering: bool,
     pub elsewhere: super::elsewhere::Elsewhere,
     pub closings: super::closing::Closings,
+    pub helpers: super::finished::Helpers,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
     going_to: Option<(String, String)>,
@@ -428,6 +429,7 @@ impl Shell {
             offering: false,
             elsewhere: Default::default(),
             closings: Default::default(),
+            helpers: Default::default(),
             wanted,
             going_to: None,
             on_its_way: Vec::new(),
@@ -476,6 +478,8 @@ impl Shell {
                 }
             }
         }
+        // A hidden window draws no frames.
+        self.watch_finished(window, cx);
         notify_if_seen(window, cx);
     }
 
@@ -561,6 +565,7 @@ impl Shell {
             .cloned()
             .collect();
         self.known.retain(|id, _| kept.contains(id));
+        self.helpers.only(|id| kept.contains(id));
     }
 
     /// Builds the list of terminals from the last look and the open layout.
@@ -1057,6 +1062,7 @@ impl Shell {
         } else {
             self.keep_keyboard(&held, there, window, cx);
         }
+        self.leave_open_project(window, cx);
     }
 
     /// Attaches what is on the screen and is not attached yet.
@@ -1117,6 +1123,7 @@ impl Shell {
             TerminalEvent::Typed => {
                 self.note_typed();
                 self.watch.looked_at(id);
+                self.helpers.by_hand(id);
             }
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
@@ -1173,7 +1180,7 @@ impl Shell {
     }
 
     /// Brings a terminal of the open project to the front, in a new tab if it has none.
-    fn show_here(&mut self, id: &str) -> bool {
+    pub fn show_here(&mut self, id: &str) -> bool {
         let Some(open) = &mut self.open else { return false };
         match panes::tab_of(&open.layout, id) {
             Some((tab, pane)) => {
@@ -1388,6 +1395,7 @@ impl Shell {
                 this.pin_instead(&before, &session.id, cx);
             }
             this.learn(vec![(*session).clone()]);
+            this.helpers.by_hand(&session.id);
             this.look.sessions.push(*session);
             this.save_layout(window, cx);
             this.arrange(window, cx);

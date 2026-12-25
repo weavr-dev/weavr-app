@@ -1,6 +1,7 @@
 //! What the Weavr app decides without a window. Nothing here draws, waits or talks to the core,
 //! so all of it is tested quickly.
 pub mod asked;
+pub mod finished;
 pub mod keymap;
 pub mod launch;
 pub mod names;

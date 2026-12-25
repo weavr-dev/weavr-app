@@ -371,17 +371,22 @@ impl Shell {
     }
 
     pub fn can_take_back(&self) -> bool {
-        !self.closings.closed.is_empty()
+        !self.closings.closed.is_empty() || self.can_bring_back()
     }
 
-    /// Brings back this one, or what was closed last.
+    /// Brings back this one, or what was closed last, or else the helper that left last.
     pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let closed = &mut self.closings.closed;
         let at = match number {
             Some(number) => closed.iter().position(|closed| closed.number == number),
             None => closed.len().checked_sub(1),
         };
-        let Some(closed) = at.map(|at| closed.remove(at)) else { return };
+        let Some(closed) = at.map(|at| closed.remove(at)) else {
+            if number.is_none() {
+                self.bring_back(window, cx);
+            }
+            return;
+        };
         self.forget_offer(&Offer::TakeBack(closed.number));
         let Some(open) = &mut self.open else { return };
         match closed.place {

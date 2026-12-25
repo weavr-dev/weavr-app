@@ -84,9 +84,11 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
 
     // A layout that somebody else changed meanwhile is refused, by the word that the app knows.
-    let open =
-        Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None, unseen: false };
-    let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    let open = || {
+        let path = root.clone();
+        Request::OpenWorkspace { path, cols: 80, rows: 24, empty: true, ended: true, go_on: None, unseen: false }
+    };
+    let Response::Workspace { revision, mut layout, .. } = link.ask(open()).await.unwrap().unwrap() else { panic!("not opened") };
     layout.tabs[0].title = Some("checkout".into());
     let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
     layout.assign(pane, weavr_types::SessionId::parse(&session.id).unwrap());
@@ -95,6 +97,22 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_ne!(next, revision);
     let refused = link.ask(save(revision)).await.unwrap().unwrap();
     assert_eq!(refused, Response::Error { code: "layout_changed".into() });
+
+    // One that leaves the tabs, as a helper that finished does by itself, keeps its last screen and
+    // can have a tab again. The workspace is looked at in between, as when the window comes to the front.
+    let mut without = (*layout).clone();
+    without.close(pane);
+    let left = Request::SaveLayout { path: root.clone(), layout: without, revision: Some(next) };
+    assert!(matches!(link.ask(left).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
+    let Response::Workspace { revision, layout: mut again, .. } = link.ask(open()).await.unwrap().unwrap() else {
+        panic!("not opened")
+    };
+    let id = weavr_types::SessionId::parse(&session.id).unwrap();
+    assert!(again.sessions().is_empty() && again.has(&id));
+    let pane = again.new_tab("1");
+    again.assign(pane, id);
+    let back = Request::SaveLayout { path: root.clone(), layout: *again, revision: Some(revision) };
+    assert!(matches!(link.ask(back).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
 
     // Its last screen is still there for a window that is opened later, in a pane of another size.
     let mut later = link.attach(&session.id);
@@ -115,9 +133,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
 
     // Its pane keeps it, but the service does not have its last screen any more, and shows that.
-    let open =
-        Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None, unseen: false };
-    let Response::Workspace { sessions, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    let Response::Workspace { sessions, .. } = link.ask(open()).await.unwrap().unwrap() else { panic!("not opened") };
     let kept = sessions.iter().find(|s| s.id == session.id).expect("its pane keeps it");
     assert_eq!((kept.exit_code, kept.left), (Some(3), false));
     let mut gone = link.attach(&session.id);
