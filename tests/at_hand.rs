@@ -137,7 +137,7 @@ fn one_that_ended_offers_what_its_buttons_do(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_program_that_failed_is_told_from_one_that_ended(cx: &mut TestAppContext) {
     let (_, _, cx) = ended(cx, Some(3), false);
-    assert!(there(cx, "cut ended, code 3"));
+    assert!(there(cx, "cut failed, code 3"));
 }
 
 #[gpui::test]
