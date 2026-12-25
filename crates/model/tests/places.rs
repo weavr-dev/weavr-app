@@ -145,3 +145,15 @@ fn a_long_title_goes_by_and_rests_at_its_ends() {
     assert!((goes_by(0.5) - 0.5).abs() < 0.01);
     assert!(time_to_go_by(400.) > time_to_go_by(40.));
 }
+
+/// As it stands still, and moved as far as it takes until it is the same again.
+#[test]
+fn the_ribbon_comes_again_without_a_jump_and_is_never_in_one_part() {
+    for wide in [38., 97., 184., 410.] {
+        let Ribbon { pieces: [first, second], period } = ribbon(wide, 4.);
+        assert!((first.width / wide - 0.58).abs() < 0.02 && first.from == 0.);
+        assert_eq!((second.from, second.from + second.width), (first.width + 4., wide), "as wide as its place");
+        assert_eq!(period, wide + 4., "a gap comes before the first piece, too");
+        assert_eq!([first.width, second.width].map(f32::fract), [0.; 2], "whole pixels");
+    }
+}

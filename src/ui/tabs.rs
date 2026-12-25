@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString,
-    Stateful, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    Stateful, Svg, TimedTransformation, Transformation, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px,
+    relative, svg,
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, TabRow, goes_by, tab_width, time_to_go_by};
+use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, Piece, Ribbon, TabRow, goes_by, ribbon, tab_width, time_to_go_by};
 use weavr_app_model::watch::Mark;
 use weavr_types::Tab;
 
@@ -31,6 +32,13 @@ const ICON: f32 = 25.;
 const COVERED: f32 = 13.;
 /// Beside the button for hidden tabs the row fades out over this length.
 const FADE: f32 = 16.;
+/// The ribbon at the top of a tab: what is beside it, its height, and the gap between its pieces.
+const BESIDE_RIBBON: f32 = 6.;
+const RIBBON: f32 = 3.;
+const APART: f32 = 4.;
+/// Its pieces take so long until they are where they were, and move so many times a second.
+const PASSES: Duration = Duration::from_millis(3600);
+const STEPS: f32 = 30.;
 
 impl Shell {
     /// Many tabs are scrolled, with the one in front in sight.
@@ -174,17 +182,19 @@ impl Shell {
         // has to answer. Without colours: in two parts, and in one.
         let ribbon = match mark {
             Some(Mark::Waiting) => Some(("waits", t_.warning, t_.warning, 0.)),
-            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working, 4.)),
+            Some(mark) if mark.works() => Some(("works", t_.accent, t_.working, APART)),
             _ => None,
         };
         let ribbon = ribbon.map(|(what, first, second, apart)| {
-            div()
-                .debug_selector(|| format!("ribbon {i} {what}"))
-                .absolute()
-                .left(u(6.))
-                .right(u(6.))
-                .top_0()
-                .h(u(3.))
+            let place = div().debug_selector(|| format!("ribbon {i} {what}")).absolute().top_0().h(u(RIBBON));
+            let place = place.left(u(BESIDE_RIBBON)).right(u(BESIDE_RIBBON));
+            if what == "works" && !still {
+                let moves = div().debug_selector(|| format!("ribbon {i} moves")).size_full().overflow_hidden();
+                // Without the edges of the tab.
+                let wide = (width - BETWEEN - 2. * BESIDE_RIBBON) * scale - 2.;
+                return place.child(moves.children(moving_ribbon(wide, [first, second], window)));
+            }
+            place
                 .flex()
                 .gap(u(apart))
                 .child(div().w(relative(0.58)).h_full().bg(c(first)))
@@ -292,4 +302,26 @@ impl Shell {
             [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
+}
+
+/// The pieces of a ribbon `wide` pixels wide on their way to the right, one picture for each colour.
+/// Each piece is in it twice: while one leaves at the right, the other comes in at the left. Not an
+/// [`Animation`], for that draws the whole window again at every step, the terminals too: the
+/// window only moves these pictures in what it has drawn. They follow one clock, so nothing begins
+/// again when something else changes.
+fn moving_ribbon(wide: f32, colours: [u32; 2], window: &Window) -> [Svg; 2] {
+    let (scale, dots) = (Shell::scale(window), window.scale_factor());
+    let Ribbon { pieces, period } = ribbon((wide * dots).round(), (APART * scale * dots).round());
+    // The place cuts off what is too high.
+    let (long, high) = (2. * period, (RIBBON * scale * dots).ceil());
+    let at = |x: f32| Transformation::translate(point(px(x / dots), px(0.)));
+    let way = TimedTransformation::new(PASSES).from(at(-period)).to(at(0.)).with_max_fps(STEPS);
+    std::array::from_fn(|i| {
+        let Piece { from, width } = pieces[i];
+        let both = [from, from + period].map(|from| format!("M{from} 0h{width}v{high}h-{width}z")).concat();
+        let picture =
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{long}" height="{high}"><path d="{both}"/></svg>"#);
+        let picture = svg().data(picture.as_bytes()).absolute().left_0().top_0().w(px(long / dots)).h(px(high / dots));
+        picture.text_color(c(colours[i])).with_timed_transformation(way)
+    })
 }

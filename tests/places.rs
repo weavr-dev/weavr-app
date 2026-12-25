@@ -3,6 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 use support::*;
@@ -470,6 +474,35 @@ fn the_ribbon_of_a_tab_says_that_an_agent_works_or_asks(cx: &mut TestAppContext)
     fake.stage(&[(1, "working"), (2, "waiting")]);
     fake.show(cx);
     assert_eq!(ribbons(cx), ["ribbon 0 waits"]);
+}
+
+/// The one that waits stands still, and so do all for somebody who wants that.
+#[gpui::test]
+fn the_ribbon_moves_only_while_an_agent_works(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let moving = |cx: &mut VisualTestContext| (0..4).filter(|i| there(cx, &format!("ribbon {i} moves"))).collect::<Vec<_>>();
+    fake.stage(&[(1, "working"), (4, "tool"), (5, "waiting")]);
+    fake.show(cx);
+    assert_eq!(moving(cx), [0, 1]);
+    assert!(there(cx, "ribbon 0 works") && there(cx, "ribbon 2 waits"));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    shell.update(cx, |_, cx| cx.notify());
+    assert!(moving(cx).is_empty() && there(cx, "ribbon 0 works"));
+}
+
+/// Agents work for hours: their ribbons may not have the terminals drawn again and again.
+#[gpui::test]
+fn a_ribbon_that_moves_draws_nothing_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    fake.stage(&[(1, "working"), (4, "working"), (5, "working")]);
+    fake.show(cx);
+    assert!(there(cx, "ribbon 0 moves"));
+    let drawn = Rc::new(Cell::new(0));
+    let count = drawn.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!((drawn.get(), cx.update(|window, cx| window.simulate_next_frame(cx))), (0, 0));
 }
 
 /// Whichever pane has the focus decides, as it does for the name.

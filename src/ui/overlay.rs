@@ -23,6 +23,7 @@ use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::Stops;
 use super::style::{c, t, tf, theme, u};
 use super::team_view::Invite;
+use super::work_view::Looked;
 use crate::folders;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +182,8 @@ pub enum Overlay {
     RemoveMod(String),
     /// The panel of a mod that has no place beside the terminals.
     Mod(String),
+    /// What a piece of background work does.
+    Work(Looked),
 }
 
 impl Shell {
@@ -672,7 +675,7 @@ impl Shell {
             self.leave_overlay(window, cx);
             return true;
         }
-        if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_))) {
+        if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
             cx.global::<Stops>().page(key == "pagedown");
             cx.notify();
             return true;
@@ -694,6 +697,7 @@ impl Shell {
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
             Some(Overlay::Team(_)) => self.team_key(key, window, cx),
+            Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
         }

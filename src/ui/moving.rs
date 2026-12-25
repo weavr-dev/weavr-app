@@ -255,7 +255,7 @@ impl Shell {
                         {
                             Some(*tab)
                         }
-                        Row::Child { .. } => None,
+                        Row::Child(_) => None,
                         Row::TeamShares { .. } => break,
                         _ => {
                             open &= of_projects;

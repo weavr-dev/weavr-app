@@ -119,6 +119,7 @@ impl Shell {
             tab: None,
             place: Some(place),
             started_ms: known.started_at_ms,
+            ended_ms: known.ended_at_ms,
             left: known.left,
             code: known.exit_code,
             pinned_from: None,

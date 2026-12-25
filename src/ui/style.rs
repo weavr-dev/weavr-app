@@ -98,6 +98,7 @@ icons!(
     "sign-waiting",
     "sign-working",
     "sign-done",
+    "sign-failed",
     "sign-quiet",
     "sign-background",
     "bar-waiting",

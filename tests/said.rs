@@ -9,10 +9,12 @@ use support::*;
 use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
+use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
-use weavr_types::{Continues, SessionState};
+use weavr_types::{Child, Continues, Kind, SessionState, Work};
 
 /// What a screen reader knows of the window now.
 struct Said(Value);
@@ -72,6 +74,92 @@ fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
     assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
     assert!(said.has(&["tests", "ended"]), "{}", said.all());
     assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+/// The icon is never the only thing that says it.
+#[gpui::test]
+fn background_work_says_its_kind(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let of = |kind, name: &str| Child::new(kind, Some(name.into()));
+    let all = vec![of(Kind::Shell, "cargo test"), of(Kind::Subagent, "Find the tables"), of(Kind::Task, "Something else")];
+    fake.look.agents.as_mut().unwrap()[0].background = Some(all);
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    for words in [
+        "cargo test, command, runs in the background",
+        "Find the tables, sub-agent of Agent, runs in the background",
+        "Something else, runs in the background",
+    ] {
+        assert!(said.has(&[words]), "{words}: {}", said.all());
+    }
+}
+
+/// It changes every few seconds: it is read after the words of the row, which stay the same, and
+/// nothing says it by itself.
+#[gpui::test]
+fn what_a_sub_agent_does_now_is_read_and_not_called_out(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    let work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    fake.works.insert("a1".into(), work);
+    let label = "Find the tables, sub-agent of Agent, runs in the background";
+    let mut look = |doing: &str, cx: &mut VisualTestContext| {
+        let child = Child { doing: Some(doing.into()), ..child.clone() };
+        fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+        fake.show(cx);
+        let said = Said::now(&shell, cx);
+        let row = said.nodes().find(|n| n["aria"]["label"] == label).unwrap_or_else(|| panic!("{}", said.all()));
+        assert_eq!(row["aria"]["description"], doing);
+        let called_out = |n: &&Value| n["aria"]["role"] == "Status";
+        assert!(!said.nodes().filter(called_out).any(|n| Said::label(n).contains(doing)), "{}", said.all());
+        said
+    };
+    look("Read: orders.sql", cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    let said = look("Run the tests", cx);
+    assert!(said.nodes().any(|n| n["aria"]["label"] == "Run the tests"), "in the window: {}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+}
+
+#[gpui::test]
+fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+    let (about, rows) = (Some("Which tables hold refunds?".into()), vec!["Read orders.sql".into()]);
+    let mut work = Work { kind: Kind::Subagent, name: None, about, rows, running: true };
+    fake.works.insert("a1".into(), work.clone());
+    fake.show(cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Find the tables", "sub-agent of Agent", "started by api"]), "{}", said.all());
+    assert!(said.has(&["Which tables hold refunds?"]) && said.has(&["Read orders.sql"]), "{}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+    work.running = false;
+    fake.works.insert("a1".into(), work);
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert_eq!(Said::now(&shell, cx).node("work-state").as_deref(), Some("ended"));
+}
+
+/// The button in its row can be found and pressed without a pointer.
+#[gpui::test]
+fn one_that_failed_says_so_and_can_be_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    assert!(!Said::now(&shell, cx).has(&["Close tests"]));
+    (fake.look.sessions[1].state, fake.look.sessions[1].exit_code) = (SessionState::Exited, Some(3));
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["tests, failed, code 3 · just now"]), "{}", said.all());
+    assert!(said.has(&["Close tests"]) && !said.has(&["Close api"]), "{}", said.all());
 }
 
 #[gpui::test]
