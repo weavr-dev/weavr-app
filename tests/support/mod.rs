@@ -37,9 +37,11 @@ pub struct Fake {
     pub ended: Vec<SessionView>,
     /// The code with which it refuses to start something again or to note that an answer was read.
     pub refuse: Option<&'static str>,
-    /// Whether what stopped with it goes on by itself when the app wants that, and which one cannot.
+    /// Whether what stopped with it goes on by itself when the app wants that, and which cannot.
     pub goes_on: bool,
-    pub refuse_one: Option<String>,
+    pub cannot_go_on: Vec<String>,
+    /// Those it has tried where nobody looks: once each.
+    tried: Vec<String>,
     /// Where something goes on, what, and what an agent there does; `None`: it cannot tell.
     pub going: Option<Vec<(u8, &'static str, Option<Stage>)>>,
     /// Whether it refuses a question to a teammate, and what it says to one instead.
@@ -120,14 +122,23 @@ impl Fake {
     pub fn reply(&mut self, request: &Request) -> Response {
         let find = |path: &PathBuf| workspace_key(path);
         match request {
-            Request::OpenWorkspace { path, go_on, .. } => {
+            Request::OpenWorkspace { path, go_on, unseen, .. } => {
                 let at = self.layouts.iter().position(|(p, _)| find(p) == find(path));
+                if *unseen && at.is_none() {
+                    return Response::NotFound;
+                }
                 let at = at.unwrap_or_else(|| {
                     self.layouts.push((path.clone(), Layout::new(None)));
                     self.layouts.len() - 1
                 });
-                let away = go_on.clone().filter(|_| self.goes_on);
+                let mut away = go_on.clone().filter(|_| self.goes_on);
+                if let Some(away) = away.as_mut().filter(|_| *unseen) {
+                    away.extend(self.tried.iter().cloned());
+                }
                 let went_on = away.map(|away| self.go_on(at, &away)).unwrap_or_default();
+                if *unseen {
+                    self.tried.extend(went_on.iter().filter(|one| one.refused.is_some()).map(|one| one.old.clone()));
+                }
                 let (path, layout) = self.layouts[at].clone();
                 let (sessions, revision) = (self.ended.clone(), self.revision);
                 Response::Workspace { path, layout: Box::new(layout), sessions, revision, went_on }
@@ -150,7 +161,8 @@ impl Fake {
             }
             Request::StartAgain { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StartAgain { session: ended, .. } => {
-                let there = self.ended.iter().chain(&self.look.sessions).find(|s| s.id == *ended).unwrap();
+                let mut all = self.ended.iter().chain(&self.look.sessions);
+                let Some(there) = all.find(|s| s.id == *ended) else { return Response::NotFound };
                 let id = id(100 + self.look.sessions.len() as u8);
                 let new = SessionView { id, state: SessionState::Running, continues: None, left: false, ..there.clone() };
                 self.look.sessions.push(new.clone());
@@ -233,7 +245,7 @@ impl Fake {
                 continue;
             }
             let mut one = WentOn { old: old.id.clone(), alias: old.alias.clone(), new: None, refused: None };
-            if self.refuse_one.as_ref() == Some(&old.id) {
+            if self.cannot_go_on.contains(&old.id) {
                 one.refused = Some("program_missing".into());
             } else {
                 let new = SessionView {
@@ -249,6 +261,9 @@ impl Fake {
                 self.revision += 1;
                 one.new = Some(new.id.clone());
                 self.ended.retain(|s| s.id != old.id);
+                // Whatever the old one had started was started by the new one from now on.
+                let all = self.ended.iter_mut().chain(&mut self.look.sessions);
+                all.filter(|s| s.started_by.as_ref() == Some(&old.id)).for_each(|s| s.started_by = Some(new.id.clone()));
                 self.look.sessions.push(new);
             }
             went_on.push(one);
@@ -444,7 +459,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse: None,
         refuse_ask: false,
         goes_on: false,
-        refuse_one: None,
+        cannot_go_on: Vec::new(),
+        tried: Vec::new(),
         going: Some(Vec::new()),
         unreadable: None,
         look: Look { contract: CONTRACT, ..Look::default() },

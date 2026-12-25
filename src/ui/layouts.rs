@@ -45,6 +45,11 @@ fn open(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
     Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true, go_on, unseen: false }
 }
 
+/// The same for one that nobody looks at. Only for a service that knows it (`elsewhere::UNSEEN`).
+pub fn unseen(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
+    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true, go_on, unseen: true }
+}
+
 impl Shell {
     /// Asks for a project's stored layout, and remembers which one it is. `go_on`: what stopped
     /// with the service is started again first, except these.
@@ -59,13 +64,41 @@ impl Shell {
         self.try_ask(open(path, go_on), window, cx, |this, reply, window, cx| {
             let found = workspace(reply).map(|w| {
                 this.learn(w.sessions);
-                this.on_went_on(w.went_on, cx);
+                this.on_went_on(&w.path, w.went_on, cx);
                 let stored = Stored { revision: w.revision, layout: w.layout.clone(), sending: false, next: None };
                 this.stored.insert(workspace_key(&w.path), stored);
                 (w.path, w.layout)
             });
             then(this, found, window, cx);
         });
+    }
+
+    /// Asks for the tabs of a project without opening it.
+    pub fn look_at_other(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.try_ask(unseen(path, None), window, cx, |this, reply, window, cx| {
+            if let Ok(reply) = reply {
+                this.learn_other(reply, window, cx);
+            }
+        });
+    }
+
+    /// The answer for a project that is not open. Nothing on the screen changes for it. One that
+    /// the service does not know any more has none.
+    pub fn learn_other(&mut self, reply: Response, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(found) = workspace(Ok(reply)) else { return };
+        let key = workspace_key(&found.path);
+        self.learn(found.sessions);
+        self.on_went_on(&found.path, found.went_on, cx);
+        if self.open.as_ref().is_some_and(|open| open.key == key) {
+            // It was opened meanwhile, and may have changed since this answer.
+            self.look_at_layout(window, cx);
+        } else if !self.stored.get(&key).is_some_and(|stored| stored.sending) {
+            // What is on its way was made from the tabs before: it will be refused, and those of
+            // then are asked for.
+            let stored = Stored { revision: found.revision, layout: found.layout, sending: false, next: None };
+            self.stored.insert(key, stored);
+        }
+        self.refresh(window);
     }
 
     /// Stores the open project's tabs and panes as they are on the screen.
@@ -170,9 +203,15 @@ impl Shell {
     /// Puts another layout of the open project on the screen.
     fn show_layout(&mut self, path: &Path, layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = workspace_key(path);
-        let held = self.held(window, cx);
+        let mut held = self.held(window, cx);
+        // Nobody types into what has ended: whatever goes on for it in its pane has the keyboard.
+        let over = held.terminal.as_ref().filter(|id| self.has_ended(id));
+        let pane = over.and_then(|id| panes::tab_of(&self.open.as_ref()?.layout, id)).map(|(_, pane)| pane);
         let Some(open) = self.open.as_mut().filter(|o| o.key == key && o.layout != layout) else { return false };
         open.layout = layout;
+        if let Some(new) = pane.and_then(|pane| panes::terminal_at(&open.layout, pane)) {
+            held.terminal = Some(new);
+        }
         self.closings.forget_places();
         self.alone = None;
         let there = self.keep_pane(&held);

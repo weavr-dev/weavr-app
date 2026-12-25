@@ -351,6 +351,18 @@ impl Shell {
             .child(buttons().child(yes).child(self.draw_cancel(cx)))
     }
 
+    /// Something to read. The keyboard is on Close.
+    pub fn draw_read(&self, title: &SharedString, lines: &[SharedString], cx: &mut Context<Self>) -> Div {
+        let close = button("read", t(cx, "button.close"), Kind::Plain, cx)
+            .track_focus(&self.panel)
+            .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
+        let lines = lines.iter().map(|line| wrap(line.clone()).line_height(u(19.)));
+        body(440.)
+            .child(self.draw_title(title.clone(), cx))
+            .child(div().flex().flex_col().gap(u(4.)).children(lines))
+            .child(buttons().child(close))
+    }
+
     /// The button that has the keyboard when a question is asked.
     pub fn draw_cancel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         button("cancel", t(cx, "button.cancel"), Kind::Plain, cx)

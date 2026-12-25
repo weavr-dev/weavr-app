@@ -1,18 +1,20 @@
-//! Programs that ended. What stopped with the service goes on by itself when its workspace is
-//! opened (`adapter-13`); the rest is started again by the person, with the conversation an agent
-//! had or without it, one by one or several at once, or its tab is put away.
-use std::path::PathBuf;
+//! Programs that ended. What stopped with the service goes on by itself (`adapter-13`), here in
+//! the workspace that is opened; the rest is started again by the person, with the conversation an
+//! agent had or without it, one by one or several at once, or its tab is put away.
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, prelude::*};
 use weavr_app_model::panes;
 use weavr_app_model::tree::Ended;
 use weavr_client::{Request, SessionView, WentOn};
-use weavr_types::{Continues, PaneId, SessionId, SessionState, tool_in};
+use weavr_types::{Continues, PaneId, SessionId, SessionState, tool_in, workspace_key};
 
+use super::keyboard::Offer;
 use super::overlay::MenuItem;
 use super::parts::{Kind, button, cut, icon};
-use super::shell::{Place, Service, Shell, refusal};
+use super::shell::{FAILURE_SHOWN, Place, Service, Shell, folder_name, refusal};
 use super::style::{c, t, tf, theme};
 use crate::link::End;
 
@@ -20,6 +22,8 @@ use crate::link::End;
 const REMEMBERED: usize = 64;
 /// Several at once are worth a line; a single one has its button in its pane.
 const SEVERAL: usize = 2;
+/// So many that could not go on have no message each: there is only room for a few.
+const SEVERAL_FAILED: usize = 3;
 /// From this contract on the service starts again itself, and says which conversations go on.
 pub const STARTS_AGAIN: u32 = 4;
 /// From this one on it says what a terminal was started with.
@@ -145,26 +149,63 @@ impl Shell {
         by_itself.then(|| self.settings.not_continued.clone())
     }
 
-    /// Each has a new terminal in the pane it had, or could not go on.
-    pub fn on_went_on(&mut self, went_on: Vec<WentOn>, cx: &mut Context<Self>) {
-        for one in &went_on {
+    /// Whatever knew the old terminals knows the new ones from now on.
+    pub fn take_over(&mut self, went_on: &[WentOn], cx: &mut Context<Self>) {
+        for one in went_on {
             if let Some(new) = one.new.as_ref().and_then(|new| SessionId::parse(new).ok()) {
                 self.pin_instead(&one.old, new.as_str(), cx);
                 self.again.insert(one.old.clone(), new);
             }
         }
-        let on: Vec<&WentOn> = went_on.iter().filter(|one| one.new.is_some()).collect();
-        match on[..] {
-            [] => {}
-            [one] => self.say(tf(cx, "went_on.one", &[("name", &one.alias)]), one.new.clone(), false, cx),
-            _ => self.say(tf(cx, "went_on.more", &[("n", &on.len().to_string())]), None, false, cx),
-        }
-        for one in &went_on {
-            if let Some(code) = &one.refused {
-                let why = refusal(code, cx);
-                self.say(tf(cx, "went_on.not", &[("name", &one.alias), ("why", &why)]), Some(one.old.clone()), true, cx);
+    }
+
+    /// Says once how many went on in all these workspaces, and which ones could not.
+    pub fn say_went_on(&mut self, all: &[(PathBuf, WentOn)], cx: &mut Context<Self>) {
+        let (on, not): (Vec<_>, Vec<_>) = all.iter().partition(|(_, one)| one.new.is_some());
+        let places = on.iter().map(|(path, _)| workspace_key(path)).collect::<HashSet<_>>().len();
+        let (n, places) = (on.len().to_string(), (places > 1).then(|| places.to_string()));
+        match (&on[..], places) {
+            ([], _) => {}
+            ([(path, one)], _) => {
+                let name = self.named_in(path, &one.alias);
+                self.say(tf(cx, "went_on.one", &[("name", &name)]), one.new.clone(), false, cx);
+            }
+            (_, Some(places)) => self.say(tf(cx, "went_on.places", &[("n", &n), ("places", &places)]), None, false, cx),
+            ([(path, _), ..], None) => {
+                let words = match self.name_of_other(path) {
+                    Some(project) => tf(cx, "went_on.more_in", &[("n", &n), ("project", &project)]),
+                    None => tf(cx, "went_on.more", &[("n", &n)]),
+                };
+                self.say(words, None, false, cx);
             }
         }
+        let why = |(path, one): &&(PathBuf, WentOn)| {
+            let why = refusal(one.refused.as_deref().unwrap_or_default(), cx);
+            tf(cx, "went_on.not", &[("name", &self.named_in(path, &one.alias)), ("why", &why)])
+        };
+        let lines: Vec<_> = not.iter().map(why).collect();
+        if not.len() < SEVERAL_FAILED {
+            for ((_, one), line) in not.iter().zip(lines) {
+                self.say(line, Some(one.old.clone()), true, cx);
+            }
+        } else {
+            let words = tf(cx, "went_on.not_more", &[("n", &not.len().to_string())]);
+            self.say_and_offer(words.clone(), Offer::Read(words, lines), FAILURE_SHOWN, cx);
+        }
+    }
+
+    /// A terminal's name, with that of its workspace where that is not the open one.
+    fn named_in(&self, path: &Path, name: &str) -> String {
+        self.name_of_other(path).map_or(name.to_owned(), |project| format!("{name} · {project}"))
+    }
+
+    fn name_of_other(&self, path: &Path) -> Option<String> {
+        let key = workspace_key(path);
+        if self.open.as_ref().is_some_and(|open| open.key == key) {
+            return None;
+        }
+        let listed = self.projects().into_iter().find(|project| project.key == key);
+        Some(listed.map_or_else(|| folder_name(path), |project| project.name))
     }
 
     // ---- several at once ----

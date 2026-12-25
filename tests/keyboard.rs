@@ -442,29 +442,41 @@ fn keys_start_nothing_while_the_terminals_come_back(cx: &mut TestAppContext) {
     assert_eq!(done(&fake).len(), before, "{:?}", done(&fake));
 }
 
-/// The other way round: what is written into a field does not end up in a terminal.
-#[gpui::test]
-fn what_is_written_in_a_field_does_not_go_to_a_terminal(cx: &mut TestAppContext) {
-    let opens: [(&str, Step); 4] = [
-        ("find", |_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::Find, window, cx))),
-        ("rename", |_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::RenameTerminal, window, cx))),
-        ("commands", |_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx))),
-        ("settings", |_, s, cx| s.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx))),
-    ];
-    for (what, open) in opens {
-        for (event_name, event) in EVENTS {
-            let (mut fake, shell, cx) = in_api(cx);
-            open(&mut fake, &shell, cx);
-            fake.run(cx);
-            cx.simulate_input("ab");
-            event(&mut fake, &shell, cx);
-            cx.simulate_input("cd");
-            fake.run(cx);
-            for n in [1, 2, 3] {
-                assert_eq!(fake.typed(n), "", "{what}: {event_name}");
-            }
+/// The other way round: what is written into a field does not end up in a terminal. Every field has
+/// a test of its own: the windows of one test stay open, and each makes the next one slower.
+fn written_in_a_field(open: Step, cx: &mut TestAppContext) {
+    for (what, event) in EVENTS {
+        let (mut fake, shell, cx) = in_api(cx);
+        open(&mut fake, &shell, cx);
+        fake.run(cx);
+        cx.simulate_input("ab");
+        event(&mut fake, &shell, cx);
+        cx.simulate_input("cd");
+        fake.run(cx);
+        for n in [1, 2, 3] {
+            assert_eq!(fake.typed(n), "", "{what}");
         }
     }
+}
+
+#[gpui::test]
+fn what_is_written_to_find_does_not_go_to_a_terminal(cx: &mut TestAppContext) {
+    written_in_a_field(|_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::Find, window, cx)), cx);
+}
+
+#[gpui::test]
+fn a_new_name_does_not_go_to_a_terminal(cx: &mut TestAppContext) {
+    written_in_a_field(|_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::RenameTerminal, window, cx)), cx);
+}
+
+#[gpui::test]
+fn what_is_written_in_the_command_list_does_not_go_to_a_terminal(cx: &mut TestAppContext) {
+    written_in_a_field(|_, s, cx| s.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx)), cx);
+}
+
+#[gpui::test]
+fn what_is_written_in_the_settings_does_not_go_to_a_terminal(cx: &mut TestAppContext) {
+    written_in_a_field(|_, s, cx| s.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx)), cx);
 }
 
 /// Enter is held down a little too long, and another window is under it by then.
