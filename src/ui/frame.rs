@@ -868,9 +868,9 @@ impl Shell {
             Overlay::Questions(_) | Overlay::Team(_) => {
                 scrim = false;
                 let panel = match overlay {
-                    Overlay::Team(panel) => self.draw_team_panel(panel, cx),
-                    Overlay::Questions(panel) => self.draw_questions(panel, cx),
-                    _ => div(),
+                    Overlay::Team(panel) => self.draw_team_panel(panel, window, cx),
+                    Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
+                    _ => div().into_any_element(),
                 };
                 let panel = named(over(panel, cx)).size_full().rounded(u(0.));
                 div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)

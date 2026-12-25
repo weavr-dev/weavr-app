@@ -460,3 +460,68 @@ fn empty_rows_below_the_text_are_left_out(cx: &mut TestAppContext) {
     let said = Said::now(&shell, cx);
     assert_eq!(said.nodes().filter(|n| n["aria"]["role"] == "TextRun").count(), 3 + 1);
 }
+
+/// AC-11 of `conversation-5`: what comes up while somebody writes is said while the keyboard stays
+/// in the field, and so are the buttons and who wrote what.
+#[gpui::test]
+fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", true, "Good morning"), ("elif", true, "Anybody here?")]);
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    for words in ["Name somebody (@)", "Team commands (/)", "Emojis", "Whom you write to"] {
+        assert!(said.has(&[words]), "{words}: {}", said.all());
+    }
+    assert!(said.has(&["@elif, ", ": Anybody here?"]), "also one without a head of its own: {}", said.all());
+    cx.simulate_input("@");
+    let said = Said::now(&shell, cx);
+    assert_eq!(said.node("chosen").as_deref(), Some("@deniz"), "{}", said.all());
+    assert!(said.has(&["People of the team"]) && said.has(&["@elif"]));
+    press(cx, "down");
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("@elif"));
+    press(cx, "escape");
+    assert_eq!(Said::now(&shell, cx).node("chosen"), None);
+    cx.simulate_input(" /");
+    let none = "You have no command yet. With one, such as /review, a teammate asks your agent for something.";
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some(none));
+    click(cx, "Emojis");
+    let said = Said::now(&shell, cx);
+    assert_eq!(said.node("chosen").as_deref(), Some("grinning"));
+    assert!(said.has(&["Search emojis"]));
+    press(cx, "right");
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("big smile"));
+}
+
+/// AC-11: a message further up is reached and answered without a mouse.
+#[gpui::test]
+fn older_messages_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        let texts: Vec<String> = (0..60).map(|n| format!("message number {n}")).collect();
+        let all: Vec<(&str, bool, &str)> = texts.iter().map(|text| ("elif", true, text.as_str())).collect();
+        fake.wrote(&all);
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("words message number 59").unwrap().top()
+    };
+    let last = top(cx);
+    press(cx, "pageup");
+    assert!(top(cx) > last, "one reads what was written before");
+    press(cx, "pagedown");
+    assert_eq!(top(cx), last);
+    // Back from the field stands the newest message.
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    let chosen = shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Team(panel)) => panel.chosen.clone(),
+        _ => None,
+    });
+    assert_eq!(chosen.as_deref(), Some("msg_59"));
+}

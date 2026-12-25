@@ -64,15 +64,7 @@ impl Message {
 
     /// Whether it names this person as `@login`, as a word of its own.
     pub fn names(&self, login: &str) -> bool {
-        let part = |c: char| c.is_alphanumeric() || c == '-';
-        let mut before = None;
-        self.text.char_indices().any(|(at, sign)| {
-            let begins = sign == '@' && !before.is_some_and(part);
-            before = Some(sign);
-            let rest = &self.text[at + sign.len_utf8()..];
-            let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
-            begins && !login.is_empty() && rest[..end].eq_ignore_ascii_case(login)
-        })
+        names(&self.text, login)
     }
 
     /// The first address in it that may be opened.
@@ -81,6 +73,25 @@ impl Message {
         let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '\'', '>']);
         (word.len() > "https://".len()).then_some(word)
     }
+}
+
+/// Whether a character can stand in the name of an account. GitHub's have letters, digits and
+/// dashes, and those that a company gives out also `_`.
+pub fn part_of_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_')
+}
+
+/// Whether a text names this person as `@login`, as a word of its own.
+pub fn names(text: &str, login: &str) -> bool {
+    text.match_indices('@').any(|(at, _)| named_at(text, at, login))
+}
+
+/// The same for the `@` that stands at `at`.
+pub fn named_at(text: &str, at: usize, login: &str) -> bool {
+    let rest = &text[at + 1..];
+    let begins = !text[..at].chars().next_back().is_some_and(part_of_name);
+    let same = rest.get(..login.len()).is_some_and(|name| name.eq_ignore_ascii_case(login));
+    begins && !login.is_empty() && same && !rest[login.len()..].chars().next().is_some_and(part_of_name)
 }
 
 /// Where messages stand together: a whole team, or one other person.
@@ -155,9 +166,14 @@ pub fn called<'a>(message: &Message, me: &str, commands: &'a [TeamCommand]) -> O
         return None;
     }
     message.text.split_whitespace().find_map(|word| {
-        let word = word.strip_prefix('/')?.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let word = command_word(word)?;
         commands.iter().find(|c| c.name.eq_ignore_ascii_case(word))
     })
+}
+
+/// The name in a word such as `/review,`.
+pub fn command_word(word: &str) -> Option<&str> {
+    Some(word.strip_prefix('/')?.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
 }
 
 /// The words of a message as they stand between quotation marks in the one line an agent gets.

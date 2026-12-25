@@ -20,7 +20,7 @@ use super::field::{Field, FieldEvent};
 use super::going_on::GOES_ON;
 use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
-use super::stops::Stops;
+use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
 use super::team_view::Invite;
 use super::work_view::Looked;
@@ -672,11 +672,17 @@ impl Shell {
     fn overlay_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
-            self.leave_overlay(window, cx);
+            if !self.close_offered(window, cx) {
+                self.leave_overlay(window, cx);
+            }
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Team(_))) && self.writing_key(ev, window, cx) {
             return true;
         }
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
-            cx.global::<Stops>().page(key == "pagedown");
+            let messages = self.open_room().map(|_| &self.talks.scroll);
+            page(messages.unwrap_or(&cx.global::<Stops>().scroll), key == "pagedown");
             cx.notify();
             return true;
         }
@@ -696,7 +702,7 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
-            Some(Overlay::Team(_)) => self.team_key(key, window, cx),
+            Some(Overlay::Team(_)) => self.team_key(ev, window, cx),
             Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,

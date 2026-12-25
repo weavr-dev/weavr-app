@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# Where a sign ends that is made of several characters. gpui builds the same version already.
+unicode-segmentation = "1.14"
 weavr-client.workspace = true
 weavr-types.workspace = true
 
