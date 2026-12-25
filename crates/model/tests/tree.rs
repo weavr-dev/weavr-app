@@ -98,7 +98,9 @@ fn work_left_running_is_below_its_agent() {
 #[test]
 fn a_terminal_of_an_unknown_folder_gets_its_project() {
     let mut lost = terminal("x", "c:/code/tools", 1);
-    lost.folder = "C:\\code\\Tools".into();
+    // As the system writes it: the name is read from the path.
+    let folder = if cfg!(windows) { "C:\\code\\Tools" } else { "/code/Tools" };
+    lost.folder = folder.into();
     let rows = rows(&[], &[lost], &[], &HashSet::new(), &[]);
     assert!(matches!(&rows[0], Row::Project { project, .. } if project.name == "Tools"));
     assert_eq!(rows.len(), 2);
