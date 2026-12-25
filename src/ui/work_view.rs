@@ -11,10 +11,10 @@ use weavr_types::Work;
 
 use super::dialogs::{body, buttons};
 use super::overlay::Overlay;
-use super::parts::{Kind, button, cut, icon_button, said, small, wrap};
+use super::parts::{self, Kind, button, cut, icon_button, said, small, wrap};
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{c, mono_font, t, tf, theme, u};
-use super::work::{draw_kind, kind_words};
+use super::work::{doing, draw_kind, kind_words};
 
 /// From this contract on the service tells what a piece of background work does.
 const TELLS_WORK: u32 = 7;
@@ -149,6 +149,13 @@ impl Shell {
         (name.map_or_else(|| t(cx, "work.title"), SharedString::from), about.into())
     }
 
+    /// What it does now, as the list has it: what was asked about the work itself does not say it.
+    fn does_now(&self, looked: &Looked) -> Option<SharedString> {
+        let of = looked.running.then_some(&looked.of)?;
+        let all = &self.terminal(&of.terminal)?.children;
+        doing(all.iter().find(|child| child.id == of.child.id)?)
+    }
+
     pub fn draw_work(&self, looked: &Looked, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         looked.stay_at_the_end();
@@ -184,7 +191,12 @@ impl Shell {
                     .flex()
                     .gap(u(12.))
                     .child(cut(whose))
-                    .child(said(div().id("work-state"), state.clone()).flex_none().text_color(c(colour)).child(wrap(state))),
+                    .child(said(div().id("work-state"), state.clone()).flex_none().text_color(c(colour)).child(wrap(state)))
+                    // In what the others leave of the line. Found by a screen reader, and not called out.
+                    .children(self.does_now(looked).map(|now| {
+                        let part = div().debug_selector(|| format!("now {now}")).flex_1().min_w_0();
+                        parts::read(part.child(cut(now.clone())), now)
+                    })),
             )
             .child(
                 div()

@@ -9,6 +9,7 @@ use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::tree::Row;
 use weavr_client::{Request, Response};
 use weavr_types::{Child, Kind, Work};
 
@@ -61,6 +62,68 @@ fn the_arrows_reach_work_that_looks_the_same(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(places, [1, 2, 3, 4, 5, 6]);
+}
+
+// ---- what a sub-agent does now ----
+
+fn sub_agent(name: &str, doing: Option<&str>) -> Child {
+    Child { id: Some("a1".into()), doing: doing.map(Into::into), ..child(Kind::Subagent, name) }
+}
+
+/// The row of a sub-agent with this title, with these words behind the title or without any: its
+/// place, that of the title and that of the words.
+fn doing_row(
+    title: &str,
+    doing: Option<&str>,
+    fake: &mut Fake,
+    cx: &mut VisualTestContext,
+) -> (Bounds<Pixels>, Bounds<Pixels>, Option<Bounds<Pixels>>) {
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![sub_agent(title, doing), child(Kind::Shell, "cargo test")]);
+    fake.show(cx);
+    let row = row(title, cx);
+    let mut cut = |words: &str| cx.debug_bounds(format!("cut {words}").leak());
+    (row, cut(title).unwrap(), doing.and_then(&mut cut))
+}
+
+/// `adapter-11` K-7: behind its title, in the room that this leaves, and nothing else moves.
+#[gpui::test]
+fn the_row_of_a_sub_agent_says_what_it_does_now(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_work(1, Vec::new(), cx);
+    shell.update(cx, |s, _| s.settings.column_width = Some(420));
+    let (row, title, _) = doing_row("Find the tables", None, &mut fake, cx);
+    let rows = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.tree_rows().iter().map(Row::id).collect::<Vec<_>>());
+    let before = rows(cx);
+    for doing in ["Read: orders.sql", "Look for every place where a refund is written, and for the tests of each of them"] {
+        let (now, same, words) = doing_row("Find the tables", Some(doing), &mut fake, cx);
+        assert_eq!((now, same), (row, title), "{doing}");
+        let words = words.unwrap();
+        assert!(words.left() > title.right() && words.right() <= row.right() && row.contains(&words.center()), "{words:?}");
+        assert_eq!(rows(cx), before);
+    }
+}
+
+/// A few letters of it say nothing. The title is what the row is known by.
+#[gpui::test]
+fn with_little_room_a_row_has_only_the_title(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_work(1, Vec::new(), cx);
+    shell.update(cx, |s, _| s.settings.column_width = Some(1));
+    let long = "Find every table that has refunds in it, and who writes to them";
+    let (row, title, _) = doing_row(long, None, &mut fake, cx);
+    let (now, same, words) = doing_row(long, Some("Read: orders.sql"), &mut fake, cx);
+    assert_eq!((now, same), (row, title));
+    assert!(words.unwrap().top() >= title.bottom(), "it is not in the part of the row that is seen: {words:?}");
+}
+
+/// It is written by a program.
+#[gpui::test]
+fn what_it_does_is_one_plain_row(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_work(1, Vec::new(), cx);
+    shell.update(cx, |s, _| s.settings.column_width = Some(420));
+    doing_row("Find it", Some("Re\u{202e}ad:\n\ta\u{1b}.sql"), &mut fake, cx);
+    assert!(cx.debug_bounds("cut Read: a.sql").is_some());
+    let height = row("Find it", cx).size.height;
+    doing_row("Find it", Some(" \n"), &mut fake, cx);
+    assert_eq!(row("Find it", cx).size.height, height);
 }
 
 // ---- the window ----
@@ -236,6 +299,35 @@ fn one_step_leads_to_the_terminal(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!(!is_open(&shell, cx));
     assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(2)));
+}
+
+/// The window says it too, as it is now and not as it was when the window was opened. The output
+/// stays where it is.
+#[gpui::test]
+fn the_window_follows_what_a_sub_agent_does(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = with_work(1, vec![sub_agent("Find it", Some("Read: orders.sql"))], cx);
+    let mut work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    fake.works.insert("a1".into(), work.clone());
+    click_row("Find it", &mut fake, cx);
+    // The one in the window, and not the one in the row behind it.
+    let line = |words: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(format!("now {words}").leak()).map(|b| (b.top(), cx.debug_bounds("work seen").unwrap()))
+    };
+    let first = line("Read: orders.sql", cx);
+    assert!(first.is_some());
+    doing_row("Find it", Some("Run the tests"), &mut fake, cx);
+    assert_eq!(line("Run the tests", cx), first);
+    assert_eq!(line("Read: orders.sql", cx), None);
+    doing_row("Find it", None, &mut fake, cx);
+    assert_eq!(cx.debug_bounds("work seen"), first.map(|(_, seen)| seen));
+    // The list may still have it for a moment when the window already knows that it has ended.
+    doing_row("Find it", Some("Run the tests"), &mut fake, cx);
+    work.running = false;
+    fake.works.insert("a1".into(), work);
+    a_moment(&mut fake, cx);
+    assert!(shows(cx, "ended"));
+    assert_eq!(line("Run the tests", cx), None);
 }
 
 /// Without an id, with an older service, and when the service does not know it.

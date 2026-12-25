@@ -95,6 +95,36 @@ fn background_work_says_its_kind(cx: &mut TestAppContext) {
     }
 }
 
+/// It changes every few seconds: it is read after the words of the row, which stay the same, and
+/// nothing says it by itself.
+#[gpui::test]
+fn what_a_sub_agent_does_now_is_read_and_not_called_out(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    let work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    fake.works.insert("a1".into(), work);
+    let label = "Find the tables, sub-agent of Agent, runs in the background";
+    let mut look = |doing: &str, cx: &mut VisualTestContext| {
+        let child = Child { doing: Some(doing.into()), ..child.clone() };
+        fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+        fake.show(cx);
+        let said = Said::now(&shell, cx);
+        let row = said.nodes().find(|n| n["aria"]["label"] == label).unwrap_or_else(|| panic!("{}", said.all()));
+        assert_eq!(row["aria"]["description"], doing);
+        let called_out = |n: &&Value| n["aria"]["role"] == "Status";
+        assert!(!said.nodes().filter(called_out).any(|n| Said::label(n).contains(doing)), "{}", said.all());
+        said
+    };
+    look("Read: orders.sql", cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    let said = look("Run the tests", cx);
+    assert!(said.nodes().any(|n| n["aria"]["label"] == "Run the tests"), "in the window: {}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+}
+
 #[gpui::test]
 fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
