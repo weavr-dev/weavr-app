@@ -3,7 +3,6 @@
 pub mod asked;
 pub mod calls;
 pub mod design;
-pub mod finished;
 pub mod gallery;
 pub mod keymap;
 pub mod launch;

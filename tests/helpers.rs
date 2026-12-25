@@ -10,13 +10,13 @@ use support::*;
 use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Shell, now_ms};
-use weavr_app_model::finished::STAYS;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
+use weavr_app_model::settings::Settings;
 use weavr_app_model::share::What;
 use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
-use weavr_types::{Child, Kind, SessionState};
+use weavr_types::{Child, HELPER_STAYS as STAYS, Kind, SessionId, SessionState};
 
 const DOCS: &str = if cfg!(windows) { "C:\\code\\docs" } else { "/code/docs" };
 
@@ -297,6 +297,23 @@ fn what_failed_or_is_kept_or_was_started_by_hand_stays(cx: &mut TestAppContext) 
     assert_eq!(listed(&shell, cx), left);
 }
 
+/// It is still in the list who started what runs.
+#[gpui::test]
+fn one_whose_own_helper_still_runs_stays(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    fake.look.sessions.push(SessionView { started_by: Some(id(5)), ..session(6, "below", API) });
+    fake.show(cx);
+    later(3 * SECOND, &mut fake, cx);
+    ended(&mut fake, 5, cx);
+    later(2 * STAYS, &mut fake, cx);
+    let checker = |cx: &mut VisualTestContext| listed(&shell, cx).contains(&"> (checker)".into());
+    assert!(checker(cx));
+    ended(&mut fake, 6, cx);
+    later(STAYS + SECOND, &mut fake, cx);
+    later(SECOND, &mut fake, cx);
+    assert!(!checker(cx));
+}
+
 /// The time begins when the person looks at something else.
 #[gpui::test]
 fn one_that_a_person_looks_at_stays_as_long(cx: &mut TestAppContext) {
@@ -448,6 +465,79 @@ fn one_that_a_person_started_again_stays(cx: &mut TestAppContext) {
     assert_eq!(listed(&shell, cx)[..3], ["shop-api", "api", "> (writer)"]);
 }
 
+/// "api" started these, and all of them have a tab. Each: its number and name, with what code it ended,
+/// and how many seconds before the app is opened.
+fn opened_after<'a>(
+    ends: &[(u8, &str, i32, i64)],
+    pinned: &[u8],
+    front: Option<usize>,
+    cx: &'a mut TestAppContext,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let settings = Settings { pinned: pinned.iter().map(|n| id(*n)).collect(), ..Settings::default() };
+    at_work_with(settings, cx, |fake| {
+        for (n, name, code, ago) in ends {
+            let layout = &mut fake.layouts[0].1;
+            let pane = layout.new_tab(*name);
+            layout.assign(pane, SessionId::parse(&id(*n)).unwrap());
+            let one = SessionView {
+                state: SessionState::Exited,
+                exit_code: Some(*code),
+                started_by: Some(id(1)),
+                ended_at_ms: Some(now_ms() - ago * 1000),
+                ..session(*n, name, API)
+            };
+            // The service still has its last screen.
+            fake.look.sessions.push(one.clone());
+            fake.ended.push(one);
+        }
+        fake.layouts[0].1.active_tab = front.unwrap_or(0);
+    })
+}
+
+/// `session-10` H-9: the time counts from the end that the service wrote down, not from when this
+/// window was opened.
+#[gpui::test]
+fn one_that_finished_long_ago_is_gone_when_the_app_is_opened(cx: &mut TestAppContext) {
+    let all = [(4, "old", 0, 3600), (5, "new", 0, 10), (6, "pinned", 0, 3600), (7, "failed", 3, 3600)];
+    let (mut fake, shell, cx) = opened_after(&all, &[6], None, cx);
+    fake.run(cx);
+    let with_new = ["pinned", "(pinned)", "shop-api", "api", "> (new)", "> (failed)", "tests", "shop-web", "cart"];
+    assert_eq!(listed(&shell, cx), with_new);
+    assert_eq!(tabs(&fake, API), [vec![id(1), id(2)], vec![id(5)], vec![id(6)], vec![id(7)]]);
+    later(18 * SECOND, &mut fake, cx);
+    assert_eq!(listed(&shell, cx), with_new, "a person still sees that it is done");
+    later(3 * SECOND, &mut fake, cx);
+    let mut left = with_new.to_vec();
+    left.retain(|one| *one != "> (new)");
+    assert_eq!(listed(&shell, cx), left);
+
+    // What is not pinned any more has all of its time, whenever it ended.
+    shell.update_in(cx, |s, window, cx| s.turn_pin(&id(6), window, cx));
+    later(STAYS - SECOND, &mut fake, cx);
+    assert!(listed(&shell, cx).contains(&"> (pinned)".into()));
+    later(2 * SECOND, &mut fake, cx);
+    assert!(!listed(&shell, cx).contains(&"> (pinned)".into()));
+}
+
+/// Its tab was in front when the app was closed, or "Undo closing" brings it back: a person sees it.
+#[gpui::test]
+fn one_that_finished_long_ago_stays_while_a_person_looks_at_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = opened_after(&[(4, "old", 0, 3600), (5, "older", 0, 7200)], &[], Some(1), cx);
+    let is_there = |n, cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.has_a_tab(&id(n)));
+    later(2 * STAYS, &mut fake, cx);
+    assert!(is_there(4, cx) && !is_there(5, cx));
+    shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+    fake.run(cx);
+    later(2 * STAYS, &mut fake, cx);
+    assert!(is_there(5, cx) && !is_there(4, cx), "the one that was in front had its time");
+    shell.update_in(cx, |s, window, cx| s.go_to(&id(1), window, cx));
+    fake.run(cx);
+    later(STAYS - SECOND, &mut fake, cx);
+    assert!(is_there(5, cx), "all of it, from then on");
+    later(2 * SECOND, &mut fake, cx);
+    assert!(!is_there(5, cx));
+}
+
 // ---- what became of it, and the button in its row (weavr-app#54) ----
 
 fn sees(cx: &mut VisualTestContext, selector: &str) -> bool {
@@ -491,7 +581,14 @@ fn a_helper_that_failed_says_so_and_since_when(cx: &mut TestAppContext) {
     assert!(sees(cx, "cut failed, code 3 · 4 min"));
 }
 
-/// The service does not say when: nothing is said that this window cannot know.
+/// The service knows when it ended, also before this window was opened.
+#[gpui::test]
+fn one_that_had_ended_before_says_since_when(cx: &mut TestAppContext) {
+    let (_, _, cx) = opened_after(&[(4, "failed", 3, 2 * 3600)], &[], None, cx);
+    assert!(sees(cx, "cut failed, code 3 · 2 h"));
+}
+
+/// An older service does not say when: nothing is said that this window cannot know.
 #[gpui::test]
 fn one_that_had_ended_before_says_no_time(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = at_work_after(cx, |fake| {

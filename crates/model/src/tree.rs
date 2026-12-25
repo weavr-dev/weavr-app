@@ -84,6 +84,8 @@ pub struct Ended {
     pub tab: Option<usize>,
     pub place: Option<usize>,
     pub started_ms: i64,
+    /// When it ended, as the service wrote it down; `None`: it does not say.
+    pub ended_ms: Option<i64>,
     /// It ended with the service, not by itself.
     pub left: bool,
     /// With what code its program ended, if that is known.

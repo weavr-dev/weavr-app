@@ -475,7 +475,7 @@ impl Shell {
             "done" => "sign-done",
             _ => "sign-quiet",
         };
-        let since = self.ended_at(&ended.id, cx).filter(|_| !ended.left);
+        let since = self.ended_at(&ended, cx).filter(|_| !ended.left);
         let word = since.map_or(word.clone(), |since| format!("{word} · {}", ago(since, now_ms(), cx)).into());
         let place = place_beside(ended.pinned_from.as_ref(), ended.runs_in.as_deref());
         let starter = self.starter_words(ended.starter.as_deref(), ended.depth, cx);

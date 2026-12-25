@@ -1,13 +1,13 @@
-//! Helpers that finished leave the list by themselves, each with its tab; the model says which and
-//! when. The service still has their last screens, so "Undo closing" brings them back.
+//! Helpers that finished leave the list by themselves, each with its tab; `weavr-types` says which
+//! and when, for every surface alike. The service still has their last screens, so "Undo closing"
+//! brings them back.
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Task, Window};
-use weavr_app_model::finished::{Finished, Leaving, may_leave};
 use weavr_app_model::panes;
 use weavr_app_model::tree::Ended;
-use weavr_types::SessionId;
+use weavr_types::{Finished, Leaving, SessionId};
 
 use super::shell::{Service, Shell, now_ms};
 
@@ -82,10 +82,13 @@ impl Shell {
         }
     }
 
-    /// When a program ended, on the clock of `now_ms`: when this window saw it. The service does not
-    /// say it, so of one that had ended before nothing is known.
-    pub fn ended_at(&self, id: &str, cx: &gpui::App) -> Option<i64> {
-        let ago = cx.background_executor().now().saturating_duration_since(*self.helpers.ends.get(id)?);
+    /// When a program ended, on the clock of `now_ms`. An older service does not say it: then when
+    /// this window saw it, and of one that had ended before nothing is known.
+    pub fn ended_at(&self, ended: &Ended, cx: &gpui::App) -> Option<i64> {
+        if ended.ended_ms.is_some() {
+            return ended.ended_ms;
+        }
+        let ago = cx.background_executor().now().saturating_duration_since(*self.helpers.ends.get(&ended.id)?);
         Some(now_ms() - i64::try_from(ago.as_millis()).unwrap_or_default())
     }
 
@@ -95,8 +98,10 @@ impl Shell {
         let ended = self.ended();
         let one = |t: &Ended| Finished {
             id: t.id.clone(),
-            // The service does not say it yet: the time begins when this window sees the end.
-            ended_ms: None,
+            starter: t.starter.clone(),
+            code: t.code,
+            left: t.left,
+            ended_ms: t.ended_ms,
             kept: self.is_pinned(&t.id) || self.looks_at(&t.id, window),
         };
         let all: Vec<_> = ended.iter().map(one).collect();
@@ -104,8 +109,13 @@ impl Shell {
         if !matches!(self.service, Service::Up) || self.overlay.is_some() || self.drag.is_some() {
             return Vec::new();
         }
-        let leaves = |t: &&Ended| !self.helpers.by_hand.contains(&t.id) && may_leave(t, &self.terminals, &ended);
-        ended.iter().filter(leaves).filter_map(|t| Some((self.helpers.leaving.at(&t.id)?, t.clone()))).collect()
+        let starters = || {
+            let running = self.terminals.iter().map(|t| &t.starter);
+            running.chain(ended.iter().map(|t| &t.starter)).filter_map(Option::as_deref)
+        };
+        let leaves = |one: &Finished| !self.helpers.by_hand.contains(&one.id) && one.may_leave(starters());
+        let leaving = ended.iter().zip(&all).filter(|(_, one)| leaves(one));
+        leaving.filter_map(|(t, one)| Some((self.helpers.leaving.at(&one.id)?, t.clone()))).collect()
     }
 
     /// It is in the open tab, or the keys of the list are on its row.
