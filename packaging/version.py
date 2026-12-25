@@ -2,10 +2,11 @@
 """The number of a release.
 
     python3 packaging/version.py next <number of the release before, or nothing>
+    python3 packaging/version.py last <numbers or tags of releases>
     python3 packaging/version.py set <number>
 
 `next` prints the number in Cargo.toml if that is higher than the one before, else the one before
-with its last part raised by one. `set` writes a number into Cargo.toml and Cargo.lock, for the
+with its last part raised by one. `last` prints the highest one. `set` writes a number into Cargo.toml and Cargo.lock, for the
 build of that release only: nothing commits it.
 """
 
@@ -31,6 +32,11 @@ def following(ours, before):
     return f"{major}.{minor}.{last + 1}"
 
 
+def highest(given_out):
+    """The last number: weavr.dev may not have the newest release yet."""
+    return max((number.removeprefix("app-") for number in given_out), key=parts)
+
+
 def in_lock(lock, names, number):
     """The lock file with that number for the packages `names` of this repository."""
     def one(block):
@@ -42,11 +48,13 @@ def in_lock(lock, names, number):
     return "[[package]]".join(one(block) for block in lock.split("[[package]]"))
 
 
-def main(todo, number=""):
+def main(todo, number="", *more):
     toml = pathlib.Path("Cargo.toml")
     text = toml.read_text(encoding="utf-8")
     if todo == "next":
         print(following(IN_TOML.search(text)[1], number))
+    elif todo == "last":
+        print(highest([number, *more]))
     elif todo == "set":
         number = ".".join(map(str, parts(number)))
         toml.write_text(IN_TOML.sub(f'version = "{number}"', text, count=1), encoding="utf-8", newline="\n")

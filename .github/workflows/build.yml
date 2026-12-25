@@ -1,5 +1,5 @@
 # Judges a pull request on Windows, macOS and Linux, and builds the release zip as an artifact of
-# the run. It publishes nothing.
+# the run. It publishes nothing: release.yml takes the zip of a run on main.
 #
 # The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
 # job that gets none within about a quarter of an hour is cancelled, and on 2026-12-25 only 5 of 12
@@ -225,10 +225,14 @@ jobs:
         if: runner.os == 'Windows'
         run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
 
-      # Higher than that of the app people have now (packaging/version.py). A pull request is no
-      # release and keeps the number of the source.
+      # Higher than that of the app people have now, and than that of a release weavr.dev does not
+      # have yet (packaging/version.py). A pull request is no release and keeps the number of the
+      # source.
       - name: The number of this release
         if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           python packaging/test-version.py
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -237,6 +241,9 @@ jobs:
               echo "::error::weavr.dev did not send the list of the last release but something else, most likely a page for browsers. Start this job again."
               exit 1
             }
+            released=$(gh release list --exclude-drafts --limit 30 --json tagName \
+              --jq '.[].tagName | select(test("^app-[0-9.]+$"))' | tr -d '\r')
+            last=$(python packaging/version.py last "$last" $released | tr -d '\r')
             python packaging/version.py set "$(python packaging/version.py next "$last" | tr -d '\r')"
           fi
 
