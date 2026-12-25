@@ -6,6 +6,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, ShapedLine, SharedString, TextAlign,
     TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, size,
 };
+use weavr_app_model::mac::{MAC, in_a_line};
 
 use super::keys::with_cmd;
 use super::style::{c, mono_font, theme, u, ui_font};
@@ -119,7 +120,8 @@ impl Field {
         }
         let m = ev.keystroke.modifiers;
         let selected = self.selected();
-        match (ev.keystroke.key.as_str(), m.control || with_cmd(ev).is_some()) {
+        let (key, by_word) = in_a_line(MAC, &ev.keystroke.key, m.alt, m.platform);
+        match (key, m.control || by_word || with_cmd(ev).is_some()) {
             ("left", false) if !m.shift && !selected.is_empty() => self.go(selected.start, false, cx),
             ("right", false) if !m.shift && !selected.is_empty() => self.go(selected.end, false, cx),
             ("left", false) => self.go(self.before(self.head), m.shift, cx),

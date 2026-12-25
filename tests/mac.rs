@@ -99,6 +99,10 @@ fn dragging_an_empty_place_of_the_bar_moves_the_window(cx: &mut TestAppContext) 
     cx.simulate_mouse_move(at(910.), Some(gpui::MouseButton::Left), none);
 }
 
+fn searched(shell: &Entity<Shell>, cx: &VisualTestContext) -> String {
+    shell.read_with(cx, |s, cx| s.find.as_ref().unwrap().1.read(cx).text().to_owned())
+}
+
 fn tabs(shell: &Entity<Shell>, cx: &VisualTestContext) -> usize {
     shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.tabs.len())
 }
@@ -197,6 +201,37 @@ fn control_c_and_v_are_the_programs_and_cmd_copies(cx: &mut TestAppContext) {
     select(cx);
     press(cx, "cmd-c");
     assert_eq!((fake.typed(1), copied(cx)), (String::new(), "orders".into()));
+}
+
+#[gpui::test]
+fn a_line_of_text_knows_the_keys_of_a_mac(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    press(cx, "cmd-f");
+    for (keys, expected) in [
+        ("cmd-left", "|one two three"),
+        ("alt-left", "one two |three"),
+        ("alt-left alt-left", "one |two three"),
+        ("cmd-left alt-right", "one| two three"),
+        ("cmd-left cmd-right", "one two three|"),
+        // With Shift what lies between is chosen, and typed over.
+        ("alt-shift-left", "one two |"),
+        ("cmd-shift-left", "|"),
+        ("cmd-left cmd-shift-right", "|"),
+        ("cmd-a", "|"),
+    ] {
+        press(cx, "cmd-a");
+        cx.simulate_input("one two three");
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input("|");
+        assert_eq!(searched(&shell, cx), expected, "{keys}");
+    }
+    press(cx, "cmd-a");
+    press(cx, "cmd-x");
+    assert_eq!(searched(&shell, cx), "");
+    press(cx, "cmd-v");
+    assert_eq!(searched(&shell, cx), "|");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "");
 }
 
 /// With Ctrl it is the right button there.

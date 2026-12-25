@@ -1,5 +1,5 @@
 use weavr_app_model::keymap::{Command, MAC_TABLE, MacCommand, Side, TABLE, mac_command};
-use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, option_types};
+use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, in_a_line, option_types};
 
 #[test]
 fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
@@ -68,6 +68,20 @@ fn a_mac_shows_the_keys_with_cmd_and_others_what_they_did() {
 fn no_key_is_given_twice_with_cmd() {
     let keys: std::collections::HashSet<_> = MAC_TABLE.iter().map(|(_, keys)| keys).collect();
     assert_eq!(keys.len(), MAC_TABLE.len());
+}
+
+/// `true`: as Ctrl does it elsewhere, by a word.
+#[test]
+fn option_goes_by_words_and_cmd_to_the_end_of_the_line_only_on_a_mac() {
+    for (key, end) in [("left", "home"), ("right", "end")] {
+        assert_eq!(in_a_line(true, key, true, false), (key, true));
+        assert_eq!(in_a_line(true, key, false, true), (end, false));
+        assert_eq!(in_a_line(true, key, false, false), (key, false));
+        for (option, cmd) in [(true, false), (false, true)] {
+            assert_eq!(in_a_line(false, key, option, cmd), (key, false));
+        }
+    }
+    assert_eq!(in_a_line(true, "a", false, true), ("a", false));
 }
 
 #[test]
