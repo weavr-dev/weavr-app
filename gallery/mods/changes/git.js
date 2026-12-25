@@ -1,34 +1,34 @@
 // What git is asked, and how its answers are read. No calls to Weavr here.
 //
 // git starts programs that a repository names in its own settings, and a repository may come from
-// anybody. So every question only reads, and switches these off:
-//   the watcher of files (core.fsmonitor), fetching what is missing (protocol.*), and the check of
-//   signatures (log.showSignature). Nothing is written, so no hook runs, and nobody looks into
-//   submodules, which have settings of their own.
+// anybody. So every question only reads: nothing is written or fetched, so that no hook runs and
+// nobody is called, and the watcher of files and the check of signatures are off. Nobody looks into
+// submodules, which have settings of their own.
 // One is left that cannot be switched off without knowing its name: a filter, which git runs to
 // compare files. `settings` asks for these first, and a repository with its own is not compared.
-const CAREFUL = [
-  "--no-optional-locks",
-  "--no-pager",
-  "-c", "core.fsmonitor=false",
-  ...["", "ext.", "file.", "git.", "http.", "https.", "ssh."].flatMap((name) => ["-c", `protocol.${name}allow=never`]),
-];
+const CAREFUL = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false"];
+// A git before 2.45 does not know this one. It ends with this code then.
+const NO_FETCH = "--no-lazy-fetch";
+export const UNKNOWN = 129;
 /** So many commits are asked for; there may be more. */
 export const MOST = 50;
 
-export const ASK = {
-  settings: [...CAREFUL, "config", "--show-scope", "--name-only", "-z", "--get-regexp", "^(filter\\.|lfs\\.extension\\.|remote\\..*\\.url$)"],
-  files: [...CAREFUL, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"],
-  commits: [...CAREFUL, "log", "--no-show-signature", "--format=%h %s", "-n", String(MOST), "HEAD", "--not", "--remotes", "--"],
+const ASK = {
+  settings: ["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^(filter\\.|lfs\\.extension\\.|extensions\\.partialclone$|remote\\..*\\.(url|promisor|partialclonefilter)$)"],
+  files: ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"],
+  commits: ["log", "--no-show-signature", "--format=%h %s", "-n", String(MOST), "HEAD", "--not", "--remotes", "--"],
 };
+export const question = (what, isOld) => [...(isOld ? [] : [NO_FETCH]), ...CAREFUL, ...ASK[what]];
 
-/** Whether there is a server, and whether the repository names filters of its own. */
+/** Whether there is a server, whether pieces are left there until somebody needs them, and whether
+ * the repository names filters of its own. */
 export function readSettings(out) {
-  const found = { remote: false, filters: false };
+  const found = { remote: false, partial: false, filters: false };
   const parts = out.split("\0");
   for (let at = 0; at + 1 < parts.length; at += 2) {
     const [scope, name] = [parts[at], parts[at + 1]];
-    if (name.startsWith("remote.")) found.remote = true;
+    if (/^(remote|extensions)\..*(promisor|partialclone|partialclonefilter)$/.test(name)) found.partial = true;
+    else if (name.startsWith("remote.")) found.remote = true;
     // What the person or their computer chose runs in every repository anyway.
     else if (scope !== "global" && scope !== "system") found.filters = true;
   }

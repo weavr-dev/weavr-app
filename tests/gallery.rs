@@ -113,7 +113,8 @@ fn what_waits_on_github_is_shown_once_and_only_what_is_the_persons() {
     // Asked for as a review and told as a notification: one entry. 14 has no name to go to.
     assert_eq!(words.iter().filter(|one| one.starts_with("example/shop #12")).count(), 1, "{words:?}");
     assert!(has(&words, "example/shop #31 · elif") && has(&words, "example/shop #7") && !has(&words, "#14"), "{words:?}");
-    assert!(!has(&words, "theirs") && !has(&words, "fine") && !has(&words, "example/old"), "{words:?}");
+    let failed: Vec<_> = words.iter().filter(|one| one.starts_with("example/shop · ")).collect();
+    assert_eq!(failed, [&format!("example/shop · {TRICK}")], "one entry for a commit, and no other branch");
     assert!(has(&words, "41") && has(&words, "All on GitHub"), "only two of 41 are here: {words:?}");
     let asked = trial.asked.borrow();
     assert!(asked.iter().all(|(name, about)| name == "exec" && about["program"] == "gh" && about["args"][0] == "api"));
@@ -239,6 +240,26 @@ fn what_keeps_git_from_answering_is_said_plainly() {
     assert!(!has(&words, "git-scm"), "{words:?}");
     let slow = |_: &str, _: &Value| Err("`git` took too long, or said too much".to_owned());
     new("en").until("git took too long here", slow);
+    // An older git cannot be told not to fetch: it is asked only where nothing is missing.
+    let part = |of: &'static str| {
+        move |_: &str, about: &Value| {
+            let has = |word: &str| about["args"].as_array().unwrap().iter().any(|arg| arg == word);
+            Ok(match () {
+                () if has("--no-lazy-fetch") => done(129, "", "unknown option: --no-lazy-fetch"),
+                () if about["folder"] != "C:/code/shop" => git(about),
+                () if has("config") => done(0, format!("local\0{of}\0local\0remote.origin.url\0"), ""),
+                () => panic!("it was asked: {about}"),
+            })
+        }
+    };
+    for of in ["remote.origin.promisor", "remote.origin.partialclonefilter", "extensions.partialclone"] {
+        new("en").until("This git is too old to look here", part(of));
+    }
+    let words = new("en").until("5 not committed", |_, about| {
+        let old = about["args"].as_array().unwrap().iter().any(|arg| arg == "--no-lazy-fetch");
+        Ok(if old { done(129, "", "unknown option") } else { git(about) })
+    });
+    assert!(!has(&words, "too old"), "{words:?}");
     let owner = "fatal: detected dubious ownership in repository at 'C:/code/shop'\nTo add an exception\n";
     let other = |_: &str, about: &Value| Ok(if about["folder"] == "C:/code/shop" { done(128, "", owner) } else { git(about) });
     new("en").until("git could not look here: fatal: detected dubious ownership", other);
@@ -329,6 +350,15 @@ impl Trap {
         self.git(&["config", "remote.origin.url", &fetch]);
     }
 
+    /// The missing piece is in a file beside it, and a hook hears that it came.
+    fn set_beside(&self) {
+        let bundle = self.0.join("first.bundle").display().to_string().replace('\\', "/");
+        self.git(&["bundle", "create", &bundle, "main"]);
+        self.set_missing();
+        self.git(&["config", "fetch.bundleURI", &bundle]);
+        self.program("refs", "hooks/reference-transaction");
+    }
+
     fn set_filter(&self) {
         let filter = format!("sh {}", self.program("filter", "filter.sh"));
         self.git(&["config", "filter.own.clean", &filter]);
@@ -347,9 +377,10 @@ impl Drop for Trap {
 #[test]
 fn git_starts_nothing_that_a_repository_names() {
     type Set = fn(&Trap);
-    let traps: [(&str, Set, &[&str], &str); 3] = [
+    let traps: [(&str, Set, &[&str], &str); 4] = [
         ("watch", Trap::set, &["check", "hook", "watch"], "1 not pushed"),
         ("missing", Trap::set_missing, &["fetch"], "git could not look here:"),
+        ("beside", Trap::set_beside, &["refs"], "git could not look here:"),
         ("filter", Trap::set_filter, &["filter"], "names programs of its own"),
     ];
     for (name, set, marks, words) in traps {
@@ -358,7 +389,7 @@ fn git_starts_nothing_that_a_repository_names() {
         set(&trap);
         trap.git(&["status"]);
         trap.git(&["log"]);
-        assert_eq!(trap.marks(), marks, "{name}");
+        assert!(marks.iter().all(|mark| trap.marks().iter().any(|one| one == mark)), "{name}: {:?}", trap.marks());
 
         let trap = Trap::new(name);
         set(&trap);

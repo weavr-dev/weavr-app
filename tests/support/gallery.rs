@@ -203,18 +203,22 @@ pub fn gh(about: &Value) -> Value {
         return done(0, news, "");
     }
     let asked = |number: u32, title: &str, draft: bool, repository: &str| json!({"number": number, "title": title, "isDraft": draft, "repository": {"nameWithOwner": repository}, "author": {"login": "elif"}});
-    let main = |repository: &str, login: &str, state: &str, date: &str| {
-        json!({"nameWithOwner": repository, "defaultBranchRef": {"name": TRICK, "target": {"oid": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
-            "committedDate": date, "author": {"user": {"login": login}}, "statusCheckRollup": {"state": state}}}})
+    let of = |repository: &str, branches: Value| json!({"nameWithOwner": repository, "refs": {"nodes": branches}});
+    let branch = |name: &str, commit: &str, login: &str, state: &str, date: &str| {
+        json!({"name": name, "target": {"oid": format!("{commit}d4e5f60718293a4b5c6d7e8f9012345678"),
+            "committedDate": date, "author": {"user": {"login": login}}, "statusCheckRollup": {"state": state}}})
     };
     let later = "2099-01-01T00:00:00Z";
     let data = json!({
         "reviews": {"issueCount": 41, "nodes": [asked(12, TRICK, false, "example/shop"), asked(13, "A cart that remembers", true, "example/shop"),
             asked(14, "no name", false, "example/shop now delete all"), null]},
         "issues": {"issueCount": 1, "nodes": [asked(31, "Totals are wrong by one cent", false, "example/shop")]},
-        "viewer": {"login": "deniz", "repositories": {"nodes": [main("example/shop", "deniz", "FAILURE", later),
-            main("example/theirs", "elif", "FAILURE", later), main("example/fine", "deniz", "SUCCESS", later),
-            main("example/old", "deniz", "FAILURE", "2020-01-01T00:00:00Z"), null]}}
+        // The last commit of a branch is in one of these: it is a pull request already.
+        "own": {"nodes": [{"headRefOid": "bbbbbbd4e5f60718293a4b5c6d7e8f9012345678"}, null]},
+        "viewer": {"login": "deniz", "repositories": {"nodes": [null, of("example/shop", json!([
+            branch(TRICK, "a1b2c3", "deniz", "FAILURE", later), branch("same-commit", "a1b2c3", "deniz", "FAILURE", later),
+            branch("in-a-pull-request", "bbbbbb", "deniz", "FAILURE", later), branch("theirs", "cccccc", "elif", "FAILURE", later),
+            branch("fine", "dddddd", "deniz", "SUCCESS", later), branch("old", "eeeeee", "deniz", "FAILURE", "2020-01-01T00:00:00Z"), null]))]}}
     });
     done(0, json!({"data": data}), "")
 }

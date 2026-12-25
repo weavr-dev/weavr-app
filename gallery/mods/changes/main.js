@@ -1,9 +1,9 @@
 // What only this computer has: files nobody committed, commits nobody pushed.
-import { ASK, MOST, readCommits, readFiles, readSettings } from "./git.js";
+import { MOST, UNKNOWN, question, readCommits, readFiles, readSettings } from "./git.js";
 
 const WORDS = {
-  en: { calm: "Nothing is left lying around.", none: "No workspace yet.", first: "Asking git…", look: "Look now", looked: "Looked", now: "just now", min: "min ago", files: "not committed", commits: "not pushed", details: "What it is", go: "Go there", clean: "in order", without: "without git", detached: "no branch", gone: "Its branch was deleted on the server.", alone: "There is no server: this is the only copy.", filters: "This repository names programs of its own for git to run. They are not started, so its files were not compared.", noGit: "The program `git` is missing. Install it from git-scm.com.", slow: "git took too long here.", away: "This folder cannot be opened.", failed: "git could not look here:", more: "more", new: "new", deleted: "deleted", conflict: "conflict", changed: "changed" },
-  tr: { calm: "Ortada kalan bir şey yok.", none: "Henüz çalışma alanı yok.", first: "git'e soruluyor…", look: "Şimdi bak", looked: "Bakıldı:", now: "az önce", min: "dk önce", files: "commit edilmedi", commits: "gönderilmedi", details: "Neler olduğu", go: "Oraya git", clean: "düzenli", without: "git'siz", detached: "dal yok", gone: "Dalı sunucuda silinmiş.", alone: "Sunucusu yok: tek kopya bu.", filters: "Bu depo, git'in çalıştıracağı kendi programlarını belirtiyor. Onlar başlatılmadı, bu yüzden dosyaları karşılaştırılmadı.", noGit: "`git` programı yok. git-scm.com adresinden kur.", slow: "git burada çok uzun sürdü.", away: "Bu klasör açılamıyor.", failed: "git buraya bakamadı:", more: "tane daha", new: "yeni", deleted: "silindi", conflict: "çakışma", changed: "değişti" },
+  en: { calm: "Nothing is left lying around.", none: "No workspace yet.", first: "Asking git…", look: "Look now", looked: "Looked", now: "just now", min: "min ago", files: "not committed", commits: "not pushed", details: "What it is", go: "Go there", clean: "in order", without: "without git", detached: "no branch", gone: "Its branch was deleted on the server.", alone: "There is no server: this is the only copy.", filters: "This repository names programs of its own for git to run. They are not started, so its files were not compared.", noGit: "The program `git` is missing. Install it from git-scm.com.", slow: "git took too long here.", away: "This folder cannot be opened.", old: "This git is too old to look here without fetching. Version 2.45 can.", failed: "git could not look here:", more: "more", new: "new", deleted: "deleted", conflict: "conflict", changed: "changed" },
+  tr: { calm: "Ortada kalan bir şey yok.", none: "Henüz çalışma alanı yok.", first: "git'e soruluyor…", look: "Şimdi bak", looked: "Bakıldı:", now: "az önce", min: "dk önce", files: "commit edilmedi", commits: "gönderilmedi", details: "Neler olduğu", go: "Oraya git", clean: "düzenli", without: "git'siz", detached: "dal yok", gone: "Dalı sunucuda silinmiş.", alone: "Sunucusu yok: tek kopya bu.", filters: "Bu depo, git'in çalıştıracağı kendi programlarını belirtiyor. Onlar başlatılmadı, bu yüzden dosyaları karşılaştırılmadı.", noGit: "`git` programı yok. git-scm.com adresinden kur.", slow: "git burada çok uzun sürdü.", away: "Bu klasör açılamıyor.", old: "Bu git, sunucudan bir şey indirmeden buraya bakamayacak kadar eski. 2.45 sürümü bakabilir.", failed: "git buraya bakamadı:", more: "tane daha", new: "yeni", deleted: "silindi", conflict: "çakışma", changed: "değişti" },
 };
 const OFTEN = 300000;
 const AT_ONCE = 3;
@@ -17,6 +17,7 @@ const waits = new Set();
 let running = 0;
 let looked = 0;
 let open = null;
+let isOld = false;
 
 function places() {
   const all = new Map(weavr.workspaces().map((one) => [one.folder, one]));
@@ -26,13 +27,18 @@ function places() {
 }
 
 async function ask(folder) {
-  const git = (what) => weavr.exec("git", ASK[what], { folder });
+  const git = (what) => weavr.exec("git", question(what, isOld), { folder });
   const first = (text) => text.split("\n").find(Boolean) ?? "";
   try {
-    const settings = await git("settings");
+    let settings = await git("settings");
+    if (settings.code === UNKNOWN) {
+      isOld = true;
+      settings = await git("settings");
+    }
     // 1: there is none of them.
     if (settings.code > 1) return { failed: first(settings.err) };
-    const { remote, filters } = readSettings(settings.out);
+    const { remote, partial, filters } = readSettings(settings.out);
+    if (isOld && partial) return { old: true };
     const status = filters ? null : await git("files");
     if (status && status.code !== 0) return /not a git repository|git deposu değil/i.test(status.err) ? { without: true } : { failed: first(status.err) };
     const found = status ? readFiles(status.out) : { files: [], commit: true };
@@ -96,7 +102,7 @@ function details({ files, commits }) {
 
 function card({ name, folder }, found, here) {
   const isOpen = open === folder;
-  const { files = [], commits = [], branch, commit, gone, remote, filters, slow, failed, noGit } = found;
+  const { files = [], commits = [], branch, commit, gone, remote, filters, slow, failed, noGit, old } = found;
   const badge = (all, what, colour) => all.length > 0 && ui.badge(`${all.length}${what === "commits" && all.length === MOST ? "+" : ""} ${words()[what]}`, { colour });
   return ui.column(
     { gap: 5, pad: 10, back: "raised", border: "line", radius: 6 },
@@ -111,6 +117,7 @@ function card({ name, folder }, found, here) {
     files.length > 0 && !remote && note(words().alone),
     filters && note(words().filters),
     slow && note(words().slow, "warning"),
+    old && note(words().old, "warning"),
     noGit && note(words().away, "warning"),
     failed && note(`${words().failed} ${failed}`, "warning"),
     here.map((terminal) =>
@@ -137,7 +144,7 @@ weavr.view(() => {
   const answered = all.filter(([, found]) => found);
   const noGit = answered.length > 0 && answered.every(([, found]) => found.noGit);
   // Where git answered elsewhere, it is the folder that is missing.
-  const shows = (found) => lies(found) || found.filters || found.slow || found.failed || (found.noGit && !noGit);
+  const shows = (found) => lies(found) || found.filters || found.slow || found.failed || found.old || (found.noGit && !noGit);
   const shown = answered.filter(([, found]) => shows(found));
   const terminals = weavr.terminals();
   const calm = !all.length ? words().none : answered.length < all.length ? words().first : words().calm;

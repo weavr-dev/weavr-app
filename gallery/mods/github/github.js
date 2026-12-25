@@ -1,7 +1,7 @@
 // What GitHub is asked, and what waits for the person in its answers. No calls to Weavr here.
 const MOST = 30;
-/** A default branch that nobody touched for so long is no news. */
-const RECENT = 30 * 24 * 3600 * 1000;
+/** A branch that nobody touched for so long is no news. */
+const RECENT = 14 * 24 * 3600 * 1000;
 
 export function question() {
   const search = (name, words, facts) =>
@@ -10,8 +10,9 @@ export function question() {
   return `query {
     ${search("reviews", "is:pr is:open archived:false review-requested:@me sort:updated", `... on PullRequest { ${facts} isDraft }`)}
     ${search("issues", "is:issue is:open archived:false assignee:@me sort:updated", `... on Issue { ${facts} }`)}
-    viewer { login repositories(first: 15, isArchived: false, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
-      nodes { nameWithOwner defaultBranchRef { name target { ... on Commit { oid committedDate author { user { login } } statusCheckRollup { state } } } } } } } }`;
+    own: search(type: ISSUE, first: 100, query: "is:pr author:@me sort:updated") { nodes { ... on PullRequest { headRefOid } } }
+    viewer { login repositories(first: 10, isArchived: false, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
+      nodes { nameWithOwner refs(refPrefix: "refs/heads/", first: 100) { nodes { name target { ... on Commit { oid committedDate author { user { login } } statusCheckRollup { state } } } } } } } } }`;
 }
 
 export const NEWS = `notifications?per_page=${MOST}`;
@@ -32,12 +33,17 @@ export function readWaiting({ data }, now) {
           kind, repository, number, title: short(title), by: author?.login ?? null, draft: isDraft === true, address: page(repository, `${path}/${number}`),
         })),
     };
+  // One entry for a commit, and none for one that is in a pull request: "Pull requests" has those.
+  const seen = new Set((data?.own?.nodes ?? []).map((one) => one?.headRefOid));
   const failed = (data?.viewer?.repositories?.nodes ?? []).flatMap((one) => {
-    const { name, target } = one?.defaultBranchRef ?? {};
-    const state = target?.statusCheckRollup?.state;
-    const own = target?.author?.user?.login === data.viewer.login && now - Date.parse(target.committedDate) < RECENT;
-    if (!own || (state !== "FAILURE" && state !== "ERROR") || !good(one.nameWithOwner) || !/^[0-9a-f]{7,64}$/.test(target.oid)) return [];
-    return [{ kind: "failed", repository: one.nameWithOwner, branch: name, commit: target.oid.slice(0, 7), address: page(one.nameWithOwner, `commit/${target.oid}/checks`) }];
+    if (!good(one?.nameWithOwner)) return [];
+    return (one.refs?.nodes ?? []).flatMap((branch) => {
+      const { oid, committedDate, author, statusCheckRollup } = branch?.target ?? {};
+      const own = author?.user?.login === data.viewer.login && now - Date.parse(committedDate) < RECENT;
+      if (!own || !["FAILURE", "ERROR"].includes(statusCheckRollup?.state) || !/^[0-9a-f]{7,64}$/.test(oid) || seen.has(oid)) return [];
+      seen.add(oid);
+      return [{ kind: "failed", repository: one.nameWithOwner, branch: branch.name, commit: oid.slice(0, 7), address: page(one.nameWithOwner, `commit/${oid}/checks`) }];
+    });
   });
   return {
     reviews: found("review", data?.reviews, "pull") ?? null,
