@@ -107,6 +107,21 @@ impl Theme {
         })
     }
 
+    /// The circle of a person and the letter in it. The same name has the same colour everywhere,
+    /// and the letter can be read whatever the colours of a design are. Red stays for what failed.
+    pub fn circle(&self, name: &str) -> (u32, u32) {
+        let hash = name.to_lowercase().bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        let colour = self.ansi[2 + (hash ^ (hash >> 16)) as usize % 5];
+        let ground = mix(self.raised, colour, 0.18);
+        let best = if contrast(0, ground) > contrast(0xFFFFFF, ground) { 0 } else { 0xFFFFFF };
+        (ground, if contrast(colour, ground) >= 4.5 { colour } else { best })
+    }
+
+    /// Behind a message that names oneself, and behind the name in it.
+    pub fn called(&self) -> (u32, u32) {
+        (mix(self.raised, self.accent, 0.08), mix(self.raised, self.accent, 0.25))
+    }
+
     /// A colour of the 256 a program can name by number.
     pub fn indexed(&self, i: u8) -> u32 {
         match i {
@@ -119,6 +134,15 @@ impl Theme {
             232.. => (8 + (u32::from(i) - 232) * 10) * 0x01_0101,
         }
     }
+}
+
+/// `over` laid on `under`, so much of it.
+fn mix(under: u32, over: u32, much: f64) -> u32 {
+    let part = |shift: u32| {
+        let (a, b) = (f64::from((under >> shift) & 0xFF), f64::from((over >> shift) & 0xFF));
+        ((a + (b - a) * much).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
 }
 
 fn luminance(rgb: u32) -> f64 {

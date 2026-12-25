@@ -5521,6 +5521,7 @@ version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "weavr-client",
  "weavr-types",
 ]

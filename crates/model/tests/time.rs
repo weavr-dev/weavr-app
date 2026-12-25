@@ -16,3 +16,14 @@ fn what_is_no_time_is_none() {
         assert_eq!(from_iso(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn a_day_is_the_date_it_was_made_of() {
+    use weavr_app_model::time::{DAY, date, ms_of};
+    for days in (-200_000..200_000).step_by(17) {
+        let (year, month, day) = date(days);
+        assert_eq!(ms_of(year.into(), month.into(), day.into(), 0, 0), days * DAY, "{year}-{month}-{day}");
+        assert!((1..=12).contains(&month) && (1..=31).contains(&day));
+    }
+    assert_eq!((date(0), date(-1), date(11_016)), ((1970, 1, 1), (1969, 12, 31), (2000, 2, 29)));
+}

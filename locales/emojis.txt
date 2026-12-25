@@ -1,0 +1,360 @@
+# faces
+😀 | grinning | smile happy face | sırıtan yüz | gülümseme mutlu
+😃 | big smile | happy face joy | kocaman gülümseme | mutlu sevinç
+😄 | smiling eyes | smile happy laugh | gülen gözler | gülümseme mutlu
+😁 | beaming | grin smile teeth | dişlerini göstererek gülen | gülümseme mutlu sırıtma
+😆 | laughing | haha lol funny | kahkaha | gülme komik
+😅 | sweat smile | phew relief nervous | terleyerek gülen | ucuz atlatma rahatlama
+😂 | tears of joy | lol haha funny laugh | gülmekten ağlayan | komik kahkaha gülme
+🤣 | rolling on the floor | rofl lol haha laugh | yerlere yatan | komik kahkaha gülme
+🙂 | slight smile | smile fine ok | hafif gülümseme | tamam iyi
+🙃 | upside down | irony silly | baş aşağı | ironi şaka
+😉 | wink | joke hint | göz kırpma | şaka ima
+😊 | blush | smile shy happy | utangaç gülümseme | mutlu kızarma
+😇 | halo | angel innocent | melek | masum iyi
+🥰 | smiling with hearts | love adore | kalpli gülümseme | sevgi aşk
+😍 | heart eyes | love wow beautiful | kalp gözler | aşk bayıldım
+🤩 | star struck | wow amazing excited | yıldız gözler | harika heyecan
+😘 | blowing a kiss | kiss love | öpücük gönderen | öpme sevgi
+😋 | yummy | tasty delicious tongue | nefis | lezzetli dil yemek
+😛 | tongue out | silly joke | dil çıkaran | şaka
+😜 | winking tongue | silly crazy joke | göz kırpıp dil çıkaran | şaka deli
+🤪 | zany | crazy goofy silly | çılgın | deli şapşal
+🤓 | nerd | geek glasses study | gözlüklü | çalışkan inek
+😎 | cool | sunglasses | havalı | güneş gözlüğü
+🥳 | party face | celebrate birthday | parti yüzü | kutlama doğum günü
+🤗 | hug | thanks warm | sarılma | kucak teşekkür
+🤔 | thinking | hmm wonder question | düşünen | acaba merak soru
+🤨 | raised eyebrow | doubt suspicious really | kaş kaldıran | şüphe ciddi mi
+😐 | neutral | meh blank | ifadesiz | nötr
+😑 | no expression | meh annoyed | tepkisiz | bıkkın
+😶 | no mouth | silent speechless | ağızsız | sessiz suskun
+🤐 | zipped mouth | secret quiet silent | ağzı fermuarlı | sır sessiz
+🤫 | shush | quiet secret | sus | sessiz sır
+🤭 | hand over mouth | oops giggle | eliyle ağzını kapatan | hay aksi kıkırdama
+🙄 | rolling eyes | annoyed whatever | göz deviren | bıkkın
+😏 | smirk | sly | kurnaz gülüş | sinsi
+😬 | grimace | awkward oops | diş sıkan | gergin tuhaf
+😌 | relieved | calm peace | rahatlamış | huzur sakin
+😴 | sleeping | tired night zzz | uyuyan | uyku yorgun gece
+🥱 | yawn | tired bored | esneyen | uykulu sıkılmış
+😪 | sleepy | tired | uykulu | yorgun
+😷 | mask | ill sick doctor | maskeli | hasta doktor
+🤒 | thermometer | ill sick fever | ateşi çıkan | hasta termometre
+🤕 | bandage | hurt ill | başı sargılı | yaralı hasta
+🤯 | mind blown | wow shocked explode | aklı uçan | şok patlama
+😮 | open mouth | wow surprised | ağzı açık | vay şaşkın
+😲 | astonished | wow shocked | çok şaşkın | vay şok
+😳 | flushed | embarrassed surprised | yüzü kızaran | utanma şaşkın
+🥺 | pleading | please puppy eyes | yalvaran | lütfen
+😢 | crying | sad tear | ağlayan | üzgün gözyaşı
+😭 | sobbing | sad cry tears | hıçkırarak ağlayan | üzgün gözyaşı
+😞 | disappointed | sad | hayal kırıklığı | üzgün
+😔 | pensive | sad sorry | dalgın | üzgün pişman
+😕 | confused | unsure | kafası karışık | kararsız
+😟 | worried | concern | endişeli | kaygı merak
+😩 | weary | tired | bitkin | yorgun bezgin
+😤 | huffing | angry proud | burnundan soluyan | kızgın hırs
+😠 | angry | mad | kızgın | sinirli öfke
+😡 | furious | angry mad rage | öfkeli | kızgın sinirli
+🤬 | swearing | angry curse | küfreden | kızgın sinirli
+😱 | screaming | fear shocked horror | çığlık atan | korku şok
+😨 | fearful | scared afraid | korkmuş | korku
+😰 | cold sweat | nervous stress | soğuk ter döken | gergin stres
+🥵 | hot face | heat | sıcaktan bunalan | sıcak
+🥶 | cold face | freezing ice | donan | soğuk buz
+🤢 | nauseated | sick ill | midesi bulanan | hasta
+😵 | dizzy | knocked out | başı dönen | sersem
+🤖 | robot | bot agent machine | robot | bot ajan makine
+👻 | ghost | boo spooky | hayalet | korku
+💀 | skull | dead | kafatası | ölü
+👾 | alien monster | game bug | uzaylı canavar | oyun hata
+💩 | poop | mess | kaka | berbat
+# people
+👍 | thumbs up | yes ok good like agree | başparmak yukarı | evet tamam iyi beğeni onay
+👎 | thumbs down | no bad dislike | başparmak aşağı | hayır kötü
+👌 | ok hand | perfect fine good | tamam işareti | mükemmel iyi
+👏 | clapping | bravo well done applause | alkış | bravo tebrik aferin
+🙌 | raised hands | hooray celebrate | eller havada | yaşasın kutlama
+🙏 | folded hands | thanks please pray | birleşik eller | teşekkür lütfen dua
+🤝 | handshake | deal agree | el sıkışma | anlaşma
+👋 | waving hand | hello hi bye | el sallama | merhaba selam hoşça kal
+✌️ | victory hand | peace two | zafer işareti | barış iki
+🤞 | crossed fingers | luck hope | parmak çaprazlama | şans umut
+🤟 | love you gesture | hand | seni seviyorum işareti | el
+🤘 | horns | rock metal | rock işareti | metal
+🤙 | call me | phone hand | ara beni | telefon el
+👊 | fist bump | punch | yumruk | çak
+✊ | raised fist | power solidarity | kaldırılmış yumruk | güç dayanışma
+💪 | muscle | strong power | kas | güçlü kuvvet
+👉 | pointing right | this look | sağı gösteren | bu bak
+👈 | pointing left | this look | solu gösteren | bu bak
+👆 | pointing up | above this | yukarıyı gösteren | üst bu
+👇 | pointing down | below this | aşağıyı gösteren | alt bu
+☝️ | one finger up | note first | tek parmak | dikkat bir
+✋ | raised hand | stop wait | kaldırılmış el | dur bekle
+🖐️ | open hand | five stop | açık el | beş dur
+✍️ | writing hand | write note | yazan el | yazma not
+👀 | eyes | look see watching | gözler | bak görüyorum izleme
+🧠 | brain | smart think | beyin | akıl düşünme
+👂 | ear | listen hear | kulak | dinle duyma
+🤷 | shrug | dunno whatever | omuz silkme | bilmem
+🤦 | facepalm | oops doh | eliyle yüzünü kapatan | hay aksi
+🙋 | raising hand | me question | el kaldıran | ben soru
+🙇 | bowing | sorry thanks | eğilerek selamlayan | özür teşekkür
+💁 | information desk | help tip | bilgi veren | yardım
+🚶 | walking | walk away | yürüyen | yürüyüş
+🏃 | running | hurry fast late | koşan | acele hızlı geç
+💃 | dancing | dance party | dans eden | dans parti
+👥 | people | team group users | insanlar | ekip grup kullanıcı
+👤 | person | user | kişi | kullanıcı
+👶 | baby | child | bebek | çocuk
+🧙 | wizard | magic | büyücü | sihir
+🥷 | ninja | stealth fast | ninja | gizli hızlı
+# hearts
+❤️ | red heart | love thanks | kırmızı kalp | sevgi aşk
+🧡 | orange heart | love | turuncu kalp | sevgi
+💛 | yellow heart | love | sarı kalp | sevgi
+💚 | green heart | love | yeşil kalp | sevgi
+💙 | blue heart | love | mavi kalp | sevgi
+💜 | purple heart | love | mor kalp | sevgi
+🖤 | black heart | love | siyah kalp | sevgi
+🤍 | white heart | love | beyaz kalp | sevgi
+💔 | broken heart | sad | kırık kalp | üzgün
+💖 | sparkling heart | love | parlayan kalp | sevgi
+💕 | two hearts | love | iki kalp | sevgi
+💯 | hundred points | perfect 100 full | yüz puan | mükemmel 100 tam
+💥 | boom | explosion crash | patlama | bum çökme
+💫 | dizzy star | sparkle | dönen yıldız | parıltı
+💤 | zzz | sleep | zzz | uyku
+💬 | speech bubble | talk message comment | konuşma balonu | mesaj yorum sohbet
+💭 | thought bubble | think idea | düşünce balonu | fikir
+# nature
+🐶 | dog | pet animal | köpek | hayvan
+🐱 | cat | pet animal | kedi | hayvan
+🐭 | mouse | small animal | fare | hayvan küçük
+🐰 | rabbit | bunny animal | tavşan | hayvan
+🦊 | fox | animal | tilki | hayvan
+🐻 | bear | animal | ayı | hayvan
+🐼 | panda | animal | panda | hayvan
+🐯 | tiger | animal | kaplan | hayvan
+🦁 | lion | animal | aslan | hayvan
+🐮 | cow | animal | inek | hayvan süt
+🐷 | pig | animal | domuz | hayvan
+🐸 | frog | animal | kurbağa | hayvan
+🐵 | monkey | animal | maymun | hayvan
+🙈 | see no evil | monkey shy hide | görmedim | maymun utanma
+🙉 | hear no evil | monkey | duymadım | maymun
+🙊 | speak no evil | monkey secret oops | söylemem | maymun sır
+🐔 | chicken | animal | tavuk | hayvan
+🐧 | penguin | linux animal | penguen | linux hayvan
+🦉 | owl | night wise | baykuş | gece bilge
+🦄 | unicorn | magic | tek boynuzlu at | sihir
+🐝 | bee | busy insect | arı | çalışkan böcek
+🐛 | bug | caterpillar error insect | böcek | hata tırtıl
+🦋 | butterfly | insect | kelebek | böcek
+🐌 | snail | slow | salyangoz | yavaş
+🐢 | turtle | slow | kaplumbağa | yavaş
+🐍 | snake | python | yılan | python
+🐙 | octopus | animal sea | ahtapot | deniz
+🦀 | crab | rust sea | yengeç | rust deniz
+🐟 | fish | sea | balık | deniz
+🐳 | whale | docker sea | balina | docker deniz
+🦖 | dinosaur | old t-rex | dinozor | eski
+💐 | bouquet | flowers thanks | buket | çiçek teşekkür
+🌹 | rose | flower love | gül | çiçek aşk
+🌻 | sunflower | flower | ayçiçeği | çiçek
+🌱 | seedling | plant grow new | filiz | bitki büyüme yeni
+🌳 | tree | plant | ağaç | bitki
+🌵 | cactus | plant | kaktüs | bitki
+🍀 | four leaf clover | luck | dört yapraklı yonca | şans
+🍁 | maple leaf | autumn | akçaağaç yaprağı | sonbahar
+☀️ | sun | sunny weather | güneş | hava güneşli
+⛅ | sun behind cloud | weather | parçalı bulutlu | hava
+☁️ | cloud | weather server | bulut | hava sunucu
+🌧️ | rain | weather | yağmur | hava
+⚡ | lightning | fast power energy | şimşek | hızlı elektrik enerji
+❄️ | snowflake | cold winter | kar tanesi | soğuk kış
+⛄ | snowman | winter | kardan adam | kış
+🌈 | rainbow | weather | gökkuşağı | hava
+🌊 | wave | sea water | dalga | deniz su
+🔥 | fire | hot great lit | ateş | alev harika
+⭐ | star | favourite | yıldız | favori
+🌟 | glowing star | great | parlayan yıldız | harika
+✨ | sparkles | new magic clean | parıltı | yeni sihir temiz
+🌙 | moon | night | ay | gece
+🌍 | globe | world earth | dünya | küre
+# food
+☕ | coffee | tea break hot drink | kahve | çay mola içecek
+🍵 | tea | green drink | çay | içecek
+🥤 | soft drink | cola juice | soğuk içecek | kola meyve suyu
+🍺 | beer | drink | bira | içecek
+🍻 | cheers | beer celebrate | şerefe | bira kutlama
+🍷 | wine | drink | şarap | içecek
+🥂 | clinking glasses | cheers celebrate | kadeh tokuşturma | şerefe kutlama
+🧃 | juice box | drink | meyve suyu | içecek
+💧 | water drop | drink | su damlası | içecek
+🍞 | bread | food | ekmek | yemek
+🥐 | croissant | breakfast | kruvasan | kahvaltı
+🥯 | bagel | simit breakfast | simit | kahvaltı
+🧀 | cheese | food | peynir | yemek
+🥚 | egg | food | yumurta | yemek
+🥗 | salad | healthy food | salata | sağlıklı yemek
+🍕 | pizza | food | pizza | yemek
+🍔 | burger | hamburger food | hamburger | yemek
+🌭 | hot dog | food | sosisli | yemek
+🌮 | taco | food | tako | yemek
+🥙 | stuffed flatbread | doner kebab food | dürüm | döner kebap yemek
+🍝 | spaghetti | pasta food | makarna | spagetti yemek
+🍜 | noodles | soup ramen food | erişte | çorba yemek
+🍣 | sushi | food | suşi | yemek
+🍿 | popcorn | movie watching | patlamış mısır | film izleme
+🍎 | apple | fruit | elma | meyve
+🍌 | banana | fruit | muz | meyve
+🍓 | strawberry | fruit | çilek | meyve
+🍉 | watermelon | fruit | karpuz | meyve
+🍇 | grapes | fruit | üzüm | meyve
+🍋 | lemon | fruit sour | limon | meyve ekşi
+🍒 | cherries | fruit | kiraz | meyve
+🥑 | avocado | fruit | avokado | meyve
+🥕 | carrot | vegetable | havuç | sebze
+🌶️ | hot pepper | spicy | acı biber | baharat
+🍫 | chocolate | sweet | çikolata | tatlı
+🍪 | cookie | sweet biscuit | kurabiye | tatlı çerez
+🍩 | doughnut | sweet | donut | tatlı
+🍰 | cake slice | sweet dessert | pasta dilimi | tatlı
+🎂 | birthday cake | party celebrate | doğum günü pastası | kutlama parti
+🍦 | ice cream | sweet | dondurma | tatlı
+# doing
+🎉 | party popper | tada celebrate congratulations | konfeti | kutlama tebrik yaşasın
+🎊 | confetti ball | celebrate party | konfeti topu | kutlama parti
+🎈 | balloon | party birthday | balon | parti doğum günü
+🎁 | gift | present birthday | hediye | doğum günü
+🏆 | trophy | win prize first | kupa | kazanma ödül birinci
+🥇 | gold medal | first win | altın madalya | birinci kazanma
+🎯 | direct hit | target goal bullseye | tam isabet | hedef amaç
+🎮 | video game | play controller | video oyunu | oyun kumanda
+🎲 | dice | game chance | zar | oyun şans
+🧩 | puzzle piece | plugin mod | yapboz parçası | eklenti mod
+♟️ | chess pawn | game plan strategy | satranç piyonu | oyun plan strateji
+⚽ | football | soccer sport ball | futbol topu | spor maç
+🏀 | basketball | sport ball | basketbol | spor top
+🏐 | volleyball | sport ball | voleybol | spor top
+🎾 | tennis | sport ball | tenis | spor top
+🚴 | cycling | bike sport | bisiklet süren | spor
+🏊 | swimming | sport water | yüzen | spor su
+🏖️ | beach | holiday sea | plaj | tatil deniz
+⛺ | tent | camping holiday | çadır | kamp tatil
+🎵 | musical note | music song | nota | müzik şarkı
+🎸 | guitar | music rock | gitar | müzik
+🎧 | headphones | music focus | kulaklık | müzik odaklanma
+🎤 | microphone | sing talk | mikrofon | şarkı konuşma
+🎬 | clapper board | film movie video | klaket | film video
+🎨 | palette | art design colour | palet | sanat tasarım renk
+🚀 | rocket | launch release ship fast | roket | yayın sürüm hızlı
+✈️ | aeroplane | travel flight | uçak | seyahat uçuş
+🚗 | car | travel drive | araba | yol
+🚕 | taxi | car travel | taksi | araba yol
+🚌 | bus | travel | otobüs | yol
+🚆 | train | travel | tren | yol
+🚲 | bicycle | bike | bisiklet | yol
+⛵ | sailing boat | sea travel | yelkenli | deniz tekne
+🏠 | house | home | ev | yuva
+🏢 | office building | work company | ofis binası | iş şirket
+🏥 | hospital | ill doctor | hastane | hasta doktor
+🚧 | construction | work in progress | yapım aşamasında | inşaat çalışma sürüyor
+🚦 | traffic light | wait go | trafik ışığı | bekle geç
+🚨 | police light | alarm urgent incident | siren | alarm acil olay
+# things
+💻 | laptop | computer code work | dizüstü bilgisayar | kod iş
+🖥️ | desktop computer | screen monitor | masaüstü bilgisayar | ekran
+⌨️ | keyboard | type | klavye | yazma
+🖱️ | computer mouse | click | bilgisayar faresi | tıklama
+📱 | mobile phone | call app | cep telefonu | arama uygulama
+☎️ | telephone | call | telefon | arama
+🔋 | battery | power energy | pil | enerji şarj
+🔌 | plug | power connect | fiş | elektrik bağlantı
+💡 | light bulb | idea | ampul | fikir
+🔦 | torch | light search | el feneri | ışık arama
+💾 | floppy disk | save | disket | kaydet
+📦 | package | box release ship | paket | kutu sürüm
+📁 | folder | file directory | klasör | dosya dizin
+📄 | page | file document | sayfa | dosya belge
+📝 | memo | note write todo | not | yazma yapılacak
+✏️ | pencil | edit write | kurşun kalem | düzenle yazma
+📚 | books | read docs library | kitaplar | okuma belge kütüphane
+📖 | open book | read docs | açık kitap | okuma belge
+📌 | pushpin | pin important | raptiye | sabitle önemli
+📎 | paperclip | attach | ataş | ek
+✂️ | scissors | cut | makas | kes
+📅 | calendar | date plan | takvim | tarih plan
+📈 | chart going up | growth graph | yükselen grafik | büyüme artış
+📉 | chart going down | drop graph | düşen grafik | azalma
+📊 | bar chart | graph statistics | çubuk grafik | istatistik
+📷 | camera | photo picture | fotoğraf makinesi | resim
+📧 | e-mail | mail message | e-posta | posta mesaj
+📬 | mailbox | mail inbox | posta kutusu | gelen
+📣 | megaphone | announce news | megafon | duyuru haber
+🔔 | bell | notification reminder | zil | bildirim hatırlatma
+🔕 | bell off | quiet mute | sessiz zil | bildirim kapalı
+⏰ | alarm clock | time wake | çalar saat | zaman alarm
+⏳ | hourglass | wait time | kum saati | bekle zaman
+⌚ | watch | time clock | kol saati | zaman
+🔍 | magnifying glass | search find look | büyüteç | arama bul incele
+🔑 | key | access login | anahtar | giriş erişim
+🔒 | lock | closed safe secure | kilit | kapalı güvenli
+🔓 | open lock | unlocked | açık kilit | kilitsiz
+🔧 | wrench | fix repair tool | İngiliz anahtarı | onarım araç düzelt
+🔨 | hammer | build tool | çekiç | yapım araç
+🛠️ | tools | fix build repair | aletler | onarım yapım
+⚙️ | gear | settings | dişli | ayarlar
+🔗 | link | chain address | bağlantı | zincir adres
+🧪 | test tube | test experiment try | deney tüpü | test deneme
+🧹 | broom | clean up tidy | süpürge | temizlik toparlama
+🗑️ | wastebasket | delete rubbish | çöp kutusu | sil
+🛡️ | shield | safe protect security | kalkan | koruma güvenlik
+🧯 | fire extinguisher | incident urgent | yangın söndürücü | olay acil
+💰 | money bag | cost pay | para torbası | maliyet ödeme
+💳 | credit card | pay | kredi kartı | ödeme
+🛒 | shopping cart | shop buy | alışveriş sepeti | mağaza satın alma
+🏷️ | label | tag price | etiket | fiyat
+🎓 | graduation cap | learn school | mezuniyet kepi | öğrenme okul
+👑 | crown | king queen best | taç | kral kraliçe en iyi
+👓 | glasses | read see | gözlük | okuma
+# signs
+✅ | check mark | done yes ok finished | onay işareti | tamam bitti evet oldu
+☑️ | ticked box | done todo | işaretli kutu | tamam yapılacak
+✔️ | heavy check | done yes | onay | tamam evet
+❌ | cross mark | no wrong failed | çarpı işareti | hayır yanlış olmadı
+❓ | question mark | what why | soru işareti | ne neden
+❗ | exclamation mark | important attention | ünlem işareti | önemli dikkat
+‼️ | double exclamation | important attention | çift ünlem | önemli dikkat
+⚠️ | warning | careful attention | uyarı | dikkat
+⛔ | no entry | stop forbidden blocked | girilmez | dur yasak engelli
+🚫 | prohibited | no forbidden | yasak | hayır olmaz
+🛑 | stop sign | halt | dur işareti | durdur
+🆗 | ok button | fine | ok düğmesi | tamam
+🆕 | new button | new | new düğmesi | yeni
+🆘 | sos | help urgent | imdat | yardım acil sos
+ℹ️ | information | info about | bilgi | hakkında
+➕ | plus | add more | artı | ekle
+➖ | minus | remove less | eksi | çıkar
+➡️ | arrow right | next then | sağ ok | sonraki
+⬅️ | arrow left | back before | sol ok | geri önceki
+⬆️ | arrow up | above top | yukarı ok | üst
+⬇️ | arrow down | below bottom | aşağı ok | alt
+🔄 | arrows in a circle | refresh again sync | dönen oklar | yenile tekrar eşitle
+♻️ | recycling | reuse refactor | geri dönüşüm | yeniden kullanma
+▶️ | play | start go | oynat | başlat
+⏸️ | pause | wait | duraklat | bekle
+⏩ | fast forward | skip quick | ileri sar | atla hızlı
+🔴 | red circle | stop bad | kırmızı daire | dur kötü
+🟠 | orange circle | waiting | turuncu daire | bekliyor
+🟡 | yellow circle | waiting | sarı daire | bekliyor
+🟢 | green circle | go good running | yeşil daire | iyi çalışıyor
+🔵 | blue circle | info | mavi daire | bilgi
+⚪ | white circle | empty | beyaz daire | boş
+⚫ | black circle | dot | siyah daire | nokta
+🔝 | top arrow | best up | top oku | en iyi üst
+🏁 | chequered flag | finish end done | damalı bayrak | bitiş son
+🚩 | red flag | problem mark | kırmızı bayrak | sorun işaret
