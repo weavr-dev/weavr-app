@@ -892,7 +892,7 @@ fn fullest(id: &str, lang: Lang) -> Option<Shown> {
             let trial = new(nothing(), json!({"2020-01-01": day, "2020-01-02": day, "2020-01-03": day}));
             trial.until(word("Today", "Bugün"), yes);
             trial.press(word("The day before", "Önceki gün"));
-            trial.until("23", yes);
+            trial.until(word("2020-01-03", "03.01.2020"), yes);
             trial.press(word("The day before", "Önceki gün"));
             trial.until(word("2020-01-02", "02.01.2020"), yes);
             trial.view()

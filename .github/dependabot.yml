@@ -27,9 +27,8 @@ updates:
     # A bad version is usually found and withdrawn within days.
     cooldown:
       default-days: 7
-    groups:
-      crates:
-        update-types: [minor, patch]
+    # One pull request for each crate. Together in a group they fail as long as the update service
+    # cannot read a root package that is the workspace as well (dependabot/dependabot-core#17352).
     ignore:
       # GPUI is some twenty packages that ask for each other's exact version, and before version 1
       # every release may break. It moves as a whole, by hand, with a look at every window.
