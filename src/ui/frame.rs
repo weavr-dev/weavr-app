@@ -18,6 +18,7 @@ use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::keys::opens_links;
 use super::mac;
 use super::moving::Grip;
 use super::overlay::Overlay;
@@ -94,7 +95,7 @@ impl Render for Shell {
             }))
             .capture_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
-                let ctrl = ev.modifiers.control && this.overlay.is_none();
+                let ctrl = opens_links(&ev.modifiers) && this.overlay.is_none();
                 for (view, _) in this.views.values() {
                     view.update(cx, |view, cx| view.look_over(window.mouse_position(), ctrl, cx));
                 }

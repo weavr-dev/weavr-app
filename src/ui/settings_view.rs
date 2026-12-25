@@ -1,6 +1,7 @@
 //! Settings: every change is seen at once and kept. Team and remote access live here too.
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, svg};
 use weavr_app_model::keymap::{Command, Side, TABLE};
+use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::{Look, Settings};
 use weavr_app_model::text::Lang;
 use weavr_client::{LinkState, PairState, RemoteBrowser, Request, Response};
@@ -164,7 +165,7 @@ impl Shell {
     fn draw_keyboard(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div()
             .child(note(t(cx, "keyboard.note"), cx))
-            .child(note(t(cx, "keyboard.links"), cx))
+            .child(note(t(cx, if MAC { "keyboard.links_mac" } else { "keyboard.links" }), cx))
             .child(note(t(cx, "keyboard.more"), cx));
         for entry in TABLE.iter().filter(|e| !e.keys.is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
