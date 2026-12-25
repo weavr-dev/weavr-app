@@ -60,8 +60,10 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
     let key = k.key.as_str();
     match (m.control, m.shift, m.alt, key) {
         (true, true, false, "c") => return Press::Copy,
-        (true, false, false, "c") if has_selection => return Press::Copy,
-        (true, _, false, "v") | (false, true, false, "insert") => return Press::Paste,
+        // On a Mac Cmd does these, and Ctrl is the program's: Claude Code takes a picture with Ctrl+V.
+        (true, false, false, "c") if has_selection && !MAC => return Press::Copy,
+        (true, shift, false, "v") if shift || !MAC => return Press::Paste,
+        (false, true, false, "insert") => return Press::Paste,
         _ => {}
     }
     // xterm's modifier parameter: 1 + shift + 2*alt + 4*control.
@@ -188,7 +190,14 @@ mod tests {
     fn control_c_interrupts_unless_text_is_selected() {
         let c = down("c", None, Modifiers::control(), false);
         assert_eq!(press(&c, false, false), Press::Bytes(vec![3]));
-        assert_eq!(press(&c, false, true), Press::Copy);
+        assert_eq!(press(&c, false, true), if MAC { Press::Bytes(vec![3]) } else { Press::Copy });
+    }
+
+    #[test]
+    fn control_v_goes_to_the_program_on_a_mac_and_pastes_elsewhere() {
+        let v = |modifiers| press(&down("v", None, modifiers, false), false, false);
+        assert_eq!(v(Modifiers::control()), if MAC { Press::Bytes(vec![0x16]) } else { Press::Paste });
+        assert_eq!(v(Modifiers::control_shift()), Press::Paste);
     }
 
     #[test]

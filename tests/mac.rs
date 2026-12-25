@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
-use gpui::{ClipboardItem, TestAppContext};
+use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
 use support::*;
 use weavr_app::ui::mac;
 use weavr_app_model::keymap::Command;
@@ -94,4 +94,31 @@ fn dragging_an_empty_place_of_the_bar_moves_the_window(cx: &mut TestAppContext) 
     let (at, none) = (|x| gpui::point(gpui::px(x), gpui::px(40.)), gpui::Modifiers::default());
     cx.simulate_mouse_down(at(900.), gpui::MouseButton::Left, none);
     cx.simulate_mouse_move(at(910.), Some(gpui::MouseButton::Left), none);
+}
+
+#[gpui::test]
+fn control_c_and_v_are_the_programs_and_cmd_copies(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+    piece(&fake, 1, "orders\r\n");
+    cx.run_until_parked();
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    let (at, cell) = shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).place());
+    let select = |cx: &mut VisualTestContext| {
+        let there = at + gpui::point(cell.width * 2.5, cell.height * 0.5);
+        for click_count in [1, 2] {
+            let (button, position, modifiers) = (gpui::MouseButton::Left, there, gpui::Modifiers::default());
+            cx.simulate_event(gpui::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+            cx.simulate_event(gpui::MouseUpEvent { button, position, modifiers, click_count });
+        }
+    };
+    let copied = |cx: &VisualTestContext| cx.read_from_clipboard().and_then(|i| i.text()).unwrap();
+    fake.typed(1);
+    select(cx);
+    press(cx, "ctrl-c");
+    press(cx, "ctrl-v");
+    assert_eq!((fake.typed(1), copied(cx)), ("\x03\x16".into(), "before".into()));
+    select(cx);
+    press(cx, "cmd-c");
+    assert_eq!((fake.typed(1), copied(cx)), (String::new(), "orders".into()));
 }
