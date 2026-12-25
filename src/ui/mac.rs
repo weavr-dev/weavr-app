@@ -1,10 +1,12 @@
 //! What only a Mac has: the place of its window buttons, how its window is moved, and the menu with
 //! `Quit`.
-use gpui::{App, Div, Global, KeyBinding, Menu, MenuItem, MouseButton, Pixels, Point, actions, point, prelude::*, px};
-use weavr_app_model::keymap::{MAC_TABLE, MacCommand};
+use gpui::{
+    App, Context, Div, Global, KeyBinding, Menu, MenuItem, MouseButton, Pixels, Point, Window, actions, point, prelude::*, px,
+};
+use weavr_app_model::keymap::{Command, MAC_TABLE, MacCommand};
 use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, MAC};
 
-use super::shell::TITLE_HEIGHT;
+use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{Style, t};
 
 actions!(mac, [Quit]);
@@ -51,6 +53,22 @@ pub fn keeps_press<E: InteractiveElement + FluentBuilder>(button: E) -> E {
             cx.stop_propagation();
         })
     })
+}
+
+impl Shell {
+    /// `held`: the key is still down since an earlier press.
+    pub fn run_with_cmd(&mut self, command: Command, held: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            // Not by `run`: the settings, which name these keys, stay open.
+            Command::LargerText => self.grow_text(1, cx),
+            Command::SmallerText => self.grow_text(-1, cx),
+            // One tab for each press.
+            _ if held => {}
+            // What is in front goes, not the tab behind it.
+            Command::CloseTab if self.over_the_terminals().is_some() => self.leave_overlay(window, cx),
+            _ => self.run(command, window, cx),
+        }
+    }
 }
 
 /// Cmd+Q, and the menu it belongs to. Like closing the window it ends nothing: the terminals go on

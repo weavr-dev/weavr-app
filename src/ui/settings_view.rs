@@ -133,7 +133,7 @@ impl Shell {
         div()
             .child(setting("look.colours", "look.colours_hint", look, cx))
             .child(setting("look.language", "", lang, cx))
-            .child(setting("look.size", "look.size_hint", sizes, cx))
+            .child(setting("look.size", if MAC { "look.size_hint_mac" } else { "look.size_hint" }, sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
             .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
     }
@@ -167,11 +167,11 @@ impl Shell {
             .child(note(t(cx, "keyboard.note"), cx))
             .child(note(t(cx, if MAC { "keyboard.links_mac" } else { "keyboard.links" }), cx))
             .child(note(t(cx, "keyboard.more"), cx));
-        for entry in TABLE.iter().filter(|e| !e.keys.is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
+        for entry in TABLE.iter().filter(|e| !e.command.keys(MAC).is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
                 Command::GoToTab(_) => "Ctrl+1 – 9".to_owned(),
                 Command::Focus(Side::Left | Side::Right | Side::Up | Side::Down) | Command::Grow(_) => entry.command.shortcut(),
-                _ => entry.keys.join(", "),
+                _ => entry.command.keys(MAC).join(", "),
             };
             let row = div().min_h(u(28.)).py(u(4.)).flex().items_center().gap(u(12.));
             list = list.child(row.child(wrap(t(cx, entry.text)).flex_1()).child(small(cx).flex_none().child(keys)));

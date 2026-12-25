@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, div, point, prelude::*, px};
 use weavr_app_model::asked;
-use weavr_app_model::keymap::{Chord, Command, Side, command_for};
+use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::panes::{names_after_tab, shown_name};
 use weavr_app_model::share::Form;
@@ -18,6 +18,7 @@ use weavr_types::Tab;
 use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
 use super::going_on::GOES_ON;
+use super::keys::with_cmd;
 use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::Stops;
@@ -593,6 +594,10 @@ impl Shell {
             self.focus_terminal(window, cx);
             cx.stop_propagation();
             return;
+        }
+        if let Some(MacCommand::Run(command)) = with_cmd(ev) {
+            cx.stop_propagation();
+            return self.run_with_cmd(command, ev.is_held, window, cx);
         }
         let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
         let Some(command) = command_for(&chord, self.settings.f1) else { return };

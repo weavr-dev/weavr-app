@@ -1413,7 +1413,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
+    pub fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
         self.settings.grow_text(by);
         cx.global_mut::<Style>().text_size = self.settings.text_size;
         self.save_settings(cx);
