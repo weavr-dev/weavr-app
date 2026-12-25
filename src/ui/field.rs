@@ -181,7 +181,7 @@ impl Field {
         let t = theme(cx);
         let (shown, colour) =
             if self.text.is_empty() { (self.hint.clone(), t.muted) } else { (self.text.clone().into(), t.text) };
-        let font = if self.mono { mono_font(false, false) } else { ui_font(window.text_style().font_weight) };
+        let font = if self.mono { mono_font(false, false, cx) } else { ui_font(window.text_style().font_weight) };
         let run = |len: usize, marked: bool| TextRun {
             len,
             font: font.clone(),

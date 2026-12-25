@@ -19,7 +19,7 @@ fn packages() -> Vec<serde_json::Value> {
 fn only_the_two_contract_crates_of_the_core_are_used() {
     let packages = packages();
     let ours: BTreeSet<&str> = packages.iter().filter_map(|p| p["name"].as_str()).filter(|n| n.starts_with("weavr")).collect();
-    assert_eq!(ours, BTreeSet::from(["weavr-app", "weavr-app-model", "weavr-client", "weavr-types"]));
+    assert_eq!(ours, BTreeSet::from(["weavr-app", "weavr-app-model", "weavr-app-mods", "weavr-client", "weavr-types"]));
 }
 
 #[test]

@@ -29,6 +29,7 @@ use crate::folders;
 pub enum Page {
     Look,
     Terminals,
+    Mods,
     Alerts,
     Keyboard,
     Team,
@@ -173,6 +174,11 @@ pub enum Overlay {
     /// A title and lines with nothing to decide.
     Read(SharedString, Vec<SharedString>),
     Settings(Page),
+    /// What this mod may do, before it is turned on.
+    Permit(String),
+    RemoveMod(String),
+    /// The panel of a mod that has no place beside the terminals.
+    Mod(String),
 }
 
 impl Shell {
@@ -206,6 +212,8 @@ impl Shell {
             self.open_settings_page(Page::Team, window, cx);
         } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
             self.open_settings_page(Page::Updates, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_))) {
+            self.open_mods_page(window, cx);
         } else {
             self.close_overlay(window, cx);
         }
@@ -540,6 +548,7 @@ impl Shell {
         match page {
             Page::Team => self.load_team(window, cx),
             Page::Updates => self.load_updates(window, cx),
+            Page::Mods => self.load_mods(cx),
             _ => {}
         }
     }
@@ -560,6 +569,9 @@ impl Shell {
         }
         let m = ev.keystroke.modifiers;
         let plain = !m.control && !m.alt && !m.platform;
+        if plain && ev.keystroke.key == "enter" && !ev.is_held && self.enter_in_mod(window, cx) {
+            return cx.stop_propagation();
+        }
         let with_it = self.views.values().find(|(v, _)| v.read(cx).focus.is_focused(window)).filter(|_| self.overlay.is_none());
         let terminal_has_it = with_it.is_some();
         let has_ended = with_it.is_some_and(|(v, _)| v.read(cx).end().is_some());
@@ -599,7 +611,7 @@ impl Shell {
         let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
         let Some(command) = command_for(&chord, self.settings.f1) else { return };
         // While something is typed into a field these belong to it.
-        if self.overlay.is_some() && matches!(command, Command::Copy | Command::Paste) {
+        if (self.overlay.is_some() || self.in_a_mod_field(window, cx)) && matches!(command, Command::Copy | Command::Paste) {
             return;
         }
         cx.stop_propagation();
@@ -661,6 +673,9 @@ impl Shell {
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_))) {
             cx.global::<Stops>().page(key == "pagedown");
             cx.notify();
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.mods_key(key, window, cx) {
             return true;
         }
         match &self.overlay {

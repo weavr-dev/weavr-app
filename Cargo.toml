@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/model"]
+members = ["crates/model", "crates/mods"]
 exclude = ["core"]
 resolver = "3"
 
@@ -45,6 +45,7 @@ sys-locale = "0.3"
 tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 vt100 = "0.18"
 weavr-app-model = { path = "crates/model" }
+weavr-app-mods = { path = "crates/mods" }
 weavr-client.workspace = true
 weavr-types.workspace = true
 

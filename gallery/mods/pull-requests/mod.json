@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "pull-requests",
+  "name": {"en": "Pull requests", "tr": "Pull request'ler"},
+  "about": {
+    "en": "Your pull requests on GitHub, in all repositories. Tells you, or the agent that works there, when one is merged, reviewed or commented on.",
+    "tr": "GitHub'daki bütün depolarda pull request'lerin. Biri birleşince, incelenince ya da yorum gelince sana veya orada çalışan ajana haber verir."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 340},
+  "commands": [{"id": "look", "title": {"en": "Look now", "tr": "Şimdi bak"}}],
+  "permissions": {"terminals": true, "notify": true, "send": true, "run": ["gh"]},
+  "settings": [
+    {"id": "tell", "title": {"en": "Tell me", "tr": "Bana haber ver"}, "kind": "switch", "default": true},
+    {"id": "agent", "title": {"en": "Also tell the agent in the workspace named like the repository", "tr": "Depoyla aynı adlı çalışma alanındaki ajana da söyle"}, "kind": "switch", "default": false},
+    {"id": "also", "title": {"en": "Also every pull request of (owner or owner/repository)", "tr": "Şuradaki her pull request (hesap ya da hesap/depo)"}, "kind": "text", "default": ""}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "harbour",
+  "name": {"en": "Harbour", "tr": "Liman"},
+  "about": {"en": "Deep blue with room between the panes.", "tr": "Koyu mavi, bölmeler arasında boşluk."},
+  "version": "1.0.0",
+  "author": "Weavr",
+  "look": "dark",
+  "colours": {
+    "dark": {
+      "screen": "#0b1622", "base": "#0f1e2e", "raised": "#16283b", "select": "#1f364d", "chosen": "#27435f", "tab": "#0d1a28",
+      "line": "#1c3043", "border": "#5b7d9c", "text": "#e3edf6", "muted": "#9db4c9", "accent": "#5cc8ff", "on-fill": "#06121c"
+    }
+  },
+  "panes": {"gap": 8, "radius": 8}
+}

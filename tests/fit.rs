@@ -26,8 +26,8 @@ use weavr_types::{Continues, PaneId, SessionState, Stage};
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 8] =
-    [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+const PAGES: [Page; 9] =
+    [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
 const WINDOWS: [(&str, Open); 19] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
@@ -576,4 +576,82 @@ fn the_tab_in_front_keeps_its_name() {
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The page for mods with everything on it, the window that asks, a panel on every side, and the
+/// line for an agent. The mods are those of the app.
+#[test]
+fn mods_and_their_windows_have_the_room_they_need() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, width, height) in [(1., 1440., 900.), (1.25, 1000., 700.), (1., 640., 420.), (1.5, 640., 420.)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            let home = std::env::temp_dir().join(format!("weavr-fit-mods-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            look_at_mods(&mut room, size(px(width), px(height)), &home, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
+            cx.quit();
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(window_size);
+    cx.simulate_accessibility_activation();
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.open_mods(home, window, cx);
+    });
+    fake.stage(&[(1, "waiting"), (2, "working")]);
+    fake.show(cx);
+    room.look("terminals", cx);
+    let page = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    };
+    page(cx);
+    room.look("nothing brought in", cx);
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(None));
+    room.look("no gallery", cx);
+    let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(Some(list)));
+    room.look("the gallery", cx);
+    for one in weavr_app::mods::ours::OURS {
+        shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
+        cx.run_until_parked();
+        if !one.is_design {
+            room.look(&format!("may {} be turned on", one.id), cx);
+            // Not the one that would ask GitHub.
+            if one.id != "pull-requests" {
+                shell.update_in(cx, |s, _, cx| s.permit_mod(one.id, cx));
+            }
+        }
+        page(cx);
+        shell.update_in(cx, |s, _, cx| s.choose_mod(Some(one.id), cx));
+        room.look(&format!("the settings of {}", one.id), cx);
+    }
+    let begun = std::time::Instant::now();
+    while begun.elapsed().as_secs() < 10 && shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count() < 3)
+    {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        fake.run(cx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count()), 3);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("panels", cx);
+    let agent = id(2);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_overlay(Overlay::RemoveMod("to-do".into()), window, cx);
+        s.mods.ask_for_a_test("to-do", &agent, "Run the tests of the orders service and tell me which of them fail");
+    });
+    room.look("remove", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("a line for an agent", cx);
+    assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
 }

@@ -6,6 +6,7 @@ pub mod folders;
 pub mod last_screen;
 pub mod link;
 pub mod links;
+pub mod mods;
 pub mod program;
 pub mod shares;
 pub mod skill;
