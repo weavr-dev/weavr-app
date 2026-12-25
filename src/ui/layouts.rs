@@ -42,7 +42,7 @@ fn workspace(reply: Result<Response, String>) -> Result<Workspace, String> {
 
 fn open(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
     // A new project begins with the list of what can be started; ended programs stay readable.
-    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true, go_on }
+    Request::OpenWorkspace { path, cols: 100, rows: 30, empty: true, ended: true, go_on, unseen: false }
 }
 
 impl Shell {

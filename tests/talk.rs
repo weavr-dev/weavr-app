@@ -229,9 +229,13 @@ fn who_wrote_is_told_and_not_what(cx: &mut TestAppContext) {
     assert!(seen(cx, "words The password is swordfish"));
 }
 
+/// A service of contract 9 does not know messages yet; everything else is there with it (AC-9).
 #[gpui::test]
 fn it_is_said_why_nobody_can_be_written_to(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |fake| fake.log_in());
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        (fake.look.contract, fake.look.older) = (9, true);
+    });
     shell.update_in(cx, |s, window, cx| s.open_team(None, window, cx));
     fake.run(cx);
     shell.update_in(cx, |s, window, cx| s.show_room(Some("team_1".into()), window, cx));
