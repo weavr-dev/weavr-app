@@ -557,16 +557,17 @@ fn the_page_for_starting_something_is_in_the_middle_where_it_fits(cx: &mut TestA
     assert!((above - below).abs() < px(2.), "{above:?} {below:?}");
 }
 
+/// Low enough also where no agent is installed and the page is short.
 #[gpui::test]
 fn in_a_low_pane_it_begins_at_its_title_and_is_scrolled(cx: &mut TestAppContext) {
-    let (_, _, cx) = empty_tab(cx, 640., 250.);
+    let (_, _, cx) = empty_tab(cx, 640., 150.);
     let title = bounds(cx, "empty title");
     assert!(title.top() >= px(44.), "{title:?}");
-    assert!(bounds(cx, "button Close this pane").top() > px(250.), "it does not fit");
-    let middle = point(px(320.), px(150.));
+    assert!(bounds(cx, "button Close this pane").top() > px(150.), "it does not fit");
+    let middle = point(px(320.), px(100.));
     wheel(cx, middle, point(px(0.), px(-3000.)));
     let last = bounds(cx, "button Close this pane");
-    assert!(last.bottom() <= px(250.) && last.top() >= px(44.), "{last:?}");
+    assert!(last.bottom() <= px(150.) && last.top() >= px(44.), "{last:?}");
     wheel(cx, middle, point(px(0.), px(3000.)));
     assert_eq!(bounds(cx, "empty title"), title);
 }
