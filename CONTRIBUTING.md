@@ -28,8 +28,8 @@ If you are new here, a maintainer looks at the change first and then starts the 
 | Installer and uninstaller | Windows | `powershell -File packaging\windows\test-app.ps1` |
 | The release zip, with the licences of its parts | Windows | `cargo build --release` |
 
-The summary of a run names the tests that were left out on a system, and why. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried.
+The summary of a run says how many tests ran on each system and names those that were skipped. A few are compiled on Windows only, such as `tests/fit.rs`, which measures with its fonts. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried.
 
-`rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. On Linux the app compiles and its tests run, but it has no window there yet.
+`rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. On macOS and Linux run `cargo fetch --locked` once before the tests: `tests/standards.rs` looks at the packages of the Windows program, without the network. On Linux the app compiles and its tests run, but it has no window there yet.
 
 One test runs against a real core. It says that it was skipped unless `WEAVR_CORE` names a `weavr-core.exe`; it uses a folder of its own and never the Weavr you work with.
