@@ -255,4 +255,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          if jq -e 'any(.[]; .result == "cancelled")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::A job ended before it was done. If it never got a machine, as happens with Macs when GitHub is short of them, it is no fault of the change: a maintainer starts it again."
+          fi
           jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null
