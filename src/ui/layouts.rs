@@ -136,6 +136,16 @@ impl Shell {
 
     /// Takes over what the terminal interface may have changed meanwhile.
     pub fn look_at_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at_layout_and(window, cx, |_, _, _| {});
+    }
+
+    /// `then` comes only where the layout is now the one of the service.
+    pub fn look_at_layout_and(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
         let Some(open) = &self.open else { return };
         let (key, path) = (open.key.clone(), open.path.clone());
         let busy = |this: &Shell| this.stored.get(&key).is_some_and(|stored| stored.sending);
@@ -153,6 +163,7 @@ impl Shell {
             if changed && (found.revision > 0 || !this.shows_ended(cx)) {
                 this.show_layout(&found.path, found.layout, window, cx);
             }
+            then(this, window, cx);
         });
     }
 

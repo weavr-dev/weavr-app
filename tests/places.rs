@@ -11,7 +11,7 @@ use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
-use weavr_types::SessionId;
+use weavr_types::{SessionId, workspace_key};
 
 fn bounds(cx: &mut VisualTestContext, selector: &str) -> gpui::Bounds<Pixels> {
     cx.run_until_parked();
@@ -95,7 +95,7 @@ fn working_in_a_workspace_moves_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_places_of_the_service_are_kept(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |f| f.project("C:\\code\\Blog", tab_with(8), 1));
+    let (mut fake, shell, cx) = at_work_after(cx, |f| f.project(&folder("Blog"), tab_with(8), 1));
     assert_eq!(names(&shell, cx), ["Blog", "shop-api", "shop-web"]);
     fake.look.workspaces[1].place = Some(0);
     fake.look.workspaces[0].place = Some(1);
@@ -129,7 +129,7 @@ fn a_workspace_is_dragged_to_its_new_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_refused_move_goes_back(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    shell.update_in(cx, |s, window, cx| s.put_project("c:/code/shop-web", 0, window, cx));
+    shell.update_in(cx, |s, window, cx| s.put_project(&workspace_key(WEB.as_ref()), 0, window, cx));
     let held = fake.hold(|r| matches!(r, Request::OrderWorkspaces { .. }), cx);
     assert_eq!(names(&shell, cx), ["shop-web", "shop-api"], "at once");
     for one in held {
@@ -175,9 +175,9 @@ fn the_menu_and_the_keys_move_a_workspace(cx: &mut TestAppContext) {
 /// A folder that nobody opened has terminals but is not stored: it has no place to keep.
 #[gpui::test]
 fn only_stored_workspaces_are_named(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |f| f.look.sessions.push(session(9, "x", "C:\\code\\mail")));
+    let (mut fake, shell, cx) = at_work_after(cx, |f| f.look.sessions.push(session(9, "x", &folder("mail"))));
     assert_eq!(names(&shell, cx), ["mail", "shop-api", "shop-web"]);
-    shell.update_in(cx, |s, window, cx| s.put_project("c:/code/shop-web", 1, window, cx));
+    shell.update_in(cx, |s, window, cx| s.put_project(&workspace_key(WEB.as_ref()), 1, window, cx));
     fake.run(cx);
     assert_eq!(ordered(&fake), [[WEB, API]]);
 }
@@ -557,16 +557,17 @@ fn the_page_for_starting_something_is_in_the_middle_where_it_fits(cx: &mut TestA
     assert!((above - below).abs() < px(2.), "{above:?} {below:?}");
 }
 
+/// Low enough also where no agent is installed and the page is short.
 #[gpui::test]
 fn in_a_low_pane_it_begins_at_its_title_and_is_scrolled(cx: &mut TestAppContext) {
-    let (_, _, cx) = empty_tab(cx, 640., 250.);
+    let (_, _, cx) = empty_tab(cx, 640., 150.);
     let title = bounds(cx, "empty title");
     assert!(title.top() >= px(44.), "{title:?}");
-    assert!(bounds(cx, "button Close this pane").top() > px(250.), "it does not fit");
-    let middle = point(px(320.), px(150.));
+    assert!(bounds(cx, "button Close this pane").top() > px(150.), "it does not fit");
+    let middle = point(px(320.), px(100.));
     wheel(cx, middle, point(px(0.), px(-3000.)));
     let last = bounds(cx, "button Close this pane");
-    assert!(last.bottom() <= px(250.) && last.top() >= px(44.), "{last:?}");
+    assert!(last.bottom() <= px(150.) && last.top() >= px(44.), "{last:?}");
     wheel(cx, middle, point(px(0.), px(3000.)));
     assert_eq!(bounds(cx, "empty title"), title);
 }

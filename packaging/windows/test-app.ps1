@@ -118,6 +118,12 @@ try {
     $held = [IO.File]::Open("$dir\weavr-app.exe", "Open", "Read", "Read")
     try { Install-It } finally { $held.Close() }
     Check "an app that cannot be replaced stays" ((Test-Holds "weavr-app" "weavr-app 1.2.0") -and (Get-Entry) -eq "1.2.0" -and -not (Get-ChildItem $dir -Filter "*.new-*"))
+    # A computer that lets no new app start, as a virus scanner or a rule of a company does. The
+    # rule here is one of the folder; the service and the command got in before it.
+    $before = "function Copy-Item { Microsoft.PowerShell.Management\Copy-Item @args; if ([string]`$args -like '*weavr-app.new-*') { icacls.exe (Get-ChildItem '$dir' -Filter 'weavr-app.new-*').FullName /deny '*S-1-1-0:(X)' /Q | Out-Null } }"
+    Invoke-It ($common + @{ WEAVR_RELEASES_URL = "$base/releases" }) "$before; irm $base/app.ps1 | iex"
+    Check "an app Windows does not let start replaces none" ((Test-Holds "weavr-app" "weavr-app 1.2.0") -and (Get-Entry) -eq "1.2.0" -and -not (Get-ChildItem $dir -Filter "*.new-*"))
+    Check "and it is said what stopped it and what helps" ($said -match "weavr-app\.exe" -and $said -match "antivirus|vir\S+s program" -and $said.Replace("`r`n", "").Contains($dir) -and $said -notmatch "\{0\}|\\u0")
     Get-ChildItem $dir -Filter "weavr-app.old-*.exe" | Remove-Item -Force -ErrorAction SilentlyContinue
     Rename-Item "$dir\weavr-app.exe" "weavr-app.old-9.exe"
     Write-App "1.3.0" ("0" * 64)

@@ -1,4 +1,5 @@
-# Tests the app and builds the release zip as an artifact of the run. It publishes nothing.
+# Judges a pull request on Windows, macOS and Linux, and builds the release zip as an artifact of
+# the run. It publishes nothing.
 name: build
 
 on:
@@ -7,71 +8,210 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push takes the place of the older run of the same pull request. Runs on main all finish:
+# they fill the caches and build what is released.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
-  # No separate runtime to install. For every step, so that nothing is built twice.
-  RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
+defaults:
+  run:
+    # On every system the same one, and a pipe fails when a part of it does.
+    shell: bash
+
 jobs:
-  windows:
-    runs-on: ${{ github.actor == vars.WINDOWS_RUNNER_FOR && vars.WINDOWS_RUNNER || 'windows-latest' }}
-    defaults:
-      run:
-        shell: bash
+  quick:
+    name: format, title and commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commits of the pull request are read below.
+          fetch-depth: 0
 
-      - name: What was built last time
-        if: runner.environment != 'github-hosted' && runner.os == 'Windows'
+      # Not started again by an edit (`types: edited`): every correction of the description would end
+      # a run and ask a maintainer for another yes.
+      - name: Title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
-          mkdir -p "$WEAVR_CACHE/build/app"
-          touch "$WEAVR_CACHE/build/app"
-          MSYS_NO_PATHCONV=1 cmd /c mklink /J target "$(cygpath -w "$WEAVR_CACHE/build/app")"
+          if ! grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert)(\([^()]+\))?!?: [^ ]' <<< "$TITLE"; then
+            echo "::error::The title of the pull request has to be a Conventional Commit, such as 'fix(ui): the list keeps its place'. Edit the title, then close the pull request and open it again: that starts the checks anew."
+            exit 1
+          fi
 
-      - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
-
-      - name: Format and lints
+      # HEAD is the pull request merged into main: its first parent is main, the second is the pull request.
+      - name: Commits
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: |
-          cargo fmt --check -p weavr-app -p weavr-app-model
-          cargo clippy --workspace --all-targets --locked -- -D warnings
+          wrong=
+          for commit in $(git rev-list HEAD^1..HEAD^2); do
+            if git show -s --format=%B "$commit" | grep -qiE '^[^[:alnum:]]*(co-authored-by:|generated with)'; then
+              wrong="$wrong $(git rev-parse --short "$commit")"
+            fi
+          done
+          if [ -n "$wrong" ]; then
+            echo "::error::These commits carry a 'Co-authored-by:' or 'Generated with' line:$wrong. Take the line out ('git commit --amend', or 'git rebase -i main' for an older one) and push again with --force-with-lease."
+            exit 1
+          fi
 
-      # The test against a real core says that it was skipped: there is no core here.
+      - name: Rust, in the version of rust-toolchain.toml
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: rustup toolchain install --no-self-update
+
+      # Every package of this workspace, also one that is added later. Not core/: that is a copy.
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: |
+          members=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | "-p", .name')
+          cargo fmt --check $members || {
+            echo "::error::Run 'cargo fmt' for the files above and push again."
+            exit 1
+          }
+
+  dependencies:
+    name: licences and known vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # deny.toml says what is allowed, and why.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          arguments: --locked
+
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      # Whoever opened the pull request sees all systems at once.
+      fail-fast: false
+      matrix:
+        include:
+          # By their exact names: another machine behind the same name must not turn a pull request red.
+          - name: windows
+            machine: windows-2025
+            # No separate runtime to install. For every step, so that nothing is built twice.
+            rustflags: -C target-feature=+crt-static
+          - name: macos
+            machine: macos-15
+          # Here the app is built without X11 and Wayland, so it has no window on Linux yet. What it
+          # decides and draws is tested all the same: the tests bring a window system of their own.
+          - name: linux
+            machine: ubuntu-24.04
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust, in the version of rust-toolchain.toml
+        timeout-minutes: 5
+        run: rustup toolchain install --no-self-update
+
+      # Only main writes the cache. One of a pull request would be seen by nobody else and push out this one.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # By itself, so that a mirror that hangs is seen in minutes. For all systems: tests/standards.rs
+      # looks at what the Windows program is made of, wherever it runs, and without the network.
+      - name: Download the packages
+        id: packages
+        timeout-minutes: 5
+        run: cargo fetch --locked
+
+      - name: Lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # All of them, also after one that failed and after a lint: one run should say everything.
       - name: Tests
-        run: cargo test --workspace --locked
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee tests.log
 
-      # With the install.ps1 that weavr.dev has now, as app.ps1 uses it.
+      # The tests against a real core say that they were skipped: there is no core here.
+      - name: What was tested
+        if: ${{ !cancelled() && hashFiles('tests.log') != '' }}
+        run: |
+          {
+            echo "### Tests on $RUNNER_OS"
+            awk '/^test result:/ { ok += $4; bad += $6; out += $8 }
+                 END { printf "%d passed, %d failed, %d left out\n\n", ok, bad, out }' tests.log
+            grep -E '^test .* \.\.\. (FAILED|ignored)|^SKIPPED:' tests.log | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # As a person builds it, without what only the tests need. On Windows the release below is that.
+      # The commit is the one GitHub made of main and the pull request together.
+      - name: The program starts and names its build
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --locked
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          said=$(target/debug/weavr-app --version | tr -d '\r')
+          echo "$said"
+          [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
+
+      # From here on Windows only: the installer and the release. In one job with the tests on
+      # purpose: the zip is there only when they passed.
+
+      # With the install.ps1 that weavr.dev has now, as app.ps1 uses it. weavr.dev sometimes answers
+      # build machines with a page for browsers.
+      - name: weavr.dev's installer
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: |
+          curl -fsSL --retry 5 --max-time 30 https://weavr.dev/install.ps1 -o install.ps1 && grep -q WEAVR_INSTALL_DIR install.ps1 || {
+            echo "::error::weavr.dev did not send its install.ps1, so the installer cannot be tested now. This is no fault of the change; a maintainer starts this job again."
+            exit 1
+          }
+
       - name: Installer
+        if: runner.os == 'Windows'
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-app.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-app.ps1 -Installer install.ps1
 
       - name: Licences of what is built in
+        if: runner.os == 'Windows'
         run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
 
       # Higher than that of the app people have now (packaging/version.py). A pull request is no
       # release and keeps the number of the source.
       - name: The number of this release
+        if: runner.os == 'Windows'
         run: |
           python packaging/test-version.py
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             curl -fsS --retry 5 "https://weavr.dev/releases/app/latest.json?v=$GITHUB_RUN_ID" -o before.json
-            last=$(python -c 'import json;print(json.load(open("before.json"))["version"])' | tr -d '\r')
+            last=$(python -c 'import json;print(json.load(open("before.json"))["version"])' | tr -d '\r') || {
+              echo "::error::weavr.dev did not send the list of the last release but something else, most likely a page for browsers. Start this job again."
+              exit 1
+            }
             python packaging/version.py set "$(python packaging/version.py next "$last" | tr -d '\r')"
           fi
 
       - name: Release build
+        if: runner.os == 'Windows'
         env:
           WEAVR_NOTICES: ${{ github.workspace }}/THIRD-PARTY.txt
         run: cargo build --release --locked
 
       - name: The program names its build, through a pipe and without a window
+        if: runner.os == 'Windows'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           said=$(timeout 20 target/release/weavr-app.exe --version | tr -d '\r')
@@ -79,9 +219,11 @@ jobs:
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
       - name: The program carries the licences of its parts
+        if: runner.os == 'Windows'
         run: grep -c "Their licences are below" target/release/weavr-app.exe
 
       - name: Release zip
+        if: runner.os == 'Windows'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           name="weavr-app-$version-windows-x86_64.zip"
@@ -93,8 +235,27 @@ jobs:
           cp packaging/windows/uninstall.ps1 out/app-uninstall.ps1
           ls -l out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
         with:
           name: weavr-app-windows
           path: out/
           if-no-files-found: error
+
+  # The one check that a pull request needs. It is red unless every job above succeeded, so a
+  # system can be added or taken away here without touching the settings of the repository.
+  checks:
+    if: always()
+    needs: [quick, dependencies, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          if jq -e 'any(.[]; .result == "cancelled")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::A job ended before it was done. If it never got a machine, as happens with Macs when GitHub is short of them, it is no fault of the change: a maintainer starts it again."
+          fi
+          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null

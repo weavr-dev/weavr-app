@@ -19,12 +19,27 @@ pub fn file_beside(settings: &Path) -> PathBuf {
     settings.with_file_name(format!("{name}-unsent.json"))
 }
 
-/// Never half a file: another one takes its place.
+/// Never half a file: another one takes its place. A virus scanner or a search index may hold
+/// either of them for a moment after it was written; that is waited for, shorter than is seen.
 pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let new = file.with_extension("new");
     file.parent().map(std::fs::create_dir_all).transpose()?;
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, file)
+    let replace = || std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file));
+    let mut done = replace();
+    for wait in [5, 10, 20, 40, 60] {
+        if !matches!(&done, Err(e) if held_by_another(e)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        done = replace();
+    }
+    done.inspect_err(|_| drop(std::fs::remove_file(&new)))
+}
+
+/// Access denied, or a sharing violation.
+fn held_by_another(e: &std::io::Error) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    e.kind() == std::io::ErrorKind::PermissionDenied || cfg!(windows) && e.raw_os_error() == Some(SHARING_VIOLATION)
 }
 
 impl Shell {

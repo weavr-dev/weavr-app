@@ -29,6 +29,7 @@ use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
 use super::field::Field;
+use super::going_on::runs_in;
 use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
@@ -130,6 +131,10 @@ pub struct Shell {
     /// Places where a program is being started, by project; without a pane it is a project that
     /// has none yet. A second click does not start a second one there.
     starting: HashSet<(String, Option<PaneId>)>,
+    /// Terminals the service was asked for and has not answered yet: they get their place then.
+    pub asked_to_start: usize,
+    /// Soon those that were started elsewhere get a tab.
+    pub placing: Option<gpui::Task<()>>,
     /// What was started again in the place of what ended.
     pub again: HashMap<String, SessionId>,
     /// The question that was answered last, as it was then: a second click is not another answer.
@@ -383,6 +388,8 @@ impl Shell {
             code: None,
             open: None,
             starting: HashSet::new(),
+            asked_to_start: 0,
+            placing: None,
             again: HashMap::new(),
             decided: None,
             opening: None,
@@ -547,6 +554,7 @@ impl Shell {
         self.type_lines(cx);
         self.tell_mods(cx);
         self.place_unseen(window, cx);
+        self.place_started_soon(window, cx);
         self.look_for_skill(cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
@@ -580,8 +588,8 @@ impl Shell {
                 name: s.alias.clone(),
                 project: workspace_key(s.listed_in()),
                 folder: s.listed_in().to_owned(),
-                runs_in: s.home.as_ref().map(|_| s.workspace.clone()),
-                starter: s.started_by.clone(),
+                runs_in: runs_in(s),
+                starter: self.starter_of(s),
                 depth: 0,
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
@@ -1050,6 +1058,7 @@ impl Shell {
         }
         self.offer_to_go_on();
         self.place_unseen(window, cx);
+        self.place_started(window, cx);
         self.arrange(window, cx);
         if goes {
             self.focus_terminal(window, cx);
@@ -1308,7 +1317,9 @@ impl Shell {
             return;
         }
         let typed = self.typed();
+        self.asked_to_start += 1;
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            this.asked_to_start -= 1;
             let mut held = this.held(window, cx);
             // Somebody who typed on meanwhile is in the middle of a line.
             let goes = front && this.typed() == typed;
