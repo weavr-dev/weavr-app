@@ -39,7 +39,18 @@ pub const PROTOCOL: u32 = 1;
 /// 9: `unseen` in [`Request::OpenWorkspace`].
 ///
 /// 10: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
-pub const CONTRACT: u32 = 10;
+///
+/// 11: [`Response::SharedLive`] to a [`Request::Grant`] of a live terminal.
+///
+/// 12: `watching` in a [`RemoteStatus`]. A window sends [`Request::ShowsSign`] only to a service
+/// that says who watches: without it the window would stand for a sign that it cannot show.
+///
+/// 13: `shared` in a [`RemoteStatus`].
+///
+/// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
+///
+/// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
+pub const CONTRACT: u32 = 15;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +301,12 @@ pub enum Request {
     TalkRead {
         room: String,
     },
+    /// The names of all team commands that teammates may see now (`conversation-5`); none takes
+    /// them all back. The service keeps them and tells teammates by itself. A person's;
+    /// [`Response::Saved`].
+    TalkCommands {
+        names: Vec<String>,
+    },
     /// Who may reach this computer from a browser (`remote-1`), and who does now. A new code
     /// and turning remote access on are a person's (OQ-19), the rest is not.
     RemoteStatus {},
@@ -307,9 +324,6 @@ pub enum Request {
     /// window counts until the connection ends, which anything else said on it does too. An
     /// interface keeps another one for its requests, and says it again to a service that started
     /// anew. A person's: a program started from a session is told so and does not count.
-    ///
-    /// No surface relies on it yet, so [`CONTRACT`] stays: whoever is refused, also with
-    /// `unsupported_request` by a service from before it, does not count.
     ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
@@ -412,6 +426,9 @@ pub enum Request {
     TeamRemove {
         team: String,
         member: String,
+        /// Whose sharings end here at once; without it those of everybody on the team.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
     },
     TeamLeave {
         team: String,
@@ -473,6 +490,18 @@ pub struct TalkList {
     /// The oldest first; `None`: as at the revision the surface has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messages: Option<Vec<TalkView>>,
+    /// The team commands that teammates show, by account; there when `messages` are. `None`
+    /// beside them: the service is from before the names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<ShownCommands>>,
+}
+
+/// The names of the team commands that one teammate shows, on all their computers together: each
+/// once, whatever its capital letters, in the order of the alphabet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownCommands {
+    pub account: String,
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,6 +745,14 @@ pub enum Response {
         offer: u64,
         expires_in_secs: u32,
     },
+    /// A terminal is shared live with one person (`remote-2`).
+    SharedLive {
+        /// As [`Request::Grant`] is answered for the other capabilities.
+        grant: serde_json::Value,
+        /// For that person's browser, once. The owner tells it to them.
+        code: PairCode,
+        expires_in_secs: u32,
+    },
     /// Remote access was turned off; every browser is cut.
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
@@ -885,6 +922,61 @@ pub struct RemoteStatus {
     /// ring then.
     #[serde(default)]
     pub last_arrival: i64,
+    /// Teammates who are connected to a terminal that is shared live (`remote-2` R-7), each
+    /// sharing once: who may type first, then the longest connected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watching: Vec<RemoteWatching>,
+    /// Every terminal of this computer that is shared live, whether somebody is there or not, and
+    /// for a minute also one whose sharing ended; the one that was shared first comes first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<RemoteShared>,
+}
+
+/// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteShared {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    /// Whether the teammate may type.
+    pub types: bool,
+    /// When it was shared.
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
+    /// What came of its code.
+    pub code: PairState,
+    /// When the code was used. From then on that browser may come back without one.
+    pub used_at_ms: Option<i64>,
+    /// How often the teammate came; a higher number than before rings. Who was away for less
+    /// than a minute did not come anew.
+    pub visits: u32,
+    /// Whether they are connected now.
+    pub here: bool,
+    /// When they were connected last.
+    pub last_here_ms: Option<i64>,
+    /// Whether they typed there.
+    pub typed: bool,
+    /// The sign names them: they are connected, or were until a moment ago.
+    pub on_sign: bool,
+    /// The sharing is over.
+    pub ended: bool,
+}
+
+/// A teammate who sees one terminal of this computer now, and may type in it if it was shared so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWatching {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    pub types: bool,
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
 }
 
 /// A browser that is connected now.
@@ -1046,6 +1138,27 @@ mod tests {
             serde_json::json!(read(&agent))["background"],
             agent["background"]
         );
+    }
+
+    /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
+    #[test]
+    fn the_names_of_commands_go_to_the_service_and_come_with_the_messages() {
+        let told = r#"{"type":"TalkCommands","names":["review"]}"#;
+        let request: Request = serde_json::from_str(told).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), told);
+
+        let mut said = serde_json::json!({"revision": 7, "messages": []});
+        for commands in [
+            None,
+            Some(serde_json::json!([])),
+            Some(serde_json::json!([{"account": "acc_elif", "names": ["review"]}])),
+        ] {
+            if let Some(commands) = commands {
+                said["commands"] = commands;
+            }
+            let list: TalkList = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
     }
 
     /// `session-10`, H-9: a service from before it leaves the time out, and so does a newer one

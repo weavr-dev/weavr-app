@@ -323,7 +323,7 @@ impl Fake {
         };
         let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
         let messages = Some(messages.iter().enumerate().map(one).collect());
-        self.look.talk = Some(TalkList { revision, carried: Some(true), messages });
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands: None });
     }
 
     /// Answers until nothing is asked any more.
