@@ -49,11 +49,11 @@ impl Shell {
         chosen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let runs = t(cx, "tree.child");
         let name = work.child.name.clone().map(SharedString::from);
-        let said = [name.clone(), kind_words(&work, cx), Some(runs.clone())];
+        let said = [name.clone(), kind_words(&work, cx), Some(t(cx, "tree.child"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        let name = name.unwrap_or(runs);
+        // As its window calls it.
+        let name = name.unwrap_or_else(|| t(cx, "work.title"));
         let doing = doing(&work.child);
         // On one line, of which the title takes what it needs. What has too little room left goes
         // below it, where nobody sees it.

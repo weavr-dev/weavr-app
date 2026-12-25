@@ -30,7 +30,10 @@ use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
-use weavr_types::{Child, Continues, Kind, PaneId, SessionState, Stage, Work};
+use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
+
+/// The size of small words beside that of the others.
+const SMALL: f32 = 12. / 13.;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
@@ -89,7 +92,8 @@ const WINDOWS: [(&str, Open); 20] = [
     }),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
     ("background work", |s, window, cx| {
-        let child = Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into()));
+        let child =
+            Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into())) };
         let of = Background { terminal: id(1), agent: Some("Claude Code".into()), depth: 0, child };
         let work = Work { kind: Kind::Subagent, name: None, about: Some("Which tables?".into()), rows: vec![], running: true };
         s.open_overlay(Overlay::Work(Looked::new(of, &work)), window, cx)
@@ -131,7 +135,9 @@ impl Room {
                 if b.right() > inside.right() + px(0.5) || b.size.width <= px(0.) {
                     self.tell(place, &format!("{how} {key} leaves it by {:?}", b.right() - inside.right()));
                 }
-                let needs = self.width(&text, cx);
+                // Small words stand in a lower line and are a little narrower than what is measured.
+                let small = b.size.height <= px(16.) * self.scale;
+                let needs = self.width(&text, cx) * if small { SMALL } else { 1. };
                 if how == "cut" && needs > b.size.width + px(1.) {
                     self.tell(place, &format!("{key} is cut: {needs:?} in {:?}", b.size.width));
                 }
@@ -293,6 +299,82 @@ fn the_narrowest_column_has_room_for_its_words() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// What an agent started stands below it, further to the right: background work, and terminals that
+/// ended. What became of them can be read, and of what a sub-agent does only what has room is shown.
+#[test]
+fn the_rows_below_an_agent_have_room_for_their_words() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale) in [(Lang::En, 1.), (Lang::En, 1.5), (Lang::Tr, 1.), (Lang::Tr, 1.5)] {
+        for column in [Some(1), None, Some(480)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_below_an_agent(&mut room, column, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("column {column:?}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_below_an_agent(room: &mut Room, column: Option<u16>, cx: &mut TestAppContext) {
+    let (lang, scale, place) = (room.lang, room.scale, "below an agent");
+    let ends = [(4, "checker", Some(3)), (5, "importer", None)];
+    let (mut fake, shell, cx) = at_work_as(lang, cx, |fake| {
+        for (n, name, code) in ends {
+            let layout = &mut fake.layouts[0].1;
+            let pane = layout.new_tab(name);
+            layout.assign(pane, SessionId::parse(&id(n)).unwrap());
+            fake.ended.push(SessionView {
+                state: SessionState::Exited,
+                exit_code: code,
+                started_by: Some(id(1)),
+                ended_at_ms: Some(now_ms() - 250_000),
+                ..session(n, name, API)
+            });
+        }
+    });
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    cx.simulate_accessibility_activation();
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    shell.update(cx, |s, _| s.settings.column_width = column);
+    fake.stage(&[(1, "working")]);
+    let agent = |title: &str, doing: &str| Child { doing: Some(doing.into()), ..Child::new(Kind::Subagent, Some(title.into())) };
+    let (short, long) = ("Refunds", "Find every table that has refunds in it, and who writes to them");
+    let doing = ["Read: orders.sql", "Run every test of the refunds and of the orders, one after the other"];
+    let work = vec![agent(short, doing[0]), agent(long, doing[1]), Child::new(Kind::Task, None)];
+    fake.look.agents.as_mut().unwrap()[0].background = Some(work);
+    fake.show(cx);
+    room.look(place, cx);
+
+    let texts = Texts::new(lang);
+    let since = texts.with("tree.minutes", &[("n", "4")]);
+    for (n, became) in [(4, texts.with("tree.failed", &[("code", "3")])), (5, texts.get("tree.ended").to_owned())] {
+        // For how long can be cut off where a person made the column that narrow.
+        let words = format!("{became} · {since}");
+        let least = if column == Some(1) { &became } else { &words };
+        let needs = room.width(least, cx) * SMALL;
+        let row = cx.debug_bounds(format!("row {}", id(n)).leak()).unwrap();
+        match cx.debug_bounds(format!("cut {words}").leak()) {
+            Some(b) if b.size.width + px(1.) >= needs && b.right() <= row.right() => {}
+            found => room.tell(place, &format!("`{least}` needs {needs:?}, has {found:?}")),
+        }
+    }
+    for (title, doing) in [short, long].into_iter().zip(doing) {
+        let find = |what: &str, cx: &mut VisualTestContext| cx.debug_bounds(format!("{what} {title}").leak()).unwrap();
+        let (row, name) = (find("work", cx), find("cut", cx));
+        let now = cx.debug_bounds(format!("cut {doing}").leak()).unwrap();
+        let shown = now.top() < name.bottom();
+        let has_room = now.left() > name.right() && now.right() <= row.right() && now.size.width >= px(39.) * scale;
+        if name.right() > row.right() || row.size.height != px(22.) * scale || (shown && !has_room) {
+            room.tell(place, &format!("{title}: {name:?}, {now:?} in {row:?}"));
+        }
+        if title == short && (!shown || name.size.width + px(1.) < room.width(title, cx) * SMALL) {
+            room.tell(place, &format!("not all of a short title, or not what it does: {name:?}, {now:?}"));
+        }
+    }
+}
+
 /// The window that says why there is no other: its size is fixed, so all of it is seen at once.
 fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
     let folder = std::path::PathBuf::from("C:/Users/Elif Yildirim/AppData/Local/weavr/weavr/data".replace('/', "\\"));
@@ -352,6 +434,11 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         problem: None,
         app: Some("1.0.4+ddddddd".into()),
     };
+    // The window of background work says what the list has of it, too.
+    let doing = "Run every test of the refunds and of the orders, one after the other";
+    let child = Child { id: Some("a1".into()), doing: Some(doing.into()), ..Child::new(Kind::Subagent, Some("Refunds".into())) };
+    fake.stage(&[(1, "idle")]);
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child, Child::new(Kind::Task, None)]);
     fake.show(cx);
     shell.update(cx, |s, cx| {
         s.start_again = Some(std::rc::Rc::new(|| false));
@@ -411,6 +498,14 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         shell.update_in(cx, open);
         fake.run(cx);
         room.look(name, cx);
+        if name == "background work" {
+            let (now, over) = (cx.debug_bounds(format!("now {doing}").leak()).unwrap(), cx.debug_bounds("over").unwrap());
+            let state = format!("words {}", Texts::new(room.lang).get("work.running"));
+            let state = cx.debug_bounds(state.leak()).unwrap();
+            if now.left() < state.right() || now.right() > over.right() || now.bottom() > state.bottom() + px(0.5) {
+                room.tell(name, &format!("what it does now: {now:?} beside {state:?} in {over:?}"));
+            }
+        }
     }
     // Opened in the farthest corner: a menu comes back into the window by itself.
     let corner = point(px(5000.), px(5000.));
