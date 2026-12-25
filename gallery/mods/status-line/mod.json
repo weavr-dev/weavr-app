@@ -6,7 +6,7 @@
     "en": "One line below the terminals: how many agents wait, work and are done, and the time.",
     "tr": "Terminallerin altında tek satır: kaç ajan bekliyor, çalışıyor ve bitirdi, bir de saat."
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Weavr",
   "home": "https://weavr.dev",
   "panel": {"side": "bottom", "size": 48},

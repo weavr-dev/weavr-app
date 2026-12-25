@@ -1,7 +1,7 @@
 // One line for a glance.
 const WORDS = {
-  en: { waiting: "waiting", working: "working", done: "finished", go: "Go to the next one", calm: "Nobody waits for you." },
-  tr: { waiting: "bekliyor", working: "çalışıyor", done: "bitirdi", go: "Sıradakine git", calm: "Seni bekleyen yok." },
+  en: { waiting: "waiting", working: "working", done: "finished", go: "Next", calm: "Nobody waits for you." },
+  tr: { waiting: "bekliyor", working: "çalışıyor", done: "bitirdi", go: "Sıradaki", calm: "Seni bekleyen yok." },
 };
 const words = () => WORDS[weavr.language] ?? WORDS.en;
 const two = (n) => String(n).padStart(2, "0");
@@ -13,7 +13,7 @@ weavr.view(() => {
   const needs = count("waiting") + count("done");
   const now = new Date();
   return ui.row(
-    { grow: true, gap: 18, pad: 6 },
+    { grow: true, gap: 12, pad: 6 },
     one("waiting", count("waiting")),
     one("working", count("working", "background")),
     one("done", count("done")),
