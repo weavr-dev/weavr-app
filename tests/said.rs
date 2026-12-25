@@ -9,10 +9,12 @@ use support::*;
 use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
+use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
-use weavr_types::{Child, Continues, Kind, SessionState};
+use weavr_types::{Child, Continues, Kind, SessionState, Work};
 
 /// What a screen reader knows of the window now.
 struct Said(Value);
@@ -91,6 +93,31 @@ fn background_work_says_its_kind(cx: &mut TestAppContext) {
     ] {
         assert!(said.has(&[words]), "{words}: {}", said.all());
     }
+}
+
+#[gpui::test]
+fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+    let (about, rows) = (Some("Which tables hold refunds?".into()), vec!["Read orders.sql".into()]);
+    let mut work = Work { kind: Kind::Subagent, name: None, about, rows, running: true };
+    fake.works.insert("a1".into(), work.clone());
+    fake.show(cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Find the tables", "sub-agent of Agent", "started by api"]), "{}", said.all());
+    assert!(said.has(&["Which tables hold refunds?"]) && said.has(&["Read orders.sql"]), "{}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+    work.running = false;
+    fake.works.insert("a1".into(), work);
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert_eq!(Said::now(&shell, cx).node("work-state").as_deref(), Some("ended"));
 }
 
 #[gpui::test]

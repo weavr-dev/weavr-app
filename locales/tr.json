@@ -639,6 +639,12 @@
   "words.terminals": "devam sür yeniden başlat kapat sor arka plan",
   "words.updates": "güncelle güncelleme yükselt en son update upgrade",
   "work.command": "komut",
+  "work.ended": "bitti",
   "work.monitor": "izleyici",
-  "work.subagent": "{tool} alt ajanı"
+  "work.no_output": "Hiçbir şey yazmadı.",
+  "work.nothing": "Henüz bir şey yok.",
+  "work.running": "çalışıyor",
+  "work.subagent": "{tool} alt ajanı",
+  "work.terminal": "Terminaline git",
+  "work.title": "Arka plan işi"
 }

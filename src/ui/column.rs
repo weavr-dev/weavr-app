@@ -9,7 +9,7 @@ use gpui::{
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::places::USUAL_COLUMN;
-use weavr_app_model::tree::{self, Background, Ended, Row, Terminal};
+use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
 use weavr_types::workspace_key;
@@ -627,14 +627,10 @@ impl Shell {
             ("enter", Some(Row::Pinned)) => {}
             ("enter", Some(Row::TeamShares { .. })) => self.fold(GROUP, window, cx),
             ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
-            (
-                "enter",
-                Some(
-                    Row::Terminal(Terminal { id, .. })
-                    | Row::Ended(Ended { id, .. })
-                    | Row::Child(Background { terminal: id, .. }),
-                ),
-            ) => self.choose(&id.clone(), window, cx),
+            ("enter", Some(Row::Child(work))) => self.look_into(work.clone(), window, cx),
+            ("enter", Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }))) => {
+                self.choose(&id.clone(), window, cx)
+            }
             ("escape", _) => {
                 self.column_over = false;
                 self.focus_terminal(window, cx);

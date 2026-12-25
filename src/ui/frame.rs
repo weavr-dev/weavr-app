@@ -26,6 +26,7 @@ use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
 use super::stops::{Stops, into_sight};
 use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
+use super::work_view::FROM_TOP;
 use crate::link::{End, Trouble};
 
 /// How wide the questions are, at the right side of the window.
@@ -787,6 +788,7 @@ impl Shell {
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
             Overlay::Settings(_) => title("cmd.settings"),
+            Overlay::Work(looked) => self.work_words(looked, cx),
             Overlay::Share(form) => {
                 let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
                 (tf(cx, "share.title", &[("name", &name)]), SharedString::default())
@@ -820,6 +822,7 @@ impl Shell {
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
+            Overlay::Work(looked) => high(FROM_TOP, named(over(self.draw_work(looked, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Settings(page) => {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)
@@ -851,7 +854,12 @@ impl Shell {
                 // The title bar stays reachable: the marker of a connected browser is there.
                 .when(scrim, |d| d.top(u(TITLE_HEIGHT)).occlude().child(shade))
                 .child(inner.track_focus(&self.over))
-                .on_click(cx.listener(|this, _, window, cx| this.press_beside(window, cx))),
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                    // The second of a double click was meant for what opened it.
+                    if ev.click_count() < 2 {
+                        this.press_beside(window, cx);
+                    }
+                })),
         )
     }
 }

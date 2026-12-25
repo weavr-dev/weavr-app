@@ -639,6 +639,12 @@
   "words.terminals": "continue restart close ask background",
   "words.updates": "update upgrade newest latest",
   "work.command": "command",
+  "work.ended": "ended",
   "work.monitor": "monitor",
-  "work.subagent": "sub-agent of {tool}"
+  "work.no_output": "It wrote nothing.",
+  "work.nothing": "Nothing yet.",
+  "work.running": "running",
+  "work.subagent": "sub-agent of {tool}",
+  "work.terminal": "Go to its terminal",
+  "work.title": "Background work"
 }

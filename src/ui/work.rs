@@ -10,7 +10,7 @@ use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
 
 /// What kind of work it is, where that is known.
-fn kind_words(work: &Background, cx: &gpui::App) -> Option<SharedString> {
+pub fn kind_words(work: &Background, cx: &gpui::App) -> Option<SharedString> {
     match work.child.kind {
         Kind::Shell => Some(t(cx, "work.command")),
         Kind::Monitor => Some(t(cx, "work.monitor")),
@@ -20,7 +20,7 @@ fn kind_words(work: &Background, cx: &gpui::App) -> Option<SharedString> {
 }
 
 /// The picture for that: a sub-agent has the one of the tool that runs it.
-fn draw_kind(work: &Background, cx: &gpui::App) -> Stateful<Div> {
+pub fn draw_kind(work: &Background, cx: &gpui::App) -> Stateful<Div> {
     let (name, picture) = match (work.child.kind, &work.agent) {
         (Kind::Subagent, Some(agent)) => return badge(&work.terminal, Some(agent), cx),
         (Kind::Shell, _) => ("command", "terminal"),
@@ -51,6 +51,6 @@ impl Shell {
             .pl(below(work.depth + 1) + u(22.))
             .child(draw_kind(&work, cx))
             .child(small(cx).flex_1().min_w_0().child(cut(name)))
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(&work.terminal, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.look_into(work.clone(), window, cx)))
     }
 }
