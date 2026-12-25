@@ -1,5 +1,12 @@
 # Judges a pull request on Windows, macOS and Linux, and builds the release zip as an artifact of
 # the run. It publishes nothing.
+#
+# The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
+# job that gets none within about a quarter of an hour is cancelled, and on 2026-12-25 only 5 of 12
+# jobs here got one. Nothing in the app asks for the processor. GPUI draws differently with Apple's
+# own graphics, but no test here draws with real graphics. What is not seen any more is a package
+# that cannot be built for an Apple processor: before the app is released for a Mac, it has to be
+# built and tested on one of those.
 name: build
 
 on:
@@ -27,6 +34,33 @@ defaults:
     shell: bash
 
 jobs:
+  # Documents alone cannot break a system. Only a pull request may leave the systems out: what runs
+  # on main fills the caches and is what a release is made from.
+  what:
+    name: what this change touches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      program: ${{ steps.look.outputs.program }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge that GitHub made and, as its first parent, the target.
+          fetch-depth: 2
+
+      - id: look
+        run: |
+          program=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A file that was moved into docs/ is missing where it was.
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            printf '%s\n' "$changed"
+            # Not LICENSE: packaging/third_party.py writes it into the program.
+            grep -qvE '^(docs/.*|[^/]+\.md)$' <<< "$changed" || program=false
+          fi
+          echo "program=$program" | tee -a "$GITHUB_OUTPUT"
+
   quick:
     name: format, title and commits
     runs-on: ubuntu-24.04
@@ -95,6 +129,8 @@ jobs:
 
   test:
     name: ${{ matrix.name }}
+    needs: what
+    if: needs.what.outputs.program == 'true'
     strategy:
       # Whoever opened the pull request sees all systems at once.
       fail-fast: false
@@ -106,7 +142,7 @@ jobs:
             # No separate runtime to install. For every step, so that nothing is built twice.
             rustflags: -C target-feature=+crt-static
           - name: macos
-            machine: macos-15
+            machine: macos-15-intel
           # Here the app is built without X11 and Wayland, so it has no window on Linux yet. What it
           # decides and draws is tested all the same: the tests bring a window system of their own.
           - name: linux
@@ -243,10 +279,11 @@ jobs:
           if-no-files-found: error
 
   # The one check that a pull request needs. It is red unless every job above succeeded, so a
-  # system can be added or taken away here without touching the settings of the repository.
+  # system can be added or taken away here without touching the settings of the repository. Only a
+  # change of documents may leave the systems out.
   checks:
     if: always()
-    needs: [quick, dependencies, test]
+    needs: [what, quick, dependencies, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -258,4 +295,7 @@ jobs:
           if jq -e 'any(.[]; .result == "cancelled")' <<< "$NEEDS" > /dev/null; then
             echo "::error::A job ended before it was done. If it never got a machine, as happens with Macs when GitHub is short of them, it is no fault of the change: a maintainer starts it again."
           fi
-          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null
+          jq -e '
+            (.what.outputs.program == "false") as $documents
+            | all(to_entries[]; .value.result == "success"
+                or (.key == "test" and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null

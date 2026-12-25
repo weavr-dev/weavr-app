@@ -48,6 +48,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_what_is_shown();
+        self.watch_finished(window, cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));
@@ -801,6 +802,7 @@ impl Shell {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
             }
             Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
+            Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Share(form) => {
@@ -838,6 +840,7 @@ impl Shell {
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
             Overlay::Mod(id) => high(40., named(over(self.draw_mod_window(id, window, cx), cx)).track_focus(&self.panel)),
+            Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
             Overlay::Settings(page) => {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)

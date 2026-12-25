@@ -84,8 +84,11 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_eq!(view.screen.end(), Some(End::Exited(Some(3))));
 
     // A layout that somebody else changed meanwhile is refused, by the word that the app knows.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
-    let Response::Workspace { revision, mut layout, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    let open = || {
+        let path = root.clone();
+        Request::OpenWorkspace { path, cols: 80, rows: 24, empty: true, ended: true, go_on: None, unseen: false }
+    };
+    let Response::Workspace { revision, mut layout, .. } = link.ask(open()).await.unwrap().unwrap() else { panic!("not opened") };
     layout.tabs[0].title = Some("checkout".into());
     let pane = weavr_app_model::panes::panes(&layout.tabs[0])[0].0;
     layout.assign(pane, weavr_types::SessionId::parse(&session.id).unwrap());
@@ -94,6 +97,22 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert_ne!(next, revision);
     let refused = link.ask(save(revision)).await.unwrap().unwrap();
     assert_eq!(refused, Response::Error { code: "layout_changed".into() });
+
+    // One that leaves the tabs, as a helper that finished does by itself, keeps its last screen and
+    // can have a tab again. The workspace is looked at in between, as when the window comes to the front.
+    let mut without = (*layout).clone();
+    without.close(pane);
+    let left = Request::SaveLayout { path: root.clone(), layout: without, revision: Some(next) };
+    assert!(matches!(link.ask(left).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
+    let Response::Workspace { revision, layout: mut again, .. } = link.ask(open()).await.unwrap().unwrap() else {
+        panic!("not opened")
+    };
+    let id = weavr_types::SessionId::parse(&session.id).unwrap();
+    assert!(again.sessions().is_empty() && again.has(&id));
+    let pane = again.new_tab("1");
+    again.assign(pane, id);
+    let back = Request::SaveLayout { path: root.clone(), layout: *again, revision: Some(revision) };
+    assert!(matches!(link.ask(back).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
 
     // Its last screen is still there for a window that is opened later, in a pane of another size.
     let mut later = link.attach(&session.id);
@@ -114,8 +133,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));
 
     // Its pane keeps it, but the service does not have its last screen any more, and shows that.
-    let open = Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
-    let Response::Workspace { sessions, .. } = link.ask(open).await.unwrap().unwrap() else { panic!("not opened") };
+    let Response::Workspace { sessions, .. } = link.ask(open()).await.unwrap().unwrap() else { panic!("not opened") };
     let kept = sessions.iter().find(|s| s.id == session.id).expect("its pane keeps it");
     assert_eq!((kept.exit_code, kept.left), (Some(3), false));
     let mut gone = link.attach(&session.id);
@@ -155,6 +173,7 @@ async fn places_are_kept_by_the_service() {
         empty: true,
         ended: true,
         go_on: None,
+        unseen: false,
     };
     for folder in &folders {
         assert!(matches!(link.ask(open(folder)).await.unwrap(), Ok(Response::Workspace { .. })));
@@ -218,7 +237,15 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
     until(&mut updates, look).await;
     let ask = async |request| link.ask(request).await.unwrap().unwrap();
-    let open = || Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: true, ended: true, go_on: None };
+    let open = || Request::OpenWorkspace {
+        path: root.clone(),
+        cols: 80,
+        rows: 24,
+        empty: true,
+        ended: true,
+        go_on: None,
+        unseen: false,
+    };
     let start = |session: &str, going_on| Request::StartAgain { session: session.into(), going_on, cols: 100, rows: 30 };
 
     let shell =
@@ -276,6 +303,37 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Until nothing runs in these: a shell that has just started may still be reading its settings.
+async fn idle(link: &Link, sessions: Vec<String>) {
+    let going = Request::GoingOn { sessions };
+    let quiet = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match link.ask(going.clone()).await.unwrap().unwrap() {
+                Response::GoingOn { sessions } if sessions.is_empty() => return,
+                Response::GoingOn { .. } => tokio::time::sleep(Duration::from_millis(200)).await,
+                other => panic!("{other:?}"),
+            }
+        }
+    });
+    quiet.await.expect("something runs in them");
+}
+
+/// As the window does it: until the new one answers.
+async fn restart(link: &Link, updates: &mut UnboundedReceiver<Update>) {
+    assert!(matches!(link.ask(Request::StopDaemon).await.unwrap(), Ok(Response::Stopped)));
+    until(updates, |u| matches!(u, Update::Down(_)).then_some(())).await;
+    let back = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            link.look_now();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })) {
+                return;
+            }
+        }
+    });
+    back.await.expect("it did not come back");
+}
+
 /// What the button "Restart Weavr now" and closing a tab do, step by step.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_restart_an_idle_shell_goes_on_in_its_pane() {
@@ -290,36 +348,20 @@ async fn after_a_restart_an_idle_shell_goes_on_in_its_pane() {
     let (link, ends) = Link::pair();
     let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
     until(&mut updates, look).await;
-    let open = |go_on| Request::OpenWorkspace { path: root.clone(), cols: 80, rows: 24, empty: false, ended: true, go_on };
+    let open = |go_on| Request::OpenWorkspace {
+        path: root.clone(),
+        cols: 80,
+        rows: 24,
+        empty: false,
+        ended: true,
+        go_on,
+        unseen: false,
+    };
     let Response::Workspace { layout, .. } = link.ask(open(None)).await.unwrap().unwrap() else { panic!("not opened") };
     let old = weavr_app_model::panes::terminals_in(&layout.tabs[0]).remove(0);
 
-    let going = Request::GoingOn { sessions: vec![old.clone()] };
-    let quiet = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            // A shell that has just started may still be reading its settings.
-            match link.ask(going.clone()).await.unwrap().unwrap() {
-                Response::GoingOn { sessions } if sessions.is_empty() => return,
-                Response::GoingOn { .. } => tokio::time::sleep(Duration::from_millis(200)).await,
-                other => panic!("{other:?}"),
-            }
-        }
-    });
-    quiet.await.expect("nothing runs in it");
-
-    assert!(matches!(link.ask(Request::StopDaemon).await.unwrap(), Ok(Response::Stopped)));
-    until(&mut updates, |u| matches!(u, Update::Down(_)).then_some(())).await;
-    // As the window does it: until the new one answers.
-    let back = tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            link.look_now();
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            if matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })) {
-                return;
-            }
-        }
-    });
-    back.await.expect("it did not come back");
+    idle(&link, vec![old.clone()]).await;
+    restart(&link, &mut updates).await;
     let Response::Workspace { layout, went_on, .. } = link.ask(open(Some(Vec::new()))).await.unwrap().unwrap() else {
         panic!("not opened")
     };
@@ -330,6 +372,71 @@ async fn after_a_restart_an_idle_shell_goes_on_in_its_pane() {
     let Response::Workspace { went_on, .. } = link.ask(open(Some(Vec::new()))).await.unwrap().unwrap() else { panic!("no") };
     assert!(went_on.is_empty());
     assert!(matches!(link.ask(Request::Terminate { target: new }).await.unwrap(), Ok(Response::Session { .. })));
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What the app relies on when it lets the other workspaces go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_goes_on_without_being_opened() {
+    if std::env::var_os("WEAVR_CORE").is_none() {
+        let _ =
+            writeln!(std::io::stderr(), "SKIPPED: the test of the other workspaces against a real core; WEAVR_CORE names none");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("weavr-app-unseen-{}", std::process::id()));
+    let folders = ["shop-web", "shop-api"].map(|name| root.join(name));
+    folders.iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), paths.clone(), ends);
+    let first = until(&mut updates, look).await;
+    if first.contract < weavr_app::ui::elsewhere::UNSEEN {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of the other workspaces; this core is older");
+        return;
+    }
+    let ask = async |request| link.ask(request).await.unwrap().unwrap();
+    let open = |folder: &std::path::PathBuf, go_on, unseen| Request::OpenWorkspace {
+        path: folder.clone(),
+        cols: 80,
+        rows: 24,
+        empty: unseen,
+        ended: true,
+        go_on,
+        unseen,
+    };
+    let mut old = Vec::new();
+    for folder in &folders {
+        let Response::Workspace { layout, .. } = ask(open(folder, None, false)).await else { panic!("not opened") };
+        old.append(&mut weavr_app_model::panes::terminals_in(&layout.tabs[0]));
+    }
+    idle(&link, old.clone()).await;
+    restart(&link, &mut updates).await;
+
+    let listed = async || {
+        let Response::Workspaces { workspaces } = ask(Request::ListWorkspaces).await else { panic!("no list") };
+        workspaces.into_iter().map(|w| (w.path, w.updated_at_ms, w.tabs)).collect::<Vec<_>>()
+    };
+    let before = listed().await;
+    // A look tells what ended there, and starts nothing.
+    let Response::Workspace { sessions, went_on, .. } = ask(open(&folders[0], None, true)).await else { panic!("not told") };
+    assert_eq!((sessions[0].id.as_str(), sessions[0].left, went_on.len()), (old[0].as_str(), true, 0));
+    let go_on = || open(&folders[0], Some(Vec::new()), true);
+    let Response::Workspace { layout, went_on, .. } = ask(go_on()).await else { panic!("not gone on") };
+    assert_eq!((went_on.len(), went_on[0].old.as_str(), &went_on[0].refused), (1, old[0].as_str(), &None));
+    let new = went_on[0].new.clone().unwrap();
+    assert_eq!(weavr_app_model::panes::terminals_in(&layout.tabs[0]), std::slice::from_ref(&new));
+    let Response::Workspace { went_on, .. } = ask(go_on()).await else { panic!("not told") };
+    assert!(went_on.is_empty(), "nothing goes on twice");
+    // Nobody has used it, and no folder becomes a workspace by it.
+    assert_eq!(ask(open(&root, Some(Vec::new()), true)).await, Response::NotFound);
+    assert_eq!(listed().await, before);
+    // The old one is forgotten: a late press on its button is told so.
+    let late = Request::StartAgain { session: old[0].clone(), going_on: false, cols: 80, rows: 24 };
+    assert_eq!(ask(late).await, Response::NotFound);
 
     shutdown(&paths).await.unwrap();
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));

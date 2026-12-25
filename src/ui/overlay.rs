@@ -171,6 +171,8 @@ pub enum Overlay {
         name: String,
     },
     LogOut,
+    /// A title and lines with nothing to decide.
+    Read(SharedString, Vec<SharedString>),
     Settings(Page),
     /// What this mod may do, before it is turned on.
     Permit(String),

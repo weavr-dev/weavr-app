@@ -53,7 +53,7 @@ const TIGHT: f32 = 560.;
 /// Narrower than this the column hides by itself and opens over the terminals.
 const COLUMN_FROM: f32 = 860.;
 pub const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
-const FAILURE_SHOWN: Duration = Duration::from_secs(12);
+pub const FAILURE_SHOWN: Duration = Duration::from_secs(12);
 
 pub enum Service {
     Starting,
@@ -140,7 +140,7 @@ pub struct Shell {
     /// The question that was answered last, as it was then: a second click is not another answer.
     pub decided: Option<Question>,
     /// A project being opened, so that a second click does not open it twice.
-    opening: Option<String>,
+    pub opening: Option<String>,
     pub views: HashMap<String, (Entity<TerminalView>, Subscription)>,
     /// The terminal that is searched, and the field.
     pub find: Option<(String, Entity<Field>)>,
@@ -203,7 +203,9 @@ pub struct Shell {
     pub teaching: super::teaching::Teaching,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
+    pub elsewhere: super::elsewhere::Elsewhere,
     pub closings: super::closing::Closings,
+    pub helpers: super::finished::Helpers,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
     going_to: Option<(String, String)>,
@@ -426,7 +428,9 @@ impl Shell {
             start_again: None,
             teaching: Default::default(),
             offering: false,
+            elsewhere: Default::default(),
             closings: Default::default(),
+            helpers: Default::default(),
             wanted,
             going_to: None,
             on_its_way: Vec::new(),
@@ -451,6 +455,7 @@ impl Shell {
                 let again = self.is_restarting();
                 self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
+                self.leave_the_others(cx);
                 if again {
                     self.on_down_while_restarting(window, cx);
                 }
@@ -465,6 +470,7 @@ impl Shell {
                 }
                 if back {
                     self.looked_at.forget();
+                    self.others_go_on_next();
                     let opens = self.next_project().map(|path| workspace_key(&path));
                     self.look_at_the_others(opens.as_deref(), window, cx);
                     self.come_back(window, cx);
@@ -474,6 +480,8 @@ impl Shell {
                 }
             }
         }
+        // A hidden window draws no frames.
+        self.watch_finished(window, cx);
         notify_if_seen(window, cx);
     }
 
@@ -561,6 +569,7 @@ impl Shell {
             .cloned()
             .collect();
         self.known.retain(|id, _| kept.contains(id));
+        self.helpers.only(|id| kept.contains(id));
     }
 
     /// Builds the list of terminals from the last look and the open layout.
@@ -575,6 +584,9 @@ impl Shell {
         let place = |s: &SessionView| self.layout_of(&workspace_key(s.listed_in())).and_then(|l| panes::tab_of(l, &s.id));
         let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
         let running = self.look.sessions.iter().filter(there);
+        let ids: HashSet<&str> = running.clone().map(|s| s.id.as_str()).collect();
+        // A command that only waits for a terminal of the list is the same job as that one.
+        let own = |c: &&weavr_types::Child| !c.waits_for.as_deref().is_some_and(|id| ids.contains(id));
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
@@ -590,7 +602,7 @@ impl Shell {
                 agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
-                children: self.watch.children(&s.id).iter().map(child_name).collect(),
+                children: self.watch.children(&s.id).iter().filter(own).map(child_name).collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
@@ -1015,6 +1027,7 @@ impl Shell {
                     this.keep_keyboard(&held, true, window, cx);
                 }
             }
+            this.go_on_elsewhere(window, cx);
         });
     }
 
@@ -1029,10 +1042,9 @@ impl Shell {
     ) {
         let key = workspace_key(&path);
         let mut held = self.held(window, cx);
-        // The terminal with the keyboard went on as another one.
-        if let Some(new) = held.terminal.as_ref().and_then(|id| self.again.get(id)) {
-            held.terminal = Some(new.to_string());
-        }
+        // The terminal with the keyboard went on as another one, or the one that was chosen.
+        held.terminal = held.terminal.map(|id| self.now(&id).to_owned());
+        let going_to = going_to.map(|id| self.now(&id).to_owned());
         self.settings.project = Some(key.clone());
         self.save_settings(cx);
         self.alone = None;
@@ -1058,6 +1070,7 @@ impl Shell {
         } else {
             self.keep_keyboard(&held, there, window, cx);
         }
+        self.leave_open_project(window, cx);
     }
 
     /// Attaches what is on the screen and is not attached yet.
@@ -1118,6 +1131,7 @@ impl Shell {
             TerminalEvent::Typed => {
                 self.note_typed();
                 self.watch.looked_at(id);
+                self.helpers.by_hand(id);
             }
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
@@ -1174,7 +1188,7 @@ impl Shell {
     }
 
     /// Brings a terminal of the open project to the front, in a new tab if it has none.
-    fn show_here(&mut self, id: &str) -> bool {
+    pub fn show_here(&mut self, id: &str) -> bool {
         let Some(open) = &mut self.open else { return false };
         match panes::tab_of(&open.layout, id) {
             Some((tab, pane)) => {
@@ -1197,6 +1211,8 @@ impl Shell {
 
     /// Goes to a terminal, whatever project it is in.
     pub fn go_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // What names it may be older than the terminal that goes on for it.
+        let id = &self.now(id).to_owned();
         let terminal = self.terminal(id).cloned();
         // It may have ended and still have its last screen in a tab.
         let here = self
@@ -1331,6 +1347,23 @@ impl Shell {
                     this.keep_keyboard(&held, true, window, cx);
                     return this.say_refusal(&code, cx);
                 }
+                // It may go on already: another surface was faster, or the service by itself.
+                Err(code)
+                    if code == "not_found"
+                        && let (Place::Pane(pane), Some(old)) = (place, before.clone()) =>
+                {
+                    return this.look_at_layout_and(window, cx, move |this, window, cx| {
+                        let Some(open) = this.open.as_ref().filter(|open| open.key == key) else { return };
+                        match panes::terminal_at(&open.layout, pane) {
+                            Some(new) if new != old => {
+                                if goes {
+                                    this.focus_terminal(window, cx);
+                                }
+                            }
+                            _ => this.say_refusal(&code, cx),
+                        }
+                    });
+                }
                 Err(code) => return this.say_refusal(&code, cx),
             };
             let Ok(id) = SessionId::parse(&session.id) else { return };
@@ -1370,6 +1403,7 @@ impl Shell {
                 this.pin_instead(&before, &session.id, cx);
             }
             this.learn(vec![(*session).clone()]);
+            this.helpers.by_hand(&session.id);
             this.look.sessions.push(*session);
             this.save_layout(window, cx);
             this.arrange(window, cx);
