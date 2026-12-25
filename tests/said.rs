@@ -120,6 +120,18 @@ fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestA
     assert_eq!(Said::now(&shell, cx).node("work-state").as_deref(), Some("ended"));
 }
 
+/// The button in its row can be found and pressed without a pointer.
+#[gpui::test]
+fn one_that_failed_says_so_and_can_be_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    assert!(!Said::now(&shell, cx).has(&["Close tests"]));
+    (fake.look.sessions[1].state, fake.look.sessions[1].exit_code) = (SessionState::Exited, Some(3));
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["tests, failed, code 3 · just now"]), "{}", said.all());
+    assert!(said.has(&["Close tests"]) && !said.has(&["Close api"]), "{}", said.all());
+}
+
 #[gpui::test]
 fn the_arrows_say_where_they_are(cx: &mut TestAppContext) {
     let (_, shell, cx) = at_work(cx);

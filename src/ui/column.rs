@@ -386,7 +386,7 @@ impl Shell {
                     .into_any_element()
             }
             Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, cx).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(ended, chosen, cx).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, window, cx).into_any_element(),
             Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).into_any_element(),
             Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).into_any_element(),
             Row::Child(work) => self.draw_work_row((id, index), work, chosen, cx).into_any_element(),
@@ -460,20 +460,47 @@ impl Shell {
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
-    fn draw_ended_row(&self, ended: Ended, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_ended_row(&self, ended: Ended, chosen: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&ended.id);
         let failed = ended.code.filter(|code| *code != 0 && !ended.left);
-        let word = match failed {
-            Some(code) => tf(cx, "tree.ended_code", &[("code", &code.to_string())]),
-            None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
+        let (word, became, colour) = match failed {
+            Some(code) => (tf(cx, "tree.failed", &[("code", &code.to_string())]), "failed", t_.danger),
+            None if ended.left => (t(cx, "tree.left"), "left", t_.muted),
+            None if ended.code == Some(0) => (t(cx, "tree.done"), "done", t_.muted),
+            None => (t(cx, "tree.ended"), "ended", t_.muted),
         };
+        let sign = match became {
+            "failed" => "sign-failed",
+            "done" => "sign-done",
+            _ => "sign-quiet",
+        };
+        let since = self.ended_at(&ended.id, cx).filter(|_| !ended.left);
+        let word = since.map_or(word.clone(), |since| format!("{word} · {}", ago(since, now_ms(), cx)).into());
         let place = place_beside(ended.pinned_from.as_ref(), ended.runs_in.as_deref());
         let starter = self.starter_words(ended.starter.as_deref(), ended.depth, cx);
         let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone(), starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
         let (id, menu_for, ended_for) = (ended.id.clone(), ended.id.clone(), ended.id.clone());
+        let (pointed, under) = (self.helpers.pointed.as_ref() == Some(&id), id.clone());
+        // As in a tab: a screen reader finds it in every row. It lies over the end of the words.
+        let close = (pointed || window.is_a11y_active()).then(|| {
+            let (label, to_close) = (tf(cx, "tree.close", &[("name", &ended.name)]), id.clone());
+            let close = icon_button("close-ended", "close", label, cx)
+                .size(u(18.))
+                .debug_selector(|| format!("close row {id}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    // The second click of two is on the row that came to this place.
+                    if ev.click_count() != 2 {
+                        this.close_ended(&to_close, window, cx);
+                    }
+                }));
+            let over = div().absolute().right(u(4.)).top_0().bottom_0().pl(u(4.)).flex().items_center();
+            over.bg(c(if here { t_.chosen } else { t_.select })).child(close).when(!pointed, |d| d.opacity(0.))
+        });
         tree_row(ended.id, here, chosen, cx)
             .debug_selector(|| format!("row {id}"))
             .aria_label(said)
@@ -481,7 +508,7 @@ impl Shell {
             .pl(below(ended.depth))
             .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
-            .child(icon("sign-quiet", 14., c(t_.muted)))
+            .child(icon(sign, 14., c(colour)).debug_selector(|| format!("sign {id} {became}")))
             .child(badge(&id, None, cx))
             .child(
                 div()
@@ -496,6 +523,15 @@ impl Shell {
                     ),
             )
             .children(place.map(|place| beside(place, here, cx)))
+            .children(close)
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.helpers.pointed = Some(under.clone());
+                } else if this.helpers.pointed.as_ref() == Some(&under) {
+                    this.helpers.pointed = None;
+                }
+                cx.notify();
+            }))
             .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,

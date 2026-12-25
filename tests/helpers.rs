@@ -163,7 +163,7 @@ fn without_its_starter_an_ended_helper_stands_like_any_other(cx: &mut TestAppCon
     let (mut fake, shell, cx) = with_an_ended_helper(cx);
     let begins = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        cx.debug_bounds("cut ended").unwrap().left()
+        cx.debug_bounds("cut done · just now").unwrap().left()
     };
     let as_a_helper = begins(cx);
     ended(&mut fake, 1, cx);
@@ -446,4 +446,164 @@ fn one_that_a_person_started_again_stays(cx: &mut TestAppContext) {
     ended(&mut fake, (100..200).find(|n| id(*n) == new).unwrap(), cx);
     later(2 * STAYS, &mut fake, cx);
     assert_eq!(listed(&shell, cx)[..3], ["shop-api", "api", "> (writer)"]);
+}
+
+// ---- what became of it, and the button in its row (weavr-app#54) ----
+
+fn sees(cx: &mut VisualTestContext, selector: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak()).is_some()
+}
+
+fn center(cx: &mut VisualTestContext, selector: &str) -> gpui::Point<gpui::Pixels> {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak()).unwrap_or_else(|| panic!("no {selector}")).center()
+}
+
+/// The pointer goes to its row, and then its button is pressed.
+fn close_row(n: u8, fake: &mut Fake, cx: &mut VisualTestContext) {
+    let row = center(cx, &format!("row {}", id(n)));
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    let button = center(cx, &format!("close row {}", id(n)));
+    cx.simulate_click(button, Modifiers::default());
+    fake.run(cx);
+}
+
+/// It stays in the list, so it may not look as if it hung.
+#[gpui::test]
+fn a_helper_that_failed_says_so_and_since_when(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = with_helpers(cx);
+    fake.look.sessions.push(session(6, "logs", API));
+    fake.show(cx);
+    later(3 * SECOND, &mut fake, cx);
+    ended_with(3, &mut fake, 4, cx);
+    ended(&mut fake, 5, cx);
+    let one = fake.look.sessions.iter_mut().find(|s| s.id == id(6)).unwrap();
+    one.state = SessionState::Exited;
+    fake.ended.push(one.clone());
+    fake.show(cx);
+    let signs = [(4, "failed"), (5, "done"), (6, "ended")].map(|(n, sign)| format!("sign {} {sign}", id(n)));
+    for seen in signs.iter().map(String::as_str).chain(["cut failed, code 3 · just now", "cut done · just now"]) {
+        assert!(sees(cx, seen), "{seen}");
+    }
+    assert!(sees(cx, "cut ended · just now"), "nobody knows with what code");
+    later(4 * 60 * SECOND, &mut fake, cx);
+    assert!(sees(cx, "cut failed, code 3 · 4 min"));
+}
+
+/// The service does not say when: nothing is said that this window cannot know.
+#[gpui::test]
+fn one_that_had_ended_before_says_no_time(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work_after(cx, |fake| {
+        let old = fake.look.sessions.remove(1);
+        fake.ended = vec![SessionView { state: SessionState::Exited, exit_code: Some(3), ..old }];
+    });
+    assert!(sees(cx, "cut failed, code 3"));
+    later(60 * SECOND, &mut fake, cx);
+    assert!(sees(cx, "cut failed, code 3"));
+}
+
+/// As the cross of a tab: it comes with the pointer, and "Undo closing" brings back what it closed.
+#[gpui::test]
+fn the_button_in_its_row_closes_one_that_ended(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    ended_with(3, &mut fake, 5, cx);
+    let button = |n| format!("close row {}", id(n));
+    assert!([1, 4, 5].iter().all(|n| !sees(cx, &button(*n))));
+    let runs = center(cx, &format!("row {}", id(1)));
+    cx.simulate_mouse_move(runs, None, Modifiers::default());
+    assert!(!sees(cx, &button(1)), "what runs is not closed from here");
+    for (n, name) in [(5, "> (checker)"), (4, "> (writer)")] {
+        close_row(n, &mut fake, cx);
+        assert!(!listed(&shell, cx).contains(&name.to_owned()));
+        shell.read_with(cx, |s, _| assert!(s.overlay.is_none() && s.current() == Some(id(1)), "the row was not chosen"));
+    }
+    assert_eq!(tabs(&fake, API), [vec![id(1), id(2)], vec![id(6)]]);
+    for name in ["> (writer)", "> (checker)"] {
+        shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+        fake.run(cx);
+        assert!(listed(&shell, cx).contains(&name.to_owned()), "the last one first");
+    }
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::TakeBack)));
+}
+
+/// Beside one that runs only its own pane goes.
+#[gpui::test]
+fn the_button_in_a_row_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    ended_with(3, &mut fake, 2, cx);
+    close_row(2, &mut fake, cx);
+    assert_eq!(tabs(&fake, API), [[id(1)]]);
+    assert_eq!(listed(&shell, cx), ["shop-api", "api", "shop-web", "cart"]);
+}
+
+#[gpui::test]
+fn the_button_closes_one_in_a_workspace_that_is_not_open(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_an_ended_helper(cx);
+    ended_with(3, &mut fake, 5, cx);
+    let open = |project: &'static str, fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_project(project.into(), window, cx));
+        fake.run(cx);
+    };
+    open(WEB, &mut fake, cx);
+    close_row(5, &mut fake, cx);
+    assert!(!listed(&shell, cx).contains(&"> (checker)".to_owned()));
+    assert_eq!(tabs(&fake, API), [vec![id(1), id(2)], vec![id(4)], vec![id(6)]]);
+    shell.read_with(cx, |s, _| {
+        assert_eq!(s.current(), Some(id(3)), "the row was not chosen");
+        assert!(s.overlay.is_none() && s.messages.iter().all(|m| !m.failure));
+    });
+    // As with everything that was closed: where it was.
+    shell.read_with(cx, |s, _| assert!(!s.possible(Command::TakeBack)));
+    open(API, &mut fake, cx);
+    shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+    fake.run(cx);
+    open(WEB, &mut fake, cx);
+    assert!(listed(&shell, cx).contains(&"> (checker)".to_owned()));
+}
+
+/// The service forgets how a conversation goes on once its tab is closed, wherever that is.
+#[gpui::test]
+fn the_button_asks_before_a_conversation_is_given_up(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    later(3 * SECOND, &mut fake, cx);
+    for one in &mut fake.look.sessions {
+        one.continues = (one.id == id(4)).then_some(weavr_types::Continues::Yes);
+    }
+    ended_with(3, &mut fake, 4, cx);
+    for project in [API, WEB] {
+        shell.update_in(cx, |s, window, cx| s.open_project(project.into(), window, cx));
+        fake.run(cx);
+        close_row(4, &mut fake, cx);
+        shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Close(_))), "{project}"));
+        assert!(tabs(&fake, API).contains(&vec![id(4)]));
+        press(cx, "escape");
+    }
+    close_row(4, &mut fake, cx);
+    assert!(click_seen(cx, "Close"));
+    fake.run(cx);
+    assert!(!tabs(&fake, API).contains(&vec![id(4)]));
+    assert!(!listed(&shell, cx).contains(&"> (writer)".to_owned()));
+}
+
+/// Only the list of its own workspace says that a conversation can go on, and this window may not
+/// have asked for that yet.
+#[gpui::test]
+fn the_button_asks_the_service_first_about_a_workspace_that_is_not_open(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_helpers(cx);
+    later(3 * SECOND, &mut fake, cx);
+    shell.update_in(cx, |s, window, cx| s.open_project(WEB.into(), window, cx));
+    fake.run(cx);
+    ended_with(3, &mut fake, 4, cx);
+    fake.ended.last_mut().unwrap().continues = Some(weavr_types::Continues::Yes);
+    shell.read_with(cx, |s, _| assert!(s.goes_on(&id(4)).is_none(), "not known here"));
+    // Without an answer nothing is given up.
+    let all = std::mem::take(&mut fake.layouts);
+    close_row(4, &mut fake, cx);
+    shell.read_with(cx, |s, _| assert!(s.overlay.is_none() && s.messages.iter().any(|m| m.failure)));
+    assert!(listed(&shell, cx).contains(&"> (writer)".to_owned()));
+    fake.layouts = all;
+    close_row(4, &mut fake, cx);
+    shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Close(_)))));
+    assert!(tabs(&fake, API).contains(&vec![id(4)]));
 }
