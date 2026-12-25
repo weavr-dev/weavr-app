@@ -47,6 +47,6 @@ fn a_name_stays_with_its_terminal_and_is_never_that_of_another() {
 #[test]
 fn one_that_ended_keeps_its_name_and_nobody_else_gets_it() {
     let ended = HashMap::from([("a".to_owned(), "codex".to_owned())]);
-    let names = of_agents(&ended, &[terminal("b", "cmd", Some("Codex"))], &ended);
+    let names = of_agents(&ended, &[terminal("b", default_name().as_str(), Some("Codex"))], &ended);
     assert_eq!((names["a"].as_str(), names["b"].as_str()), ("codex", "codex-2"));
 }

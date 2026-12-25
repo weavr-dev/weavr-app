@@ -98,7 +98,7 @@ fn work_left_running_is_below_its_agent() {
 #[test]
 fn a_terminal_of_an_unknown_folder_gets_its_project() {
     let mut lost = terminal("x", "c:/code/tools", 1);
-    lost.folder = "C:\\code\\Tools".into();
+    lost.folder = "C:/code/Tools".into();
     let rows = rows(&[], &[lost], &[], &HashSet::new(), &[]);
     assert!(matches!(&rows[0], Row::Project { project, .. } if project.name == "Tools"));
     assert_eq!(rows.len(), 2);
@@ -126,7 +126,7 @@ fn workspaces_are_where_their_owner_put_them_and_the_others_by_name() {
 #[test]
 fn a_folder_with_only_terminals_is_sorted_with_the_others() {
     let mut lost = terminal("x", "c:/code/mail", 1);
-    lost.folder = "C:\\code\\mail".into();
+    lost.folder = "C:/code/mail".into();
     let rows = rows(&[project("api"), project("web")], &[lost], &[], &HashSet::new(), &[]);
     assert_eq!(shown(&rows), ["-api", "-c:/code/mail", "  x", "-web"]);
 }
