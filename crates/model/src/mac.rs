@@ -20,6 +20,17 @@ pub fn option_types(mac: bool, key: &str) -> bool {
     mac && key != "space"
 }
 
+/// What an arrow does in a line of text when Option or Cmd is held: the key that does it elsewhere,
+/// and whether with Ctrl, by a word.
+pub fn in_a_line(mac: bool, key: &str, option: bool, cmd: bool) -> (&str, bool) {
+    match (key, option, cmd) {
+        ("left", false, true) if mac => ("home", false),
+        ("right", false, true) if mac => ("end", false),
+        ("left" | "right", true, false) if mac => (key, true),
+        _ => (key, false),
+    }
+}
+
 /// What a press in the title bar becomes: macOS leaves moving the window to the app.
 #[derive(Debug, Default)]
 pub struct BarPress {

@@ -145,6 +145,9 @@ pub enum MacCommand {
     Quit,
     Copy,
     Paste,
+    /// In a field.
+    Cut,
+    SelectAll,
     /// A command of [`TABLE`], wherever the keyboard is.
     Run(Command),
 }
@@ -153,6 +156,8 @@ pub const MAC_TABLE: &[(MacCommand, &str)] = &[
     (MacCommand::Quit, "Cmd+Q"),
     (MacCommand::Copy, "Cmd+C"),
     (MacCommand::Paste, "Cmd+V"),
+    (MacCommand::Cut, "Cmd+X"),
+    (MacCommand::SelectAll, "Cmd+A"),
     (MacCommand::Run(Command::NewShellTab), "Cmd+T"),
     (MacCommand::Run(Command::CloseTab), "Cmd+W"),
     (MacCommand::Run(Command::Find), "Cmd+F"),
@@ -176,7 +181,7 @@ impl MacCommand {
             MacCommand::Copy => Some(Command::Copy),
             MacCommand::Paste => Some(Command::Paste),
             MacCommand::Run(command) => Some(command),
-            MacCommand::Quit => None,
+            MacCommand::Quit | MacCommand::Cut | MacCommand::SelectAll => None,
         }
     }
 }
