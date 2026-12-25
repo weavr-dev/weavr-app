@@ -63,22 +63,9 @@ impl Shell {
     pub fn ended(&self) -> Vec<Ended> {
         let mut all = self.ended_here();
         for (key, layout) in self.other_layouts() {
-            let all_of = |(place, tab)| panes::terminals_in(tab).into_iter().map(move |id| (Some(place), id));
-            for (place, id) in layout.tabs.iter().enumerate().flat_map(all_of).filter(|(_, id)| self.has_ended(id)) {
-                let Some(known) = self.known.get(&id) else { continue };
-                let (name, project, code) = (known.alias.clone(), key.clone(), known.exit_code);
-                all.push(Ended {
-                    id,
-                    name,
-                    project,
-                    tab: None,
-                    place,
-                    started_ms: known.started_at_ms,
-                    left: known.left,
-                    code,
-                    pinned_from: None,
-                });
-            }
+            let all_of = |(place, tab)| panes::terminals_in(tab).into_iter().map(move |id| (place, id));
+            let over = layout.tabs.iter().enumerate().flat_map(all_of).filter(|(_, id)| self.has_ended(id));
+            all.extend(over.filter_map(|(place, id)| self.ended_in(key, place, &id)));
         }
         all
     }

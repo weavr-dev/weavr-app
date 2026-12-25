@@ -29,6 +29,7 @@ use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
 use super::field::Field;
+use super::going_on::runs_in;
 use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
@@ -576,8 +577,8 @@ impl Shell {
                 name: s.alias.clone(),
                 project: workspace_key(s.listed_in()),
                 folder: s.listed_in().to_owned(),
-                runs_in: s.home.as_ref().map(|_| s.workspace.clone()),
-                starter: s.started_by.clone(),
+                runs_in: runs_in(s),
+                starter: self.starter_of(s),
                 depth: 0,
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
