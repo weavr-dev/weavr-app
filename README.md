@@ -63,11 +63,11 @@ It runs weavr.dev's own installer for the core and the `weavr` command, checks t
 
 The Windows programs of Weavr are not signed yet. Signing is planned through [SignPath.io](https://about.signpath.io), with a certificate of the [SignPath Foundation](https://signpath.org). Only releases will be signed, built by the workflow of this repository from the source in it.
 
-Committer, reviewer and approver: [@AquaReqia](https://github.com/AquaReqia). Every signed release will be approved by hand.
+Maintainer, reviewer and approver: [@AquaReqia](https://github.com/AquaReqia). Every signed release will be approved by hand.
 
 **Privacy.** The app opens no connection by itself. The core it comes with opens one: once a day it asks weavr.dev for a newer version of both and installs it. The request says nothing about you, your terminals or your projects, and `weavr update --off` turns it off. Every other connection begins with something you do:
 
-- After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`. The server knows your GitHub account, the names of your computers and your teams, and which terminals you shared, with their names, descriptions and states. Questions, answers and messages between you and your teammates pass through it; it does not store their text. A terminal of yours that you open in a browser passes through encrypted, so the server cannot read it.
+- After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`. The server keeps your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom and when. While you are connected it also knows the names, descriptions and states of the terminals you shared. Questions, answers and messages between you and your teammates pass through it; it does not store their text. A terminal of yours that you open in a browser passes through encrypted, so the server cannot read it.
 - The app loads the public list of mods from weavr.dev when you ask for it, and a mod from GitHub when you bring it in. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
 - The AI tools you run in Weavr make connections of their own; what those send is up to them.
 
