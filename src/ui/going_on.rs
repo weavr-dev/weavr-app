@@ -1,6 +1,7 @@
 //! Programs that ended. What stopped with the service goes on by itself when its workspace is
 //! opened (`adapter-13`); the rest is started again by the person, with the conversation an agent
 //! had or without it, one by one or several at once, or its tab is put away.
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, prelude::*};
@@ -29,6 +30,11 @@ pub const GOES_ON: u32 = 8;
 
 /// For whoever started a terminal elsewhere to give it a place of its own.
 const TIME_FOR_ITS_PLACE: Duration = Duration::from_secs(1);
+
+/// Its folder, where another workspace lists it.
+pub fn runs_in(session: &SessionView) -> Option<PathBuf> {
+    session.home.as_ref().map(|_| session.workspace.clone())
+}
 
 impl Shell {
     /// Whether it is known what to start again in a pane whose program has ended.
@@ -90,22 +96,45 @@ impl Shell {
         let tabs = open.layout.tabs.iter().enumerate();
         let all = tabs.flat_map(|(tab, inside)| panes::terminals_in(inside).into_iter().map(move |id| (tab, id)));
         let over = all.filter(|(_, id)| self.has_ended(id)).filter_map(|(tab, id)| {
-            let known = self.known.get(&id)?;
-            let (name, project) = (self.shown_name(&id)?, open.key.clone());
-            let (tab, code) = (Some(tab), known.exit_code);
-            Some(Ended {
-                id,
-                name,
-                project,
-                tab,
-                place: tab,
-                started_ms: known.started_at_ms,
-                left: known.left,
-                code,
-                pinned_from: None,
-            })
+            let name = self.shown_name(&id)?;
+            Some(Ended { name, tab: Some(tab), ..self.ended_in(&open.key, tab, &id)? })
         });
         over.collect()
+    }
+
+    /// One that ended, as the list shows it: its tab is at this `place` in that project.
+    pub fn ended_in(&self, project: &str, place: usize, id: &str) -> Option<Ended> {
+        let known = self.known.get(id)?;
+        Some(Ended {
+            id: id.to_owned(),
+            name: known.alias.clone(),
+            project: project.to_owned(),
+            runs_in: runs_in(known),
+            starter: self.starter_of(known),
+            depth: 0,
+            tab: None,
+            place: Some(place),
+            started_ms: known.started_at_ms,
+            left: known.left,
+            code: known.exit_code,
+            pinned_from: None,
+        })
+    }
+
+    /// The terminal that started it, as what that is by now. Of one that ended before, the service
+    /// says it only when it is asked for the tabs again.
+    pub fn starter_of(&self, session: &SessionView) -> Option<String> {
+        session.started_by.as_deref().map(|starter| self.now(starter).to_owned())
+    }
+
+    /// The terminal that goes on for this one, or this one.
+    pub fn now<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut now = id;
+        // Each has gone on once at most.
+        for _ in 0..self.again.len() {
+            now = self.again.get(now).map_or(now, SessionId::as_str);
+        }
+        now
     }
 
     // ---- by itself ----

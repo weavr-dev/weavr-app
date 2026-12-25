@@ -71,11 +71,15 @@ impl Terminal {
 }
 
 /// One whose program has ended and that still has a tab.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ended {
     pub id: String,
     pub name: String,
     pub project: String,
+    /// These three as with one that runs.
+    pub runs_in: Option<PathBuf>,
+    pub starter: Option<String>,
+    pub depth: usize,
     /// As with one that runs.
     pub tab: Option<usize>,
     pub place: Option<usize>,
@@ -156,42 +160,70 @@ pub fn rows(
     let projects = with_folders(projects, terminals);
     let mut out = pinned_rows(&projects, terminals, ended, pinned);
     for project in projects {
-        let running = terminals.iter().filter(|t| t.project == project.key).count();
-        let terminals = terminals.iter().filter(|t| !pinned.contains(&t.id));
-        let ended = ended.iter().filter(|t| !pinned.contains(&t.id));
-        let inside = below_starters(terminals.filter(|t| t.project == project.key).collect());
-        let mut over: Vec<&Ended> = ended.filter(|t| t.project == project.key).collect();
-        over.sort_by_key(|t| (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id));
+        let runs = terminals.iter().filter(|t| t.project == project.key);
+        let running = runs.clone().count();
+        let over = ended.iter().filter(|t| t.project == project.key).map(One::Ended);
+        let inside = runs.map(One::Runs).chain(over).filter(|one| !pinned.contains(one.id())).collect();
         let folded = folded.contains(&project.key);
         out.push(Row::Project { project, running, folded });
-        if folded {
-            over.clear();
-        }
-        let mut over = over.into_iter().peekable();
-        for (t, depth) in inside {
-            // Nothing comes between a starter and its helpers.
-            let comes = |e: &&Ended| depth == 0 && (e.place.unwrap_or(usize::MAX), e.started_ms, &e.id) < order(t);
-            while let Some(before) = over.next_if(comes) {
-                out.push(Row::Ended(before.clone()));
-            }
-            if folded && t.mark != Some(Mark::Waiting) {
-                continue;
-            }
-            out.push(Row::Terminal(Terminal { depth: if folded { 0 } else { depth }, ..t.clone() }));
-            if !folded {
-                out.extend(children(t));
+        for (one, depth) in below_starters(inside) {
+            match one {
+                One::Runs(t) if folded => {
+                    if t.mark == Some(Mark::Waiting) {
+                        out.push(Row::Terminal(Terminal { depth: 0, ..t.clone() }));
+                    }
+                }
+                One::Runs(t) => {
+                    out.push(Row::Terminal(Terminal { depth, ..t.clone() }));
+                    out.extend(children(t));
+                }
+                One::Ended(t) if !folded => out.push(Row::Ended(Ended { depth, ..t.clone() })),
+                One::Ended(_) => {}
             }
         }
-        out.extend(over.cloned().map(Row::Ended));
     }
     out
 }
 
+/// One in the list, as far as its place there goes.
+#[derive(Clone, Copy)]
+enum One<'a> {
+    Runs(&'a Terminal),
+    Ended(&'a Ended),
+}
+
+impl<'a> One<'a> {
+    fn id(self) -> &'a String {
+        match self {
+            One::Runs(t) => &t.id,
+            One::Ended(t) => &t.id,
+        }
+    }
+
+    fn order(self) -> (usize, i64, &'a String) {
+        let (place, started_ms) = match self {
+            One::Runs(t) => (t.place, t.started_ms),
+            One::Ended(t) => (t.place, t.started_ms),
+        };
+        (place.unwrap_or(usize::MAX), started_ms, self.id())
+    }
+
+    /// Whether it stands below that one. What still runs does not stand below a starter that
+    /// ended (`session-10` H-3); what ended with it or before it does.
+    fn is_below(self, other: One) -> bool {
+        let starter = match (self, other) {
+            (One::Runs(_), One::Ended(_)) => None,
+            (One::Runs(t), _) => t.starter.as_ref(),
+            (One::Ended(t), _) => t.starter.as_ref(),
+        };
+        starter == Some(other.id())
+    }
+}
+
 /// In their order, each helper behind its starter, with how many starters are above it.
-fn below_starters(mut all: Vec<&Terminal>) -> Vec<(&Terminal, usize)> {
-    all.sort_by_key(|t| order(t));
-    let above = |t: &Terminal| all.iter().position(|one| t.starter.as_ref() == Some(&one.id));
-    let above: Vec<Option<usize>> = all.iter().map(|t| above(t)).collect();
+fn below_starters(mut all: Vec<One>) -> Vec<(One, usize)> {
+    all.sort_by_key(|one| one.order());
+    let above: Vec<Option<usize>> = all.iter().map(|one| all.iter().position(|other| one.is_below(*other))).collect();
     // From the last to the first: the first one is taken from the stack next.
     let mut next: Vec<_> = (0..all.len()).rev().filter(|i| above[*i].is_none()).map(|i| (i, 0)).collect();
     let mut out = Vec::new();
@@ -200,8 +232,8 @@ fn below_starters(mut all: Vec<&Terminal>) -> Vec<(&Terminal, usize)> {
         next.extend((0..all.len()).rev().filter(|helper| above[*helper] == Some(i)).map(|helper| (helper, depth + 1)));
     }
     // Everyone has a row, also two that name each other.
-    let left: Vec<_> = all.iter().filter(|t| out.iter().all(|(one, _): &(&Terminal, usize)| one.id != t.id)).collect();
-    out.extend(left.into_iter().map(|t| (*t, 0)));
+    let left: Vec<_> = all.iter().filter(|one| out.iter().all(|(other, _): &(One, usize)| other.id() != one.id())).collect();
+    out.extend(left.into_iter().map(|one| (*one, 0)));
     out
 }
 
@@ -227,10 +259,6 @@ fn children(t: &Terminal) -> impl Iterator<Item = Row> {
     t.children.iter().map(|name| Row::Child { terminal: t.id.clone(), name: name.clone() })
 }
 
-fn order(t: &Terminal) -> (usize, i64, &String) {
-    (t.place.unwrap_or(usize::MAX), t.started_ms, &t.id)
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
     pub waiting: usize,
@@ -248,8 +276,9 @@ pub fn counts(terminals: &[Terminal]) -> Counts {
 pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], pinned: &[String], most: usize) -> Vec<&'a Terminal> {
     let mut all: Vec<&Terminal> = pinned.iter().filter_map(|id| terminals.iter().find(|t| t.id == *id)).collect();
     for project in with_folders(projects, terminals) {
-        let inside = terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id)).collect();
-        all.extend(below_starters(inside).into_iter().map(|(t, _)| t));
+        let inside = terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id));
+        let inside = below_starters(inside.map(One::Runs).collect()).into_iter();
+        all.extend(inside.filter_map(|(one, _)| if let One::Runs(t) = one { Some(t) } else { None }));
     }
     let mut kept = all.clone();
     kept.sort_by_key(|t| calm(t));
