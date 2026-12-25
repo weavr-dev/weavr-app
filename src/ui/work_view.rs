@@ -143,7 +143,7 @@ impl Shell {
 
     /// The title of the window, and what it is about.
     pub fn work_words(&self, looked: &Looked, cx: &gpui::App) -> (SharedString, SharedString) {
-        let name = looked.of.child.name.clone();
+        let name = looked.of.child.name.as_deref().map(printable);
         let whose = self.full_name(&looked.of.terminal).map(|name| tf(cx, "tree.started_by", &[("name", &name)]));
         let about = [kind_words(&looked.of, cx), whose].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         (name.map_or_else(|| t(cx, "work.title"), SharedString::from), about.into())

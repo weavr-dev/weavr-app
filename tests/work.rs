@@ -297,8 +297,11 @@ fn a_double_click_opens_it_too(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_output_is_plain_text(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = building(0, cx);
-    click_row("Build", &mut fake, cx);
+    fake.look.agents.as_mut().unwrap()[0].background.as_mut().unwrap()[0].name = Some("Bu\u{202e}ild".into());
+    fake.show(cx);
+    click_row("Bu\u{202e}ild", &mut fake, cx);
     assert!(shows(cx, "Nothing yet."));
+    assert!(cx.debug_bounds("cut Build").is_some(), "the title too");
     let rows = ["  \u{1b}[31mred", "a\u{202e}b", "https://example.com"].map(String::from).to_vec();
     fake.works.get_mut("b1").unwrap().rows = rows;
     a_moment(&mut fake, cx);
