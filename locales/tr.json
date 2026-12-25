@@ -151,6 +151,7 @@
   "hint.start": "Enter başlat",
   "hint.where": "←→ nereye",
   "keyboard.links": "Ctrl ile tıklamak terminaldeki bir web adresini açar. Terminalin menüsünde de vardır.",
+  "keyboard.links_mac": "Cmd ile tıklamak terminaldeki bir web adresini açar. Terminalin menüsünde de vardır.",
   "keyboard.more": "Shift+PageUp ve Shift+PageDown geçmişi okur. Menü tuşu terminalin menüsünü, sol sütunda çalışma alanının menüsünü açar. Biten bir programın altındaki düğmelere Tab ile gidilir. Sol sütunda Alt+Yukarı ve Alt+Aşağı bir çalışma alanını ya da sekmeyi taşır.",
   "keyboard.note": "Bunların dışındaki her tuş terminaldeki programa gider.",
   "leave.window": "Pencereyi kapat (programlar çalışmaya devam eder)",

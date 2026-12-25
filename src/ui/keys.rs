@@ -43,6 +43,11 @@ pub fn with_cmd(ev: &KeyDownEvent) -> Option<MacCommand> {
     (ev.keystroke.modifiers == Modifiers::command()).then(|| mac_command(MAC, &ev.keystroke.key)).flatten()
 }
 
+/// Whether a click opens a web address: Ctrl is held, on a Mac Cmd. There Ctrl makes it a right click.
+pub fn opens_links(held: &Modifiers) -> bool {
+    if MAC { held.platform } else { held.control }
+}
+
 pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press {
     // AltGr arrives as control+alt with a character of its own: that is text, never a chord.
     if ev.prefer_character_input {
