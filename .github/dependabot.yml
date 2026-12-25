@@ -33,5 +33,7 @@ updates:
       # GPUI is some twenty packages that ask for each other's exact version, and before version 1
       # every release may break. It moves as a whole, by hand, with a look at every window.
       - dependency-name: "gpui*"
+      # Only core/ asks for it, and that is a copy: the weavr repository decides.
+      - dependency-name: "windows-sys"
       # The same version as GPUI's own, so that it is built once; it moves with GPUI.
       - dependency-name: "windows"
