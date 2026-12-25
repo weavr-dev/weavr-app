@@ -19,7 +19,8 @@ weavr.view(() => {
     one("done", count("done")),
     needs ? ui.button(words().go, () => weavr.run("next-waiting")) : ui.text(words().calm, { colour: "muted", cut: true }),
     ui.space(),
-    ui.text(`${two(now.getHours())}:${two(now.getMinutes())}`, { mono: true, colour: "muted" }),
+    // In a row of its own it keeps its width; beside the others it would be broken in two.
+    ui.row({}, ui.text(`${two(now.getHours())}:${two(now.getMinutes())}`, { mono: true, colour: "muted" })),
   );
 });
 
