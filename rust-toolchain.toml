@@ -1,0 +1,6 @@
+# One exact version for everybody: a new compiler brings new lints, and those should not turn a
+# pull request red that has nothing to do with them. Raising it is a change of its own.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

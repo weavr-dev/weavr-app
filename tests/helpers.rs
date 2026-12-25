@@ -16,7 +16,7 @@ use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
 use weavr_types::SessionState;
 
-const DOCS: &str = "C:\\code\\docs";
+const DOCS: &str = if cfg!(windows) { "C:\\code\\docs" } else { "/code/docs" };
 
 /// "api" started "writer" in a folder that nobody opened, and "checker" in its own.
 fn with_helpers(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {

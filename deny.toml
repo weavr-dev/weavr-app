@@ -1,0 +1,49 @@
+# What the app may be built from: licences, known vulnerabilities and where packages come from.
+#   cargo deny check
+# packaging/third_party.py writes the texts of these licences into the release. It lists what
+# ships, which is the Windows program; this looks at all three systems and at what only runs
+# while building or testing as well. A licence that is new here needs a look there too: does its
+# package hold the text, or is a standard text needed?
+
+[graph]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
+[licenses]
+# The licences that are in use, and no others: a new one is a decision, not an accident.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    # Mozilla's licence asks for the source of its own files when they are changed; both packages
+    # are used as they are. The first finds the person's folders and is in the program, the second
+    # only runs while GPUI is built on a Mac.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "cbindgen", allow = ["MPL-2.0"] },
+]
+
+[advisories]
+# A vulnerability or a withdrawn version stops a change, however deep it is. That a package has
+# nobody looking after it any more stops one only for what the app names itself: the rest comes
+# with GPUI, and whoever opens a pull request here cannot change it.
+unmaintained = "workspace"
+yanked = "deny"
+# An entry here needs its reason, and what has to happen before it can go.
+ignore = []
+
+[bans]
+# GPUI alone brings several versions of the same packages. That costs size, not safety.
+multiple-versions = "allow"
+wildcards = "deny"
+# The two copied crates in core/ are named by their folder, without a version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -397,8 +397,14 @@ pub fn read_it() {
     std::thread::sleep(std::time::Duration::from_millis(550));
 }
 
-pub const API: &str = "C:\\code\\shop-api";
-pub const WEB: &str = "C:\\code\\shop-web";
+/// Made-up folders, written as this system writes them: the name of a project is read from its path.
+pub const API: &str = if cfg!(windows) { "C:\\code\\shop-api" } else { "/code/shop-api" };
+pub const WEB: &str = if cfg!(windows) { "C:\\code\\shop-web" } else { "/code/shop-web" };
+
+/// Another one beside them.
+pub fn folder(name: &str) -> String {
+    API.replace("shop-api", name)
+}
 
 pub fn tab_with(n: u8) -> Layout {
     Layout::new(Some(SessionId::parse(&id(n)).unwrap()))
