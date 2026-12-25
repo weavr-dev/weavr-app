@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use support::*;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
+use weavr_app_model::mods::Manifest;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
 
@@ -316,8 +317,9 @@ fn each_one_that_comes_with_the_app_works(cx: &mut TestAppContext) {
             assert_eq!((design.id.as_str(), design.not_used), (one.id, Vec::new()));
             continue;
         }
-        // This one asks GitHub: its script is tried in `tests/gallery.rs`.
-        if one.id == "pull-requests" {
+        // One that starts a program asks GitHub or git: its script is tried in `tests/gallery.rs`.
+        if !Manifest::read(one.manifest()).unwrap().permissions.run.is_empty() {
+            shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
             continue;
         }
         assert!(click_seen(cx, "Turn on"), "{}", one.id);

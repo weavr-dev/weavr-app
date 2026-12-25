@@ -113,7 +113,9 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 
 "A press" means that the person just pressed something of your mod, or ran one of its commands. A mod cannot take the window from somebody who is typing.
 
-**Words of strangers.** Text from the network can be written by anybody. Do not put it into a line for an agent: an agent may take it for a task. Say what happened, in your own words, as [`pull-requests`](../gallery/mods/pull-requests) does.
+**Words of strangers.** Text from the network can be written by anybody. Do not put it into a line for an agent: an agent may take it for a task. Say what happened, in your own words, as [`pull-requests`](../gallery/mods/pull-requests) and [`github`](../gallery/mods/github) do.
+
+**Programs that start others.** A program you start in a workspace may start more of them. `git` runs what a repository names in its own settings, and a repository can come from anybody. If you only want to look, switch that off, as [`changes`](../gallery/mods/changes/git.js) does.
 
 ## Parts of a panel
 
