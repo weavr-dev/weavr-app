@@ -13,12 +13,23 @@ What is particular to this repository:
 - **Look at it.** `tools/shot.ps1` takes a picture of the running window. Check dark and light, 1440x900 and 1000x700. `WEAVR_TEXT_SCALE=1.5` stands for the larger text of Windows.
 - **Made-up data only** in tests and pictures: no real names, paths or terminals.
 
-Before a pull request:
+## What runs on a pull request
 
-```powershell
-cargo fmt --check -p weavr-app -p weavr-app-model
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+If you are new here, a maintainer looks at the change first and then starts the checks. A pull request that conflicts with `main` gets none until the conflict is solved. The last check, `checks`, is the one that counts: it is green when all of these are.
+
+| What | Where | The same on your computer |
+| --- | --- | --- |
+| The title is a [Conventional Commit](https://www.conventionalcommits.org), and no commit has a `Co-authored-by:` or `Generated with` line | | `git log main..` |
+| Format | | `cargo fmt --check -p weavr-app -p weavr-app-model` |
+| Lints | Windows, macOS, Linux | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Tests | Windows, macOS, Linux | `cargo test --workspace` |
+| The program starts and names its build | Windows, macOS, Linux | `cargo run -- --version` |
+| Licences, known vulnerabilities, where packages come from ([`deny.toml`](deny.toml)) | | `cargo deny check` |
+| Installer and uninstaller | Windows | `powershell -File packaging\windows\test-app.ps1` |
+| The release zip, with the licences of its parts | Windows | `cargo build --release` |
+
+The summary of a run names the tests that were left out on a system, and why. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried.
+
+`rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. On Linux the app compiles and its tests run, but it has no window there yet.
 
 One test runs against a real core. It says that it was skipped unless `WEAVR_CORE` names a `weavr-core.exe`; it uses a folder of its own and never the Weavr you work with.
