@@ -35,7 +35,7 @@ The app is a surface. Terminals, agents, permissions and accounts belong to the 
 
 ## Build
 
-You need Windows 10 or 11, a current stable Rust with the MSVC build tools, and the Windows SDK:
+You need Windows 10 or 11, Rust through [rustup](https://rustup.rs) (it takes the version in `rust-toolchain.toml`), the MSVC build tools and the Windows SDK:
 
 ```powershell
 $env:RUSTFLAGS = "-C target-feature=+crt-static"   # no separate runtime to install

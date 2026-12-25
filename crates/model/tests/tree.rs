@@ -60,17 +60,8 @@ fn a_terminal_that_ended_stays_where_it_was() {
         t.place = Some(tab);
     }
     let b = list.remove(1);
-    let ended = [Ended {
-        id: b.id,
-        name: b.name,
-        project: b.project,
-        tab: Some(1),
-        place: Some(1),
-        started_ms: 2,
-        left: false,
-        code: None,
-        pinned_from: None,
-    }];
+    let ended =
+        [Ended { id: b.id, name: b.name, project: b.project, tab: Some(1), place: Some(1), started_ms: 2, ..Ended::default() }];
     let all = rows(&[project("api")], &list, &ended, &HashSet::new(), &[]);
     assert_eq!(shown(&all), ["-api", "  a", "  (b)", "  c", "  x"]);
     assert!(matches!(&all[0], Row::Project { running: 3, .. }));
@@ -98,7 +89,9 @@ fn work_left_running_is_below_its_agent() {
 #[test]
 fn a_terminal_of_an_unknown_folder_gets_its_project() {
     let mut lost = terminal("x", "c:/code/tools", 1);
-    lost.folder = "C:\\code\\Tools".into();
+    // As the system writes it: the name is read from the path.
+    let folder = if cfg!(windows) { "C:\\code\\Tools" } else { "/code/Tools" };
+    lost.folder = folder.into();
     let rows = rows(&[], &[lost], &[], &HashSet::new(), &[]);
     assert!(matches!(&rows[0], Row::Project { project, .. } if project.name == "Tools"));
     assert_eq!(rows.len(), 2);
@@ -161,17 +154,7 @@ fn the_glance_counts_each_agent_once() {
 fn pinned_terminals_stand_at_the_top_and_not_a_second_time_below() {
     let mut list = vec![terminal("a", "api", 1), terminal("b", "api", 2), terminal("w", "web", 1)];
     list[2].children = vec![Some("cargo test".into())];
-    let over = |id: &str| Ended {
-        id: id.into(),
-        name: id.into(),
-        project: "api".into(),
-        tab: None,
-        place: Some(0),
-        started_ms: 0,
-        left: false,
-        code: None,
-        pinned_from: None,
-    };
+    let over = |id: &str| Ended { place: Some(0), ..ended(id, 0) };
     let (projects, ended) = ([project("api"), project("web")], [over("over"), over("gone")]);
     let pinned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
     let with = |ids: &[&str], folded: &[&str]| {
@@ -191,7 +174,24 @@ fn pinned_terminals_stand_at_the_top_and_not_a_second_time_below() {
 
 /// Each with how far to the right it stands.
 fn steps(rows: &[Row]) -> Vec<(String, usize)> {
-    rows.iter().filter_map(|r| if let Row::Terminal(t) = r { Some((t.id.clone(), t.depth)) } else { None }).collect()
+    let one = |r: &Row| match r {
+        Row::Terminal(t) => Some((t.id.clone(), t.depth)),
+        Row::Ended(t) => Some((format!("({})", t.id), t.depth)),
+        _ => None,
+    };
+    rows.iter().filter_map(one).collect()
+}
+
+fn ended(id: &str, started_ms: i64) -> Ended {
+    Ended { id: id.into(), name: id.into(), project: "api".into(), started_ms, ..Ended::default() }
+}
+
+fn ended_helper(id: &str, starter: &str, started_ms: i64) -> Ended {
+    Ended { starter: Some(starter.into()), ..ended(id, started_ms) }
+}
+
+fn at(id: &str, depth: usize) -> (String, usize) {
+    (id.to_owned(), depth)
 }
 
 fn helper(id: &str, starter: &str, started_ms: i64) -> Terminal {
@@ -202,7 +202,6 @@ fn helper(id: &str, starter: &str, started_ms: i64) -> Terminal {
 fn helpers_stand_below_whoever_started_them() {
     let list = [terminal("a", "api", 1), terminal("b", "api", 2), helper("c", "a", 3), helper("d", "c", 4), helper("e", "a", 5)];
     let all = rows(&[project("api")], &list, &[], &HashSet::new(), &[]);
-    let at = |id: &str, depth| (id.to_owned(), depth);
     assert_eq!(steps(&all), [at("a", 0), at("c", 1), at("d", 2), at("e", 1), at("b", 0)]);
     let weave: Vec<_> = bars(&[project("api")], &list, &[], 9).iter().map(|t| t.id.as_str()).collect();
     assert_eq!(weave, ["a", "c", "d", "e", "b"]);
@@ -230,19 +229,85 @@ fn nobody_is_lost_for_a_starter_that_makes_no_sense() {
 fn an_ended_one_does_not_come_between() {
     let mut list = [terminal("a", "api", 1), helper("c", "a", 9)];
     list[0].place = Some(0);
-    let ended = Ended {
-        id: "over".into(),
-        name: "over".into(),
-        project: "api".into(),
-        tab: Some(1),
-        place: Some(1),
-        started_ms: 2,
-        left: false,
-        code: None,
-        pinned_from: None,
-    };
-    let all = rows(&[project("api")], &list, &[ended], &HashSet::new(), &[]);
+    let over = Ended { place: Some(1), ..ended("over", 2) };
+    let all = rows(&[project("api")], &list, &[over], &HashSet::new(), &[]);
     assert_eq!(shown(&all), ["-api", "  a", "  c", "  (over)"]);
+}
+
+/// `session-10` H-2: the end of its program does not take it away from its starter.
+#[test]
+fn an_ended_helper_stands_below_its_starter_in_the_order_of_its_place() {
+    let mut list = [terminal("lead", "api", 1), terminal("b", "api", 2), helper("late", "lead", 5), helper("early", "lead", 3)];
+    let mut over = [ended_helper("over", "lead", 4), ended("alone", 9)];
+    let show = |list: &[Terminal], over: &[Ended]| steps(&rows(&[project("api")], list, over, &HashSet::new(), &[]));
+    let all = [at("lead", 0), at("early", 1), at("(over)", 1), at("late", 1), at("b", 0), at("(alone)", 0)];
+    assert_eq!(show(&list, &over), all);
+    // Its tab says more than when it was started, also among the ended ones at the first level.
+    (list[0].place, list[1].place, list[2].place, list[3].place) = (Some(0), Some(2), Some(1), Some(4));
+    (over[0].place, over[1].place) = (Some(5), Some(3));
+    let all = [at("lead", 0), at("late", 1), at("early", 1), at("(over)", 1), at("b", 0), at("(alone)", 0)];
+    assert_eq!(show(&list, &over), all);
+}
+
+/// What works in the background of an agent stays right below it.
+#[test]
+fn an_ended_helper_comes_after_what_its_starter_still_runs() {
+    let lead = Terminal { children: vec![Some("cargo test".into())], ..terminal("lead", "api", 1) };
+    let all = rows(&[project("api")], &[lead], &[ended_helper("over", "lead", 2)], &HashSet::new(), &[]);
+    assert_eq!(shown(&all), ["-api", "  lead", "    cargo test", "  (over)"]);
+}
+
+/// All of them stopped with the service, for example. What runs stands below nobody who ended (H-3).
+#[test]
+fn an_ended_helper_stays_below_a_starter_that_ended_too() {
+    let over = [ended("lead", 1), ended_helper("review", "lead", 3), ended_helper("deep", "review", 4)];
+    let list = [terminal("b", "api", 2), helper("runs", "lead", 5), helper("sub", "runs", 6)];
+    let under = [&over[..], &[ended_helper("below", "sub", 7)]].concat();
+    let all = rows(&[project("api")], &list, &under, &HashSet::new(), &[]);
+    let lead = [at("(lead)", 0), at("(review)", 1), at("(deep)", 2)];
+    let others = [at("b", 0), at("runs", 0), at("sub", 1), at("(below)", 2)];
+    assert_eq!(steps(&all), [&lead[..], &others[..]].concat());
+    // The bars know nothing of the ended ones and are in the same order.
+    let bars: Vec<_> = bars(&[project("api")], &list, &[], 9).iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(bars, ["b", "runs", "sub"]);
+}
+
+/// The starter is closed, is pinned, or is shown in another workspace.
+#[test]
+fn an_ended_helper_without_its_starter_stands_like_any_other() {
+    let mut list = [terminal("lead", "api", 1), terminal("b", "api", 9)];
+    let over = [ended_helper("lost", "gone", 2), ended_helper("over", "lead", 3)];
+    let pinned = ["lead".to_owned()];
+    let all = rows(&[project("api")], &list, &over, &HashSet::new(), &pinned);
+    assert_eq!(steps(&all), [at("lead", 0), at("(lost)", 0), at("(over)", 0), at("b", 0)]);
+    list[0].project = "web".into();
+    let all = rows(&[project("api"), project("web")], &list, &over, &HashSet::new(), &[]);
+    assert!(steps(&all).iter().all(|(_, depth)| *depth == 0));
+}
+
+#[test]
+fn a_pinned_or_folded_ended_helper_is_where_it_was() {
+    let list = [terminal("lead", "api", 1), terminal("b", "api", 2)];
+    let over = [ended_helper("over", "lead", 3)];
+    let show = |folded: &[&str], pinned: &[&str]| {
+        let folded = folded.iter().map(|key| (*key).to_owned()).collect();
+        let pinned: Vec<_> = pinned.iter().map(|id| (*id).to_owned()).collect();
+        rows(&[project("api")], &list, &over, &folded, &pinned)
+    };
+    let all = show(&[], &["over"]);
+    assert_eq!(shown(&all), ["pinned", "  (over)", "-api", "  lead", "  b"]);
+    assert_eq!(steps(&all)[0], at("(over)", 0));
+    assert_eq!(shown(&show(&["api"], &[])), ["+api"]);
+}
+
+/// Also where one that runs and one that ended name each other: nobody is lost, and nobody twice.
+#[test]
+fn everyone_has_one_row_whatever_the_starters_say() {
+    let list = [helper("a", "over", 1), terminal("d", "api", 4)];
+    let over = [ended_helper("over", "a", 2), ended_helper("x", "y", 5), ended_helper("y", "x", 6), ended_helper("z", "z", 7)];
+    let mut all = shown(&rows(&[project("api")], &list, &over, &HashSet::new(), &[]));
+    all.sort();
+    assert_eq!(all, ["  (over)", "  (x)", "  (y)", "  (z)", "  a", "  d", "-api"]);
 }
 
 #[test]

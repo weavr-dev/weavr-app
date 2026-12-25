@@ -392,7 +392,7 @@ fn logging_out_asks_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn who_waits_is_told_with_its_project(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    fake.look.sessions.push(session(4, "importer", "C:\\code\\notes"));
+    fake.look.sessions.push(session(4, "importer", &folder("notes")));
     fake.stage(&[(3, "working"), (4, "working")]);
     fake.show(cx);
     fake.stage(&[(3, "waiting"), (4, "waiting")]);

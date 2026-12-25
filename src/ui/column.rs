@@ -1,9 +1,10 @@
 //! The left column: the weave, every terminal under its project, and the way to everything else.
 use std::collections::HashSet;
+use std::path::Path;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
-    Window, WindowControlArea, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Rems, Role, SharedString,
+    Stateful, Window, WindowControlArea, div, prelude::*, px,
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
@@ -414,13 +415,8 @@ impl Shell {
         if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
-        // Among the pinned ones its workspace is not above it.
-        let elsewhere = terminal.runs_in.as_deref().map(|folder| SharedString::from(folder_name(folder)));
-        let place = match &terminal.pinned_from {
-            Some(from) => Some(from.clone().into()),
-            None if elsewhere.is_some() => elsewhere,
-            None => (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab")),
-        };
+        let place = place_beside(terminal.pinned_from.as_ref(), terminal.runs_in.as_deref());
+        let place = place.or_else(|| (open && terminal.tab.is_none()).then(|| t(cx, "tree.no_tab")));
         let thing = self.row_thing(&terminal.id, terminal.tab);
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
@@ -428,8 +424,7 @@ impl Shell {
         let eye = self.eye_of(&terminal.id);
         let shared = eye.as_ref().map(|eye| self.eye_words(eye, cx).to_string());
         let tab = place.as_ref().map(ToString::to_string);
-        let starter = terminal.starter.as_ref().filter(|_| terminal.depth > 0).and_then(|id| self.shown_name(id));
-        let starter = starter.map(|name| tf(cx, "tree.started_by", &[("name", &name)]).to_string());
+        let starter = self.starter_words(terminal.starter.as_deref(), terminal.depth, cx).map(String::from);
         let said = [Some(name.clone()), state, agent.clone(), shared, tab, starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         tree_row(terminal.id.clone(), here, chosen, cx)
@@ -437,7 +432,7 @@ impl Shell {
             .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
             .aria_label(said)
             .h(u(if agent.is_some() { 42. } else { 28. }))
-            .pl(u(20. + BELOW * terminal.depth.min(DEEPEST) as f32))
+            .pl(below(terminal.depth))
             .child(sign(terminal.mark, 14., cx))
             .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(
@@ -483,12 +478,17 @@ impl Shell {
             Some(code) => tf(cx, "tree.ended_code", &[("code", &code.to_string())]),
             None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
         };
-        let said: [SharedString; 2] = [ended.name.clone().into(), word.clone()];
+        let place = place_beside(ended.pinned_from.as_ref(), ended.runs_in.as_deref());
+        let starter = self.starter_words(ended.starter.as_deref(), ended.depth, cx);
+        let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone(), starter];
+        let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
         let (id, menu_for, ended_for) = (ended.id.clone(), ended.id.clone(), ended.id.clone());
         tree_row(ended.id, here, chosen, cx)
-            .aria_label(said.join(", "))
+            .debug_selector(|| format!("row {id}"))
+            .aria_label(said)
             .h(u(42.))
+            .pl(below(ended.depth))
             .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
             .child(icon("sign-quiet", 14., c(t_.muted)))
@@ -505,7 +505,7 @@ impl Shell {
                             .child(cut(word)),
                     ),
             )
-            .children(ended.pinned_from.map(|from| beside(from.into(), here, cx)))
+            .children(place.map(|place| beside(place, here, cx)))
             .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
@@ -514,6 +514,12 @@ impl Shell {
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
+    }
+
+    /// Whose helper it is, where it stands below that one.
+    fn starter_words(&self, starter: Option<&str>, depth: usize, cx: &gpui::App) -> Option<SharedString> {
+        let name = starter.filter(|_| depth > 0).and_then(|id| self.shown_name(id))?;
+        Some(tf(cx, "tree.started_by", &[("name", &name)]))
     }
 
     fn foot_row(&self, id: &'static str, picture: &'static str, label: SharedString, cx: &Context<Self>) -> Stateful<Div> {
@@ -691,6 +697,18 @@ impl Shell {
             this.take_row(id.clone(), thing.clone(), name.clone(), ev.position);
         })
     }
+}
+
+/// Where the row of a terminal begins with so many starters above it.
+fn below(depth: usize) -> Rems {
+    u(20. + BELOW * depth.min(DEEPEST) as f32)
+}
+
+/// Its workspace among the pinned ones, where that is not above it; else the folder it runs in,
+/// if that is another one.
+fn place_beside(pinned_from: Option<&String>, runs_in: Option<&Path>) -> Option<SharedString> {
+    let folder = || runs_in.map(folder_name);
+    pinned_from.cloned().or_else(folder).map(SharedString::from)
 }
 
 /// What is said at the right end of a row. The name keeps the larger part.

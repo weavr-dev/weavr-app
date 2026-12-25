@@ -1,6 +1,9 @@
 //! Programs that ended. What stopped with the service goes on by itself when its workspace is
 //! opened (`adapter-13`); the rest is started again by the person, with the conversation an agent
 //! had or without it, one by one or several at once, or its tab is put away.
+use std::path::PathBuf;
+use std::time::Duration;
+
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, prelude::*};
 use weavr_app_model::panes;
 use weavr_app_model::tree::Ended;
@@ -24,6 +27,14 @@ const TELLS_PROGRAM: u32 = 3;
 /// From this one on what stopped with it can go on by itself, and it says in which terminals
 /// something goes on.
 pub const GOES_ON: u32 = 8;
+
+/// For whoever started a terminal elsewhere to give it a place of its own.
+const TIME_FOR_ITS_PLACE: Duration = Duration::from_secs(1);
+
+/// Its folder, where another workspace lists it.
+pub fn runs_in(session: &SessionView) -> Option<PathBuf> {
+    session.home.as_ref().map(|_| session.workspace.clone())
+}
 
 impl Shell {
     /// Whether it is known what to start again in a pane whose program has ended.
@@ -85,22 +96,45 @@ impl Shell {
         let tabs = open.layout.tabs.iter().enumerate();
         let all = tabs.flat_map(|(tab, inside)| panes::terminals_in(inside).into_iter().map(move |id| (tab, id)));
         let over = all.filter(|(_, id)| self.has_ended(id)).filter_map(|(tab, id)| {
-            let known = self.known.get(&id)?;
-            let (name, project) = (self.shown_name(&id)?, open.key.clone());
-            let (tab, code) = (Some(tab), known.exit_code);
-            Some(Ended {
-                id,
-                name,
-                project,
-                tab,
-                place: tab,
-                started_ms: known.started_at_ms,
-                left: known.left,
-                code,
-                pinned_from: None,
-            })
+            let name = self.shown_name(&id)?;
+            Some(Ended { name, tab: Some(tab), ..self.ended_in(&open.key, tab, &id)? })
         });
         over.collect()
+    }
+
+    /// One that ended, as the list shows it: its tab is at this `place` in that project.
+    pub fn ended_in(&self, project: &str, place: usize, id: &str) -> Option<Ended> {
+        let known = self.known.get(id)?;
+        Some(Ended {
+            id: id.to_owned(),
+            name: known.alias.clone(),
+            project: project.to_owned(),
+            runs_in: runs_in(known),
+            starter: self.starter_of(known),
+            depth: 0,
+            tab: None,
+            place: Some(place),
+            started_ms: known.started_at_ms,
+            left: known.left,
+            code: known.exit_code,
+            pinned_from: None,
+        })
+    }
+
+    /// The terminal that started it, as what that is by now. Of one that ended before, the service
+    /// says it only when it is asked for the tabs again.
+    pub fn starter_of(&self, session: &SessionView) -> Option<String> {
+        session.started_by.as_deref().map(|starter| self.now(starter).to_owned())
+    }
+
+    /// The terminal that goes on for this one, or this one.
+    pub fn now<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut now = id;
+        // Each has gone on once at most.
+        for _ in 0..self.again.len() {
+            now = self.again.get(now).map_or(now, SessionId::as_str);
+        }
+        now
     }
 
     // ---- by itself ----
@@ -268,6 +302,70 @@ impl Shell {
         }
         if placed {
             self.save_layout(window, cx);
+        }
+    }
+    // ---- started elsewhere ----
+
+    /// Terminals of the open project that run and are in no tab. Those whose tab was closed so
+    /// that they go on in the background are known to the layout.
+    fn without_a_tab(&self) -> Vec<SessionView> {
+        let Some(open) = self.open.as_ref().filter(|open| self.stored.contains_key(&open.key)) else { return Vec::new() };
+        let known = |s: &SessionView| SessionId::parse(&s.id).is_ok_and(|id| open.layout.has(&id));
+        let running = self.look.sessions.iter().filter(|s| s.state == SessionState::Running && !self.closings.has(&s.id));
+        running.filter(|s| weavr_types::workspace_key(s.listed_in()) == open.key && !known(s)).cloned().collect()
+    }
+
+    /// Whoever started one may have a place for it, as the terminal interface does for a split:
+    /// it gets the time for that, and then the layout is looked at again.
+    pub fn place_started_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.placing.is_some() || self.without_a_tab().is_empty() {
+            return;
+        }
+        self.placing = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TIME_FOR_ITS_PLACE).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.placing = None;
+                if this.asked_to_start > 0 {
+                    return this.place_started_soon(window, cx);
+                }
+                this.look_at_layout_and(window, cx, |this, window, cx| {
+                    let new = this.place_started(window, cx);
+                    this.say_started(&new, cx);
+                });
+            });
+        }));
+    }
+
+    /// Gives each a tab behind the others: the keyboard stays where it is.
+    pub fn place_started(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<SessionView> {
+        let new = self.without_a_tab();
+        if new.is_empty() || self.asked_to_start > 0 {
+            return Vec::new();
+        }
+        let held = self.held(window, cx);
+        let Some(open) = &mut self.open else { return Vec::new() };
+        let front = open.layout.active_tab;
+        for id in new.iter().filter_map(|s| SessionId::parse(&s.id).ok()) {
+            let name = (open.layout.tabs.len() + 1).to_string();
+            let pane = open.layout.new_tab(&name);
+            open.layout.assign(pane, id);
+        }
+        open.layout.active_tab = front;
+        let there = self.keep_pane(&held);
+        self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.keep_keyboard(&held, there, window, cx);
+        new
+    }
+
+    /// Not of the helpers of an agent: those come and go.
+    fn say_started(&mut self, new: &[SessionView], cx: &mut Context<Self>) {
+        let of_an_agent = |s: &&SessionView| s.started_by.as_ref().is_some_and(|by| self.watch.agent(by).is_some());
+        let new: Vec<_> = new.iter().filter(|s| !of_an_agent(s)).collect();
+        match new[..] {
+            [] => {}
+            [one] => self.say(tf(cx, "told.runs", &[("name", &one.alias)]), Some(one.id.clone()), false, cx),
+            _ => self.say(tf(cx, "told.started_more", &[("n", &new.len().to_string())]), None, false, cx),
         }
     }
 }

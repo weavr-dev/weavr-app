@@ -114,7 +114,7 @@ fn changed_elsewhere(fake: &mut Fake, change: impl FnOnce(&mut weavr_types::Layo
     fake.revision += 1;
 }
 
-const EVENTS: [(&str, Step); 21] = [
+const EVENTS: [(&str, Step); 22] = [
     ("a question comes", |fake, _, cx| {
         fake.question(|_| {});
         fake.show(cx);
@@ -174,6 +174,12 @@ const EVENTS: [(&str, Step); 21] = [
     ("a terminal starts elsewhere", |fake, _, cx| {
         fake.look.sessions.push(SessionView { unplaced: true, ..session(9, "theirs", API) });
         fake.show(cx);
+    }),
+    ("a terminal starts elsewhere and gets a tab", |fake, _, cx| {
+        fake.look.sessions.push(session(9, "theirs", API));
+        fake.show(cx);
+        cx.executor().advance_clock(Duration::from_secs(3));
+        fake.run(cx);
     }),
     ("another tab is in front in the terminal interface", |fake, shell, cx| {
         changed_elsewhere(fake, |layout| {
