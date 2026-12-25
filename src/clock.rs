@@ -1,8 +1,8 @@
 //! The time on the wall of this computer. Weavr's service writes times as they are everywhere;
 //! under a message stands the time its reader knows.
-use weavr_app_model::time::ms_of;
 
 /// Rules of summer and winter time change at a quarter of an hour, nowhere in between.
+#[cfg(any(test, windows))]
 const QUARTER: i64 = 15 * 60_000;
 
 /// The same moment as this computer's clock shows it.
@@ -30,6 +30,7 @@ fn offset(ms: i64) -> i64 {
 
 #[cfg(windows)]
 fn of_windows(ms: i64) -> Option<i64> {
+    use weavr_app_model::time::ms_of;
     use windows::Foundation::DateTime;
     use windows::Globalization::Calendar;
     /// From the beginning of 1601, where Windows counts from, to that of 1970.

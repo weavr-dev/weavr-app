@@ -243,7 +243,7 @@ impl Shell {
 
     // ---- the picker ----
 
-    pub fn press_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn press_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker(window, cx).is_some() {
             return self.close_picker(window, cx);
         }
