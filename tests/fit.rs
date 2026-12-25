@@ -789,7 +789,7 @@ fn panels_of_the_gallery_keep_their_words_inside() {
                 let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
                 let home = std::env::temp_dir().join(format!("weavr-fit-gallery-{}", std::process::id()));
                 let _ = std::fs::remove_dir_all(&home);
-                show_panel(&mut room, one, width, &view, &home, &mut cx);
+                show_panel(&mut room, one, width, 1440., &view, &home, &mut cx);
                 problems.append(&mut room.problems);
                 cx.quit();
                 let _ = std::fs::remove_dir_all(&home);
@@ -799,21 +799,62 @@ fn panels_of_the_gallery_keep_their_words_inside() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
-fn show_panel(room: &mut Room, one: &Ours, width: u16, view: &Shown, home: &std::path::Path, cx: &mut TestAppContext) {
+/// Beside open terminals there is little room below them: the calm words are cut short, and the
+/// numbers and the time stay whole on their one line.
+#[test]
+fn the_status_line_stays_one_line() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let one = OURS.iter().find(|one| one.id == "status-line").unwrap();
+    for lang in [Lang::En, Lang::Tr] {
+        let calm = if lang == Lang::Tr { "Seni bekleyen yok." } else { "Nobody waits for you." };
+        let trial = gallery::Trial::new(
+            one.id,
+            json!({"language": if lang == Lang::Tr { "tr" } else { "en" }, "terminals": []}),
+            json!({}),
+            json!({}),
+        );
+        trial.until(calm, |_, _| Ok(Value::Null));
+        let view = trial.view();
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        let mut room = Room { lang, scale: 1., problems: Vec::new(), behind: HashMap::new() };
+        let home = std::env::temp_dir().join(format!("weavr-fit-line-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let cx = show_panel(&mut room, one, 48, 500., &view, &home, &mut cx);
+        let mut words = Vec::new();
+        gallery::words_of(&view, &mut words);
+        for text in words.iter().filter(|text| *text != calm) {
+            let there = cx.debug_bounds(format!("words {text}").leak()).unwrap();
+            assert!(there.size.height < px(30.), "{lang:?}: `{text}` takes {:?}", there.size);
+        }
+        cx.quit();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+fn show_panel<'a>(
+    room: &mut Room,
+    one: &Ours,
+    size_of_it: u16,
+    window: f32,
+    view: &Shown,
+    home: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> &'a mut VisualTestContext {
     let (mut fake, shell, cx) = at_work_in(room.lang, cx);
-    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.simulate_resize(size(px(window), px(900.)));
     shell.update_in(cx, |s, window, cx| {
         s.follow_text_scale(room.scale, window, cx);
         s.open_mods(home, window, cx);
         s.bring_ours(one, window, cx);
         s.close_overlay(window, cx);
         let kept = s.mods.decided.mods.entry(one.id.into()).or_default();
-        (kept.on, kept.size) = (true, Some(width));
+        (kept.on, kept.size) = (true, Some(size_of_it));
         s.mods.all.iter_mut().for_each(|m| m.view = Some(view.clone()));
     });
     fake.run(cx);
     shell.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
-    room.inside(&format!("{} {width}", one.id), view, panel, cx);
+    room.inside(&format!("{} {size_of_it}", one.id), view, panel, cx);
+    cx
 }
