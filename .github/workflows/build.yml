@@ -155,8 +155,10 @@ jobs:
             grep -E '^test .* \.\.\. (FAILED|ignored)|^SKIPPED:' tests.log | sed 's/^/- /' || true
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # A pull request is built as GitHub merged it, so the commit is not one of its own.
+      # As a person builds it, without what only the tests need. On Windows the release below is that.
+      # The commit is the one GitHub made of main and the pull request together.
       - name: The program starts and names its build
+        if: runner.os != 'Windows'
         run: |
           cargo build --locked
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -164,7 +166,8 @@ jobs:
           echo "$said"
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
-      # From here on Windows only: the installer and the release.
+      # From here on Windows only: the installer and the release. In one job with the tests on
+      # purpose: the zip is there only when they passed.
 
       # With the install.ps1 that weavr.dev has now, as app.ps1 uses it. weavr.dev sometimes answers
       # build machines with a page for browsers.
