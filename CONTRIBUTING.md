@@ -15,7 +15,7 @@ What is particular to this repository:
 
 ## What runs on a pull request
 
-If you are new here, a maintainer looks at the change first and then starts the checks. A pull request that conflicts with `main` gets none until the conflict is solved. The last check, `checks`, is the one that counts: it is green when all of these are.
+If you are new here, a maintainer looks at the change first and then starts the checks. A pull request that conflicts with `main` gets none until the conflict is solved. The last check, `checks`, is the one that counts: it is green when all of these are. A change of documents alone (`docs/` and the Markdown files at the top) skips the systems.
 
 | What | Where | The same on your computer |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ If you are new here, a maintainer looks at the change first and then starts the 
 | Installer and uninstaller | Windows | `powershell -File packaging\windows\test-app.ps1` |
 | The release zip, with the licences of its parts | Windows | `cargo build --release` |
 
-The summary of a run says how many tests ran on each system and names those that were skipped. A few are compiled on Windows only, such as `tests/fit.rs`, which measures with its fonts. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried.
+The summary of a run says how many tests ran on each system and names those that were skipped. A few are compiled on Windows only, such as `tests/fit.rs`, which measures with its fonts. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried. The Mac of the checks has an Intel processor; those with Apple silicon are too scarce at GitHub to wait for.
 
 `rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. On macOS and Linux run `cargo fetch --locked` once before the tests: `tests/standards.rs` looks at the packages of the Windows program, without the network. On Linux the app compiles and its tests run, but it has no window there yet.
 
