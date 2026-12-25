@@ -36,7 +36,6 @@ jobs:
       contents: write
       actions: read
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       COMMIT: ${{ github.event.workflow_run.head_sha }}
       BUILD: ${{ github.event.workflow_run.id }}
@@ -49,7 +48,10 @@ jobs:
 
       - name: Whether this build is one for people
         id: decide
+        env:
+          GH_AUTH: ${{ github.token }}
         run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
           release=true
           newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
           if [ "$newest" != "$COMMIT" ]; then
@@ -75,12 +77,11 @@ jobs:
         if: steps.decide.outputs.release == 'true'
         run: |
           gh run download "$BUILD" --name weavr-app-windows --dir out
-          cd out
-          sum=$(ls *.zip.sha256)
-          sha256sum -c "$sum"
+          sum=$(cd out && ls *.zip.sha256)
+          (cd out && sha256sum -c "$sum")
           version=${sum#weavr-app-}
           version=${version%-windows-x86_64.zip.sha256}
-          python3 ../packaging/version.py last "$version"
+          python3 packaging/version.py last "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Release

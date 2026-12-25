@@ -232,11 +232,12 @@ jobs:
       - name: The number of this release
         if: runner.os == 'Windows'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_AUTH: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           python packaging/test-version.py
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            printf %s "$GH_AUTH" | gh auth login --with-token
             released=$(gh release list --exclude-drafts --limit 30 --json tagName \
               --jq '.[].tagName | select(test("^app-[0-9.]+$"))' | tr -d '\r')
             last=$(python packaging/version.py last $released | tr -d '\r')
