@@ -8,6 +8,7 @@ use weavr_app_model::tree::Ended;
 use weavr_client::WorkspaceView;
 use weavr_types::workspace_key;
 
+use super::elsewhere::UNSEEN;
 use super::going_on::STARTS_AGAIN;
 use super::shell::Shell;
 
@@ -32,9 +33,8 @@ impl LookedAt {
 }
 
 impl Shell {
-    /// Asks for the tabs of projects in which something ended or several run. To the service that is using them,
-    /// and it lists the one used last first: so all that were used later are asked for as well,
-    /// in their order. `opens` is asked for anyway, after these.
+    /// Asks for the tabs of projects in which something ended or several run. `opens` is asked for
+    /// anyway, after these.
     pub fn look_at_the_others(&mut self, opens: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         // An older service would forget what ended there.
         if self.look.contract < STARTS_AGAIN {
@@ -46,10 +46,20 @@ impl Shell {
         all.reverse();
         let open = self.open.as_ref().map(|open| open.key.clone());
         let own = |key: &str| Some(key) == opens || Some(key) == open.as_deref();
-        let first = all.iter().position(|(key, one)| !own(key) && self.looked_at.is_new(key, one));
+        let is_new = |(key, one): &(String, WorkspaceView)| !own(key) && self.looked_at.is_new(key, one);
+        let new: Vec<bool> = all.iter().map(is_new).collect();
         for (key, one) in &all {
             self.looked_at.0.insert(key.clone(), (one.tabs, one.sessions_running));
         }
+        if self.look.contract >= UNSEEN {
+            for ((_, one), _) in all.into_iter().zip(new).filter(|(_, new)| *new) {
+                self.look_at_other(one.path, window, cx);
+            }
+            return;
+        }
+        // To an older service that is using them, and it lists the one used last first: so all
+        // that were used later are asked for as well, in their order.
+        let first = new.into_iter().position(|new| new);
         for (key, one) in all.into_iter().skip(first.unwrap_or(usize::MAX)) {
             if Some(&key) == open.as_ref() {
                 self.look_at_layout(window, cx);

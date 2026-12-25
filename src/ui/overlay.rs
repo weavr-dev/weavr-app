@@ -170,6 +170,8 @@ pub enum Overlay {
         name: String,
     },
     LogOut,
+    /// A title and lines with nothing to decide.
+    Read(SharedString, Vec<SharedString>),
     Settings(Page),
 }
 

@@ -8,6 +8,7 @@ use weavr_app_model::panes;
 use weavr_types::workspace_key;
 
 use super::closing::{Part, Spot};
+use super::overlay::Overlay;
 use super::shell::{MESSAGE_SHOWN, Shell, in_front};
 use super::style::{t, tf};
 
@@ -45,6 +46,8 @@ pub enum Offer {
     Close(Spot, Part),
     /// Closed a moment ago, by its number.
     TakeBack(u64),
+    /// More than there is room for: a title and its lines.
+    Read(SharedString, Vec<SharedString>),
 }
 
 impl Shell {
@@ -195,6 +198,7 @@ impl Shell {
             Offer::Close(spot, Part::Tab) => self.close_tab_of(spot, window, cx),
             Offer::Close(spot, Part::Pane) => self.close_pane_at(spot, window, cx),
             Offer::TakeBack(number) => self.take_back(Some(number), window, cx),
+            Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
         }
     }
 }
