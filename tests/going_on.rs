@@ -152,7 +152,7 @@ fn nothing_goes_on_when_that_is_turned_off_or_the_service_is_older(cx: &mut Test
 
 // ---- in the workspaces that are not open ----
 
-const DOCS: &str = "C:\\code\\docs";
+const DOCS: &str = if cfg!(windows) { "C:\\code\\docs" } else { "/code/docs" };
 
 /// Three workspaces with one agent in each. All of them stopped with the service.
 fn three_workspaces(fake: &mut Fake) {
