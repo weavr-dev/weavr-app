@@ -18,6 +18,7 @@ use weavr_types::Stage;
 const LOOK: &str = "Check for updates";
 const INSTALL: &str = "Download and install";
 const RESTART: &str = "Restart Weavr now";
+const AGAIN: &str = "Restart…";
 
 fn page(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
@@ -214,4 +215,41 @@ fn a_service_that_does_not_stop_says_why(cx: &mut TestAppContext) {
     fake.run(cx);
     shell.read_with(cx, |s, _| assert!(s.messages[0].failure && !s.is_restarting()));
     assert_eq!(steps(cx), [RESTART]);
+}
+
+/// There are other reasons to start the service again than a new version (#56).
+#[gpui::test]
+fn the_service_can_be_started_again_without_a_new_version(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.going = Some(vec![(1, "Claude Code", Some(Stage::Working))]);
+    fake.newer = newer(false);
+    page(&mut fake, &shell, cx);
+    assert_eq!(steps(cx), [LOOK], "the next step stays the one for new versions");
+    assert!(click_seen(cx, AGAIN));
+    fake.run(cx);
+    assert!(asks(&shell, cx) && stopped(&fake) == 0, "what goes on is named first");
+    assert!(cx.debug_bounds("words api: Claude Code is working.").is_some());
+    assert!(click_seen(cx, "Restart now"));
+    fake.run(cx);
+    assert_eq!((stopped(&fake), steps(cx)), (1, vec![]));
+    assert!(cx.debug_bounds(format!("button {AGAIN}").leak()).is_none(), "it is on its way");
+}
+
+/// Where somebody else renews Weavr there is no next step, and starting it again works all the same.
+#[gpui::test]
+fn a_copy_that_others_renew_can_be_started_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = UpdateView { problem: Some("update_managed".into()), ..newer(false) };
+    page(&mut fake, &shell, cx);
+    assert_eq!(steps(cx), [""; 0]);
+    assert!(cx.debug_bounds(format!("button {AGAIN}").leak()).is_some());
+}
+
+/// One button for one thing: with a version that waits, the next step is that restart.
+#[gpui::test]
+fn a_version_that_waits_has_the_only_restart(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    installed(&mut fake, &shell, cx);
+    assert_eq!(steps(cx), [RESTART]);
+    assert!(cx.debug_bounds(format!("button {AGAIN}").leak()).is_none());
 }
