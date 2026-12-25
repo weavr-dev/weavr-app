@@ -800,35 +800,42 @@ fn panels_of_the_gallery_keep_their_words_inside() {
 }
 
 /// Beside open terminals there is little room below them: the calm words are cut short, and the
-/// numbers and the time stay whole on their one line.
+/// numbers, the button and the time stay whole on their one line.
 #[test]
 fn the_status_line_stays_one_line() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let one = OURS.iter().find(|one| one.id == "status-line").unwrap();
+    let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        let calm = if lang == Lang::Tr { "Seni bekleyen yok." } else { "Nobody waits for you." };
-        let trial = gallery::Trial::new(
-            one.id,
-            json!({"language": if lang == Lang::Tr { "tr" } else { "en" }, "terminals": []}),
-            json!({}),
-            json!({}),
-        );
-        trial.until(calm, |_, _| Ok(Value::Null));
-        let view = trial.view();
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
-        let mut room = Room { lang, scale: 1., problems: Vec::new(), behind: HashMap::new() };
-        let home = std::env::temp_dir().join(format!("weavr-fit-line-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let cx = show_panel(&mut room, one, 48, 500., &view, &home, &mut cx);
-        let mut words = Vec::new();
-        gallery::words_of(&view, &mut words);
-        for text in words.iter().filter(|text| *text != calm) {
-            let there = cx.debug_bounds(format!("words {text}").leak()).unwrap();
-            assert!(there.size.height < px(30.), "{lang:?}: `{text}` takes {:?}", there.size);
+        let word = |en: &'static str, tr: &'static str| if lang == Lang::Tr { tr } else { en };
+        let calm = word("Nobody waits for you.", "Seni bekleyen yok.");
+        for (agents, last) in [(false, calm), (true, word("Next", "Sıradaki"))] {
+            let mut world = gallery::world(word("en", "tr"));
+            if agents {
+                world["terminals"][0]["state"] = "waiting".into();
+            } else {
+                world["terminals"] = json!([]);
+            }
+            let trial = gallery::Trial::new(one.id, world, json!({}), json!({}));
+            trial.until(last, |_, _| Ok(Value::Null));
+            let view = trial.view();
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale: 1., problems: Vec::new(), behind: HashMap::new() };
+            let home = std::env::temp_dir().join(format!("weavr-fit-line-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            let cx = show_panel(&mut room, one, 48, 480., &view, &home, &mut cx);
+            let mut words = Vec::new();
+            gallery::words_of(&view, &mut words);
+            for text in words.iter().filter(|text| *text != last) {
+                let there = cx.debug_bounds(format!("words {text}").leak()).unwrap();
+                assert!(there.size.height < px(30.), "{lang:?}: `{text}` takes {:?}", there.size);
+            }
+            cx.quit();
+            let _ = std::fs::remove_dir_all(&home);
+            problems.append(&mut room.problems);
         }
-        cx.quit();
-        let _ = std::fs::remove_dir_all(&home);
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 fn show_panel<'a>(
@@ -854,7 +861,12 @@ fn show_panel<'a>(
     fake.run(cx);
     shell.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    let panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
+    let mut panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
+    if panel.size.height < px(100.) {
+        // The two buttons of a low panel stand beside what it shows, and cover what is too long.
+        let hide = cx.debug_bounds(format!("hide {}", one.id).leak()).unwrap();
+        panel.size.width = hide.left() - hide.size.width - px(4.) - panel.left();
+    }
     room.inside(&format!("{} {size_of_it}", one.id), view, panel, cx);
     cx
 }
