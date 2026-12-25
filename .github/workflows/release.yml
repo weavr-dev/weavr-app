@@ -75,12 +75,11 @@ jobs:
         if: steps.decide.outputs.release == 'true'
         run: |
           gh run download "$BUILD" --name weavr-app-windows --dir out
-          cd out
-          sum=$(ls *.zip.sha256)
-          sha256sum -c "$sum"
+          sum=$(cd out && ls *.zip.sha256)
+          (cd out && sha256sum -c "$sum")
           version=${sum#weavr-app-}
           version=${version%-windows-x86_64.zip.sha256}
-          python3 ../packaging/version.py last "$version"
+          python3 packaging/version.py last "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Release
