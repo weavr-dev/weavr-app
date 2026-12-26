@@ -772,7 +772,7 @@ fn whoever_could_reach_the_new_terminal_is_named_first(cx: &mut TestAppContext) 
     let workspace = || json!({"kind": "workspace", "id": "wsp_1"});
     let shared = [
         (grant(Some("elif"), workspace(), WEB), "You share this workspace with elif"),
-        (grant(None, json!({"kind": "device"}), API), "You share this workspace with everyone on Shop"),
+        (grant(None, json!({"kind": "device"}), API), "You share this workspace with everyone in Shop"),
     ];
     for before in [true, false] {
         for (one, words) in &shared {
