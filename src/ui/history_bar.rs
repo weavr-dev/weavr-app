@@ -13,8 +13,6 @@ use super::terminal::{PADDING, TerminalView};
 const THIN: (Pixels, Pixels) = (px(4.), px(3.));
 /// Under the pointer, and in the hand.
 const WIDE: (Pixels, Pixels) = (px(8.), px(1.));
-/// At the newest line it stands back, and can still be found.
-const FAINT: f32 = 0.6;
 
 #[derive(Default)]
 pub struct Bar {
@@ -129,12 +127,8 @@ impl TerminalView {
 fn paint(view: &Entity<TerminalView>, window: &mut Window, cx: &mut gpui::App) {
     let (t, this) = (theme(cx), view.read(cx));
     let Some(thumb) = this.thumb() else { return };
-    let (held, pointed, at_the_end) = (this.bar.held.is_some(), this.bar.pointed, this.scrolled() == 0);
-    let colour = match (held || pointed, at_the_end) {
-        (true, _) => c(t.muted),
-        (false, false) => c(t.border),
-        (false, true) => c(t.border).opacity(FAINT),
-    };
+    let held = this.bar.held.is_some();
+    let colour = c(if held || this.bar.pointed { t.muted } else { t.border });
     window.paint_quad(fill(thumb, colour).corner_radii(thumb.size.width / 2.));
     if !held {
         return;
