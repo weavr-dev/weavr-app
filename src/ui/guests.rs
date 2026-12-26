@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseDownEvent, Role, ScrollHandle,
     SharedString, Stateful, Window, deferred, div, prelude::*,
 };
-use weavr_app_model::guests::{BETWEEN, Guest, Sharings, guests, that_fit};
+use weavr_app_model::guests::{BETWEEN, Guest, Sharings, guests, standing, that_fit};
 use weavr_app_model::text::printable;
 use weavr_app_model::time::from_iso;
 use weavr_client::{PairState, RemoteShared, Request};
@@ -174,33 +174,48 @@ impl Shell {
 
     // ---- ending ----
 
-    fn end_sharing(&mut self, guest: &Guest, window: &mut Window, cx: &mut Context<Self>) {
-        let request = Request::Revoke { grant_id: guest.grant.clone(), capability: None };
-        let about = guest.about();
-        self.end_one(&guest.grant, request, window, cx, move |this, _, cx| {
+    fn end_sharing(&mut self, grant: &str, about: String, window: &mut Window, cx: &mut Context<Self>) {
+        let request = Request::Revoke { grant_id: grant.to_owned(), capability: None };
+        self.end_one(grant, request, window, cx, move |this, _, cx| {
             this.say(tf(cx, "guests.stopped", &[("about", &about)]), None, false, cx);
         });
     }
 
-    /// The one gesture that cuts everybody off (WR-UI-10): it ends what the sign and the note tell
-    /// of teammates, and turns remote access off where one's own browser is, or that would be back
-    /// within seconds. Whatever is open stays as it is.
+    /// What the key ends of teammates: every sharing that stands, whether somebody is there, was
+    /// there, or has not used the code yet. Each of them could come in a moment later.
+    fn to_end(&self) -> Vec<(String, String)> {
+        let up = matches!(self.service, Service::Up);
+        let known = self.remote().filter(|_| up).map(standing).unwrap_or_default();
+        let mut all: Vec<_> = known.iter().map(|one| (one.grant.clone(), one.about())).collect();
+        // The service may not have told of the one that has just begun.
+        if let Some(code) = self.live_code.as_ref().filter(|code| up && code.stands())
+            && all.iter().all(|(grant, _)| *grant != code.grant)
+        {
+            all.push((code.grant.clone(), code.about()));
+        }
+        all
+    }
+
+    /// Whether the gesture below has something to do, or its owner may think so.
+    pub fn may_cut(&self) -> bool {
+        self.remote().is_some_and(|remote| remote.on) || !self.guests().is_empty() || !self.to_end().is_empty()
+    }
+
+    /// The one gesture that cuts everybody off (WR-UI-10): it ends every sharing with a teammate,
+    /// and turns remote access off where one's own browser is, or that would be back within seconds.
+    /// Whatever is open stays as it is.
     pub fn cut_everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.remote().is_some_and(|remote| !remote.connected.is_empty());
         if own {
             self.cut_browsers(window, cx);
         }
-        let mut all: Vec<Guest> = self.guests().into_iter().filter(|guest| !guest.ended).collect();
-        if let Some(begun) = self.visits.sharings.close_first()
-            && all.iter().all(|guest| guest.grant != begun.grant)
-        {
-            all.push(begun);
-        }
+        let all = self.to_end();
+        self.visits.sharings.close_all();
         if !own && all.is_empty() {
             self.say(t(cx, "guests.nobody"), None, false, cx);
         }
-        for guest in &all {
-            self.end_sharing(guest, window, cx);
+        for (grant, about) in all {
+            self.end_sharing(&grant, about, window, cx);
         }
         cx.notify();
     }
@@ -311,6 +326,11 @@ impl Shell {
         let Some(menu) = &self.visits.menu else { return false };
         window.focus(&menu.first.clone(), cx);
         true
+    }
+
+    /// Where the menu is on the screen, once it was laid out.
+    pub fn visits_place(&self) -> Option<ScrollHandle> {
+        self.visits.menu.as_ref().map(|menu| menu.scroll.clone())
     }
 
     /// The part in which Tab stays, if the menu is open.
@@ -449,7 +469,7 @@ impl Shell {
                 if place == "begun" {
                     this.visits.sharings.close_first();
                 }
-                this.end_sharing(&of, window, cx);
+                this.end_sharing(&of.grant, of.about(), window, cx);
             }));
         let id = if place == "begun" { place } else { &guest.grant };
         div().debug_selector(|| format!("end {id}")).flex_none().child(end).into_any_element()
@@ -480,6 +500,7 @@ impl Shell {
         let note = telling(div().id("begun"), words).debug_selector(|| "begun".into()).occlude().flex_none();
         let note = note.w(u(NOTE.min(Self::width(window) - 24.))).pl(u(12.)).pr(u(8.)).py(u(8.));
         let note = note.bg(c(t_.raised)).border_1().border_color(c(t_.warning)).rounded(u(8.)).child(top).child(foot);
+        let note = note.child(self.note_cover());
         Some(note.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.close_begun(cx);

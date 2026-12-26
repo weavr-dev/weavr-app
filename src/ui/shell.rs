@@ -225,6 +225,8 @@ pub struct Shell {
     pub visits: super::guests::Visits,
     /// How much of what a share means was on the screen.
     pub read: Rc<RefCell<Read>>,
+    /// The notes that may lie over them, as they are laid out for the frame that is being drawn.
+    pub covers: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
     /// The code of the terminal that this window shared live last, until its window is closed.
     pub live_code: Option<LiveCode>,
 }
@@ -472,6 +474,7 @@ impl Shell {
             talks,
             visits: Default::default(),
             read: Default::default(),
+            covers: Default::default(),
             live_code: None,
         }
     }
@@ -501,6 +504,8 @@ impl Shell {
                 self.service = Service::Up;
                 let older = look.older && !std::mem::replace(&mut self.told_older, look.older);
                 self.on_look(*look, window, cx);
+                self.keep_pace(window);
+                self.link.took();
                 if older {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
@@ -1651,9 +1656,7 @@ impl Shell {
             _ if command == Command::TakeBack => self.can_take_back(),
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
-            Needs::Nothing if command == Command::CutBrowsers => {
-                self.remote().is_some_and(|r| r.on) || !self.guests().is_empty() || self.begun_sharing().is_some()
-            }
+            Needs::Nothing if command == Command::CutBrowsers => self.may_cut(),
             Needs::Nothing => true,
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {

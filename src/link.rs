@@ -6,7 +6,7 @@ use std::num::NonZeroU16;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::runtime::Handle;
@@ -24,10 +24,12 @@ pub const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// So often when the window is in sight but another one is in use.
 pub const LOOK_BESIDE: Duration = Duration::from_secs(2);
 /// So often when the window is minimised or on another desktop: only a notification can come of it.
+/// Such a window shows nobody who is there, so the service does not count it (`remote-2` R-7).
 pub const LOOK_HIDDEN: Duration = Duration::from_secs(5);
 /// How often a lost service is looked for.
 pub const RETRY_EVERY: Duration = Duration::from_secs(4);
-/// After so long without an answer nobody knows whether what the window shows still holds.
+/// After so long without an answer nobody knows whether what the window shows still holds. After as
+/// long without a sign of life the window hangs.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
 /// From this contract on the service says which teammate is there, so that a window can show it.
 pub const SAYS_WHO: u32 = 12;
@@ -238,6 +240,7 @@ pub struct Link {
     attaches: mpsc::UnboundedSender<Attach>,
     wake: mpsc::UnboundedSender<bool>,
     pace: Arc<AtomicU64>,
+    taken: Arc<AtomicU64>,
 }
 
 /// The service's ends.
@@ -248,6 +251,8 @@ pub struct Ends {
     pub wake: mpsc::UnboundedReceiver<bool>,
     /// Milliseconds between two looks.
     pub pace: Arc<AtomicU64>,
+    /// How many looks the window has taken so far.
+    pub taken: Arc<AtomicU64>,
 }
 
 impl Link {
@@ -256,8 +261,9 @@ impl Link {
         let (attaches, attaches_rx) = mpsc::unbounded_channel();
         let (wake, wake_rx) = mpsc::unbounded_channel();
         let pace = Arc::new(AtomicU64::new(LOOK_EVERY.as_millis() as u64));
-        let link = Link { asks, attaches, wake, pace: pace.clone() };
-        (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace })
+        let taken = Arc::new(AtomicU64::new(0));
+        let link = Link { asks, attaches, wake, pace: pace.clone(), taken: taken.clone() };
+        (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace, taken })
     }
 
     /// Sends a request; the answer arrives in the receiver, in the order of asking.
@@ -280,21 +286,33 @@ impl Link {
         let _ = self.wake.send(true);
     }
 
-    /// How often the service is asked how things are. More often than before: from now on.
+    /// How often the service is asked how things are. More often than before: from now on. A window
+    /// that is hidden from now on stops counting now, too.
     pub fn look_every(&self, pace: Duration) {
         let pace = pace.as_millis() as u64;
-        if self.pace.swap(pace, Relaxed) > pace {
+        let before = self.pace.swap(pace, Relaxed);
+        if before > pace || is_hidden(pace) && !is_hidden(before) {
             let _ = self.wake.send(false);
         }
     }
+
+    /// The window has taken one more look, and draws what is in it.
+    pub fn took(&self) {
+        self.taken.fetch_add(1, Relaxed);
+    }
+}
+
+fn is_hidden(pace: u64) -> bool {
+    pace >= LOOK_HIDDEN.as_millis() as u64
 }
 
 /// Serves the interface until it is gone. Returns at once.
 pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::UnboundedReceiver<Update> {
     let (updates, out) = mpsc::unbounded_channel();
-    let Ends { mut asks, mut attaches, wake, pace } = ends;
+    let Ends { mut asks, mut attaches, wake, pace, taken } = ends;
     let times = Arc::new(AtomicU64::new(0));
-    runtime.spawn(watch(paths.clone(), (wake, pace), updates, times.clone()));
+    let window = Taken { taken, ..Taken::default() };
+    runtime.spawn(watch(paths.clone(), (wake, pace), (updates, window), times.clone()));
     let (far, far_asks) = mpsc::unbounded_channel();
     let (near, near_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), near_asks, times.clone()));
@@ -422,6 +440,26 @@ impl Told {
     }
 }
 
+/// Whether the window still takes what it is told.
+#[derive(Default)]
+struct Taken {
+    told: u64,
+    taken: Arc<AtomicU64>,
+    /// Since when it has not taken all of it.
+    waits: Option<Instant>,
+}
+
+impl Taken {
+    fn all(&self) -> bool {
+        self.taken.load(Relaxed) >= self.told
+    }
+
+    fn hangs(&mut self) -> bool {
+        self.waits = if self.all() { None } else { self.waits.or_else(|| Some(Instant::now())) };
+        self.waits.is_some_and(|since| since.elapsed() >= TOLD_WITHIN)
+    }
+}
+
 /// This window, as the service counts it: nobody watches a terminal without a window that shows it
 /// (`remote-2` R-7, R-15). It says so on a connection of its own, for it counts until that one ends,
 /// and anything else said on it ends it.
@@ -433,6 +471,10 @@ enum Sign {
     Counts { _open: Connection },
     /// The service said no, as it does to what was started from a session.
     Refused,
+}
+
+fn is_shared_live(look: &Look) -> bool {
+    look.remote.as_ref().is_some_and(|remote| !remote.watching.is_empty() || remote.shared.iter().any(|one| !one.ended))
 }
 
 impl Sign {
@@ -459,7 +501,7 @@ impl Sign {
 async fn watch(
     paths: StatePaths,
     (mut wake, pace): (mpsc::UnboundedReceiver<bool>, Arc<AtomicU64>),
-    updates: mpsc::UnboundedSender<Update>,
+    (updates, mut window): (mpsc::UnboundedSender<Update>, Taken),
     times: Arc<AtomicU64>,
 ) {
     let mut may_start = true;
@@ -496,10 +538,16 @@ async fn watch(
                     let Ok(look) = looked else { break };
                     let says_who = look.contract >= SAYS_WHO && look.remote.is_some();
                     let news = told.is_news(&look);
-                    if news && updates.send(Update::Look(Box::new(look))).is_err() {
-                        return;
+                    let hangs = window.hangs();
+                    // While something is shared live the window has to show that it is alive. One that
+                    // hangs gets no more until it has taken what it was told.
+                    if news || is_shared_live(&look) && window.all() {
+                        window.told += 1;
+                        if updates.send(Update::Look(Box::new(look))).is_err() {
+                            return;
+                        }
                     }
-                    match says_who {
+                    match says_who && !hangs && !is_hidden(pace.load(Relaxed)) {
                         true => drop(tokio::time::timeout(TOLD_WITHIN, sign.is_shown(&paths)).await),
                         false => sign.is_old(),
                     }

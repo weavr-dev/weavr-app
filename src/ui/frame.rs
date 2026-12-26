@@ -60,6 +60,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_what_is_shown();
+        self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
@@ -828,6 +829,7 @@ impl Shell {
             .children(picture)
             .child(wrap(m.text.clone()))
             .child(away)
+            .child(self.note_cover())
             .when_some(offer, |d, offer| {
                 let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {

@@ -17,6 +17,8 @@ use weavr_client::{PairCode, PairState, RemoteShared, RemoteStatus, Request, Res
 use weavr_types::{ApprovalMode, Capability, iso8601_utc};
 
 const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
+/// So high that all of the window fits, and a note at the foot reaches into it.
+const HIGH: f32 = 620.;
 
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.run_until_parked();
@@ -50,13 +52,18 @@ fn sharing(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestCont
     sharing_in(Lang::En, cx)
 }
 
-/// Opens it as a build does that can share a terminal live. No release can, nor can this one.
+/// Opens it as a build does that can share a terminal live in both ways. This one cannot.
 fn open(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    open_with(&[May::Watch, May::Type], fake, shell, cx);
+}
+
+/// Opens it as a build does that opens these ways.
+fn open_with(may: &[May], fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     shell.update(cx, |s, cx| {
         let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
-        *form = Form::new(form.places.clone(), true);
+        *form = Form::new(form.places.clone(), may.to_vec());
         s.settle_share();
         cx.notify();
     });
@@ -115,23 +122,114 @@ fn share(fake: &mut Fake, reply: Response, cx: &mut VisualTestContext) {
     fake.run(cx);
 }
 
-/// AC-12: this build is like a release. It offers neither, whoever is chosen.
+/// What this app opens of the ways to share a terminal live. The copy of the core in `core/` says
+/// so, and nothing opens by accident: a copy that opens one turns the test below red, and whoever
+/// renews it adds the way here, in the same change. Typing stays closed (`remote-2` D-2).
+const OPENS: &[May] = &[];
+
+/// AC-12: this build is like a release. It offers what it opens and nothing else, whoever is chosen.
 #[gpui::test]
-fn ac_12_the_two_choices_are_not_in_the_window_of_a_release(cx: &mut TestAppContext) {
-    assert!(!Capability::View.is_open() && !Capability::Control.is_open(), "it is built with share-terminal");
+fn ac_12_the_window_offers_only_what_a_release_opens(cx: &mut TestAppContext) {
+    assert_eq!(May::open(), OPENS);
+    assert!(!Capability::Control.is_open(), "it is built with the feature that opens typing");
     let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
     shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
     read_it();
     choose(cx, "@deniz");
     assert!(there(cx, "choice only see it and its state"));
-    for choice in ["watch only", "watch and type", "15 minutes"] {
-        assert!(!there(cx, &format!("choice {choice}")), "{choice}");
+    for (may, choice) in [(May::Watch, "watch only"), (May::Type, "watch and type")] {
+        assert_eq!(there(cx, &format!("choice {choice}")), OPENS.contains(&may), "{choice}");
     }
+    assert!(!there(cx, "choice 15 minutes"));
     assert!(click(cx, "Share"));
     fake.run(cx);
     let asked = grants(&fake);
     assert!(matches!(&asked[..], [Request::Grant { capabilities, .. }] if !capabilities.iter().any(|c| c.is_live())));
+}
+
+/// AC-12: where only watching is open, nothing in the window speaks of typing as something that they
+/// could do, and it takes nobody who may.
+#[gpui::test]
+fn ac_12_where_only_watching_is_open_nobody_is_let_type(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_as(Lang::En, cx, |fake| {
+        fake.log_in();
+        fake.look.remote = Some(RemoteStatus::default());
+    });
+    open_with(&[May::Watch], &mut fake, &shell, cx);
+    choose(cx, "@deniz");
+    assert!(there(cx, "choice watch only") && !there(cx, "choice watch and type"));
+    shell.update(cx, |s, cx| {
+        let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
+        form.choose_may(May::Type);
+        assert_eq!(form.may(), May::See);
+        cx.notify();
+    });
+    choose(cx, "watch only");
+    assert!(says(cx, "They cannot type.") && !says(cx, "type in it"));
+    assert!(click(cx, "Share"));
+    fake.run(cx);
+    let asked = grants(&fake);
+    let [Request::Grant { capabilities, .. }] = &asked[..] else { panic!("{asked:?}") };
+    assert_eq!(capabilities, &[Capability::Discover, Capability::Status, Capability::View]);
+}
+
+/// AC-5, R-8: before the service has told of it, too.
+#[gpui::test]
+fn ac_5_the_key_ends_a_sharing_whose_code_was_just_made(cx: &mut TestAppContext) {
+    for told in [false, true] {
+        let (mut fake, _, cx) = sharing(cx);
+        share(&mut fake, shared_live(), cx);
+        assert!(there(cx, &format!("words {CODE}")) || says(cx, CODE), "its code is on the screen");
+        if told {
+            fake.look.remote = Some(waiting());
+            fake.show(cx);
+        }
+        fake.asked.clear();
+        press(cx, "ctrl-shift-k");
+        fake.run(cx);
+        let ended = |r: &Request| matches!(r, Request::Revoke { grant_id, capability: None } if grant_id == "grt_1");
+        assert_eq!(fake.asked.iter().filter(|r| ended(r)).count(), 1, "{told}: {:?}", fake.asked);
+        // Once it is over there is nothing left to end.
+        fake.look.remote = Some(known(PairState::Withdrawn, false, true));
+        fake.show(cx);
+        fake.asked.clear();
+        press(cx, "ctrl-shift-k");
+        fake.run(cx);
+        assert_eq!(fake.asked.iter().filter(|r| ended(r)).count(), 0, "{told}");
+    }
+}
+
+/// AC-4: words that lie under a note were not on the screen, from its first moment on. Once it is
+/// closed they were, and nothing else has to be done.
+#[gpui::test]
+fn ac_4_what_a_note_covers_was_not_read(cx: &mut TestAppContext) {
+    let read_on = "Read to the end first: the whole text has to have been on the screen. Scroll it, make this window larger, or close what lies over it.";
+    let seen = "Live: @deniz sees everything that is on this screen from now on, also keys, addresses and private files that you or your agent open there. What they have seen cannot be taken back.";
+    let (mut fake, shell, cx) = sharing(cx);
+    choose(cx, "@deniz");
+    // All of it fits, and the note at the foot reaches into it.
+    cx.simulate_resize(size(px(640.), px(HIGH)));
+    // The words and the note come in the same moment.
+    shell.update(cx, |s, _| {
+        let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
+        form.choose_may(May::Watch);
+    });
+    let other = RemoteShared { grant_id: "grt_9".into(), login: "elif".into(), ..waiting().shared.remove(0) };
+    fake.look.remote = Some(RemoteStatus { shared: vec![other], ..RemoteStatus::default() });
+    fake.show(cx);
+    assert!(says(cx, seen));
+    let mut shares = |cx: &mut VisualTestContext| {
+        assert!(click(cx, "Share"));
+        !fake.hold(|r| matches!(r, Request::Grant { .. }), cx).is_empty()
+    };
+    assert!(!shares(cx) && says(cx, read_on));
+    read_it();
+    let note = cx.debug_bounds("begun").expect("the note is there").origin;
+    cx.simulate_click(note + gpui::point(px(60.), px(14.)), Modifiers::default());
+    assert!(!there(cx, "begun"));
+    assert!(!says(cx, read_on));
+    assert!(shares(cx));
 }
 
 /// R-1, AC-9: neither is made beforehand; each says what it means in the words of `weavr grant`.
@@ -204,7 +302,8 @@ fn ac_4_a_terminal_cannot_be_shared_before_its_warning_was_shown(cx: &mut TestAp
             cx.run_until_parked();
         }
     };
-    let read_on = "Önce sonuna kadar oku: metnin tamamı ekranda görünmüş olmalı. Metni kaydır ya da bu pencereyi büyüt.";
+    let read_on =
+        "Önce sonuna kadar oku: metnin tamamı ekranda görünmüş olmalı. Metni kaydır, bu pencereyi büyüt ya da üstündekini kapat.";
     for (may, who) in [(May::Type, "deniz"), (May::Watch, "deniz"), (May::Watch, "elif"), (May::Watch, "deniz")] {
         change(may, who, cx);
         assert!(!press_share(&mut fake, cx), "{may:?} {who}: nobody read it");
@@ -320,28 +419,6 @@ fn the_code_is_not_lost_by_a_key_that_was_meant_for_something_else(cx: &mut Test
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(CODE), "the keyboard is on Copy");
     press(cx, "escape");
     assert!(!says(cx, CODE));
-}
-
-/// WR-UI-10: the gesture ends what the sign and the note tell of, as in the terminal interface. A
-/// sharing of this window whose code nobody has used is on neither, and its code stays.
-#[gpui::test]
-fn the_gesture_that_cuts_everybody_off_is_about_who_is_there(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = sharing(cx);
-    share(&mut fake, shared_live(), cx);
-    fake.look.remote = Some(waiting());
-    fake.show(cx);
-    let ended = |fake: &Fake| fake.count(|r| matches!(r, Request::Revoke { grant_id, .. } if grant_id == "grt_1"));
-    shell.update_in(cx, |s, window, cx| s.run(Command::CutBrowsers, window, cx));
-    fake.run(cx);
-    assert_eq!(ended(&fake), 0);
-    assert!(says(cx, CODE));
-    let mut status = known(PairState::UsedUp, true, false);
-    status.shared[0].on_sign = true;
-    fake.look.remote = Some(status);
-    fake.show(cx);
-    shell.update_in(cx, |s, window, cx| s.run(Command::CutBrowsers, window, cx));
-    fake.run(cx);
-    assert_eq!(ended(&fake), 1);
 }
 
 /// The cross in its corner is as good as its button.

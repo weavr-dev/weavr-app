@@ -91,6 +91,17 @@ pub fn guests(status: &RemoteStatus) -> Vec<Guest> {
     status.watching.iter().map(Guest::from).chain(gone.map(Guest::from)).collect()
 }
 
+/// Every sharing that stands and can be ended: those that the sign names first, then those where
+/// nobody is, or nobody has used the code yet.
+pub fn standing(status: &RemoteStatus) -> Vec<Guest> {
+    let mut all = guests(status);
+    let others = status.shared.iter().filter(|s| all.iter().all(|guest| guest.grant != s.grant_id));
+    let others: Vec<Guest> = others.map(Guest::from).collect();
+    all.extend(others);
+    all.retain(|guest| !guest.ended);
+    all
+}
+
 /// As many of `people` as there is room for, the first in any case, and how many are left out.
 pub fn that_fit(people: &[String], fits: impl Fn(&str, usize) -> bool) -> (String, usize) {
     let mut shown = people.len();
@@ -178,6 +189,11 @@ impl Sharings {
             self.asked.remove(at);
         }
         self.told.extend(grant.map(str::to_owned));
+    }
+
+    /// Closes them all: what they tell of is being ended.
+    pub fn close_all(&mut self) {
+        self.begun.clear();
     }
 
     /// Closes that note; the next one takes its place.

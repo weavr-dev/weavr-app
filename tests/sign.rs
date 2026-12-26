@@ -3,13 +3,28 @@
 //! here, for what matters is on which connection something is said, and when that one ends.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
-use weavr_app::link::{Link, Trouble, Update, serve};
-use weavr_client::{CONTRACT, DaemonFile, PROTOCOL, Request, Response, StatePaths, read_control, send_control};
+use weavr_app::link::{LOOK_BESIDE, LOOK_EVERY, LOOK_HIDDEN, Link, Trouble, Update, serve};
+use weavr_client::{
+    CONTRACT, DaemonFile, PROTOCOL, RemoteStatus, RemoteWatching, Request, Response, StatePaths, read_control, send_control,
+};
+
+fn deniz() -> RemoteWatching {
+    RemoteWatching {
+        grant_id: "grt_1".into(),
+        login: "deniz".into(),
+        session_id: "ses_1".into(),
+        alias: "api".into(),
+        types: false,
+        since_ms: 0,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+    }
+}
 
 struct Played {
     paths: StatePaths,
@@ -20,6 +35,8 @@ struct Played {
     said: Mutex<Vec<(usize, Option<Request>)>>,
     /// It hears what is asked and answers nothing more.
     hangs: watch::Sender<bool>,
+    /// A teammate watches a terminal here.
+    watched: AtomicBool,
     /// Connections before this one are cut: the service started anew.
     since: watch::Sender<usize>,
     opened: watch::Sender<usize>,
@@ -50,7 +67,17 @@ impl Played {
             instance: "1".into(),
         };
         let (hangs, since, opened) = (watch::Sender::new(false), watch::Sender::new(0), watch::Sender::new(0));
-        let played = Played { paths, contract, refuses, said: Mutex::default(), hangs, since, opened, _lock: lock };
+        let played = Played {
+            paths,
+            contract,
+            refuses,
+            said: Mutex::default(),
+            hangs,
+            watched: AtomicBool::new(false),
+            since,
+            opened,
+            _lock: lock,
+        };
         let played = Arc::new(played);
         listen(played.clone(), daemon.endpoint.clone());
         std::fs::write(&played.paths.daemon_file, serde_json::to_vec(&daemon).unwrap()).unwrap();
@@ -78,7 +105,10 @@ impl Played {
                 }
                 Request::ShowsSign if self.refuses => Response::Error { code: "refused_from_session".into() },
                 Request::ShowsSign => Response::Counted { windows: 1 },
-                Request::RemoteStatus {} => Response::Remote(Box::default()),
+                Request::RemoteStatus {} => Response::Remote(Box::new(RemoteStatus {
+                    watching: self.watched.load(Relaxed).then(deniz).into_iter().collect(),
+                    ..RemoteStatus::default()
+                })),
                 _ => Response::Error { code: "unsupported_request".into() },
             };
             self.said.lock().unwrap().push((number, Some(request)));
@@ -153,9 +183,29 @@ fn listen(played: Arc<Played>, endpoint: String) {
 }
 
 fn app(played: &Played) -> (Link, mpsc::UnboundedReceiver<Update>) {
-    let (link, ends) = Link::pair();
-    let updates = serve(&tokio::runtime::Handle::current(), played.paths.clone(), ends);
+    let (link, updates, _) = app_that(played);
     (link, updates)
+}
+
+/// The app, and whether its window hangs: then it takes nothing that it is told.
+fn app_that(played: &Played) -> (Link, mpsc::UnboundedReceiver<Update>, watch::Sender<bool>) {
+    let (link, ends) = Link::pair();
+    let mut updates = serve(&tokio::runtime::Handle::current(), played.paths.clone(), ends);
+    let (heard, out) = mpsc::unbounded_channel();
+    let (hangs, mut goes_on) = watch::channel(false);
+    let window = link.clone();
+    tokio::spawn(async move {
+        while let Some(update) = tokio::select! { update = updates.recv() => update, () = heard.closed() => None } {
+            let _ = goes_on.wait_for(|hangs| !hangs).await;
+            if matches!(update, Update::Look(_)) {
+                window.took();
+            }
+            if heard.send(update).is_err() {
+                return;
+            }
+        }
+    });
+    (link, out, hangs)
 }
 
 /// R-15, AC-6: only after the service said who is there, once, and on a connection on which nothing
@@ -229,5 +279,51 @@ async fn r_15_a_window_that_is_told_nothing_for_a_while_does_not_count() {
     link.look_now();
     played.until("it does not count", |signs| matches!(signs, [(_, false)])).await;
     played.hangs.send_replace(false);
+    played.until("again", |signs| matches!(signs, [(_, false), (_, true)])).await;
+}
+
+/// R-7, R-15: nobody sees the sign of a window that is minimised or on another desktop. It says so
+/// at once and not with the next look, and counts again as soon as it is seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn r_7_a_window_that_nobody_sees_does_not_count() {
+    let played = Played::new("hidden", CONTRACT, false);
+    let (link, _updates) = app(&played);
+    link.look_every(LOOK_BESIDE);
+    played.until("it counts beside another window", |signs| matches!(signs, [(_, true)])).await;
+    let start = std::time::Instant::now();
+    link.look_every(LOOK_HIDDEN);
+    played.until("it does not count", |signs| matches!(signs, [(_, false)])).await;
+    assert!(start.elapsed() < LOOK_BESIDE / 2, "{:?}", start.elapsed());
+    played.looked(&link, 3).await;
+    assert_eq!(played.signs().len(), 1, "nor does it say so again");
+    link.look_every(LOOK_EVERY);
+    played.until("again", |signs| matches!(signs, [(_, false), (_, true)])).await;
+}
+
+/// R-7, R-15: a window that hangs goes on showing what it showed last, whoever comes. A quiet one is
+/// asked for nothing: only while something is shared live does it have to answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn r_7_a_window_that_hangs_does_not_count() {
+    let played = Played::new("frozen", CONTRACT, false);
+    let (link, mut updates, hangs) = app_that(&played);
+    played.until("it counts", |signs| matches!(signs, [(_, true)])).await;
+    played.looked(&link, 4).await;
+    let mut told = 0;
+    while updates.try_recv().is_ok() {
+        told += 1;
+    }
+    played.looked(&link, 10).await;
+    assert!(updates.try_recv().is_err(), "after {told} a quiet service wakes nobody");
+
+    played.watched.store(true, Relaxed);
+    played.looked(&link, 10).await;
+    let mut told = 0;
+    while updates.try_recv().is_ok() {
+        told += 1;
+    }
+    assert!(told > 5, "{told}");
+    hangs.send_replace(true);
+    played.until("it does not count", |signs| matches!(signs, [(_, false)])).await;
+    hangs.send_replace(false);
     played.until("again", |signs| matches!(signs, [(_, false), (_, true)])).await;
 }
