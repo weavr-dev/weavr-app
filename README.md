@@ -60,6 +60,35 @@ It runs weavr.dev's own installer for the core and the `weavr` command, checks t
 
 `packaging/windows/test-app.ps1` tries the installer and the uninstaller with a web server, a folder and a registry key of its own. The workflow builds the release: a zip that holds only `weavr-app.exe`, with its SHA-256, and the two scripts as weavr.dev serves them (`app.ps1` and `app-uninstall.ps1`).
 
+## Is this download genuine?
+
+**The app and the programs that come with it are not signed.** Windows may therefore ask before it starts one, and names no publisher.
+
+**The SHA-256** tells whether a file arrived as it was published. The installers compare it by themselves and change nothing if it differs. For a file you downloaded by hand:
+
+```powershell
+certutil -hashfile file.zip SHA256
+```
+
+The value has to be the one that GitHub shows beside the file in the releases of [the app](https://github.com/weavr-dev/weavr-app/releases) or of [the core and the command](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
+
+**Proof of origin is being added:** with it, anybody can check which workflow of our public repositories built a file, and from which commit. It is not there yet. It will not be a signature for Windows either, so Windows goes on asking.
+
+**Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release of the app from the source in it, and those of [`weavr`](https://github.com/weavr-dev/weavr) do the same for the core and the command. In both, a change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
+
+## What Weavr connects to
+
+The app opens no connection by itself. The core it comes with opens one: once a day it asks weavr.dev for a newer version of both and installs it. The request says nothing about you, your terminals or your projects, and `weavr update --off` turns it off. Every other connection begins with something you do:
+
+- After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
+  - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
+  - **What it knows while you are connected:** the names, descriptions and states of the terminals you shared.
+  - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It could read them on the way; it does not store them. A terminal of yours that you open in a browser passes through encrypted, so the server cannot read it.
+- The app loads the public list of mods and themes from weavr.dev when you press **Browse**, and one of them from GitHub when you install it. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
+- The AI tools you run in Weavr make connections of their own; what those send is up to them.
+
+More on this is in [the security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE); [NOTICE](NOTICE) says what else is in the program.
