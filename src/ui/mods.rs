@@ -10,10 +10,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use weavr_app_model::calls::{self, Call, Fetch, Refused};
 use weavr_app_model::design::{Design, Placed};
 use weavr_app_model::gallery;
+use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Manifest, Panel, Permissions, Side, Source, Wrong};
 use weavr_app_model::parts::{Field as FieldPart, Part};
 use weavr_app_model::text::{Lang, printable};
 use weavr_app_model::tree::Terminal;
+use weavr_app_model::unseen::Kind;
 use weavr_app_model::watch::Mark;
 use weavr_app_mods::{Begin, Fault, Limits, Running, Say, Told, Why, start};
 use weavr_types::workspace_key;
@@ -150,6 +152,13 @@ pub struct Mods {
     /// Lines for agents, the oldest first.
     pub lines: Vec<Line>,
     pub unseen: Unseen,
+    /// Agents that a mod can start, as far as the service was asked.
+    pub tools: Vec<Tool>,
+    pub tools_asked: bool,
+    /// Terminals that mods started a moment ago.
+    pub fresh: HashMap<String, Instant>,
+    /// The service was asked to start one and has not answered: it is not among the open ones yet.
+    pub is_starting: bool,
     /// The open list of a choice.
     pub choosing: Option<Choosing>,
     /// The field for the place something is brought in from, while its page was seen.
@@ -350,7 +359,7 @@ impl Shell {
     fn start_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let kept = self.mods.kept(id);
         let new = self.mods.new_wishes(id);
-        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(&m.permissions, cx));
+        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &m.permissions, cx));
         let (Some(tell), Some(store)) = (self.mods.heard.clone(), self.mods.store.clone()) else { return };
         self.mods.runs += 1;
         let run = self.mods.runs;
@@ -405,6 +414,10 @@ impl Shell {
     pub fn permit_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(manifest) = self.mods.get(id).and_then(Mod::manifest).cloned() else { return };
         let kept = self.kept_mut(id);
+        if !kept.on {
+            // What it may do unseen is chosen anew.
+            (kept.unasked, kept.starts_unasked) = (false, false);
+        }
         (kept.on, kept.hidden, kept.agreed) = (true, false, manifest.permissions);
         self.keep_decisions(cx);
         self.start_mod(id, cx);
@@ -462,6 +475,7 @@ impl Shell {
         self.keep_decisions(cx);
         // One that waits may have to be shown from now on.
         self.type_lines(cx);
+        self.tell_mods(cx);
     }
 
     /// Shows or hides its panel. One that is a window opens over the terminals.
@@ -638,7 +652,7 @@ impl Shell {
     // ---- what they are told ----
 
     /// What a mod with these permissions knows.
-    fn world(&self, may: &Permissions, cx: &gpui::App) -> Value {
+    fn world(&self, id: &str, may: &Permissions, cx: &gpui::App) -> Value {
         let style = cx.global::<Style>();
         let theme = theme(cx);
         let hex = |colour: u32| format!("#{colour:06x}");
@@ -647,6 +661,15 @@ impl Shell {
             "theme": {"dark": theme.dark, "text": hex(theme.text), "muted": hex(theme.muted), "accent": hex(theme.accent),
                 "base": hex(theme.base), "screen": hex(theme.screen), "raised": hex(theme.raised)},
         });
+        let way = |has: bool, what| match self.mods.may_unseen(id, what) {
+            _ if !has => "no",
+            true => "unseen",
+            false => "asks",
+        };
+        world["may"] = json!({"start": way(may.act, Kind::Start), "lines": way(may.send, Kind::Line)});
+        if may.act {
+            world["agents"] = self.mods.tools.iter().map(|tool| json!({"id": tool.id, "name": tool.name})).collect();
+        }
         let folder = |path: &Path| may.folders.then(|| path.display().to_string());
         if may.terminals || may.folders {
             let open = self.open.as_ref();
@@ -672,10 +695,11 @@ impl Shell {
 
     /// Tells every mod what changed; one to which nothing did hears nothing.
     pub fn tell_mods(&mut self, cx: &mut Context<Self>) {
+        self.look_for_tools(cx);
         for i in 0..self.mods.all.len() {
             let m = &self.mods.all[i];
             let Some(may) = m.manifest().filter(|_| m.runs()).map(|m| &m.permissions) else { continue };
-            let world = self.world(may, cx);
+            let world = self.world(m.id(), may, cx);
             let m = &mut self.mods.all[i];
             if m.told != world {
                 m.told = world.clone();
@@ -733,6 +757,8 @@ impl Shell {
             Told::Ready if comes => {
                 m.running = m.coming.take();
                 (m.view, m.fault, m.stopped) = (None, None, None);
+                // Another agent may have been installed since.
+                self.mods.tools_asked = false;
             }
             Told::Ready => {}
             Told::Shown(part) => {
@@ -845,6 +871,10 @@ impl Shell {
             }
             Call::Notify { title, body } => self.notice_of(id, &title, body, window, cx).map(|()| Value::Null),
             Call::Send { terminal, line } => match self.take_line(id, (run, call), terminal, line, cx) {
+                Ok(()) => return cx.notify(),
+                Err(why) => Err(why),
+            },
+            Call::Start(start) => match self.take_start(id, (run, call), start, cx) {
                 Ok(()) => return cx.notify(),
                 Err(why) => Err(why),
             },

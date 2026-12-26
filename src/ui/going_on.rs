@@ -155,6 +155,7 @@ impl Shell {
         for one in went_on {
             if let Some(new) = one.new.as_ref().and_then(|new| SessionId::parse(new).ok()) {
                 self.pin_instead(&one.old, new.as_str(), cx);
+                self.goes_on_of_a_mod(&one.old, new.as_str());
                 self.again.insert(one.old.clone(), new);
             }
         }
@@ -357,6 +358,12 @@ impl Shell {
         running.filter(|s| weavr_types::workspace_key(s.listed_in()) == open.key && !known(s)).cloned().collect()
     }
 
+    /// The service was asked for a new terminal and has not answered. A look can show it before that,
+    /// and nobody knows yet whose it is.
+    fn waits_for_a_start(&self) -> bool {
+        self.asked_to_start > 0 || self.mods.is_starting
+    }
+
     /// Whoever started one may have a place for it, as the terminal interface does for a split:
     /// it gets the time for that, and then the layout is looked at again.
     pub fn place_started_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,7 +374,7 @@ impl Shell {
             cx.background_executor().timer(TIME_FOR_ITS_PLACE).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.placing = None;
-                if this.asked_to_start > 0 {
+                if this.waits_for_a_start() {
                     return this.place_started_soon(window, cx);
                 }
                 this.look_at_layout_and(window, cx, |this, window, cx| {
@@ -381,7 +388,7 @@ impl Shell {
     /// Gives each a tab behind the others: the keyboard stays where it is.
     pub fn place_started(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<SessionView> {
         let new = self.without_a_tab();
-        if new.is_empty() || self.asked_to_start > 0 {
+        if new.is_empty() || self.waits_for_a_start() {
             return Vec::new();
         }
         let held = self.held(window, cx);
@@ -403,7 +410,9 @@ impl Shell {
     /// Not of the helpers of an agent: those come and go.
     fn say_started(&mut self, new: &[SessionView], cx: &mut Context<Self>) {
         let of_an_agent = |s: &&SessionView| s.started_by.as_ref().is_some_and(|by| self.watch.agent(by).is_some());
-        let new: Vec<_> = new.iter().filter(|s| !of_an_agent(s)).collect();
+        // That of a mod has a notice of its own.
+        let of_a_mod = |s: &&SessionView| self.mods.unseen.deeds.has_started(&s.id);
+        let new: Vec<_> = new.iter().filter(|s| !of_an_agent(s) && !of_a_mod(s)).collect();
         match new[..] {
             [] => {}
             [one] => self.say(tf(cx, "told.runs", &[("name", &one.alias)]), Some(one.id.clone()), false, cx),

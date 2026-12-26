@@ -17,10 +17,12 @@ use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app::ui::stops::{Stops, go_to};
+use weavr_app_model::calls::Start;
+use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::Source;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
-use weavr_client::{PairState, RemoteShared, RemoteStatus, Request};
+use weavr_client::{PairState, RemoteShared, RemoteStatus, Request, WentOn};
 
 /// A folder of Weavr's own that goes when the test ends.
 struct Home(PathBuf);
@@ -625,6 +627,444 @@ fn a_line_that_cannot_be_noted_is_shown_first(cx: &mut TestAppContext) {
     tell(&mut fake, &shell, cx);
     assert!(is_asked(cx));
     assert_eq!(fake.typed(1), "");
+}
+
+const STARTER: &str = r#"let said = "nothing";
+weavr.view(() => ui.column(ui.text(`said ${said}`), ui.text(`may ${weavr.may.start} ${weavr.may.lines}`),
+    ui.button("Begin", async () => {
+        try {
+            const [agent] = weavr.agents();
+            const one = await weavr.start({ agent, workspace: "shop-web", task: "--look at\nthe tests" });
+            said = `started ${one.name}`;
+        } catch (e) { said = e.message; }
+    })));"#;
+
+/// A mod that may start agents and is asked each time. Codex is here, and nobody else reaches
+/// anything on this computer.
+fn starter<'a>(home: &Home, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("starter", json!({"panel": {"side": "left"}, "permissions": {"act": true}}), STARTER);
+    open(&shell, &home.0, cx);
+    let codex = Tool { id: "codex".into(), name: "Codex".into(), program: "codex".into() };
+    shell.update(cx, |s, _| s.mods.tools = vec![codex]);
+    turn_on(&shell, "starter", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "said nothing") && seen(cx, "may asks no"));
+    (fake, shell, cx)
+}
+
+fn unseen_starts(shell: &Entity<Shell>, on: bool, cx: &mut VisualTestContext) {
+    shell.update(cx, |s, cx| s.change_kept("starter", cx, |kept| kept.starts_unasked = on));
+}
+
+/// The names and tasks of what the service was asked to start.
+fn begun(fake: &Fake) -> Vec<(String, String)> {
+    let about = |request: &Request| match request {
+        Request::StartAgent { tool, model: None, task, alias, cwd, .. } => {
+            assert_eq!((tool.as_str(), cwd.as_path()), ("codex", Path::new(WEB)));
+            Some((alias.clone().unwrap(), task.clone().unwrap()))
+        }
+        _ => None,
+    };
+    fake.asked.iter().filter_map(about).collect()
+}
+
+/// Presses in the mod and waits for this answer.
+fn begin(fake: &mut Fake, shell: &Entity<Shell>, answer: &str, cx: &mut VisualTestContext) {
+    assert!(click(cx, "Begin"));
+    until(fake, shell, cx, answer, |cx| seen(cx, &format!("said {answer}")));
+}
+
+/// Presses in the mod and waits until its owner is asked.
+fn begin_asks(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    assert!(click(cx, "Begin"));
+    until(fake, shell, cx, "the question", |cx| cx.debug_bounds("button Start").is_some());
+}
+
+fn grant(who: Option<&str>, scope: Value, workspace: &str) -> weavr_client::Held {
+    let workspace = weavr_types::workspace_key(Path::new(workspace));
+    let all = json!({"id": "grt_1", "scope": scope, "workspace": workspace, "grantee": who, "team": "Shop", "session_alias": "x",
+        "expires_at": null, "unlimited": true, "capabilities": ["discover", "ask"]});
+    serde_json::from_value(all).unwrap()
+}
+
+/// AC-2, AC-7, AC-8.
+#[gpui::test]
+fn an_agent_starts_only_after_its_owner_saw_the_task(cx: &mut TestAppContext) {
+    let home = Home::new("start");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    let place =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| (s.current(), s.open.as_ref().unwrap().layout.active_tab));
+    let before = place(cx);
+    begin_asks(&mut fake, &shell, cx);
+    assert!(seen(cx, "--look at the tests") && seen(cx, "The starter wants to start Codex in shop-web"));
+    assert!(cx.debug_bounds("line seen by").is_none());
+    let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+    assert!(said.contains("--look at the tests") && said.contains("your own plan with Codex"), "{said}");
+    assert!(click_seen(cx, "Not now"));
+    until(&mut fake, &shell, cx, "the answer", |cx| seen(cx, "said the person said no"));
+    assert!(begun(&fake).is_empty() && !home.0.join("mods-did.json").exists());
+
+    begin_asks(&mut fake, &shell, cx);
+    assert!(click_seen(cx, "Start"));
+    until(&mut fake, &shell, cx, "the start", |cx| seen(cx, "said started codex"));
+    assert_eq!(begun(&fake), [("codex".to_owned(), "--look at the tests".to_owned())]);
+    let described = fake.asked.iter().find_map(|asked| match asked {
+        Request::Describe { target, description } => Some((target.clone(), description.clone())),
+        _ => None,
+    });
+    assert_eq!(described, Some((id(150), "Started by a mod: starter".to_owned())));
+    assert_eq!(place(cx), before);
+    // Its owner saw it: the list has it, and no notice tells of it.
+    assert!(shell.read_with(cx, |s, _| s.messages.is_empty()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.0.join("mods-did.json")).unwrap()).unwrap();
+    let one = &written["done"][0];
+    assert_eq!((&one["kind"], &one["seen"], &one["terminal"]), (&json!("start"), &json!(true), &json!(id(150))));
+    // The next one gets a name that nobody has.
+    fake.show(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    begin_asks(&mut fake, &shell, cx);
+    assert!(click_seen(cx, "Start"));
+    until(&mut fake, &shell, cx, "the second", |cx| seen(cx, "said started codex-2"));
+}
+
+/// AC-3, AC-4, AC-9, AC-10.
+#[gpui::test]
+fn only_its_own_switch_lets_a_mod_start_agents_unseen(cx: &mut TestAppContext) {
+    let home = Home::new("starts");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    // That for lines is another one.
+    shell.update(cx, |s, cx| s.change_kept("starter", cx, |kept| kept.unasked = true));
+    begin_asks(&mut fake, &shell, cx);
+    assert!(click_seen(cx, "Not now"));
+    unseen_starts(&shell, true, cx);
+    until(&mut fake, &shell, cx, "what it may", |cx| seen(cx, "may unseen no"));
+    begin(&mut fake, &shell, "started codex", cx);
+    assert_eq!(begun(&fake).len(), 1);
+    let notices = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.messages.iter().map(|m| (m.text.to_string(), m.about.clone())).collect::<Vec<_>>())
+    };
+    assert_eq!(notices(cx), [("The starter started an agent: codex.".to_owned(), Some(id(150)))]);
+    // When its tab comes there is no second notice.
+    fake.show(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fake.run(cx);
+    assert_eq!(notices(cx).len(), 1);
+    // The switch over all mods.
+    shell.update(cx, |s, cx| s.turn_unseen(false, cx));
+    until(&mut fake, &shell, cx, "what it may", |cx| seen(cx, "may asks no"));
+    begin_asks(&mut fake, &shell, cx);
+    assert_eq!(begun(&fake).len(), 1);
+}
+
+/// AC-5: N-5, at the call and right before the start.
+#[gpui::test]
+fn whoever_could_reach_the_new_terminal_is_named_first(cx: &mut TestAppContext) {
+    let home = Home::new("reach");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    let workspace = || json!({"kind": "workspace", "id": "wsp_1"});
+    let shared = [
+        (grant(Some("elif"), workspace(), WEB), "You share this workspace with elif"),
+        (grant(None, json!({"kind": "device"}), API), "You share this workspace with everyone on Shop"),
+    ];
+    for before in [true, false] {
+        for (one, words) in &shared {
+            fake.look.shares = vec![one.clone()];
+            if before {
+                fake.show(cx);
+            }
+            begin_asks(&mut fake, &shell, cx);
+            let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+            assert!(said.contains(words) && cx.debug_bounds("line seen by").is_some(), "{said}");
+            // The look that the app asks for then.
+            fake.show(cx);
+            assert!(click_seen(cx, "Not now"));
+            fake.look.shares = Vec::new();
+            fake.show(cx);
+        }
+    }
+    // A yes is for those whom its owner knew of.
+    fake.look.shares = vec![shared[0].0.clone()];
+    begin_asks(&mut fake, &shell, cx);
+    fake.show(cx);
+    fake.look.shares.push(grant(Some("deniz"), workspace(), WEB));
+    assert!(click_seen(cx, "Start"));
+    fake.run(cx);
+    let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+    assert!(said.contains("with elif, deniz"), "{said}");
+    assert!(begun(&fake).is_empty());
+    fake.show(cx);
+    assert!(click_seen(cx, "Start"));
+    until(&mut fake, &shell, cx, "the start", |cx| seen(cx, "said started codex"));
+    // What is shared elsewhere says nothing about it.
+    fake.look.shares =
+        vec![grant(Some("elif"), workspace(), API), grant(Some("elif"), json!({"kind": "session", "id": id(3)}), WEB)];
+    fake.show(cx);
+    begin(&mut fake, &shell, "started codex-2", cx);
+}
+
+/// AC-5: the service does not say it at the last moment.
+#[gpui::test]
+fn what_nobody_can_tell_is_asked_about_before_an_agent_starts(cx: &mut TestAppContext) {
+    let home = Home::new("untold");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    assert!(click(cx, "Begin"));
+    let begun_at = Instant::now();
+    let held = loop {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        let held = fake.hold(|request| matches!(request, Request::SharesHere), cx);
+        if !held.is_empty() {
+            break held;
+        }
+        assert!(begun_at.elapsed() < Duration::from_secs(10), "the service was not asked");
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    held.into_iter().for_each(|one| one.answer(weavr_client::Response::Error { code: "invalid_request".into() }, cx));
+    assert!(begun(&fake).is_empty());
+    let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+    assert!(said.contains("Weavr cannot tell now with whom this workspace is shared."), "{said}");
+}
+
+/// The service can show the new terminal before it answers. Nobody knows yet that it is that of a mod.
+#[gpui::test]
+fn an_agent_of_a_mod_is_told_of_once(cx: &mut TestAppContext) {
+    let home = Home::new("once");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    let ask = Start { agent: "codex".into(), workspace: API.into(), name: None, task: "look at the tests".into() };
+    shell.update(cx, |s, cx| s.take_start("starter", (0, 0), ask, cx).unwrap());
+    let held = fake.hold(|request| matches!(request, Request::StartAgent { .. }), cx);
+    assert_eq!(held.len(), 1);
+    let settle = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            fake.show(cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            fake.run(cx);
+        }
+    };
+    let notices = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.messages.iter().map(|m| m.text.to_string()).collect::<Vec<_>>())
+    };
+    let new = session(150, "codex", API);
+    fake.look.sessions.push(new.clone());
+    settle(&mut fake, cx);
+    assert_eq!((notices(cx), fake.layout(API).tabs.len()), (Vec::<String>::new(), 1));
+    let answer = || weavr_client::Response::Session { session: Box::new(new.clone()) };
+    held.into_iter().for_each(|one| one.answer(answer(), cx));
+    settle(&mut fake, cx);
+    assert_eq!((notices(cx), fake.layout(API).tabs.len()), (vec!["The starter started an agent: codex.".to_owned()], 2));
+}
+
+/// What a mod may do is said as it is: the sentence follows the switches.
+#[gpui::test]
+fn what_a_mod_may_do_unseen_is_not_said_to_be_seen_first(cx: &mut TestAppContext) {
+    let home = Home::new("said");
+    let (_fake, shell, cx) = at_work(cx);
+    home.a_mod("both", json!({"permissions": {"act": true, "send": true}}), "");
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "both", cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods_page(window, cx);
+        s.choose_mod(Some("both"), cx);
+    });
+    let first = ["You see every line first.", "You see each one first."];
+    let unseen = ["You let its lines go without seeing them first.", "You let it do that without seeing each one first."];
+    let is_said = |[lines, starts]: [bool; 2], cx: &mut VisualTestContext| {
+        let page = told(cx);
+        for (n, is_unseen) in [lines, starts].into_iter().enumerate() {
+            assert_eq!((page.contains(first[n]), page.contains(unseen[n])), (!is_unseen, is_unseen), "{n}");
+        }
+    };
+    let set = |lines: bool, starts: bool, cx: &mut VisualTestContext| {
+        shell.update(cx, |s, cx| s.change_kept("both", cx, |kept| (kept.unasked, kept.starts_unasked) = (lines, starts)));
+    };
+    is_said([false, false], cx);
+    set(true, false, cx);
+    is_said([true, false], cx);
+    set(false, true, cx);
+    is_said([false, true], cx);
+    set(true, true, cx);
+    is_said([true, true], cx);
+    // Off for all mods, each line is shown again.
+    shell.update(cx, |s, cx| s.turn_unseen(false, cx));
+    is_said([false, false], cx);
+    shell.update(cx, |s, cx| s.turn_unseen(true, cx));
+    is_said([true, true], cx);
+    // A-1: turned off and on it asks again, and the window before that says so.
+    shell.update_in(cx, |s, window, cx| {
+        s.turn_mod("both", false, window, cx);
+        s.turn_mod("both", true, window, cx);
+    });
+    is_said([false, false], cx);
+    assert!(click_seen(cx, "Turn on"));
+    assert_eq!(shell.read_with(cx, |s, _| (s.mods.kept("both").unasked, s.mods.kept("both").starts_unasked)), (false, false));
+    // One that only wants more keeps what its owner chose for the rest.
+    set(true, false, cx);
+    home.a_mod("both", json!({"permissions": {"act": true, "send": true, "notify": true}}), "");
+    shell.update_in(cx, |s, window, cx| {
+        s.look_at_mods(window, cx);
+        s.turn_mod("both", true, window, cx);
+    });
+    assert!(click_seen(cx, "Agree"));
+    let kept = shell.read_with(cx, |s, _| s.mods.kept("both"));
+    assert!(kept.agreed.notify && kept.unasked && !kept.starts_unasked, "{kept:?}");
+}
+
+/// AC-6.
+#[gpui::test]
+fn no_more_than_three_agents_of_mods_are_open(cx: &mut TestAppContext) {
+    let home = Home::new("three");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    for name in ["codex", "codex-2", "codex-3"] {
+        begin(&mut fake, &shell, &format!("started {name}"), cx);
+        fake.show(cx);
+    }
+    // Two of them are at work, and one is finished and was not read.
+    fake.stage(&[(150, "working"), (151, "idle"), (152, "working")]);
+    fake.show(cx);
+    let enough = "3 agents that mods started are open, and no more may be";
+    begin(&mut fake, &shell, enough, cx);
+    let told = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            s.messages.iter().map(|m| m.text.to_string()).filter(|m| m.contains("still open")).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(told(cx), ["The starter wants to start an agent, but 3 that mods started are still open. Finished: codex-2."]);
+    // Also with a yes, also when the app begins anew, and for one that goes on under a new id.
+    unseen_starts(&shell, false, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods(&home.0, window, cx);
+        s.restart_mod("starter", cx);
+    });
+    until(&mut fake, &shell, cx, "the next app", |cx| seen(cx, "said nothing"));
+    begin(&mut fake, &shell, enough, cx);
+    fake.look.sessions.iter_mut().find(|s| s.id == id(151)).unwrap().id = id(160);
+    let went = WentOn { old: id(151), alias: "codex-2".into(), new: Some(id(160)), refused: None };
+    shell.update(cx, |s, cx| s.take_over(&[went], cx));
+    fake.stage(&[(150, "working"), (160, "working"), (152, "working")]);
+    fake.show(cx);
+    shell.update(cx, |s, cx| s.restart_mod("starter", cx));
+    until(&mut fake, &shell, cx, "the next start", |cx| seen(cx, "said nothing"));
+    begin(&mut fake, &shell, enough, cx);
+    assert_eq!(begun(&fake).len(), 3);
+    // One whose agent is gone counts no more, although its terminal is there.
+    fake.stage(&[(160, "working"), (152, "working")]);
+    fake.show(cx);
+    begin_asks(&mut fake, &shell, cx);
+}
+
+/// AC-6: nobody may slip through while the service is still starting another one.
+#[gpui::test]
+fn agents_start_one_after_the_other(cx: &mut TestAppContext) {
+    let home = Home::new("in-turn");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    let ask = || Start { agent: "codex".into(), workspace: "shop-web".into(), name: None, task: "look at the tests".into() };
+    shell.update(cx, |s, cx| (0..5).for_each(|_| s.take_start("starter", (0, 0), ask(), cx).unwrap()));
+    for n in 1..=3 {
+        let held = fake.hold(|request| matches!(request, Request::StartAgent { .. }), cx);
+        assert_eq!((held.len(), begun(&fake).len()), (1, n));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        fake.run(cx);
+        assert_eq!(begun(&fake).len(), n, "another one began before the answer");
+        held.into_iter().for_each(|one| one.go_on(&mut fake, cx));
+        cx.executor().advance_clock(Duration::from_secs(2));
+    }
+    // The other two hear that enough are open.
+    for _ in 0..3 {
+        fake.run(cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+    }
+    assert_eq!((begun(&fake).len(), shell.read_with(cx, |s, _| s.mods.lines.len())), (3, 0));
+}
+
+/// AC-6.
+#[gpui::test]
+fn only_six_agents_an_hour_start_unseen(cx: &mut TestAppContext) {
+    let home = Home::new("six");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    let there = fake.look.sessions.clone();
+    for n in 0..6 {
+        begin(&mut fake, &shell, "started codex", cx);
+        assert_eq!(begun(&fake).len(), n + 1);
+        // It ends, and the mod forgets what it said.
+        fake.look.sessions.clone_from(&there);
+        fake.show(cx);
+        cx.executor().advance_clock(Duration::from_secs(20));
+        fake.show(cx);
+        shell.update(cx, |s, cx| s.restart_mod("starter", cx));
+        until(&mut fake, &shell, cx, "the next start of the mod", |cx| seen(cx, "said nothing"));
+    }
+    begin(&mut fake, &shell, "no more than 6 agents an hour are started without being seen first", cx);
+    let told = |s: &Shell| s.messages.iter().filter(|m| m.text.contains("more than 6 agents in an hour")).count();
+    assert_eq!(shell.read_with(cx, |s, _| told(s)), 1);
+    // What its owner sees first is not held back by that.
+    unseen_starts(&shell, false, cx);
+    begin_asks(&mut fake, &shell, cx);
+    assert!(click_seen(cx, "Start"));
+    until(&mut fake, &shell, cx, "the start", |cx| seen(cx, "said started codex"));
+}
+
+#[gpui::test]
+fn an_agent_that_the_service_does_not_start_counts_for_nothing(cx: &mut TestAppContext) {
+    let home = Home::new("refused");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    fake.refuse = Some("task_through_shell");
+    begin(&mut fake, &shell, "the agent was not started: task_through_shell", cx);
+    assert!(shell.read_with(cx, |s, _| s.mods.unseen.deeds.of("starter").count() == 0 && s.messages.is_empty()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.0.join("mods-did.json")).unwrap()).unwrap();
+    assert_eq!((&written["done"], &written["starts"], &written["started"]), (&json!([]), &json!([]), &json!([])));
+}
+
+/// V-2.
+#[gpui::test]
+fn a_start_that_cannot_be_noted_is_shown_first(cx: &mut TestAppContext) {
+    let home = Home::new("unnoted");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    std::fs::create_dir_all(home.0.join("mods-did.json/x")).unwrap();
+    begin_asks(&mut fake, &shell, cx);
+    assert!(begun(&fake).is_empty());
+}
+
+/// S-1, S-3.
+#[gpui::test]
+fn a_mod_starts_only_what_is_there_and_only_where_weavr_lists_a_workspace(cx: &mut TestAppContext) {
+    let home = Home::new("nowhere");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    let take = |agent: &str, workspace: &str, name: Option<&str>, cx: &mut VisualTestContext| {
+        let task = "look at the tests".to_owned();
+        let ask = Start { agent: agent.into(), workspace: workspace.into(), name: name.map(str::to_owned), task };
+        shell.update(cx, |s, cx| {
+            cx.notify();
+            s.take_start("starter", (0, 0), ask, cx)
+        })
+    };
+    for (agent, workspace, name, why) in [
+        ("cmd", "shop-web", None, "no such agent"),
+        ("Codex", "shop-web", None, "no such agent"),
+        ("codex", "shop", None, "no such workspace"),
+        ("codex", "C:\\Windows", None, "no such workspace"),
+        ("codex", "C:\\code\\shop-web\\..", None, "no such workspace"),
+        ("codex", "", None, "no such workspace"),
+        ("codex", "shop-web", Some("\u{7}//"), "the name"),
+    ] {
+        let refused = take(agent, workspace, name, cx).unwrap_err();
+        assert!(refused.contains(why), "{agent} {workspace}: {refused}");
+    }
+    fake.look.workspaces.iter_mut().for_each(|w| w.title = Some("Shop".into()));
+    fake.show(cx);
+    assert!(take("codex", "Shop", None, cx).unwrap_err().contains("more than one"));
+    // By its folder it is clear, and a name becomes one that a terminal can have.
+    take("codex", WEB, Some("review #13"), cx).unwrap();
+    assert!(click_seen(cx, "Start"));
+    fake.run(cx);
+    assert_eq!(begun(&fake)[0].0, "review-#13");
 }
 
 #[gpui::test]

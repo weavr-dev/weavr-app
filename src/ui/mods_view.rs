@@ -7,6 +7,7 @@ use serde_json::Value;
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::{Care, Kind as Sort, Manifest, Permissions, Side, Source, Wrong};
 use weavr_app_model::text::{Lang, printable};
+use weavr_app_model::unseen::Kind as What;
 
 use super::dialogs::{body, buttons, segments};
 use super::field::{Field, FieldEvent};
@@ -249,7 +250,7 @@ impl Shell {
 
     /// One switch over all of them, where there is something to switch.
     fn draw_unseen_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.mods.all.iter().filter_map(Mod::manifest).find(|manifest| manifest.permissions.send)?;
+        self.mods.all.iter().filter_map(Mod::manifest).find(|m| m.permissions.send || m.permissions.act)?;
         let on = !self.mods.decided.always_ask;
         let all = switch("mods unseen", on, t(cx, "mods.unseen_all"), cx)
             .on_click(cx.listener(move |this, _, _, cx| this.turn_unseen(!on, cx)));
@@ -306,8 +307,11 @@ impl Shell {
         let (id, lang, kept) = (m.id().to_owned(), lang(cx), self.mods.kept(m.id()));
         let mut out = div().pl(u(14.)).pb(u(12.)).border_l_2().border_color(c(t_.border));
         if let Some(manifest) = m.manifest() {
-            out =
-                out.child(small(cx).mt(u(8.)).child(wrap(t(cx, "mods.may")))).child(self.draw_wishes(&manifest.permissions, cx));
+            out = out.child(small(cx).mt(u(8.)).child(wrap(t(cx, "mods.may")))).child(self.draw_wishes(
+                &manifest.permissions,
+                Some(&id),
+                cx,
+            ));
             for one in &manifest.settings {
                 let title: SharedString = one.title.get(lang).to_owned().into();
                 let value = one.value(kept.settings.get(&one.id));
@@ -355,6 +359,12 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.unasked = !on)));
                 out = out.child(setting_said(t(cx, "mods.unasked"), t(cx, "mods.unasked_hint"), unasked, cx));
             }
+            if manifest.permissions.act {
+                let (of, on) = (id.clone(), kept.starts_unasked);
+                let unasked = switch(SharedString::from(format!("{id} starts unasked")), on, t(cx, "mods.starts_unasked"), cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.starts_unasked = !on)));
+                out = out.child(setting_said(t(cx, "mods.starts_unasked"), t(cx, "mods.starts_unasked_hint"), unasked, cx));
+            }
         }
         let deeds = self.draw_deeds(&id, cx);
         let trouble = m.trouble().map(|why| {
@@ -385,10 +395,17 @@ impl Shell {
 
     // ---- what a mod may do ----
 
-    pub fn draw_wishes(&self, wishes: &Permissions, cx: &gpui::App) -> Div {
+    /// `of`: the mod that is on. What it does unseen is not said to be seen first.
+    pub fn draw_wishes(&self, wishes: &Permissions, of: Option<&str>, cx: &gpui::App) -> Div {
+        let unseen = |what| of.is_some_and(|id| self.mods.may_unseen(id, what));
         let t_ = theme(cx);
         let mut list = div().flex().flex_col().gap(u(6.)).py(u(6.));
         for (key, care, names) in wishes.asked() {
+            let key = match key {
+                "mods.may_send" if unseen(What::Line) => "mods.may_send_unseen",
+                "mods.may_act" if unseen(What::Start) => "mods.may_act_unseen",
+                key => key,
+            };
             let (picture, tint) = match care {
                 Care::Usual => ("right", t_.muted),
                 Care::Careful => ("sign-waiting", t_.warning),
@@ -437,7 +454,7 @@ impl Shell {
         body(480.)
             .child(self.draw_title(title, cx))
             .child(origin)
-            .child(list.child(self.draw_wishes(&wishes, cx)))
+            .child(list.child(self.draw_wishes(&wishes, more.then_some(id), cx)))
             .child(not)
             .child(buttons().child(self.draw_cancel(cx)).child(yes))
     }

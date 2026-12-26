@@ -106,6 +106,19 @@ fn only_what_is_new_is_asked_again() {
     assert!(more.net.contains("c.com") && !more.net.contains("b.com"));
 }
 
+/// `mods-3` D-7: an earlier app stops at a permission that it does not know, and would lose what was
+/// decided about every other mod.
+#[test]
+fn an_agreement_is_written_without_what_an_earlier_app_does_not_know() {
+    let act: Permissions = serde_json::from_value(json!({"act": true, "send": true})).unwrap();
+    assert!(act.act && !act.is_empty());
+    let written = serde_json::to_value(&act).unwrap();
+    assert_eq!((written.get("act"), &written["send"]), (None, &json!(true)));
+    let agreed: Permissions = serde_json::from_value(written).unwrap();
+    assert!(act.beyond(&agreed).act && !act.beyond(&act).act);
+    assert_eq!(act.asked()[0].0, "mods.may_act");
+}
+
 #[test]
 fn a_mod_reaches_only_the_addresses_it_named() {
     let net = ["api.github.com".to_owned()].into();

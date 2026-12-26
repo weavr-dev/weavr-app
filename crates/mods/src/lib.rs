@@ -280,6 +280,8 @@ impl<'js> Api<'js> {
                 let message = e.message().unwrap_or_default();
                 (format!("{}: {message}", name.as_deref().unwrap_or("Error")), e.stack().unwrap_or_default())
             }
+            // As a promise that was refused with it says it.
+            CaughtError::Value(value) if value.is_null() => ("Error: null".to_owned(), String::new()),
             CaughtError::Value(value) => (format!("{value:?}"), String::new()),
             CaughtError::Error(e) => (e.to_string(), String::new()),
         };

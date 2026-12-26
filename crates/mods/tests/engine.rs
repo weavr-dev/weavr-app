@@ -174,6 +174,29 @@ fn a_call_goes_out_and_its_answer_comes_back() {
     }
 }
 
+/// `mods-3` 1.3.
+#[test]
+fn it_knows_which_agents_it_can_start_and_whether_it_would_be_asked() {
+    let m = main_js(
+        "weavr.view(() => {
+             let names; try { names = weavr.agents().map((one) => one.name).join(); } catch (e) { names = e.message; }
+             return ui.text(`${names} ${weavr.may.start} ${weavr.may.lines}`);
+         });
+         weavr.on('command', () => weavr.start({ agent: { id: 'codex' }, workspace: { name: 'shop-api', folder: null }, task: 'x' }));",
+    );
+    assert_eq!(m.shows(), "the permission `act` is missing no no");
+    let agents = json!([{"id": "codex", "name": "Codex"}]);
+    let world = |start: &str| Say::World(json!({"language": "en", "agents": agents, "may": {"start": start, "lines": "asks"}}));
+    m.running.say(world("asks"));
+    assert_eq!(m.shows(), "Codex asks asks");
+    // A switch that is turned changes what it draws.
+    m.running.say(world("unseen"));
+    assert_eq!(m.shows(), "Codex unseen asks");
+    m.running.say(Say::Command("x".into()));
+    let (_, name, about) = m.call();
+    assert_eq!((name.as_str(), about), ("start", json!({"agent": "codex", "workspace": "shop-api", "task": "x"})));
+}
+
 #[test]
 fn a_refused_call_can_be_caught_and_is_told_otherwise() {
     let m = main_js("weavr.exec('gh').catch((e) => weavr.notify(e.message));");

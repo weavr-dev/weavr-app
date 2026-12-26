@@ -186,6 +186,14 @@ impl Fake {
                 self.look.sessions.push(new.clone());
                 Response::Session { session: Box::new(new) }
             }
+            Request::StartAgent { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::StartAgent { tool, alias, cwd, .. } => {
+                let before = self.asked.iter().filter(|asked| matches!(asked, Request::StartAgent { .. })).count();
+                let new = session(150 + before as u8, alias.as_deref().unwrap_or(tool), &cwd.display().to_string());
+                self.look.sessions.push(new.clone());
+                Response::Session { session: Box::new(new) }
+            }
+            Request::SharesHere => Response::Shares { shares: self.look.shares.clone() },
             Request::StartAgain { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StartAgain { session: ended, .. } => {
                 let mut all = self.ended.iter().chain(&self.look.sessions);

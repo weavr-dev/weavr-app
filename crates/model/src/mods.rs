@@ -181,6 +181,10 @@ pub struct Permissions {
     pub folders: bool,
     pub notify: bool,
     pub send: bool,
+    /// Starting agents. It is not written with the others: an earlier app reads none of what was
+    /// decided about any mod when it meets a permission that it does not know (`mods-3`, D-7).
+    #[serde(skip_serializing)]
+    pub act: bool,
     pub net: BTreeSet<String>,
     pub run: BTreeSet<String>,
 }
@@ -205,6 +209,7 @@ impl Permissions {
             folders: self.folders && !agreed.folders,
             notify: self.notify && !agreed.notify,
             send: self.send && !agreed.send,
+            act: self.act && !agreed.act,
             net: self.net.difference(&agreed.net).cloned().collect(),
             run: self.run.difference(&agreed.run).cloned().collect(),
         }
@@ -230,6 +235,7 @@ impl Permissions {
         let names = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(", ");
         let all = [
             (!self.run.is_empty(), "mods.may_run", Care::Strong, names(&self.run)),
+            (self.act, "mods.may_act", Care::Strong, String::new()),
             (!self.net.is_empty(), "mods.may_net", Care::Careful, names(&self.net)),
             (self.send, "mods.may_send", Care::Careful, String::new()),
             (self.terminals, "mods.may_terminals", Care::Usual, String::new()),
@@ -575,12 +581,21 @@ pub fn allowed_address(address: &str, net: &BTreeSet<String>) -> bool {
     web_address(address).is_some_and(|server| net.contains(&server))
 }
 
+/// A space for what stood between words, nothing for the other signs that nobody sees.
+fn spaced(text: &str) -> String {
+    let spaced: String = text.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).collect();
+    printable(&spaced)
+}
+
+/// What a new agent begins with, as one line. It is as long as it was written.
+pub fn plain_task(text: &str) -> String {
+    spaced(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A line as it is typed for an agent: one line, and nothing in it that a terminal takes for a key.
 pub fn plain_line(text: &str) -> String {
-    // A space for what stood between words, nothing for the rest.
-    let spaced: String = text.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).collect();
     let mut line = String::new();
-    for word in printable(&spaced).split_whitespace() {
+    for word in spaced(text).split_whitespace() {
         if line.len() + word.len() + 1 > LINE {
             let room = LINE.saturating_sub(line.len() + usize::from(!line.is_empty()));
             let cut: String = word.char_indices().take_while(|(at, c)| at + c.len_utf8() <= room).map(|(_, c)| c).collect();

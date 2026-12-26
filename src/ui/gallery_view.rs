@@ -292,14 +292,16 @@ impl Shell {
         let looked =
             heard("entry looked", div().mt(u(12.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, looked))), t(cx, looked));
         let more = heard("entry looked more", small(cx).child(wrap(t(cx, more))), t(cx, more));
+        let copy = self.mods.copy_of(entry);
+        let runs = copy.as_ref().map(|(id, _)| id.as_str()).filter(|id| self.mods.kept(id).on);
         let may = match entry.is_design {
             true => div().mt(u(12.)).child(heard("entry may", wrap(t(cx, "mods.may_look")), t(cx, "mods.may_look"))),
             false => div()
                 .mt(u(12.))
                 .child(heard("entry may", small(cx).child(wrap(t(cx, "mods.may"))), t(cx, "mods.may")))
-                .child(self.draw_wishes(&entry.permissions, cx)),
+                .child(self.draw_wishes(&entry.permissions, runs, cx)),
         };
-        let here = self.mods.copy_of(entry).filter(|_| entry.is_design);
+        let here = copy.filter(|_| entry.is_design);
         let design = here.and_then(|(id, _)| self.mods.designs.iter().find(|d| d.id == id)?.what.as_ref().ok());
         let missing = design.and_then(|design| self.draw_missing(design, cx));
         div()

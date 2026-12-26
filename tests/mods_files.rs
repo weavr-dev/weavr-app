@@ -231,6 +231,24 @@ fn decisions_are_kept_and_a_broken_file_starts_anew() {
     assert_eq!(store.decided(), Decided::default());
 }
 
+/// `mods-3` AC-11: an earlier app knows no `act` and stops at a permission that it does not know.
+/// It stands beside what was agreed to, so that one reads all the rest and asks for this one again.
+#[test]
+fn that_a_mod_may_start_agents_is_written_beside_the_other_permissions() {
+    let place = Place::new("act");
+    let store = Store::new(&place.home());
+    let mut decided = Decided::default();
+    let agreed = serde_json::from_value(serde_json::json!({"send": true, "act": true})).unwrap();
+    decided.mods.insert("rules".into(), Kept { on: true, agreed, ..Default::default() });
+    decided.mods.insert("notes".into(), Kept { on: true, ..Default::default() });
+    store.decide(&decided).unwrap();
+    assert_eq!(store.decided(), decided);
+    let written = std::fs::read_to_string(place.home().join("mods.json")).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    let (rules, notes) = (&written["mods"]["rules"], &written["mods"]["notes"]);
+    assert_eq!((rules["agreed"].get("act"), rules["act"].as_bool(), notes.get("act")), (None, Some(true), None));
+}
+
 /// Whoever makes a mod names its folder by hand, and has to see what is wrong with it.
 #[test]
 fn a_folder_that_is_not_named_like_an_id_is_shown_with_the_reason() {

@@ -514,6 +514,7 @@ impl Shell {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
                 if back {
+                    self.mods.tools_asked = false;
                     self.looked_at.forget();
                     self.others_go_on_next();
                     let opens = self.next_project().map(|path| workspace_key(&path));
@@ -605,6 +606,7 @@ impl Shell {
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);
         }
+        self.look_at_started(cx);
         self.type_lines(cx);
         self.tell_mods(cx);
         self.place_unseen(window, cx);
@@ -1437,6 +1439,9 @@ impl Shell {
                 Err(code) => return this.say_refusal(&code, cx),
             };
             let Ok(id) = SessionId::parse(&session.id) else { return };
+            if let Some(before) = &before {
+                this.goes_on_of_a_mod(before, id.as_str());
+            }
             // The person may have gone to another project meanwhile; the terminal runs there.
             let Some(open) = this.open.as_mut().filter(|o| o.key == key) else { return };
             let layout = &mut open.layout;

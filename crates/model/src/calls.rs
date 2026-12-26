@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::keymap::Command;
-use crate::mods::{Permissions, allowed_address, plain_line, web_address};
+use crate::mods::{Permissions, allowed_address, plain_line, plain_task, web_address};
 use crate::text::printable;
 
 /// The commands a mod may run, by their names for it. All of them only show something, or open
@@ -30,6 +30,8 @@ pub const COMMANDS: &[(&str, Command)] = &[
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
 /// The largest body that is sent, and the largest text for the clipboard.
 const LARGEST: usize = 1 << 20;
+/// The longest task for a new agent.
+const TASK: usize = 4000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
@@ -52,8 +54,20 @@ pub enum Call {
         terminal: String,
         line: String,
     },
+    Start(Start),
     Fetch(Fetch),
     Exec(Exec),
+}
+
+/// An agent in a terminal of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Start {
+    /// What the tool is called for mods.
+    pub agent: String,
+    /// The folder of a workspace, or its name.
+    pub workspace: String,
+    pub name: Option<String>,
+    pub task: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +202,16 @@ pub fn read(name: &str, about: &Value, may: &Permissions, pressed: bool) -> Resu
                 return Err(Refused::Wrong("the line is empty".to_owned()));
             }
             Call::Send { terminal: word("terminal")?, line }
+        }
+        "start" => {
+            needs(may.act, "act")?;
+            let start: Start = of(about)?;
+            let task = plain_task(&start.task);
+            // One that is cut in the middle would be another task.
+            if task.is_empty() || task.chars().count() > TASK {
+                return Err(Refused::Wrong(format!("a task has 1 to {TASK} signs")));
+            }
+            Call::Start(Start { task, ..start })
         }
         "fetch" => {
             needs(!may.net.is_empty(), "net")?;

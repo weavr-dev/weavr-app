@@ -2,13 +2,13 @@
 //! the person around without a press.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
-use weavr_app_model::calls::{Call, Refused, read};
+use weavr_app_model::calls::{Call, Refused, Start, read};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mods::Permissions;
 
 fn all() -> Permissions {
     serde_json::from_value(json!({
-        "terminals": true, "folders": true, "notify": true, "send": true, "net": ["api.example.com"], "run": ["gh"]
+        "terminals": true, "folders": true, "notify": true, "send": true, "act": true, "net": ["api.example.com"], "run": ["gh"]
     }))
     .unwrap()
 }
@@ -22,6 +22,7 @@ fn examples() -> Vec<(&'static str, Value)> {
         ("show", Value::Null),
         ("notify", json!({"title": "x", "body": ""})),
         ("send", json!({"terminal": "t1", "line": "hello"})),
+        ("start", json!({"agent": "codex", "workspace": "shop-api", "task": "hello"})),
         ("fetch", json!({"address": "https://api.example.com/", "method": "GET", "headers": {}, "body": null})),
         ("exec", json!({"program": "gh", "args": ["pr", "list"], "input": null, "folder": null})),
     ]
@@ -38,6 +39,42 @@ fn each_call_needs_its_permission_or_a_press() {
         let without = read(name, &about, &none, true);
         let free = ["run", "open", "copy", "show"].contains(&name);
         assert_eq!(matches!(without, Err(Refused::NoPermission(_))), !free, "{name}: {without:?}");
+    }
+}
+
+/// AC-1: one that may start agents gives no line to one that is there, and the other way round.
+#[test]
+fn starting_an_agent_is_a_permission_of_its_own() {
+    let may = |what: &str| serde_json::from_value::<Permissions>(json!({what: true})).unwrap();
+    let get = |name: &str, may: &Permissions| {
+        let about = examples().into_iter().find(|(one, _)| *one == name).unwrap().1;
+        read(name, &about, may, true)
+    };
+    assert!(get("start", &may("act")).is_ok());
+    assert_eq!(get("start", &may("send")), Err(Refused::NoPermission("act")));
+    assert_eq!(get("send", &may("act")), Err(Refused::NoPermission("send")));
+}
+
+/// S-2.
+#[test]
+fn a_task_is_one_line_and_stays_whole() {
+    let start = |task: &str| {
+        let about = json!({"agent": "codex", "workspace": "shop-api", "name": "review", "task": task});
+        read("start", &about, &all(), false)
+    };
+    let same = "--help \"$HOME\" 'x' & del %PATH% | more; `whoami` ğüş";
+    let whole = Start { agent: "codex".into(), workspace: "shop-api".into(), name: Some("review".into()), task: same.into() };
+    assert_eq!(start(same), Ok(Call::Start(whole)));
+    let of_signs = start("look\r\nat\u{3} it\t \u{1b}[31mnow\u{0}");
+    assert!(matches!(&of_signs, Ok(Call::Start(one)) if one.task == "look at it [31mnow"), "{of_signs:?}");
+    assert!(start(&"ş".repeat(4000)).is_ok());
+    for no in ["", " \n\u{7}", &"a".repeat(4001)] {
+        assert!(matches!(start(no), Err(Refused::Wrong(_))), "{}", no.len());
+    }
+    for about in
+        [json!({"agent": "codex", "workspace": "shop-api"}), json!({"agent": 7, "workspace": "x", "task": "y"}), Value::Null]
+    {
+        assert!(matches!(read("start", &about, &all(), true), Err(Refused::Wrong(_))), "{about}");
     }
 }
 
