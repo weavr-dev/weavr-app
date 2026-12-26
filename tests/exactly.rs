@@ -12,7 +12,7 @@ use support::*;
 use weavr_app::ui::overlay::Page;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
-use weavr_client::Request;
+use weavr_client::{PairState, Request, Response};
 use weavr_types::{ApprovalMode, Capability};
 
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
@@ -357,6 +357,31 @@ fn a_browser_is_forgotten_once_and_no_other_one(cx: &mut TestAppContext) {
     fake.run(cx);
     let forgotten = |r: &Request| if let Request::RemoteForget { browser } = r { Some(browser.clone()) } else { None };
     assert_eq!(fake.asked.iter().filter_map(forgotten).collect::<Vec<_>>(), ["web_1"]);
+}
+
+/// Nothing in the window can be selected, so without the button the code was typed off the screen.
+#[gpui::test]
+fn the_code_for_a_browser_can_be_copied_while_it_works(cx: &mut TestAppContext) {
+    const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
+    let status = |offer, pairing| weavr_client::RemoteStatus { on: true, offer, pairing, ..Default::default() };
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.look.remote = Some(weavr_client::RemoteStatus { on: true, ..Default::default() });
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    read_it(cx);
+    assert!(!there(cx, "button Copy the code"), "there is no code yet");
+    assert!(click(cx, "New code for a browser"));
+    let mut asked = fake.hold(|r| matches!(r, Request::RemotePair), cx);
+    let code = weavr_client::PairCode(CODE.into());
+    asked.remove(0).answer(Response::RemoteCode { code, offer: 1, expires_in_secs: 300 }, cx);
+    fake.look.remote = Some(status(1, PairState::Waiting { expires_in_secs: 290 }));
+    fake.show(cx);
+    assert!(click_seen(cx, "Copy the code"));
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(CODE));
+    fake.look.remote = Some(status(1, PairState::Expired));
+    fake.show(cx);
+    assert!(!there(cx, "button Copy the code"), "it does not work any more");
 }
 
 /// The row under the button is another one when it is let go.

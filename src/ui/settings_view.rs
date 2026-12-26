@@ -218,13 +218,16 @@ impl Shell {
         page = page.child(note(t(cx, "remote.allows"), cx)).child(note(t(cx, "remote.page"), cx));
         page = page.child(div().mt(u(12.)).flex().child(pair));
         page.children(self.code_shown().map(|code| {
-            let code = div().font(mono_font(true, false, cx)).text_size(u(20.)).line_height(u(28.)).child(code);
+            // Nothing in a window of the app can be selected.
+            let copy = self.copy_button("copy-browser-code", "team.copy_code", code.clone(), cx);
+            let shown = div().font(mono_font(true, false, cx)).text_size(u(20.)).line_height(u(28.)).child(wrap(code.clone()));
+            let shown = read(shown, code.into());
             div()
                 .mt(u(12.))
                 .p(u(14.))
                 .bg(c(theme(cx).screen))
                 .rounded(u(5.))
-                .child(code)
+                .child(div().flex().flex_wrap().items_center().gap(u(14.)).child(shown).child(copy))
                 .child(note(t(cx, "remote.code_what"), cx))
         }))
     }

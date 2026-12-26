@@ -393,7 +393,7 @@ impl Shell {
 
     // ---- the page ----
 
-    fn copy_button(&self, id: &'static str, label: &str, text: String, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub fn copy_button(&self, id: &'static str, label: &str, text: String, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         button(id, t(cx, label), Kind::Plain, cx).on_click(cx.listener(move |this, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             this.say(t(cx, "team.copied"), None, false, cx);
