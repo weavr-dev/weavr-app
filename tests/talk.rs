@@ -194,6 +194,26 @@ fn a_command_for_a_certain_terminal_goes_there_wherever_one_is(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_message_is_not_said_to_be_given_before_its_terminal_can_be_reached(cx: &mut TestAppContext) {
+    let skill = Skill::new("unreached");
+    let project = weavr_types::workspace_key(std::path::Path::new(WEB));
+    let (mut fake, shell, cx) = with_review(&skill, Some(Place { project, name: "cart".into() }), cx);
+    fake.wrote(&[("elif", false, "/review")]);
+    fake.show(cx);
+    fake.no_views = true;
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    shell.update_in(cx, |s, window, cx| s.open_team(None, window, cx));
+    fake.run(cx);
+    assert!(!seen(cx, "words given to cart"));
+    assert!(seen(cx, "words waits until cart is free"));
+    fake.no_views = false;
+    later(&mut fake, cx);
+    assert!(fake.typed(3).ends_with("\"/review\"\r"));
+    assert!(seen(cx, "words given to cart"));
+}
+
+#[gpui::test]
 fn a_message_that_calls_nothing_can_be_given_by_a_right_click(cx: &mut TestAppContext) {
     let skill = Skill::new("right");
     let (mut fake, shell, cx) = with_review(&skill, None, cx);

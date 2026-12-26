@@ -2,11 +2,12 @@
 #![allow(dead_code)]
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use weavr_app::link::{Attach, End, Ends, Link, Look, Send, Update};
+use weavr_app::link::{Attach, End, Ends, Link, Look, Screen, Send, Update};
 use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
@@ -53,6 +54,14 @@ pub struct Fake {
     /// Who is in the team beside Can, who owns it.
     pub members: Vec<&'static str>,
     pub attached: Vec<Attach>,
+    /// Nothing can be attached to now.
+    pub no_views: bool,
+    /// The screens of the views that are attached.
+    there: Vec<Arc<Screen>>,
+    /// Each size that a view told, and of which terminal.
+    sizes: Vec<(String, (u16, u16))>,
+    /// What was typed into each terminal since a test looked.
+    typed: HashMap<String, Vec<u8>>,
     /// What it says to somebody who waits for a login, one after the other; then that it still waits.
     pub logins: Vec<Response>,
     /// What the relay says to everything about teams, instead of an answer.
@@ -365,6 +374,7 @@ impl Fake {
             while let Ok(attach) = self.ends.attaches.try_recv() {
                 self.attached.push(attach);
             }
+            self.hear();
             let Ok((request, answer)) = self.ends.asks.try_recv() else { return };
             let reply = self.reply(&request);
             self.asked.push(request);
@@ -412,15 +422,43 @@ impl Fake {
 
     /// What was typed into a terminal since the last call.
     pub fn typed(&mut self, n: u8) -> String {
-        let mut out = Vec::new();
-        for attach in self.attached.iter_mut().filter(|a| a.id == id(n)) {
+        self.hear();
+        String::from_utf8(self.typed.remove(&id(n)).unwrap_or_default()).unwrap()
+    }
+
+    pub fn sizes_of(&self, n: u8) -> Vec<(u16, u16)> {
+        self.sizes.iter().filter(|(of, _)| *of == id(n)).map(|(_, size)| *size).collect()
+    }
+
+    /// As the link does it: a view is attached once it told a size, what it sent before that or
+    /// after its end is lost, and one that could not be attached has ended.
+    fn hear(&mut self) {
+        for attach in &mut self.attached {
             while let Ok(message) = attach.from_view.try_recv() {
-                if let Send::Input(bytes) = message {
-                    out.extend(bytes);
+                let is_there =
+                    self.there.iter().any(|screen| Arc::ptr_eq(screen, &attach.screen)) && attach.screen.end().is_none();
+                match message {
+                    Send::Resize(cols, rows) => {
+                        self.sizes.push((attach.id.clone(), (cols, rows)));
+                        if is_there {
+                            continue;
+                        }
+                        if self.no_views {
+                            *attach.screen.ended.lock().unwrap() = Some(End::CutOff);
+                        } else {
+                            self.there.push(attach.screen.clone());
+                        }
+                        // A view in a pane would wait for its next frame here, and the clock of a
+                        // test stands still. Only one that nobody sees needs the word.
+                        if cols == 0 {
+                            let _ = attach.dirty.send(());
+                        }
+                    }
+                    Send::Input(bytes) if is_there => self.typed.entry(attach.id.clone()).or_default().extend(bytes),
+                    Send::Input(_) => {}
                 }
             }
         }
-        String::from_utf8(out).unwrap()
     }
 
     pub fn count(&self, what: fn(&Request) -> bool) -> usize {
@@ -512,6 +550,10 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         asked: Vec::new(),
         members: vec!["elif", "deniz"],
         attached: Vec::new(),
+        no_views: false,
+        there: Vec::new(),
+        sizes: Vec::new(),
+        typed: HashMap::new(),
         logins: Vec::new(),
         relay: None,
         shared: json!([]),

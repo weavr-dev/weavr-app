@@ -194,8 +194,9 @@ impl TerminalView {
     }
 
     /// The screen and the way to type, for a line that somebody agreed to.
-    pub fn line(&self) -> (Arc<Screen>, UnboundedSender<Send>) {
-        (self.screen.clone(), self.send.clone())
+    /// While it is attached: what is typed before it told a size or after its end is lost.
+    pub fn line(&self) -> Option<(Arc<Screen>, UnboundedSender<Send>)> {
+        (self.grid != (0, 0) && self.end().is_none()).then(|| (self.screen.clone(), self.send.clone()))
     }
 
     pub fn typed_within(&self, time: Duration, cx: &App) -> bool {

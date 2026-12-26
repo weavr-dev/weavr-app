@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use gpui::{Entity, Modifiers, MouseButton, SharedString, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 use support::*;
+use weavr_app::link::End;
 use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
@@ -190,7 +191,7 @@ fn one_that_never_comes_back_is_stopped_and_says_so(cx: &mut TestAppContext) {
 
 const SENDER: &str = r#"let said = "nothing";
 weavr.view(() => ui.column(ui.text(`said ${said}`), ui.button("Tell", async () => {
-    try { await weavr.send(weavr.terminals()[0], "look at the tests\u0003\nnow"); said = "yes"; } catch (e) { said = e.message; }
+    try { const all = weavr.terminals(); await weavr.send(all.find((t) => t.agent) ?? all[0], "look at the tests\u0003\nnow"); said = "yes"; } catch (e) { said = e.message; }
 })));"#;
 
 #[gpui::test]
@@ -225,6 +226,99 @@ fn a_line_for_an_agent_is_seen_first_and_waits_until_it_is_free(cx: &mut TestApp
     fake.run(cx);
     assert_eq!(fake.typed(1), "look at the tests now\r");
     until(&mut fake, &shell, cx, "that it was sent", |cx| seen(cx, "said yes"));
+}
+
+const LINE: &str = "look at the tests now\r";
+
+/// A mod that may write without asking, and an agent only in the terminal `n`.
+fn teller<'a>(home: &Home, n: u8, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    fake.stage(&[(n, "idle")]);
+    fake.show(cx);
+    home.a_mod("teller", json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}}), SENDER);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "teller", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "said nothing"));
+    shell.update(cx, |s, cx| s.change_kept("teller", cx, |kept| kept.unasked = true));
+    fake.typed(n);
+    (fake, shell, cx)
+}
+
+/// Presses in the mod and waits until the app has its line.
+fn tell(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    assert!(click(cx, "Tell"));
+    until(fake, shell, cx, "the line", |cx| shell.read_with(cx, |s, _| !s.mods.lines.is_empty()) || seen(cx, "said yes"));
+}
+
+/// Time goes by, and the service has nothing new to say.
+fn a_moment(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        fake.run(cx);
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+    }
+}
+
+#[gpui::test]
+fn a_line_reaches_an_agent_that_no_pane_shows(cx: &mut TestAppContext) {
+    let home = Home::new("hidden");
+    // In another workspace than the one on the screen.
+    let (mut fake, shell, cx) = teller(&home, 3, cx);
+    let is_shown = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.views.contains_key(&id(3)));
+    assert!(!is_shown(cx));
+    tell(&mut fake, &shell, cx);
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(3), LINE);
+    until(&mut fake, &shell, cx, "the answer", |cx| seen(cx, "said yes"));
+    // Its terminal keeps the size it has: its program would draw everything anew.
+    assert_eq!(fake.sizes_of(3), [(0, 0)]);
+    assert!(!is_shown(cx));
+}
+
+#[gpui::test]
+fn a_line_whose_terminal_cannot_be_reached_waits_and_nobody_says_that_it_went(cx: &mut TestAppContext) {
+    let home = Home::new("unreached");
+    let (mut fake, shell, cx) = teller(&home, 3, cx);
+    fake.no_views = true;
+    tell(&mut fake, &shell, cx);
+    for _ in 0..3 {
+        a_moment(&mut fake, &shell, cx);
+        assert_eq!(shell.read_with(cx, |s, _| s.mods.lines.len()), 1, "it waits");
+        assert!(!seen(cx, "said yes"));
+    }
+    assert_eq!(fake.typed(3), "");
+    fake.no_views = false;
+    a_moment(&mut fake, &shell, cx);
+    a_moment(&mut fake, &shell, cx);
+    // Once, however often it was tried.
+    assert_eq!(fake.typed(3), LINE);
+    until(&mut fake, &shell, cx, "the answer", |cx| seen(cx, "said yes"));
+}
+
+/// The pane is there, but its view was cut off: what is typed in it goes nowhere.
+#[gpui::test]
+fn a_line_does_not_go_into_a_view_that_was_cut_off(cx: &mut TestAppContext) {
+    let home = Home::new("cut");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    end(&fake, 1, End::CutOff);
+    fake.run(cx);
+    tell(&mut fake, &shell, cx);
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), LINE);
+}
+
+/// It is of no mod, so no mod takes it along.
+#[gpui::test]
+fn a_message_for_an_agent_waits_on_while_a_mod_is_written(cx: &mut TestAppContext) {
+    let home = Home::new("written");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    fake.stage(&[(1, "working")]);
+    fake.show(cx);
+    shell.update(cx, |s, _| s.mods.give("msg_0", &id(1), "My teammate elif wrote this.".into()));
+    home.a_mod("teller", json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}}), "// new\n");
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    assert!(shell.read_with(cx, |s, _| s.waits_for_agent("msg_0")));
 }
 
 #[gpui::test]
