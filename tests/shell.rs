@@ -360,7 +360,7 @@ fn without_an_account_no_server_is_asked_for_anything(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::Teams | Request::Grant { .. } | Request::LoginStart { .. })), 0);
 }
 
-/// `remote-1` §3.11, item 1, is accepted only for somebody who was told.
+/// `remote-1` accepts the risk of §3.11 only for somebody who was told when pairing (§8, question 1).
 #[gpui::test]
 fn above_the_button_for_a_code_stands_what_a_browser_can_do_and_who_sends_its_page(cx: &mut TestAppContext) {
     let (_fake, shell, cx) = at_work_after(cx, |fake| {

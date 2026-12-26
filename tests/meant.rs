@@ -317,6 +317,18 @@ fn pasted_lines_go_where_they_were_meant_or_nowhere(cx: &mut TestAppContext) {
     ask(&mut fake, cx);
     assert!(click_seen(cx, "Paste"));
     assert_eq!((fake.typed(1), fake.typed(2)), (String::new(), "a\rb".into()));
+    // Its pane was closed elsewhere: the program runs on, where nobody sees what the lines do.
+    let before = fake.layouts[0].1.clone();
+    ask(&mut fake, cx);
+    elsewhere(&mut fake, &shell, cx, |layout| {
+        let pane = panes::panes(&layout.tabs[0])[1].0;
+        layout.close(pane);
+    });
+    assert!(click_seen(cx, "Paste"));
+    assert_eq!((fake.typed(1), fake.typed(2)), (String::new(), String::new()));
+    assert!(shows(cx, NOWHERE));
+    shell.update(cx, |s, _| s.messages.clear());
+    elsewhere(&mut fake, &shell, cx, |layout| *layout = before);
     ask(&mut fake, cx);
     end(&fake, 2, End::Exited(Some(0)));
     assert!(click_seen(cx, "Paste"));

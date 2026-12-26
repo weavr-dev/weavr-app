@@ -81,11 +81,12 @@ impl Shell {
         }
     }
 
-    /// The person said yes. Only the terminal they were asked about gets it.
+    /// The person said yes. Only the terminal they were asked about gets it, and only in a pane:
+    /// it may run on in the background, where nobody would see what the lines do.
     fn paste_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Overlay::Paste(lines)) = self.overlay.take() else { return };
         self.close_overlay(window, cx);
-        let view = self.views.get(&lines.id).map(|(view, _)| view.clone());
+        let view = self.views.get(&lines.id).filter(|_| self.has_a_tab(&lines.id)).map(|(view, _)| view.clone());
         if !view.is_some_and(|view| view.update(cx, |view, cx| view.put_in(&lines.text, cx))) {
             self.say(t(cx, "paste.nowhere"), None, true, cx);
         }
