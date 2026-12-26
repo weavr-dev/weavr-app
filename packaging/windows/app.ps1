@@ -12,6 +12,7 @@
 # hold here too; WEAVR_VERSION is about the service and the command, the app is always the latest.
 #   WEAVR_INSTALL_DIR     where the programs go
 #   WEAVR_NO_MODIFY_PATH  1 leaves the user's PATH alone
+#   WEAVR_NO_AUTO_UPDATE  1 turns off the daily look for new versions, also of the app
 #   WEAVR_RELEASES_URL    where releases come from (tests); the scripts are looked for beside it
 #   WEAVR_START_MENU      where the shortcut goes (tests)
 #   WEAVR_TEST_KEY        a registry key under HKCU used for the list of apps (tests)
@@ -121,6 +122,8 @@ try {
     if (-not (Test-Path "$tmp\unpacked\weavr-app.exe")) {
         Fail "the download holds no weavr-app.exe" "indirilen dosyada weavr-app.exe yok"
     }
+    # What install.ps1 changes, it says itself.
+    Say "the app goes into the Start menu and into the list of installed apps, where it can be removed." "uygulama Ba\u015flat men\u00fcs\u00fcne ve y\u00fckl\u00fc uygulamalar listesine eklenir; oradan kald\u0131r\u0131labilir."
 
     # ---- the service and the command ----
 

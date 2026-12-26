@@ -56,7 +56,7 @@ One line in PowerShell installs all of Weavr for the current user, without admin
 powershell -c "irm https://weavr.dev/app.ps1 | iex"
 ```
 
-It runs weavr.dev's own installer for the core and the `weavr` command, checks the app against the SHA-256 in its release list, puts it beside them into `%LOCALAPPDATA%\Programs\weavr`, and adds Weavr to the Start menu and to the list of installed apps. After that the core renews itself and the app once a day; the settings show it and can turn it off. A running core is never ended, and the app says when a new one is there.
+It runs weavr.dev's own installer for the core and the `weavr` command, checks the app against the SHA-256 in its release list, puts it beside them into `%LOCALAPPDATA%\Programs\weavr`, and adds Weavr to the Start menu and to the list of installed apps. After that the core renews itself and the app once a day; the settings show it and can turn it off. To install without that, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. A running core is never ended, and the app says when a new one is there.
 
 `packaging/windows/test-app.ps1` tries the installer and the uninstaller with a web server, a folder and a registry key of its own. The workflow builds the release: a zip that holds only `weavr-app.exe`, with its SHA-256, and the two scripts as weavr.dev serves them (`app.ps1` and `app-uninstall.ps1`).
 
