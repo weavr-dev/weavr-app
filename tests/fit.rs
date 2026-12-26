@@ -47,7 +47,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 20] = [
+const WINDOWS: [(&str, Open); 21] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -90,6 +90,7 @@ const WINDOWS: [(&str, Open); 20] = [
         s.open_overlay(Overlay::Restart(lines), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
+    ("change user", |s, window, cx| s.open_overlay(Overlay::ChangeUser, window, cx)),
     ("which did not go on", |s, window, cx| {
         let went = |alias: &str| WentOn { old: id(1), alias: alias.into(), new: None, refused: Some("program_missing".into()) };
         let all = ["api", "checkout", "payments"].map(|alias| ("C:/code/shop-web".into(), went(alias)));
@@ -102,7 +103,14 @@ const WINDOWS: [(&str, Open); 20] = [
         let child =
             Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into())) };
         let of = Background { terminal: id(1), agent: Some("Claude Code".into()), depth: 0, child };
-        let work = Work { kind: Kind::Subagent, name: None, about: Some("Which tables?".into()), rows: vec![], running: true };
+        let work = Work {
+            kind: Kind::Subagent,
+            name: None,
+            about: Some("Which tables?".into()),
+            rows: vec![],
+            running: true,
+            cut: false,
+        };
         s.open_overlay(Overlay::Work(Looked::new(of, &work)), window, cx)
     }),
 ];

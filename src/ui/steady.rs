@@ -31,6 +31,7 @@ impl Shell {
                 | Overlay::Restart(_)
                 | Overlay::Forget { .. }
                 | Overlay::LogOut
+                | Overlay::ChangeUser
                 | Overlay::RemoveMod(_)
                 | Overlay::Replace(_),
             ) => {
