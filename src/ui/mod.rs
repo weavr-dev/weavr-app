@@ -15,6 +15,7 @@ pub mod keyboard;
 pub mod keys;
 pub mod layouts;
 pub mod left_behind;
+pub mod mac;
 pub mod mods;
 pub mod mods_panel;
 pub mod mods_view;
