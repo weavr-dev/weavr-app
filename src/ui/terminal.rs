@@ -13,6 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use vt100::MouseProtocolMode;
 use weavr_app_model::theme::Theme;
 
+use super::history_bar::Bar;
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
 use super::parts::said;
@@ -25,7 +26,7 @@ use crate::last_screen;
 use crate::link::{Attachment, End, HISTORY, Screen, Send, cells};
 use crate::links::{self, Cell, Link, OFFERED};
 
-const PADDING: Pixels = px(10.);
+pub const PADDING: Pixels = px(10.);
 
 pub enum TerminalEvent {
     /// The keyboard came here.
@@ -54,11 +55,11 @@ pub struct TerminalView {
     pub frozen: bool,
     /// An agent is in it: Shift+Enter begins a new line of the message to it.
     pub agent: bool,
-    screen: Arc<Screen>,
+    pub screen: Arc<Screen>,
     send: UnboundedSender<Send>,
     /// Columns and rows that fit.
-    grid: (u16, u16),
-    bounds: Bounds<Pixels>,
+    pub grid: (u16, u16),
+    pub bounds: Bounds<Pixels>,
     cell: Size<Pixels>,
     selection: Option<(Cell, Cell)>,
     selecting: bool,
@@ -67,6 +68,8 @@ pub struct TerminalView {
     /// Text an input method is still composing.
     marked: String,
     wheel: f32,
+    /// What the mouse does with the bar at the right.
+    pub bar: Bar,
     /// When somebody typed here last.
     typed: Option<Instant>,
     pub find: Option<Find>,
@@ -178,6 +181,7 @@ impl TerminalView {
             reporting: None,
             marked: String::new(),
             wheel: 0.,
+            bar: Bar::default(),
             typed: None,
             find: None,
             looking: false,
@@ -442,13 +446,23 @@ impl TerminalView {
     }
 
     /// The history, by most of what is seen.
-    fn read_back(&mut self, up: bool, cx: &mut Context<Self>) {
+    pub fn read_back(&mut self, up: bool, cx: &mut Context<Self>) {
         let page = usize::from(self.grid.1.saturating_sub(2).max(1));
+        self.scroll_from(|now| if up { now + page } else { now.saturating_sub(page) }, cx);
+    }
+
+    /// From so many rows above the newest one to so many, or as far as the history goes. No output
+    /// comes in between.
+    fn scroll_from(&mut self, to: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {
         let mut parser = self.screen.parser();
-        let screen = parser.screen_mut();
-        let now = screen.scrollback();
-        screen.set_scrollback(if up { now + page } else { now.saturating_sub(page) });
+        let now = parser.screen().scrollback();
+        parser.screen_mut().set_scrollback(to(now));
         drop(parser);
+        self.scrolled_away(cx);
+    }
+
+    /// The view shows another part of the history: other text is in the cells that were selected.
+    pub fn scrolled_away(&mut self, cx: &mut Context<Self>) {
         self.selection = None;
         cx.notify();
     }
@@ -570,22 +584,15 @@ impl TerminalView {
             }
             return;
         }
-        let mut parser = self.screen.parser();
-        let screen = parser.screen_mut();
-        if screen.alternate_screen() {
+        if self.screen.parser().screen().alternate_screen() {
             // A full-screen program has no history of ours: the wheel is its arrow keys.
             let arrow: &[u8] = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
-            drop(parser);
             if !self.frozen {
                 let _ = self.send.send(Send::Input(arrow.repeat(lines.abs() as usize)));
             }
             return;
         }
-        let now = screen.scrollback() as f32;
-        screen.set_scrollback((now + lines).max(0.) as usize);
-        drop(parser);
-        self.selection = None;
-        cx.notify();
+        self.scroll_from(|now| (now as f32 + lines).max(0.) as usize, cx);
     }
 
     /// Tells the terminal its new size when what fits has changed.
@@ -812,7 +819,7 @@ impl Render for TerminalView {
                 .size_full(),
             )
             .when_some(rows, |d, rows| d.a11y_synthetic_children(move |tree| rows.build(tree)));
-        div().size_full().child(terminal).children(told)
+        div().relative().size_full().child(terminal).children(self.draw_bar(window, cx)).children(told)
     }
 }
 

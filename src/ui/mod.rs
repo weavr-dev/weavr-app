@@ -13,6 +13,7 @@ pub mod frame;
 pub mod gallery_view;
 pub mod going_on;
 pub mod guests;
+pub mod history_bar;
 pub mod keyboard;
 pub mod keys;
 pub mod layouts;

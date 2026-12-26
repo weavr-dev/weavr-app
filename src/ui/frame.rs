@@ -510,6 +510,7 @@ impl Shell {
         let scrolled = view.read(cx).scrolled();
         let above = (scrolled > 0).then(|| {
             let label = small(cx).absolute().right(u(12.)).bottom(u(8.)).px(u(8.)).py(u(3.)).bg(c(t_.raised));
+            let label = label.debug_selector(|| "lines up".into());
             label.border_1().border_color(c(t_.border)).rounded(u(4.)).child(tf(
                 cx,
                 "pane.scrolled",
@@ -517,7 +518,8 @@ impl Shell {
             ))
         });
         let find = self.draw_find_bar(&id, &view, cx);
-        let find = find.map(|bar| div().absolute().top(u(8.)).left(u(8.)).right(u(8.)).flex().justify_end().child(bar));
+        // Beside the bar with which one goes through the history, as the words below.
+        let find = find.map(|bar| div().absolute().top(u(8.)).left(u(8.)).right(u(12.)).flex().justify_end().child(bar));
         // The service has last screens only in its memory, on purpose: they can hold private things.
         let gone = matches!(end, Some(End::Exited(_))) && view.read(cx).lost();
         let gone = gone.then(|| t(cx, "pane.no_screen"));

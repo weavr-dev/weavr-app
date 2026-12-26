@@ -295,6 +295,7 @@
   "pane.ended": "Program bitti.",
   "pane.ended_code": "Program {code} koduyla bitti.",
   "pane.enter_too": "Enter: {what}",
+  "pane.history": "Geçmiş: {name}",
   "pane.left": "Weavr ile birlikte durdu.",
   "pane.look_again": "Yeniden bak",
   "pane.menu": "Bu terminalle yapılabilecekler",
