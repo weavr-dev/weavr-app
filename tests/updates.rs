@@ -312,6 +312,29 @@ fn that_the_two_places_differ_is_said_by_itself(cx: &mut TestAppContext) {
     assert!(!band(cx));
 }
 
+/// The page moves when that comes or goes: a click then was meant for something else.
+#[gpui::test]
+fn a_page_that_moves_by_itself_takes_no_click(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = newer(true);
+    page(&mut fake, &shell, cx);
+    let changes = |fake: &Fake| fake.count(|r| matches!(r, Request::UpdateNow | Request::UpdateAutomatic { .. }));
+    let both = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        assert!(click(cx, LOOK));
+        let switch = cx.debug_bounds("switch Update automatically").unwrap();
+        cx.simulate_click(switch.center(), Default::default());
+        fake.run(cx);
+    };
+    differ(&mut fake);
+    a_minute(&mut fake, cx);
+    assert!(says(cx, "words", HELD_BACK));
+    both(&mut fake, cx);
+    assert_eq!(changes(&fake), 0);
+    read_it(cx);
+    both(&mut fake, cx);
+    assert!(changes(&fake) > 0);
+}
+
 /// What was installed before was confirmed, so it can still be used; it does not hide the rest.
 #[gpui::test]
 fn that_the_two_places_differ_stands_beside_a_version_that_waits(cx: &mut TestAppContext) {

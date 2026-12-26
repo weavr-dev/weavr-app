@@ -72,7 +72,7 @@ impl Updates {
     }
 
     /// The one problem that is said without being asked for. The service says when it is over.
-    fn differ(&self) -> bool {
+    pub fn differ(&self) -> bool {
         self.problem() == Some(DIFFER)
     }
 
@@ -230,7 +230,7 @@ impl Shell {
             let on = known.automatic;
             let flip =
                 switch("automatic", on, t(cx, "updates.automatic"), cx).on_click(cx.listener(move |this, _, window, cx| {
-                    if this.updates.doing.is_none() {
+                    if this.updates.doing.is_none() && this.steady("step") {
                         this.ask_updates(Request::UpdateAutomatic { on: !on }, None, window, cx);
                     }
                 }));
