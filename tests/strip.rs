@@ -2,7 +2,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
-use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
+use std::time::Duration;
+
+use gpui::{
+    Bounds, Entity, Modifiers, MouseButton, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 use support::*;
 use weavr_app::ui::overlay::Page;
@@ -229,4 +233,233 @@ fn the_title_bar_begins_beside_the_strip(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1400.), px(800.)));
     assert_eq!(bounds(cx, "new tab").left(), px(46. + beside_strip(MAC, false, 46.)));
     assert!(!there(cx, "show column"));
+}
+
+// ---- a look at it ----
+
+const RESTS: Duration = Duration::from_millis(170);
+const LEAVES: Duration = Duration::from_millis(280);
+const SHORT: Duration = Duration::from_millis(10);
+
+fn move_to(cx: &mut VisualTestContext, x: f32, y: f32) {
+    cx.simulate_mouse_move(point(px(x), px(y)), None, NONE);
+    cx.run_until_parked();
+}
+
+fn wait(cx: &mut VisualTestContext, time: Duration) {
+    cx.executor().advance_clock(time);
+    cx.run_until_parked();
+}
+
+/// The pointer rests on the strip until the column is open.
+fn peek(cx: &mut VisualTestContext) {
+    move_to(cx, 20., 400.);
+    wait(cx, RESTS);
+    assert!(there(cx, "column"), "it did not open");
+}
+
+fn small_in(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = every_kind(small(Strip::Icons), cx);
+    move_to(cx, 700., 400.);
+    (fake, shell, cx)
+}
+
+#[gpui::test]
+fn ac_4_a_look_opens_after_a_rest_and_closes_after_leaving(cx: &mut TestAppContext) {
+    let (_fake, _shell, cx) = small_in(cx);
+    move_to(cx, 20., 400.);
+    wait(cx, RESTS - SHORT);
+    assert!(!there(cx, "column"), "too early");
+    // It moves on along the strip: that is still a rest.
+    move_to(cx, 24., 420.);
+    wait(cx, SHORT);
+    assert_eq!(bounds(cx, "column").left(), px(0.));
+    assert!(!there(cx, "strip") && !there(cx, "hide column"), "no sign is seen twice");
+    // Over the whole of it, also where the strip was not.
+    move_to(cx, 250., 300.);
+    wait(cx, LEAVES * 3);
+    assert!(there(cx, "column"));
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES - SHORT);
+    assert!(there(cx, "column"));
+    // Back in time.
+    move_to(cx, 100., 300.);
+    wait(cx, LEAVES);
+    assert!(there(cx, "column"));
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column") && there(cx, "strip"));
+    // Out of the window at its left edge.
+    peek(cx);
+    cx.simulate_event(MouseExitEvent::default());
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column"));
+}
+
+#[gpui::test]
+fn ac_4_passing_over_it_opens_nothing(cx: &mut TestAppContext) {
+    let (_fake, _shell, cx) = small_in(cx);
+    for _ in 0..3 {
+        move_to(cx, 20., 400.);
+        wait(cx, RESTS - SHORT);
+        move_to(cx, 300., 400.);
+        wait(cx, RESTS * 2);
+        assert!(!there(cx, "column"));
+    }
+    // Nor does something that is pulled over it, like words that are being chosen.
+    let left = MouseButton::Left;
+    cx.simulate_mouse_down(point(px(500.), px(400.)), left, NONE);
+    cx.simulate_mouse_move(point(px(20.), px(400.)), left, NONE);
+    wait(cx, RESTS * 2);
+    assert!(!there(cx, "column"));
+    cx.simulate_mouse_up(point(px(20.), px(400.)), left, NONE);
+}
+
+#[gpui::test]
+fn ac_4_it_stays_while_something_of_it_is_held(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = small_in(cx);
+    // A menu.
+    peek(cx);
+    let row = bounds(cx, "workspace shop-api").center();
+    cx.simulate_mouse_move(row, None, NONE);
+    cx.simulate_mouse_down(row, MouseButton::Right, NONE);
+    cx.simulate_mouse_up(row, MouseButton::Right, NONE);
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES * 2);
+    assert!(there(cx, "column") && there(cx, "over"));
+    press(cx, "escape");
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column"), "without the menu it closes");
+    // A name.
+    peek(cx);
+    let name = bounds(cx, "cut shop-api").center();
+    cx.simulate_mouse_move(name, None, NONE);
+    let path = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().path.clone());
+    shell.update_in(cx, |s, window, cx| s.rename_project_here(path, window, cx));
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES * 2);
+    assert!(there(cx, "column") && there(cx, "rename here"));
+    press(cx, "escape");
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column"));
+    // A row.
+    peek(cx);
+    let from = bounds(cx, "workspace shop-web").center();
+    cx.simulate_mouse_move(from, None, NONE);
+    cx.simulate_mouse_down(from, MouseButton::Left, NONE);
+    cx.simulate_mouse_move(from + point(px(9.), px(0.)), MouseButton::Left, NONE);
+    cx.simulate_mouse_move(point(px(700.), from.y), MouseButton::Left, NONE);
+    wait(cx, LEAVES * 2);
+    assert!(there(cx, "column"));
+    cx.simulate_mouse_up(point(px(700.), from.y), MouseButton::Left, NONE);
+    move_to(cx, 701., 300.);
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column"));
+    fake.run(cx);
+}
+
+#[gpui::test]
+fn ac_1_a_pin_keeps_it_open_and_makes_room_for_it(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = small_in(cx);
+    peek(cx);
+    let before = heights(cx);
+    let pin = bounds(cx, "pin column").center();
+    cx.simulate_mouse_move(pin, None, NONE);
+    press_on(cx, "pin column");
+    assert!(fake.kept().column);
+    assert_eq!(heights(cx), before);
+    shell.update_in(cx, |s, window, _| assert_eq!(s.main_width(window), 1400. - 268.));
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES * 2);
+    assert!(there(cx, "column") && there(cx, "hide column") && !there(cx, "pin column"));
+    // Made small with the pointer on the list, by the keyboard: the pointer did not ask for a look.
+    move_to(cx, 20., 400.);
+    toggle(&shell, cx);
+    move_to(cx, 21., 400.);
+    wait(cx, RESTS * 2);
+    assert!(there(cx, "strip") && !there(cx, "column"));
+    move_to(cx, 700., 400.);
+    peek(cx);
+}
+
+#[gpui::test]
+fn ac_5_a_look_gives_no_terminal_a_new_size_and_takes_no_keyboard(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = small_in(cx);
+    shell.update_in(cx, |s, window, cx| s.choose(&id(2), window, cx));
+    fake.run(cx);
+    fake.typed(2);
+    let sizes = [1, 2].map(|n| fake.sizes_of(n));
+    let places = shell.update_in(cx, |s, window, _| s.places(window));
+    peek(cx);
+    cx.simulate_input("ls");
+    // Also while its edge is pulled.
+    let edge = bounds(cx, "column edge").center();
+    cx.simulate_mouse_move(edge, None, NONE);
+    cx.simulate_mouse_down(edge, MouseButton::Left, NONE);
+    cx.simulate_mouse_move(point(px(330.), px(300.)), MouseButton::Left, NONE);
+    cx.simulate_mouse_up(point(px(330.), px(300.)), MouseButton::Left, NONE);
+    assert_eq!(bounds(cx, "column").size.width, px(330.));
+    move_to(cx, 700., 300.);
+    wait(cx, LEAVES);
+    assert!(!there(cx, "column"));
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!(fake.typed(2), "lsx");
+    assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes);
+    assert_eq!(shell.update_in(cx, |s, window, _| s.places(window)), places);
+}
+
+/// AC-10. It opens for the keyboard, and closes when that has done its work there.
+#[gpui::test]
+fn ac_10_the_keyboard_goes_to_the_list_and_back(cx: &mut TestAppContext) {
+    for strip in [Strip::Icons, Strip::Names, Strip::Hidden] {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = every_kind(small(strip), &mut cx);
+        let go = |cx: &mut VisualTestContext| {
+            shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
+            wait(cx, LEAVES * 2);
+            assert!(there(cx, "column"), "{strip:?}: it stays as long as the keyboard is there");
+        };
+        let is_there = |cx: &mut VisualTestContext| shell.update_in(cx, |s, window, _| s.tree_focus.is_focused(window));
+        go(cx);
+        assert!(is_there(cx));
+        press(cx, "escape");
+        assert!(!there(cx, "column") && !is_there(cx), "{strip:?}");
+        assert!(!fake.kept().column, "it is as small as it was");
+        go(cx);
+        shell.update(cx, |s, _| {
+            let rows = s.tree_rows();
+            s.put_tree_at(rows.iter().position(|row| row.id() == id(2)).unwrap(), &rows);
+        });
+        press(cx, "enter");
+        fake.run(cx);
+        assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(2)));
+        assert!(!there(cx, "column") && !is_there(cx), "{strip:?}");
+    }
+}
+
+/// Where no pointer can rest, a press comes without one. What is pressed for itself opens nothing.
+#[gpui::test]
+fn ac_4_a_press_on_an_empty_place_or_a_heading_opens_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = small_in(cx);
+    let tap = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_click(at, NONE);
+        cx.run_until_parked();
+    };
+    let heading = bounds(cx, "workspace shop-web").center();
+    let empty = point(px(20.), bounds(cx, "team shares").top() - px(20.));
+    for at in [heading, empty] {
+        tap(cx, at);
+        assert!(there(cx, "column"), "{at:?}");
+        assert_eq!(shell.read_with(cx, |s, _| s.project_name()), "shop-api", "a look opens no other workspace");
+        tap(cx, point(px(700.), px(300.)));
+        assert!(!there(cx, "column"), "a press beside it");
+    }
+    // A terminal is gone to, and lies under nothing then.
+    let row = bounds(cx, &format!("row {}", id(2))).center();
+    tap(cx, row);
+    fake.run(cx);
+    wait(cx, RESTS * 2);
+    assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(2)));
+    assert!(!there(cx, "column"));
 }

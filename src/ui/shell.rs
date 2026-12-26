@@ -38,6 +38,7 @@ use super::layouts::Stored;
 use super::left_behind::LookedAt;
 use super::moving::{Grip, Order, Thing};
 use super::overlay::{Dialog, Overlay, Page};
+use super::peek::Peeked;
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
@@ -174,6 +175,7 @@ pub struct Shell {
     pub tree_on: Option<String>,
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
+    pub peek: super::peek::Peek,
     /// What the mouse holds.
     pub drag: Option<Grip>,
     /// The tab or the workspace that was pressed last, if nothing else was since.
@@ -452,6 +454,7 @@ impl Shell {
             tree_at: 0,
             tree_on: None,
             column_over: false,
+            peek: Default::default(),
             drag: None,
             clicked: None,
             order: None,
@@ -1302,7 +1305,7 @@ impl Shell {
         if folder.is_none() && !here {
             return self.say(t(cx, "told.gone"), None, true, cx);
         }
-        self.column_over = false;
+        self.leave_list(cx);
         if here {
             self.show_here(id);
             self.save_layout(window, cx);
@@ -1633,7 +1636,8 @@ impl Shell {
 
     /// How wide the list of terminals is drawn, whatever it lies over.
     pub fn list_width(&self, window: &Window) -> f32 {
-        self.strip(window).map_or_else(|| self.column_width(window), places::strip_width)
+        let strip = self.strip(window).filter(|_| !self.peeks_at(&Peeked::Column));
+        strip.map_or_else(|| self.column_width(window), places::strip_width)
     }
 
     /// Of the window without the column.
@@ -1803,6 +1807,7 @@ impl Shell {
                     self.column_over = !self.column_over;
                 } else {
                     self.set(window, cx, |s| s.column = !s.column);
+                    self.end_peek(window, cx);
                 }
                 self.focus_terminal(window, cx);
             }
@@ -1881,7 +1886,7 @@ impl Shell {
         if Self::narrow(window) {
             self.column_over = true;
         } else if !self.settings.column {
-            self.set(window, cx, |s| s.column = true);
+            self.open_peek(Peeked::Column, cx);
         }
     }
 

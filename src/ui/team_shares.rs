@@ -125,7 +125,7 @@ impl Shell {
     /// Opens the question to it, or says why it cannot be asked.
     pub fn choose_team_share(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(share) = self.their_shares().iter().find(|s| s.id == id).cloned() else { return };
-        self.column_over = false;
+        self.leave_list(cx);
         let whose = self.target(&share);
         if share.can_be_asked() {
             return self.open_ask(share, window, cx);
@@ -164,7 +164,8 @@ impl Shell {
             .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
-            .on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx)));
+            // In the strip a press on it opens the column.
+            .when(strip.is_none(), |d| d.on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx))));
         if let Some(strip) = strip {
             return little_heading(row, strip, icon("people", 14., c(t_.muted)).into_any_element(), name, said);
         }

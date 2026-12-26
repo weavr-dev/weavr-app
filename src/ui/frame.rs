@@ -25,6 +25,7 @@ use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
+use super::peek::Peeked;
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
@@ -64,17 +65,24 @@ impl Render for Shell {
         self.forget_lost_choice();
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
+        self.mind_peek(window, cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));
-        let strip = self.strip(window).map(|strip| self.draw_strip(strip, window, cx));
-        let over = (!beside && self.column_over).then(|| {
+        let peeks = self.peeks_at(&Peeked::Column);
+        // While the column lies there it covers its strip, which has nothing to show then.
+        let strip = self.strip(window).map(|strip| match peeks {
+            true => div().flex_none().w(u(strip_width(strip))).into_any_element(),
+            false => self.draw_strip(strip, window, cx).into_any_element(),
+        });
+        let over = (peeks || Self::narrow(window) && self.column_over).then(|| {
             let column = self.draw_column(window, cx);
             let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
                 this.column_over = false;
                 cx.notify();
             });
-            deferred(div().absolute().left_0().top_0().bottom_0().occlude().child(column).on_mouse_down_out(away))
+            let place = div().absolute().left_0().top_0().bottom_0().occlude().child(column);
+            deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) })
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
@@ -125,6 +133,7 @@ impl Render for Shell {
                     this.put_down(window, cx);
                 }),
             )
+            .child(self.follow_pointer(cx))
             .children(column)
             .children(strip)
             .child(

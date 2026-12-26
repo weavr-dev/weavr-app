@@ -13,6 +13,7 @@ use weavr_app_model::watch::Mark;
 
 use super::mac;
 use super::parts::{cut, icon, line, logo, sign, tip};
+use super::peek::Peeked;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{c, t, tf, theme, u};
 
@@ -63,9 +64,12 @@ pub fn little_row(row: Stateful<Div>, strip: Strip, what: Little, cx: &gpui::App
 
 /// A heading: `picture` stands for it among icons.
 pub fn little_heading(row: Stateful<Div>, strip: Strip, picture: AnyElement, name: SharedString, said: String) -> Stateful<Div> {
-    let row = row.tooltip(tip(said)).px(u(3.)).gap(u(0.));
+    let row = row.tooltip(tip(said)).px(u(0.)).gap(u(0.));
     match strip {
-        Strip::Names => row.child(cut(name).flex_1().text_size(u(11.)).line_height(u(16.)).font_weight(FontWeight::SEMIBOLD)),
+        // Beside the mark of the one that is open.
+        Strip::Names => {
+            row.pl(u(6.)).child(cut(name).flex_1().text_size(u(11.)).line_height(u(16.)).font_weight(FontWeight::SEMIBOLD))
+        }
         _ => row.justify_center().child(picture),
     }
 }
@@ -93,6 +97,12 @@ impl Shell {
             .bg(c(t_.base))
             .border_r_1()
             .border_color(c(t_.line))
+            // For who has no pointer that can rest: what is pressed for itself opens nothing.
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.overlay.is_none() && !this.peek.is_done() {
+                    this.open_peek(Peeked::Column, cx);
+                }
+            }))
             .child(top)
             .child(self.draw_little_find(strip, cx))
             .child(self.draw_waiting(cx))

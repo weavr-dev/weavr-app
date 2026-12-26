@@ -33,6 +33,7 @@ pub mod pair_picture;
 pub mod palette;
 pub mod parts;
 pub mod pasting;
+pub mod peek;
 pub mod pins;
 pub mod questions_view;
 pub mod readme_view;

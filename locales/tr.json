@@ -143,6 +143,8 @@
   "cmd.split_right": "Yan yana böl",
   "cmd.take_back": "Kapatmayı geri al",
   "cmd.toggle_column": "Sol sütunu küçült ya da aç",
+  "column.hide": "Gizle",
+  "column.pin": "Açık kalsın",
   "column.shrink": "Küçült",
   "cmd.unpin": "Bu terminalin sabitlemesini kaldır",
   "cmd.wider": "Paneli genişlet",

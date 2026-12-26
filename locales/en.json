@@ -143,6 +143,8 @@
   "cmd.split_right": "Split side by side",
   "cmd.take_back": "Undo closing",
   "cmd.toggle_column": "Make the left column small or open",
+  "column.hide": "Hide it",
+  "column.pin": "Keep it open",
   "column.shrink": "Make it small",
   "cmd.unpin": "Unpin this terminal",
   "cmd.wider": "Make the pane wider",

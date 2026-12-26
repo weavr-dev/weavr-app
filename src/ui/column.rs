@@ -21,6 +21,7 @@ use super::mac;
 use super::moving::{Grip, Thing};
 use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
+use super::peek::Peeked;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
@@ -81,6 +82,12 @@ impl Shell {
         let t_ = theme(cx);
         let width = self.column_width(window);
         let bars = ((width - 2. * SIDE + 4.) / BAR).max(1.) as usize;
+        let peeks = self.peeks_at(&Peeked::Column);
+        let (id, picture, label) = match peeks {
+            true => ("pin column", "pin", "column.pin"),
+            false if self.settings.strip == Strip::Hidden || Self::narrow(window) => ("hide column", "column", "column.hide"),
+            false => ("hide column", "column", "column.shrink"),
+        };
         div()
             .debug_selector(|| "column".into())
             .relative()
@@ -91,7 +98,7 @@ impl Shell {
             .flex_col()
             .bg(c(t_.base))
             .border_r_1()
-            .border_color(c(t_.line))
+            .border_color(c(if peeks { t_.border } else { t_.line }))
             .child(
                 mac::moves_window(div())
                     .h(u(TITLE_HEIGHT))
@@ -113,9 +120,9 @@ impl Shell {
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
                     .child(
-                        mac::keeps_press(icon_button("hide-column", "column", t(cx, "column.shrink"), cx))
-                            .debug_selector(|| "hide column".into())
-                            .tooltip(tip(t(cx, "column.shrink")))
+                        mac::keeps_press(icon_button(id, picture, t(cx, label), cx))
+                            .debug_selector(|| id.into())
+                            .tooltip(tip(t(cx, label)))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
                     ),
             )
@@ -361,7 +368,7 @@ impl Shell {
                 let clicked = thing.clone();
                 let stored = self.look.workspaces.iter().any(|w| workspace_key(&w.path) == project.key);
                 let is_this = |about: &About| matches!(about, About::RenameProject(path) if workspace_key(path) == project.key);
-                let colour = c(if open { t_.text } else { t_.muted });
+                let (in_strip, colour) = (strip.is_some(), c(if open { t_.text } else { t_.muted }));
                 let said = format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())]));
                 let row = div()
                     .id(id.clone())
@@ -390,8 +397,12 @@ impl Shell {
                         if this.is_second_click(&clicked, ev) {
                             return this.rename_project_here(path.clone(), window, cx);
                         }
+                        // In the strip a press on it opens the column.
+                        if in_strip {
+                            return;
+                        }
                         this.round.end();
-                        this.column_over = false;
+                        this.leave_list(cx);
                         this.open_project(path.clone(), window, cx);
                     }))
                     .on_mouse_down(
@@ -723,7 +734,7 @@ impl Shell {
                 self.put_tree_at(up.unwrap_or(0), &rows);
             }
             ("enter", Some(Row::Project { project, .. })) => {
-                self.column_over = false;
+                self.end_peek(window, cx);
                 self.round.end();
                 self.open_project(project.folder.clone(), window, cx);
             }
@@ -732,10 +743,11 @@ impl Shell {
             ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
             ("enter", Some(Row::Child(work))) => self.look_into(work.clone(), window, cx),
             ("enter", Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }))) => {
+                self.end_peek(window, cx);
                 self.choose(&id.clone(), window, cx)
             }
             ("escape", _) => {
-                self.column_over = false;
+                self.end_peek(window, cx);
                 self.focus_terminal(window, cx);
             }
             _ => return false,
