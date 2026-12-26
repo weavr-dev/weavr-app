@@ -98,6 +98,8 @@ jobs:
           It is not signed yet, so Windows may ask before it opens the app for the first time.
           EOF
           cd out
+          # Every installed copy asks for this tag and this .sha256 before it takes the version
+          # (`update-3` in `weavr`): under other names no copy would renew itself any more.
           gh release create "app-$VERSION" "weavr-app-$VERSION-windows-x86_64.zip" \
             "weavr-app-$VERSION-windows-x86_64.zip.sha256" app.ps1 app-uninstall.ps1 \
             --target "$COMMIT" --prerelease --title "Weavr app $VERSION" --notes-file ../notes.md \
