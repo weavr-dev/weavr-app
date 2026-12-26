@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "control-room",
+  "name": {"en": "Control room", "tr": "Kontrol odası"},
+  "about": {
+    "en": "For many agents at once: a line of numbers below, the board at the side.",
+    "tr": "Aynı anda çok ajan için: altta sayılar, yanda pano."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "look": "dark",
+  "colours": {
+    "dark": {
+      "screen": "#0c0d0c", "base": "#131513", "raised": "#1c1f1c", "select": "#2a2f2a", "chosen": "#343b34", "tab": "#101210",
+      "line": "#242924", "border": "#768576", "text": "#e6ece4", "muted": "#a6b2a4", "accent": "#a4dc6c", "on-fill": "#0d1408"
+    }
+  },
+  "panes": {"gap": 4, "radius": 0},
+  "panels": [{"mod": "status-line", "side": "bottom", "size": 48}, {"mod": "agent-board", "side": "right", "size": 300}]
+}

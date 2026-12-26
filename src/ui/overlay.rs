@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, div, point, prelude::*, px};
 use weavr_app_model::asked;
-use weavr_app_model::keymap::{Chord, Command, Side, command_for};
+use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::panes::{names_after_tab, shown_name};
 use weavr_app_model::share::Form;
@@ -18,17 +18,20 @@ use weavr_types::Tab;
 use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
 use super::going_on::GOES_ON;
+use super::keys::with_cmd;
 use super::palette::Palette;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
-use super::stops::Stops;
+use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
 use super::team_view::Invite;
+use super::work_view::Looked;
 use crate::folders;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Look,
     Terminals,
+    Mods,
     Alerts,
     Keyboard,
     Team,
@@ -159,7 +162,11 @@ pub enum Overlay {
         name: String,
     },
     Questions(QuestionsPanel),
+    /// The people of the team and what they write.
+    Team(super::talk::TeamPanel),
     Share(Form),
+    /// The code of a terminal that was just shared live.
+    LiveCode,
     /// A tab or pane in which something goes on, or could go on.
     Close(Box<Leaving>),
     /// What goes on before Weavr starts again.
@@ -170,9 +177,20 @@ pub enum Overlay {
         name: String,
     },
     LogOut,
+    /// What ends when the user changes, before anything does.
+    ChangeUser,
     /// A title and lines with nothing to decide.
     Read(SharedString, Vec<SharedString>),
     Settings(Page),
+    /// What this mod may do, before it is turned on.
+    Permit(String),
+    RemoveMod(String),
+    /// Before a copy that somebody may have changed is replaced.
+    Replace(Box<super::mods::Replacing>),
+    /// The panel of a mod that has no place beside the terminals.
+    Mod(String),
+    /// What a piece of background work does.
+    Work(Looked),
 }
 
 impl Shell {
@@ -199,13 +217,17 @@ impl Shell {
     pub fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let of_team = match &self.overlay {
             Some(Overlay::Dialog(dialog)) => dialog.goes_to_team(),
-            Some(Overlay::LogOut) => true,
+            Some(Overlay::LogOut | Overlay::ChangeUser) => true,
             _ => false,
         };
         if of_team {
             self.open_settings_page(Page::Team, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::LiveCode)) {
+            self.leave_code(window, cx);
         } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
             self.open_settings_page(Page::Updates, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_) | Overlay::Replace(_))) {
+            self.open_mods_page(window, cx);
         } else {
             self.close_overlay(window, cx);
         }
@@ -540,6 +562,7 @@ impl Shell {
         match page {
             Page::Team => self.load_team(window, cx),
             Page::Updates => self.load_updates(window, cx),
+            Page::Mods => self.load_mods(cx),
             _ => {}
         }
     }
@@ -560,6 +583,17 @@ impl Shell {
         }
         let m = ev.keystroke.modifiers;
         let plain = !m.control && !m.alt && !m.platform;
+        let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
+        let command = command_for(&chord, self.settings.f1);
+        if plain && command.is_none() && self.has_visits_open() {
+            if self.visits_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if plain && ev.keystroke.key == "enter" && !ev.is_held && self.enter_in_mod(window, cx) {
+            return cx.stop_propagation();
+        }
         let with_it = self.views.values().find(|(v, _)| v.read(cx).focus.is_focused(window)).filter(|_| self.overlay.is_none());
         let terminal_has_it = with_it.is_some();
         let has_ended = with_it.is_some_and(|(v, _)| v.read(cx).end().is_some());
@@ -596,10 +630,13 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
-        let Some(command) = command_for(&chord, self.settings.f1) else { return };
+        if let Some(MacCommand::Run(command)) = with_cmd(ev) {
+            cx.stop_propagation();
+            return self.run_with_cmd(command, ev.is_held, window, cx);
+        }
+        let Some(command) = command else { return };
         // While something is typed into a field these belong to it.
-        if self.overlay.is_some() && matches!(command, Command::Copy | Command::Paste) {
+        if (self.overlay.is_some() || self.in_a_mod_field(window, cx)) && matches!(command, Command::Copy | Command::Paste) {
             return;
         }
         cx.stop_propagation();
@@ -628,7 +665,7 @@ impl Shell {
     }
 
     /// Tab. What lies behind an open window is passed over: nobody sees it.
-    fn move_on(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn move_on(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let from = window.focused(cx);
         let mut first = None;
         loop {
@@ -638,7 +675,8 @@ impl Shell {
                 window.focus_next(cx)
             }
             let now = window.focused(cx);
-            if self.overlay.is_none() || self.over.contains_focused(window, cx) {
+            let within = self.within_visits().or(self.overlay.as_ref().map(|_| &self.over));
+            if within.is_none_or(|within| within.contains_focused(window, cx)) {
                 return;
             }
             // Once around, and nothing in the window can have it.
@@ -655,12 +693,22 @@ impl Shell {
     fn overlay_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
-            self.leave_overlay(window, cx);
+            let in_entry = matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.leave_entry(window, cx);
+            if !in_entry && !self.close_offered(window, cx) {
+                self.leave_overlay(window, cx);
+            }
             return true;
         }
-        if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_))) {
-            cx.global::<Stops>().page(key == "pagedown");
+        if matches!(self.overlay, Some(Overlay::Team(_))) && self.writing_key(ev, window, cx) {
+            return true;
+        }
+        if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
+            let messages = self.open_room().map(|_| &self.talks.scroll);
+            page(messages.unwrap_or(&cx.global::<Stops>().scroll), key == "pagedown");
             cx.notify();
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.mods_key(key, window, cx) {
             return true;
         }
         match &self.overlay {
@@ -676,6 +724,8 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
+            Some(Overlay::Team(_)) => self.team_key(ev, window, cx),
+            Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
         }
@@ -796,6 +846,8 @@ impl Shell {
             Some(Overlay::Dialog(Dialog { about: About::Ask(_), field, .. })) if !field.read(cx).text().trim().is_empty() => {
                 window.focus(&field.read(cx).focus.clone(), cx);
             }
+            // The code is nowhere else.
+            Some(Overlay::LiveCode) => window.focus(&self.panel.clone(), cx),
             _ => self.close_overlay(window, cx),
         }
     }

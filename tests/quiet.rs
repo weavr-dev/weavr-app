@@ -77,6 +77,7 @@ fn a_hidden_window_rests(cx: &mut TestAppContext) {
     cx.simulate_visibility_change(WindowVisibility::Hidden);
     cx.run_until_parked();
     assert_eq!(pace(), Duration::from_secs(5));
+    assert_eq!(fake.ends.wake.try_recv(), Ok(false), "it stops counting as one that shows the sign now");
     let before = one.get();
     piece(&fake, 1, "news");
     cx.executor().advance_clock(DRAW_EVERY);

@@ -1,0 +1,114 @@
+# What main's build made and tested becomes a release on GitHub, as it is. weavr.dev looks for a new
+# one every hour and gives it to people, so a merged pull request needs no hand after it.
+#
+# A build gives way when main has gone on: the next one holds its changes, too. So two builds with
+# the same number never both become a release. One that changed nothing in the program or its
+# installer makes none.
+name: release
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    # Never a run for a pull request: a branch of a fork may be called main as well.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+      BUILD: ${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Whether this build is one for people
+        id: decide
+        env:
+          GH_AUTH: ${{ github.token }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          release=true
+          newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          if [ "$newest" != "$COMMIT" ]; then
+            echo "main went on to $newest: its build takes this one's place"
+            release=false
+          fi
+          tags=$(gh release list --exclude-drafts --limit 30 --json tagName --jq '.[].tagName | select(test("^app-[0-9.]+$"))')
+          before=
+          if [ -n "$tags" ]; then before=app-$(python3 packaging/version.py last $tags); fi
+          if [ -n "$before" ]; then
+            changed=$(git diff --no-renames --name-only "$before" "$COMMIT")
+            printf '%s\n' "$changed"
+            if ! grep -qvE '^(docs/.*|tests/.*|tools/.*|gallery/.*|\.github/.*|\.git[a-z]*|packaging/(test-)?version\.py|.*\.md|)$' <<< "$changed"; then
+              echo "nothing of the program or its installer changed since $before"
+              release=false
+            fi
+          fi
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+          echo "release=$release" | tee -a "$GITHUB_OUTPUT"
+
+      - name: The zip of that build
+        id: zip
+        if: steps.decide.outputs.release == 'true'
+        run: |
+          gh run download "$BUILD" --name weavr-app-windows --dir out
+          sum=$(cd out && ls *.zip.sha256)
+          (cd out && sha256sum -c "$sum")
+          version=${sum#weavr-app-}
+          version=${version%-windows-x86_64.zip.sha256}
+          python3 packaging/version.py last "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Release
+        if: steps.decide.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.zip.outputs.version }}
+          BEFORE: ${{ steps.decide.outputs.before }}
+        run: |
+          cat > notes.md <<EOF
+          The Weavr desktop app for Windows 10 and 11 (x86_64), built from weavr-app ${COMMIT:0:7}.
+
+          Install: \`powershell -c "irm https://weavr.dev/app.ps1 | iex"\`. An app that is installed renews itself.
+
+          It is not signed yet, so Windows may ask before it opens the app for the first time.
+          EOF
+          cd out
+          gh release create "app-$VERSION" "weavr-app-$VERSION-windows-x86_64.zip" \
+            "weavr-app-$VERSION-windows-x86_64.zip.sha256" app.ps1 app-uninstall.ps1 \
+            --target "$COMMIT" --prerelease --title "Weavr app $VERSION" --notes-file ../notes.md \
+            --generate-notes ${BEFORE:+--notes-start-tag "$BEFORE"}
+
+      - name: What GitHub serves is what was built
+        if: steps.decide.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.zip.outputs.version }}
+        run: |
+          for file in out/*; do
+            gh release download "app-$VERSION" --pattern "$(basename "$file")" --output - | cmp - "$file"
+            echo "the release holds $(basename "$file")"
+          done

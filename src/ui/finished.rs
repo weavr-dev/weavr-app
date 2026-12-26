@@ -1,13 +1,13 @@
-//! Helpers that finished leave the list by themselves, each with its tab; the model says which and
-//! when. The service still has their last screens, so "Undo closing" brings them back.
-use std::collections::HashSet;
+//! Helpers that finished leave the list by themselves, each with its tab; `weavr-types` says which
+//! and when, for every surface alike. The service still has their last screens, so "Undo closing"
+//! brings them back.
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Task, Window};
-use weavr_app_model::finished::{Finished, Leaving, may_leave};
 use weavr_app_model::panes;
 use weavr_app_model::tree::Ended;
-use weavr_types::SessionId;
+use weavr_types::{Finished, Leaving, SessionId};
 
 use super::shell::{Service, Shell, now_ms};
 
@@ -28,6 +28,11 @@ pub struct Helpers {
     /// Those of them whose tabs are still there: their projects are not open. To store the tabs of
     /// one counts as using it, and `weavr` opens the one that was used last.
     unlisted: HashSet<String>,
+    /// What ran at the last look, and when this window saw the end of those that ran before.
+    running: HashSet<String>,
+    ends: HashMap<String, Instant>,
+    /// The pointer is on the row of this one, which ended.
+    pub pointed: Option<String>,
 }
 
 impl Helpers {
@@ -39,6 +44,21 @@ impl Helpers {
     pub fn only(&mut self, is_there: impl Fn(&str) -> bool) {
         self.by_hand.retain(|id| is_there(id));
         self.unlisted.retain(|id| is_there(id));
+        self.ends.retain(|id, _| is_there(id));
+        self.pointed.take_if(|id| !is_there(id));
+    }
+
+    fn see_ends(&mut self, now: Instant, running: HashSet<String>) {
+        self.ends.extend(self.running.difference(&running).map(|id| (id.clone(), now)));
+        self.ends.retain(|id, _| !running.contains(id));
+        self.running = running;
+    }
+
+    fn may_come_back(&mut self, project: &str, id: SessionId) {
+        self.gone.retain(|(_, before)| *before != id);
+        self.gone.push((project.to_owned(), id));
+        let older = self.gone.len().saturating_sub(REMEMBERED);
+        self.gone.drain(..older);
     }
 
     /// It left a project that is not open.
@@ -50,6 +70,8 @@ impl Helpers {
 impl Shell {
     /// With every look and every frame, so that it is known since when nobody looks at one.
     pub fn watch_finished(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.terminals.iter().map(|t| t.id.clone()).collect();
+        self.helpers.see_ends(cx.background_executor().now(), running);
         let first = self.may_leave(window, cx).into_iter().map(|(at, _)| at).min();
         if first != self.helpers.next.as_ref().map(|(at, _)| *at) {
             self.helpers.next = None;
@@ -60,14 +82,26 @@ impl Shell {
         }
     }
 
+    /// When a program ended, on the clock of `now_ms`. An older service does not say it: then when
+    /// this window saw it, and of one that had ended before nothing is known.
+    pub fn ended_at(&self, ended: &Ended, cx: &gpui::App) -> Option<i64> {
+        if ended.ended_ms.is_some() {
+            return ended.ended_ms;
+        }
+        let ago = cx.background_executor().now().saturating_duration_since(*self.helpers.ends.get(&ended.id)?);
+        Some(now_ms() - i64::try_from(ago.as_millis()).unwrap_or_default())
+    }
+
     /// Those that leave, and when. None without the service, for a request would start it again,
     /// and none from under a menu or whatever else is open, or while the mouse holds something.
     fn may_leave(&mut self, window: &Window, cx: &Context<Self>) -> Vec<(Instant, Ended)> {
         let ended = self.ended();
         let one = |t: &Ended| Finished {
             id: t.id.clone(),
-            // The service does not say it yet: the time begins when this window sees the end.
-            ended_ms: None,
+            starter: t.starter.clone(),
+            code: t.code,
+            left: t.left,
+            ended_ms: t.ended_ms,
             kept: self.is_pinned(&t.id) || self.looks_at(&t.id, window),
         };
         let all: Vec<_> = ended.iter().map(one).collect();
@@ -75,8 +109,13 @@ impl Shell {
         if !matches!(self.service, Service::Up) || self.overlay.is_some() || self.drag.is_some() {
             return Vec::new();
         }
-        let leaves = |t: &&Ended| !self.helpers.by_hand.contains(&t.id) && may_leave(t, &self.terminals, &ended);
-        ended.iter().filter(leaves).filter_map(|t| Some((self.helpers.leaving.at(&t.id)?, t.clone()))).collect()
+        let starters = || {
+            let running = self.terminals.iter().map(|t| &t.starter);
+            running.chain(ended.iter().map(|t| &t.starter)).filter_map(Option::as_deref)
+        };
+        let leaves = |one: &Finished| !self.helpers.by_hand.contains(&one.id) && one.may_leave(starters());
+        let leaving = ended.iter().zip(&all).filter(|(_, one)| leaves(one));
+        leaving.filter_map(|(t, one)| Some((self.helpers.leaving.at(&one.id)?, t.clone()))).collect()
     }
 
     /// It is in the open tab, or the keys of the list are on its row.
@@ -102,14 +141,9 @@ impl Shell {
         let now = cx.background_executor().now();
         let due = self.may_leave(window, cx).into_iter().filter(|(at, _)| *at <= now);
         for one in due.map(|(_, ended)| ended).collect::<Vec<_>>() {
-            if let Ok(id) = SessionId::parse(&one.id) {
-                self.helpers.gone.retain(|(_, before)| *before != id);
-                self.helpers.gone.push((one.project, id));
-            }
+            self.remember_closed(&one.project, &one.id);
             self.helpers.unlisted.insert(one.id);
         }
-        let older = self.helpers.gone.len().saturating_sub(REMEMBERED);
-        self.helpers.gone.drain(..older);
         self.leave_open_project(window, cx);
         self.watch_finished(window, cx);
     }
@@ -136,6 +170,13 @@ impl Shell {
         self.save_layout(window, cx);
         self.arrange(window, cx);
         self.keep_keyboard(&held, there, window, cx);
+    }
+
+    /// "Undo closing" brings it back in its project, as far as the service still has it.
+    pub fn remember_closed(&mut self, project: &str, id: &str) {
+        if let Ok(id) = SessionId::parse(id) {
+            self.helpers.may_come_back(project, id);
+        }
     }
 
     /// The last one that left the open project and that the service still has.

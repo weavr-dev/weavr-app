@@ -88,7 +88,7 @@ fn what_was_sent_or_cleared_is_kept_no_longer(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.write_answer("req_1", window, cx));
     cx.simulate_input("In refunds");
     assert!(kept(&shell, cx).contains("In refunds"));
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
     fake.question(|q| (q["way"], q["status"]) = (json!("yourself"), json!("answered")));

@@ -65,6 +65,9 @@ impl Shell {
         for (id, field) in &self.written {
             self.unsent.answer(id, field.read(cx).text());
         }
+        for (room, field) in &self.talks.begun {
+            self.unsent.message(room, field.read(cx).text());
+        }
         if let Some(Overlay::Dialog(dialog)) = &self.overlay
             && let About::Ask(share) = &dialog.about
         {

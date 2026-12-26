@@ -6,6 +6,7 @@ use gpui::{
 };
 use weavr_app_model::settings::Settings;
 
+use super::mac;
 use super::parts::{Kind, button, logo, telling, wrap};
 use super::shell::style_for;
 use super::stops::Stops;
@@ -34,6 +35,7 @@ pub fn tell(shut: &Shut, settings: &Settings, app_id: &str) {
         let mut style = style_for(&settings, cx.window_appearance());
         style.scale = scale;
         cx.set_global(style);
+        mac::menu(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, ShutView::size(scale), cx))),

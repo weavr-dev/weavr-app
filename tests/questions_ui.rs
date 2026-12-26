@@ -33,7 +33,7 @@ fn the_card_asks_and_its_yes_is_the_last_button(cx: &mut TestAppContext) {
     let places = ["Later", "No", "Write the answer", "Yes"].map(|name| cx.debug_bounds(format!("button {name}").leak()).unwrap());
     assert!(places.windows(2).all(|two| two[0].right() < two[1].left()), "{places:?}");
     assert!(places.iter().all(|place| place.top() == places[0].top()));
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);

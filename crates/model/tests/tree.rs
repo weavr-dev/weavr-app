@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use weavr_app_model::tree::{Ended, Project, Row, Terminal, bars, counts, rows, sort};
 use weavr_app_model::watch::Mark;
+use weavr_types::{Child, Kind};
 
 fn project(key: &str) -> Project {
     Project { key: key.into(), name: key.into(), ..Project::default() }
@@ -10,12 +11,16 @@ fn terminal(id: &str, project: &str, started_ms: i64) -> Terminal {
     Terminal { id: id.into(), name: id.into(), project: project.into(), started_ms, ..Terminal::default() }
 }
 
+fn command(name: &str) -> Child {
+    Child::new(Kind::Shell, Some(name.into()))
+}
+
 fn shown(rows: &[Row]) -> Vec<String> {
     let one = |r: &Row| match r {
         Row::Project { project, folded, .. } => format!("{}{}", if *folded { "+" } else { "-" }, project.key),
         Row::Terminal(t) => format!("  {}{}", t.id, t.pinned_from.as_ref().map(|p| format!(" of {p}")).unwrap_or_default()),
         Row::Ended(t) => format!("  ({})", t.id),
-        Row::Child { name, .. } => format!("    {}", name.as_deref().unwrap_or("?")),
+        Row::Child(work) => format!("    {}", work.child.name.as_deref().unwrap_or("?")),
         Row::Pinned => "pinned".into(),
         other => other.id(),
     };
@@ -82,7 +87,7 @@ fn a_folded_project_still_shows_what_needs_you() {
 #[test]
 fn work_left_running_is_below_its_agent() {
     let mut list = vec![terminal("a", "api", 1)];
-    list[0].children = vec![Some("cargo test".into()), None];
+    list[0].children = vec![command("cargo test"), Child::new(Kind::Task, None)];
     assert_eq!(shown(&rows(&[project("api")], &list, &[], &HashSet::new(), &[])), ["-api", "  a", "    cargo test", "    ?"]);
 }
 
@@ -153,7 +158,7 @@ fn the_glance_counts_each_agent_once() {
 #[test]
 fn pinned_terminals_stand_at_the_top_and_not_a_second_time_below() {
     let mut list = vec![terminal("a", "api", 1), terminal("b", "api", 2), terminal("w", "web", 1)];
-    list[2].children = vec![Some("cargo test".into())];
+    list[2].children = vec![command("cargo test")];
     let over = |id: &str| Ended { place: Some(0), ..ended(id, 0) };
     let (projects, ended) = ([project("api"), project("web")], [over("over"), over("gone")]);
     let pinned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
@@ -252,9 +257,24 @@ fn an_ended_helper_stands_below_its_starter_in_the_order_of_its_place() {
 /// What works in the background of an agent stays right below it.
 #[test]
 fn an_ended_helper_comes_after_what_its_starter_still_runs() {
-    let lead = Terminal { children: vec![Some("cargo test".into())], ..terminal("lead", "api", 1) };
+    let lead = Terminal { children: vec![command("cargo test")], ..terminal("lead", "api", 1) };
     let all = rows(&[project("api")], &[lead], &[ended_helper("over", "lead", 2)], &HashSet::new(), &[]);
     assert_eq!(shown(&all), ["-api", "  lead", "    cargo test", "  (over)"]);
+}
+
+/// The row knows what it takes to draw it and to look into the work: kind, id, whose it is and how
+/// far it stands to the right.
+#[test]
+fn background_work_keeps_what_the_service_says_of_it() {
+    let agent = |name: &str| Child { id: Some(format!("task {name}")), ..Child::new(Kind::Subagent, Some("Find it".into())) };
+    let children = vec![agent("a"), agent("b")];
+    let review = Terminal { agent: Some("Some Tool".into()), children: children.clone(), ..helper("review", "lead", 2) };
+    let all = rows(&[project("api")], &[terminal("lead", "api", 1), review], &[], &HashSet::new(), &[]);
+    let work: Vec<_> = all.iter().filter_map(|row| if let Row::Child(work) = row { Some(work) } else { None }).collect();
+    assert_eq!(work.iter().map(|w| w.child.clone()).collect::<Vec<_>>(), children);
+    assert!(work.iter().all(|w| w.terminal == "review" && w.agent.as_deref() == Some("Some Tool") && w.depth == 1));
+    let ids: HashSet<_> = all.iter().map(Row::id).collect();
+    assert_eq!(ids.len(), all.len(), "two of the same name are two rows");
 }
 
 /// All of them stopped with the service, for example. What runs stands below nobody who ended (H-3).

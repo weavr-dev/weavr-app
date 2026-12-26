@@ -190,6 +190,15 @@ impl TerminalView {
         self.screen.parser()
     }
 
+    /// The screen and the way to type, for a line that somebody agreed to.
+    pub fn line(&self) -> (Arc<Screen>, UnboundedSender<Send>) {
+        (self.screen.clone(), self.send.clone())
+    }
+
+    pub fn typed_within(&self, time: Duration, cx: &App) -> bool {
+        self.typed.is_some_and(|typed| cx.background_executor().now().saturating_duration_since(typed) < time)
+    }
+
     /// Where its first cell is, and the size of one.
     pub fn place(&self) -> (Point<Pixels>, Size<Pixels>) {
         (self.bounds.origin, self.cell)
@@ -435,7 +444,7 @@ impl TerminalView {
         let at = self.cell_at(ev.position);
         cx.notify();
         // The program hears nothing of a Ctrl+click on an address; every other press is its own.
-        if ev.modifiers.control
+        if keys::opens_links(&ev.modifiers)
             && let Some((_, link)) = self.link_at(ev.position)
         {
             self.selection = None;
@@ -476,7 +485,7 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.look_over(ev.position, ev.modifiers.control && ev.pressed_button.is_none(), cx);
+        self.look_over(ev.position, keys::opens_links(&ev.modifiers) && ev.pressed_button.is_none(), cx);
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -681,7 +690,7 @@ impl TerminalView {
         for p in pieces {
             let run = TextRun {
                 len: p.text.len(),
-                font: mono_font(p.bold, p.italic),
+                font: mono_font(p.bold, p.italic, cx),
                 color: p.fg,
                 background_color: None,
                 underline: p.underline.then_some(UnderlineStyle { color: Some(p.fg), thickness: px(1.), wavy: false }),
@@ -710,7 +719,7 @@ impl TerminalView {
         {
             let run = TextRun {
                 len: self.marked.len(),
-                font: mono_font(false, false),
+                font: mono_font(false, false, cx),
                 color: c(t.text),
                 background_color: Some(c(t.select)),
                 underline: Some(UnderlineStyle { color: Some(c(t.text)), thickness: px(1.), wavy: false }),
@@ -758,7 +767,7 @@ impl Render for TerminalView {
                     move |bounds, window, cx| {
                         let font_size = mono_size(cx);
                         let text = window.text_system();
-                        let id = text.resolve_font(&mono_font(false, false));
+                        let id = text.resolve_font(&mono_font(false, false, cx));
                         let width = text.ch_advance(id, font_size).unwrap_or(px(8.));
                         let height = (font_size * 1.46).round();
                         before.update(cx, |t, _| t.fit(bounds, size(width, height)));

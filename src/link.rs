@@ -3,16 +3,17 @@
 //! channels and shared screens. In tests the other ends of the channels are the service.
 use std::collections::HashMap;
 use std::num::NonZeroU16;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use weavr_client::{
     Account, AttachEvent, ConnectError, Connection, Held, LinkState, QuestionView, RemoteStatus, Request, Response, SessionView,
-    StageView, StatePaths, WorkspaceView, connect, connect_or_start, held_grants, load_account,
+    StageView, StatePaths, TalkList, WorkspaceView, connect, connect_or_start, held_grants, load_account,
 };
 use weavr_types::{ApprovalMode, Continues};
 
@@ -23,9 +24,15 @@ pub const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// So often when the window is in sight but another one is in use.
 pub const LOOK_BESIDE: Duration = Duration::from_secs(2);
 /// So often when the window is minimised or on another desktop: only a notification can come of it.
+/// Such a window shows nobody who is there, so the service does not count it (`remote-2` R-7).
 pub const LOOK_HIDDEN: Duration = Duration::from_secs(5);
 /// How often a lost service is looked for.
 pub const RETRY_EVERY: Duration = Duration::from_secs(4);
+/// After so long without an answer nobody knows whether what the window shows still holds. After as
+/// long without a sign of life the window hangs.
+const TOLD_WITHIN: Duration = Duration::from_secs(5);
+/// From this contract on the service says which teammate is there, so that a window can show it.
+pub const SAYS_WHO: u32 = 12;
 
 /// What the app shows, as one look found it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,6 +50,8 @@ pub struct Look {
     pub account: Option<Account>,
     /// What this computer shares.
     pub shares: Vec<Held>,
+    /// What people of the teams wrote; `None`: the service does not know such messages.
+    pub talk: Option<TalkList>,
     /// What the owner approves of each, by its id. The service leaves that out of the list, which
     /// earlier apps read too.
     pub approvals: HashMap<String, ApprovalMode>,
@@ -231,6 +240,7 @@ pub struct Link {
     attaches: mpsc::UnboundedSender<Attach>,
     wake: mpsc::UnboundedSender<bool>,
     pace: Arc<AtomicU64>,
+    taken: Arc<AtomicU64>,
 }
 
 /// The service's ends.
@@ -241,6 +251,8 @@ pub struct Ends {
     pub wake: mpsc::UnboundedReceiver<bool>,
     /// Milliseconds between two looks.
     pub pace: Arc<AtomicU64>,
+    /// How many looks the window has taken so far.
+    pub taken: Arc<AtomicU64>,
 }
 
 impl Link {
@@ -249,8 +261,9 @@ impl Link {
         let (attaches, attaches_rx) = mpsc::unbounded_channel();
         let (wake, wake_rx) = mpsc::unbounded_channel();
         let pace = Arc::new(AtomicU64::new(LOOK_EVERY.as_millis() as u64));
-        let link = Link { asks, attaches, wake, pace: pace.clone() };
-        (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace })
+        let taken = Arc::new(AtomicU64::new(0));
+        let link = Link { asks, attaches, wake, pace: pace.clone(), taken: taken.clone() };
+        (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace, taken })
     }
 
     /// Sends a request; the answer arrives in the receiver, in the order of asking.
@@ -273,21 +286,33 @@ impl Link {
         let _ = self.wake.send(true);
     }
 
-    /// How often the service is asked how things are. More often than before: from now on.
+    /// How often the service is asked how things are. More often than before: from now on. A window
+    /// that is hidden from now on stops counting now, too.
     pub fn look_every(&self, pace: Duration) {
         let pace = pace.as_millis() as u64;
-        if self.pace.swap(pace, Relaxed) > pace {
+        let before = self.pace.swap(pace, Relaxed);
+        if before > pace || is_hidden(pace) && !is_hidden(before) {
             let _ = self.wake.send(false);
         }
     }
+
+    /// The window has taken one more look, and draws what is in it.
+    pub fn took(&self) {
+        self.taken.fetch_add(1, Relaxed);
+    }
+}
+
+fn is_hidden(pace: u64) -> bool {
+    pace >= LOOK_HIDDEN.as_millis() as u64
 }
 
 /// Serves the interface until it is gone. Returns at once.
 pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::UnboundedReceiver<Update> {
     let (updates, out) = mpsc::unbounded_channel();
-    let Ends { mut asks, mut attaches, wake, pace } = ends;
+    let Ends { mut asks, mut attaches, wake, pace, taken } = ends;
     let times = Arc::new(AtomicU64::new(0));
-    runtime.spawn(watch(paths.clone(), (wake, pace), updates, times.clone()));
+    let window = Taken { taken, ..Taken::default() };
+    runtime.spawn(watch(paths.clone(), (wake, pace), (updates, window), times.clone()));
     let (far, far_asks) = mpsc::unbounded_channel();
     let (near, near_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), near_asks, times.clone()));
@@ -415,10 +440,68 @@ impl Told {
     }
 }
 
+/// Whether the window still takes what it is told.
+#[derive(Default)]
+struct Taken {
+    told: u64,
+    taken: Arc<AtomicU64>,
+    /// Since when it has not taken all of it.
+    waits: Option<Instant>,
+}
+
+impl Taken {
+    fn all(&self) -> bool {
+        self.taken.load(Relaxed) >= self.told
+    }
+
+    fn hangs(&mut self) -> bool {
+        self.waits = if self.all() { None } else { self.waits.or_else(|| Some(Instant::now())) };
+        self.waits.is_some_and(|since| since.elapsed() >= TOLD_WITHIN)
+    }
+}
+
+/// This window, as the service counts it: nobody watches a terminal without a window that shows it
+/// (`remote-2` R-7, R-15). It says so on a connection of its own, for it counts until that one ends,
+/// and anything else said on it ends it.
+#[derive(Default)]
+enum Sign {
+    #[default]
+    Unsaid,
+    /// As long as this one is open.
+    Counts { _open: Connection },
+    /// The service said no, as it does to what was started from a session.
+    Refused,
+}
+
+fn is_shared_live(look: &Look) -> bool {
+    look.remote.as_ref().is_some_and(|remote| !remote.watching.is_empty() || remote.shared.iter().any(|one| !one.ended))
+}
+
+impl Sign {
+    /// The window was just told who is there, and shows it.
+    async fn is_shown(&mut self, paths: &StatePaths) {
+        if !matches!(self, Sign::Unsaid) {
+            return;
+        }
+        let Ok(mut conn) = connect(paths).await else { return };
+        *self = match conn.call(Request::ShowsSign).await {
+            Ok(Response::Counted { .. }) => Sign::Counts { _open: conn },
+            Ok(_) => Sign::Refused,
+            Err(_) => Sign::Unsaid,
+        };
+    }
+
+    fn is_old(&mut self) {
+        if matches!(self, Sign::Counts { .. }) {
+            *self = Sign::Unsaid;
+        }
+    }
+}
+
 async fn watch(
     paths: StatePaths,
     (mut wake, pace): (mpsc::UnboundedReceiver<bool>, Arc<AtomicU64>),
-    updates: mpsc::UnboundedSender<Update>,
+    (updates, mut window): (mpsc::UnboundedSender<Update>, Taken),
     times: Arc<AtomicU64>,
 ) {
     let mut may_start = true;
@@ -442,10 +525,31 @@ async fn watch(
             Ok(mut conn) => {
                 was_up = true;
                 times.fetch_add(1, Relaxed);
-                while let Ok(look) = look(&paths, &mut conn, &mut unknown).await {
+                let mut sign = Sign::default();
+                loop {
+                    let mut looking = pin!(look(&paths, &mut conn, &mut unknown));
+                    let looked = match tokio::time::timeout(TOLD_WITHIN, &mut looking).await {
+                        Ok(looked) => looked,
+                        Err(_) => {
+                            sign.is_old();
+                            looking.await
+                        }
+                    };
+                    let Ok(look) = looked else { break };
+                    let says_who = look.contract >= SAYS_WHO && look.remote.is_some();
                     let news = told.is_news(&look);
-                    if news && updates.send(Update::Look(Box::new(look))).is_err() {
-                        return;
+                    let hangs = window.hangs();
+                    // While something is shared live the window has to show that it is alive. One that
+                    // hangs gets no more until it has taken what it was told.
+                    if news || is_shared_live(&look) && window.all() {
+                        window.told += 1;
+                        if updates.send(Update::Look(Box::new(look))).is_err() {
+                            return;
+                        }
+                    }
+                    match says_who && !hangs && !is_hidden(pace.load(Relaxed)) {
+                        true => drop(tokio::time::timeout(TOLD_WITHIN, sign.is_shown(&paths)).await),
+                        false => sign.is_old(),
                     }
                     // What has just changed is looked at again soon, however hidden the window
                     // is: nobody is told of it before a second look agrees.
@@ -482,6 +586,17 @@ struct Unknown {
     questions: usize,
     remote: bool,
     shares: bool,
+    talk: bool,
+    /// The messages of the last look: they come only when they changed.
+    messages: Option<TalkList>,
+}
+
+/// What the service leaves out because nothing changed, from the look before.
+fn with_what_is_known(mut news: TalkList, before: Option<TalkList>) -> TalkList {
+    if let (None, Some(before)) = (&news.messages, before) {
+        (news.messages, news.commands) = (before.messages, before.commands);
+    }
+    news
 }
 
 fn is_unknown(reply: &Response) -> bool {
@@ -540,6 +655,18 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
         && let Response::Json { value } = conn.call(Request::Conversations).await?
     {
         look.asked = Some(value);
+    }
+    if look.account.is_some() && !unknown.talk {
+        let known = unknown.messages.as_ref().map(|t| t.revision);
+        let reply = conn.call(Request::Talk { known }).await?;
+        unknown.talk = is_unknown(&reply);
+        if let Response::Talk(news) = reply {
+            unknown.messages = Some(with_what_is_known(*news, unknown.messages.take()));
+        }
+    }
+    look.talk.clone_from(&unknown.messages);
+    if look.account.is_none() {
+        (look.talk, unknown.messages) = (None, None);
     }
     if !unknown.shares {
         let reply = conn.call(Request::SharesHere).await?;
@@ -616,7 +743,24 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
 
 #[cfg(test)]
 mod tests {
+    use weavr_client::ShownCommands;
+
     use super::*;
+
+    /// `conversation-5` G-3: the names of commands come with the messages, and both only when
+    /// something changed.
+    #[test]
+    fn a_look_at_which_nothing_changed_keeps_messages_and_names() {
+        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands };
+        let first =
+            list(Some(Vec::new()), Some(vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }]));
+        assert_eq!(with_what_is_known(list(None, None), Some(first.clone())), first);
+        // Told anew, also that nobody shows one any more, or by an older service.
+        for commands in [Some(Vec::new()), None] {
+            let news = list(Some(Vec::new()), commands);
+            assert_eq!(with_what_is_known(news.clone(), Some(first.clone())), news);
+        }
+    }
 
     /// Every line of the terminal that is not empty, the oldest first.
     fn all_lines(screen: &Screen) -> Vec<String> {

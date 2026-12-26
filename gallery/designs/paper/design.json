@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "paper",
+  "name": {"en": "Paper", "tr": "Kâğıt"},
+  "about": {"en": "Warm and light, for a bright room.", "tr": "Aydınlık bir oda için sıcak ve açık."},
+  "version": "1.0.0",
+  "author": "Weavr",
+  "look": "light",
+  "colours": {
+    "light": {
+      "screen": "#fbf7ee", "base": "#f1ebdd", "raised": "#fffdf7", "select": "#e6ddc9", "chosen": "#e3d9c3", "tab": "#ebe3d2",
+      "line": "#ddd3bf", "border": "#85775c", "text": "#2b2519", "muted": "#61563f", "accent": "#7a3f0c", "on-fill": "#ffffff"
+    }
+  }
+}

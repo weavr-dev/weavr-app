@@ -1,0 +1,306 @@
+//! A script runs, draws, asks and fails; whatever it does, it does it to itself only.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use weavr_app_model::parts::Part;
+use weavr_app_mods::{Begin, Fault, Limits, Running, Say, Script, Told, Why, start};
+
+struct Mod {
+    running: Running,
+    told: Receiver<Told>,
+}
+
+fn limits() -> Limits {
+    Limits { time: Duration::from_millis(400), memory: 24 << 20, ..Limits::default() }
+}
+
+fn files(files: &[(&str, &str)]) -> Mod {
+    let script = Script {
+        main: "main.js".into(),
+        files: files.iter().map(|(name, text)| ((*name).to_owned(), (*text).to_owned())).collect(),
+    };
+    let world = json!({"language": "en", "terminals": [{"id": "t1", "name": "api", "state": "working"}]});
+    let begin = Begin { world, settings: json!({"own": true}), store: json!({"seen": 3}) };
+    let (tell, told) = channel();
+    let running = start("test", script, begin, limits(), move |what| drop(tell.send(what))).unwrap();
+    Mod { running, told }
+}
+
+fn main_js(text: &str) -> Mod {
+    files(&[("main.js", text)])
+}
+
+impl Mod {
+    fn next(&self) -> Told {
+        self.told.recv_timeout(Duration::from_secs(5)).expect("the mod says something")
+    }
+
+    /// The next thing it shows, as the words in it.
+    fn shows(&self) -> String {
+        loop {
+            match self.next() {
+                Told::Shown(part) => return words(&part),
+                Told::Ready => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn call(&self) -> (u32, String, Value) {
+        loop {
+            match self.next() {
+                Told::Call { call, name, about } => return (call, name, about),
+                Told::Ready | Told::Shown(_) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn wrong(&self) -> Fault {
+        loop {
+            match self.next() {
+                Told::Wrong(fault) => return fault,
+                Told::Ready | Told::Shown(_) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn stopped(&self) -> Why {
+        loop {
+            if let Told::Stopped(why) = self.next() {
+                return why;
+            }
+        }
+    }
+
+    fn quiet(&self, time: u64) -> bool {
+        self.told.recv_timeout(Duration::from_millis(time)).is_err()
+    }
+}
+
+fn words(part: &Part) -> String {
+    match part {
+        Part::Group(g) => g.of.iter().map(words).collect::<Vec<_>>().join("|"),
+        Part::Text(t) | Part::Badge(t) => t.text.clone(),
+        Part::Button(b) => format!("[{}]", b.text),
+        other => format!("{other:?}"),
+    }
+}
+
+fn press_of(part: &Part) -> u32 {
+    match part {
+        Part::Group(g) => g.press.unwrap_or_else(|| press_of(g.of.last().unwrap())),
+        Part::Button(b) => b.press.unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn it_draws_and_answers_a_press() {
+    let m = main_js("let n = 0; weavr.view(() => ui.column(ui.text(`n is ${n}`), ui.button('more', () => { n += 1 })));");
+    assert!(matches!(m.next(), Told::Ready));
+    let Told::Shown(part) = m.next() else { panic!() };
+    assert_eq!(words(&part), "n is 0|[more]");
+    m.running.say(Say::Press { what: press_of(&part), value: Value::Null });
+    assert_eq!(m.shows(), "n is 1|[more]");
+}
+
+#[test]
+fn a_view_that_did_not_change_is_not_told_again() {
+    let m = main_js("weavr.view(() => ui.text('same')); weavr.on('command', () => {});");
+    assert_eq!(m.shows(), "same");
+    m.running.say(Say::Command("x".into()));
+    assert!(m.quiet(300));
+}
+
+/// A list that moved must not make a press hit the row that came to its place.
+#[test]
+fn a_press_on_what_was_there_a_moment_ago_does_what_it_said() {
+    let m = main_js(
+        "let rows = ['a', 'b'], hit = '';
+         weavr.on('command', () => { rows = ['new', 'a', 'b'] });
+         weavr.view(() => ui.column(ui.text(hit), rows.map((r) => ui.button(r, () => { hit = r }))));",
+    );
+    assert!(matches!(m.next(), Told::Ready));
+    let Told::Shown(before) = m.next() else { panic!() };
+    let b = press_of(&before);
+    m.running.say(Say::Command("x".into()));
+    assert_eq!(m.shows(), "|[new]|[a]|[b]");
+    m.running.say(Say::Press { what: b, value: Value::Null });
+    assert!(m.shows().starts_with("b|"));
+}
+
+#[test]
+fn it_knows_the_terminals_its_settings_and_what_it_kept() {
+    let m = main_js(
+        "weavr.view(() => ui.text([weavr.terminals()[0].name, weavr.settings().own, weavr.store.get('seen'), weavr.language].join(' ')))",
+    );
+    assert_eq!(m.shows(), "api true 3 en");
+    m.running.say(Say::World(json!({"language": "tr", "terminals": [{"id": "t1", "name": "web"}]})));
+    assert_eq!(m.shows(), "web true 3 tr");
+    m.running.say(Say::Settings(json!({"own": false})));
+    assert_eq!(m.shows(), "web false 3 tr");
+}
+
+#[test]
+fn it_hears_when_the_terminals_change_and_only_then() {
+    let m = main_js("let n = 0; weavr.on('terminals', () => { n += 1 }); weavr.view(() => ui.text(n));");
+    assert_eq!(m.shows(), "0");
+    let world = |name: &str| Say::World(json!({"language": "en", "terminals": [{"id": "t1", "name": name}]}));
+    m.running.say(world("web"));
+    assert_eq!(m.shows(), "1");
+    m.running.say(world("web"));
+    assert!(m.quiet(300));
+}
+
+#[test]
+fn a_call_goes_out_and_its_answer_comes_back() {
+    let m = main_js(
+        "let got = '-';
+         weavr.view(() => ui.text(got));
+         const answer = await weavr.fetch('https://api.example.com/x', { method: 'POST', body: { a: 1 } });
+         got = `${answer.ok} ${answer.json().b}`;",
+    );
+    let (call, name, about) = m.call();
+    assert_eq!((name.as_str(), &about["method"], &about["body"]), ("fetch", &json!("POST"), &json!("{\"a\":1}")));
+    m.running.say(Say::Answer { call, result: Ok(json!({"status": 200, "headers": {}, "text": "{\"b\":2}"})) });
+    loop {
+        if m.shows() == "true 2" {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_refused_call_can_be_caught_and_is_told_otherwise() {
+    let m = main_js("weavr.exec('gh').catch((e) => weavr.notify(e.message));");
+    let (call, ..) = m.call();
+    m.running.say(Say::Answer { call, result: Err("not allowed".into()) });
+    assert_eq!(m.call().2["title"], "not allowed");
+
+    let m = main_js("weavr.on('command', async () => { await weavr.exec('gh') });");
+    m.running.say(Say::Command("x".into()));
+    let (call, ..) = m.call();
+    m.running.say(Say::Answer { call, result: Err("not allowed".into()) });
+    assert!(m.wrong().text.contains("not allowed"));
+}
+
+#[test]
+fn timers_wait_at_least_a_second() {
+    let start = Instant::now();
+    let m = main_js("let n = 0; setInterval(() => { n += 1 }, 5); weavr.view(() => ui.text(n));");
+    assert_eq!(m.shows(), "0");
+    assert_eq!(m.shows(), "1");
+    assert!(start.elapsed() >= Duration::from_millis(950), "{:?}", start.elapsed());
+}
+
+#[test]
+fn scripts_of_the_folder_can_be_imported_and_nothing_else() {
+    let m = files(&[
+        ("main.js", "import { hi } from './lib/words.js'; weavr.view(() => ui.text(hi));"),
+        ("lib/words.js", "import { end } from '../end.js'; export const hi = 'hello' + end;"),
+        ("end.js", "export const end = '!';"),
+    ]);
+    assert_eq!(m.shows(), "hello!");
+    for other in ["fs", "os", "../../outside.js", "C:/x.js", "./missing.js", "https://example.com/x.js"] {
+        let m = main_js(&format!("import x from '{other}';"));
+        assert!(m.wrong().text.contains(other.rsplit('/').next().unwrap()), "{other}");
+    }
+}
+
+/// Nothing in it reaches files, the network or other programs.
+#[test]
+fn there_is_nothing_but_the_language_and_what_we_hand_it() {
+    let m = main_js("weavr.view(() => ui.text(Object.getOwnPropertyNames(globalThis).join(' ')));");
+    let all = m.shows();
+    for no in ["process", "require", "Deno", "fetch", "XMLHttpRequest", "WebSocket", "std", "os", "print", "load", "Worker"] {
+        assert!(!all.split(' ').any(|name| name == no), "{no}");
+    }
+}
+
+#[test]
+fn an_error_names_its_file_and_line() {
+    let m = main_js("const a = 1;\nconst b = 2;\nnothing.there();");
+    let fault = m.wrong();
+    assert_eq!((fault.file.as_deref(), fault.line), (Some("main.js"), Some(3)));
+    assert!(fault.text.contains("nothing"), "{}", fault.text);
+
+    let m = main_js("const a = 1;\nlet = ;");
+    assert_eq!(m.wrong().line, Some(2), "also when it cannot be read");
+
+    let m = main_js("weavr.view(() => ({ is: 'colum' }));");
+    assert!(m.wrong().text.contains("colum"));
+}
+
+#[test]
+fn an_endless_loop_ends_the_mod() {
+    let start = Instant::now();
+    let m = main_js("weavr.on('command', () => { try { while (true) {} } catch { while (true) {} } });");
+    assert!(matches!(m.next(), Told::Ready));
+    m.running.say(Say::Command("x".into()));
+    assert_eq!(m.stopped(), Why::Slow);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    // The same while it is read, and in promises that never end, also when they catch everything.
+    assert_eq!(main_js("while (true) {}").stopped(), Why::Slow);
+    let again = "const again = () => { Promise.resolve().then(again, again).catch(again) }; again();";
+    assert_eq!(main_js(again).stopped(), Why::Slow);
+}
+
+#[test]
+fn too_much_memory_ends_the_mod() {
+    let m = main_js("let a = []; while (true) { a.push('x'.repeat(100000) + a.length) }");
+    assert!(matches!(m.stopped(), Why::Memory | Why::Slow));
+    // Promises that wait for each other without an end.
+    let m = main_js("const again = () => Promise.resolve().then(again); again();");
+    assert!(matches!(m.stopped(), Why::Memory | Why::Slow));
+}
+
+#[test]
+fn endless_depth_is_an_error_like_others() {
+    let m = main_js("function f() { return f() + 1 }\nf();");
+    assert!(!m.wrong().text.is_empty());
+}
+
+#[test]
+fn three_failures_in_a_row_end_it_and_a_good_run_between_does_not() {
+    let m = main_js("weavr.on('command', (c) => { if (c === 'bad') throw new Error('no') }); weavr.on('settings', () => {});");
+    assert!(matches!(m.next(), Told::Ready));
+    for what in ["bad", "bad", "good", "bad", "bad"] {
+        m.running.say(Say::Command(what.into()));
+    }
+    for _ in 0..4 {
+        assert_eq!(m.wrong().text, "Error: no");
+    }
+    m.running.say(Say::Command("bad".into()));
+    assert_eq!(m.stopped(), Why::Failed);
+}
+
+#[test]
+fn letting_go_ends_it_also_in_the_middle_of_a_loop() {
+    let limits = Limits { time: Duration::from_secs(60), ..limits() };
+    let script = Script { main: "main.js".into(), files: [("main.js".to_owned(), "while (true) {}".to_owned())].into() };
+    let (tell, told) = channel();
+    let running = start("test", script, Begin::default(), limits, move |what| drop(tell.send(what))).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    drop(running);
+    // The thread is gone, and with it the sender.
+    let ended = Instant::now();
+    while told.recv_timeout(Duration::from_secs(3)).is_ok() {}
+    assert!(ended.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn what_it_writes_for_its_author_has_an_end() {
+    let m = main_js("for (let i = 0; i < 5000; i++) console.log('x'.repeat(5000));");
+    let mut lines = 0;
+    while let Ok(told) = m.told.recv_timeout(Duration::from_millis(600)) {
+        if let Told::Said(line) = told {
+            assert!(line.len() <= 2000);
+            lines += 1;
+        }
+    }
+    assert!((1..=100).contains(&lines), "{lines}");
+}

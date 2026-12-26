@@ -1,18 +1,26 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
-use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
+use gpui::{
+    Bounds, Canvas, ClipboardItem, Context, Div, FontWeight, Pixels, SharedString, Stateful, Window, canvas, div, prelude::*,
+};
+use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::share::{APPROVALS, Form, May, What, Who};
 use weavr_app_model::time::from_iso;
-use weavr_client::{Held, Request, ShareWhat};
+use weavr_client::{Held, Request, Response, ShareWhat};
+use weavr_types::Capability;
 
-use super::dialogs::segments;
+use super::dialogs::{body, buttons, segments};
+use super::guests::{ago, until};
 use super::overlay::{Overlay, Page};
-use super::parts::{Kind, button, cut, icon, said, small, wrap};
+use super::parts::{Kind, button, cut, icon, read, said, small, wrap};
 use super::questions_view::left;
 use super::shell::{Shell, now_ms, refusal};
-use super::style::{c, t, tf, theme, u};
+use super::stops::draw_again;
+use super::style::{c, mono_font, t, tf, theme, u};
+use crate::link::SAYS_WHO;
 use crate::shares::{Place, may_ask, place};
 
 const WIDTH: f32 = 560.;
@@ -37,7 +45,8 @@ impl Shell {
 
     fn open_share_of(&mut self, mut places: Vec<What>, window: &mut Window, cx: &mut Context<Self>) {
         places.push(What::Computer);
-        self.open_overlay(Overlay::Share(Form::new(places)), window, cx);
+        self.read.take();
+        self.open_overlay(Overlay::Share(Form::new(places, May::open())), window, cx);
         self.settle_share();
         self.load_team(window, cx);
     }
@@ -45,6 +54,7 @@ impl Shell {
     fn change_form(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Form)) {
         if let Some(Overlay::Share(form)) = &mut self.overlay {
             change(form);
+            form.unread = false;
         }
         cx.notify();
     }
@@ -68,12 +78,24 @@ impl Shell {
         }
     }
 
-    /// Grants what `shown` says: the form as it was drawn with the button that was pressed.
-    fn share_now(&mut self, shown: &Form, window: &mut Window, cx: &mut Context<Self>) {
+    /// Grants what `shown` says: the form as it was drawn with the button that was pressed, and
+    /// with `words` about what it means.
+    fn share_now(&mut self, shown: &Form, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.settle_share();
         let same = matches!(&self.overlay, Some(Overlay::Share(form)) if form == shown);
         if !same || !self.steady("share") || self.why_not(shown, cx).is_some() {
             return cx.notify();
+        }
+        let live = shown.may().is_live();
+        if live && !self.read.borrow().whole(words) {
+            if let Some(Overlay::Share(form)) = &mut self.overlay {
+                form.unread = true;
+            }
+            return cx.notify();
+        }
+        // Without a service that says who is there this window could not show the sign.
+        if live && (self.look.contract < SAYS_WHO || self.look.remote.is_none()) {
+            return self.say_refusal("unsupported_request", cx);
         }
         let everyone = tf(cx, "share.everyone", &[("team", self.desk.team().map_or("", |t| &t.name))]);
         let Some(Overlay::Share(form)) = &mut self.overlay else { return };
@@ -97,15 +119,26 @@ impl Shell {
             team: shown.team.clone(),
         };
         let number = self.opened;
+        let about = live.then(|| format!("{name} ({whom})"));
+        about.iter().for_each(|about| self.visits.sharings.asks(about));
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            let (reply, code) = if live { live_reply(reply) } else { (reply.map(drop), None) };
+            if let Some(about) = about {
+                this.visits.sharings.answered(&about, code.as_ref().map(|code| code.grant.as_str()));
+                // Whatever else began meanwhile is told now.
+                this.on_visits(window, cx);
+            }
             // Not one that was opened for something else meanwhile.
             let open = this.opened == number && matches!(&this.overlay, Some(Overlay::Share(_)));
             match reply {
-                Ok(_) => {
+                Ok(()) => {
                     if open {
                         this.close_overlay(window, cx);
                     }
                     this.say(tf(cx, "share.done", &[("name", &name), ("who", &whom)]), None, false, cx);
+                    if let Some(code) = code {
+                        this.keep_code(code, window, cx);
+                    }
                 }
                 Err(code) if open => {
                     this.change_form(cx, |f| f.busy = false);
@@ -162,12 +195,13 @@ impl Shell {
         let people = segments("who", people, cx, |this, who, _, cx| this.change_form(cx, |f| f.choose(who)));
         let nobody = form.gone.then(|| small(cx).mt(u(4.)).child(wrap(t(cx, "share.nobody"))));
         let people = div().child(div().flex().child(people)).children(nobody);
-        let places = form.places.iter().enumerate().map(|(i, what)| (what_words(what, cx), form.place == i, i)).collect();
-        let places = segments("what", places, cx, |this, i, _, cx| this.change_form(cx, |f| f.place = i));
-        let lengths = LENGTHS.iter().enumerate().map(|(i, (_, key))| (t(cx, key), form.length == i, i)).collect();
-        let lengths = segments("length", lengths, cx, |this, i, _, cx| this.change_form(cx, |f| f.length = i));
-        let may = vec![(t(cx, "share.may_ask"), form.asks, true), (t(cx, "share.may_see"), !form.asks, false)];
-        let may = segments("may", may, cx, |this, asks, _, cx| this.change_form(cx, |f| f.asks = asks));
+        let places = form.places.iter().enumerate().map(|(i, what)| (what_words(what, cx), form.place() == i, i)).collect();
+        let places = segments("what", places, cx, |this, i, _, cx| this.change_form(cx, |f| f.choose_place(i)));
+        let (offered, chosen) = form.lengths();
+        let lengths = offered.iter().enumerate().map(|(i, (_, key))| (t(cx, key), chosen == i, i)).collect();
+        let lengths = segments("length", lengths, cx, |this, i, _, cx| this.change_form(cx, |f| f.choose_length(i)));
+        let may = form.choices().iter().map(|may| (t(cx, may.words()), form.may() == *may, *may)).collect();
+        let may = segments("may", may, cx, |this, may, _, cx| this.change_form(cx, |f| f.choose_may(may)));
         let approve = APPROVALS.iter().enumerate().map(|(i, (_, key, _))| (t(cx, key), form.approval == i, i)).collect();
         let approve = segments("approve", approve, cx, |this, i, _, cx| this.change_form(cx, |f| f.approval = i));
 
@@ -176,7 +210,7 @@ impl Shell {
             .child(choice("share.what", places, cx))
             .child(choice("share.length", lengths, cx))
             .child(choice("share.may", may, cx))
-            .children(form.asks.then(|| choice("share.approve", approve, cx)));
+            .children(form.asks().then(|| choice("share.approve", approve, cx)));
         let why = self.why_not(form, cx);
         let (Some(who), None) = (who, why.clone()) else {
             let why = why.unwrap_or_default();
@@ -185,14 +219,51 @@ impl Shell {
         };
         let who_said = who_words(&who, &everyone);
         let shown = form.clone();
+        let (preview, words) = self.draw_preview(form, &who_said, cx);
+        let unread = form.unread && !self.read.borrow().whole(&words);
+        let unread = unread.then(|| {
+            let why = t(cx, "share.read_on");
+            said(div().id("read-on").mt(u(14.)), why.clone()).child(wrap(why).line_height(u(19.)))
+        });
         let share = button("share-now", t(cx, "share.now"), Kind::Main, cx)
             .when(form.busy, |d| d.opacity(0.5))
-            .on_click(cx.listener(move |this, _, window, cx| this.share_now(&shown, window, cx)));
-        body.child(self.draw_preview(form, &who_said, cx)).child(buttons.child(share))
+            .on_click(cx.listener(move |this, _, window, cx| this.share_now(&shown, &words, window, cx)));
+        body.child(preview).children(unread).child(buttons.child(share))
     }
 
-    /// What they will be able to do, what not, and until when: read before anything is saved.
-    fn draw_preview(&self, form: &Form, name: &str, cx: &Context<Self>) -> Stateful<Div> {
+    /// Put into the part with `words`, it notes how much of that part is seen.
+    fn note_what_is_read(&self, words: SharedString) -> Canvas<Bounds<Pixels>> {
+        let (read, covers, menu) = (self.read.clone(), self.covers.clone(), self.visits_place());
+        let seen = |part: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| window.content_mask().bounds.intersect(&part);
+        // While it is painted: by then all that lies over this window is laid out, too.
+        let note = move |part: Bounds<Pixels>, seen: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
+            let from_top = |y: Pixels| f32::from(y - part.top());
+            let covers = covers.borrow();
+            let covers = covers.iter().copied().chain(menu.as_ref().map(|menu| menu.bounds()));
+            let covers = covers.filter(|cover| cover.intersects(&seen));
+            let covers: Vec<_> = covers.map(|cover| (from_top(cover.top()), from_top(cover.bottom()))).collect();
+            let mut read = read.borrow_mut();
+            let before = read.whole(&words);
+            // Also when nothing of it is seen: other words are read from their beginning.
+            let part_seen = (from_top(seen.top()), from_top(seen.bottom()));
+            read.saw(&words, f32::from(part.size.height), part_seen, &covers);
+            if read.whole(&words) != before {
+                // What asks to read on goes.
+                draw_again(window, cx);
+            }
+        };
+        canvas(seen, note).absolute().inset_0()
+    }
+
+    /// Put into something that can lie over those words, it notes where that is.
+    pub fn note_cover(&self) -> Canvas<()> {
+        let covers = self.covers.clone();
+        canvas(move |part, _, _| covers.borrow_mut().push(part), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    /// What they will be able to do, what not, and until when: read before anything is saved. With
+    /// all its words.
+    fn draw_preview(&self, form: &Form, name: &str, cx: &Context<Self>) -> (Stateful<Div>, SharedString) {
         let t_ = theme(cx);
         // The same words for a screen reader, again when a choice changes them.
         let words = std::cell::RefCell::new(Vec::<SharedString>::new());
@@ -213,12 +284,20 @@ impl Shell {
         let heading = |text: SharedString| wrap(text).font_weight(FontWeight::SEMIBOLD);
         let mut out = div().mt(u(16.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).line_height(u(18.));
         let sees = if matches!(form.what(), Some(What::Terminal { .. })) { "share.can_see" } else { "share.can_see_all" };
-        out = out.child(heading(tf(cx, "share.can", &[("who", name)]))).child(item("sign-done", t_.accent, sees));
-        out = out.children(form.asks.then(|| item("sign-done", t_.accent, "share.can_ask")));
-        out = out.child(heading(tf(cx, "share.cannot", &[("who", name)])).mt(u(9.)));
-        out = out.children((!form.asks).then(|| item("close", t_.muted, "share.cannot_ask")));
-        out = out.child(item("close", t_.muted, "share.not_watch"));
-        let length = LENGTHS.get(form.length).map(|(_, key)| t(cx, key)).unwrap_or_default();
+        // Whoever types can do what its owner can do there: the warning says that.
+        let (can, cannot): (&[&str], &[&str]) = match form.may() {
+            May::See => (&[sees], &["share.cannot_ask", "share.not_watch"]),
+            May::Ask => (&[sees, "share.can_ask"], &["share.not_watch"]),
+            May::Watch => (&["share.can_watch"], &["share.cannot_watching"]),
+            May::Type => (&["share.can_watch", "share.can_type"], &[]),
+        };
+        out = out.child(heading(tf(cx, "share.can", &[("who", name)])));
+        out = out.children(can.iter().map(|key| item("sign-done", t_.accent, key)));
+        let heading = || heading(tf(cx, "share.cannot", &[("who", name)])).mt(u(9.));
+        out = out.children((!cannot.is_empty()).then(heading));
+        out = out.children(cannot.iter().map(|key| item("close", t_.muted, key)));
+        let (offered, chosen) = form.lengths();
+        let length = offered.get(chosen).map(|(_, key)| t(cx, key)).unwrap_or_default();
         let until = match form.seconds() {
             Some(_) => tf(cx, "share.until", &[("length", &length)]),
             None => t(cx, "share.until_ended"),
@@ -227,18 +306,106 @@ impl Shell {
         // One that is wide stands with the others below.
         let approval = form.approval_means().filter(|key| !form.means().contains(key));
         out = out.children(approval.map(|key| wrap(t(cx, key)).mt(u(9.))));
-        let wide = form.means().into_iter().map(|key| t(cx, key));
+        let wide = form.means().into_iter().map(|key| tf(cx, key, &[("who", name)]));
         for text in self.asks_nobody(form, cx).into_iter().chain(wide) {
             let sign = div().pt(u(2.)).child(icon("sign-waiting", 14., c(t_.warning)));
             out = out.child(div().mt(u(8.)).flex().gap(u(8.)).child(sign).child(wrap(text).flex_1()));
         }
-        let words = words.take().join(" ");
-        said(out.id("preview"), words)
+        let words = SharedString::from(words.take().join(" "));
+        let read = self.note_what_is_read(words.clone());
+        (said(out.relative().id("preview"), words.clone()).child(read), words)
+    }
+
+    // ---- the code of a terminal that is shared live ----
+
+    /// Keeps the code until its window was closed by hand.
+    fn keep_code(&mut self, code: LiveCode, window: &mut Window, cx: &mut Context<Self>) {
+        self.live_code = Some(code);
+        self.show_code(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let kept = this.update_in(cx, |this, window, cx| {
+                    this.show_code(window, cx);
+                    cx.notify();
+                    this.live_code.is_some()
+                });
+                if !matches!(kept, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Its window opens once no other one is open: what is typed there is not meant for it.
+    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_code.is_some() && self.overlay.is_none() && !self.has_visits_open() {
+            self.open_overlay(Overlay::LiveCode, window, cx);
+        }
+    }
+
+    /// Esc or its button. What was meant for something else does not close it: the code is nowhere
+    /// else.
+    pub fn leave_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.steady("code") {
+            self.live_code = None;
+            self.close_overlay(window, cx);
+        }
+    }
+
+    pub fn draw_code(&self, cx: &mut Context<Self>) -> Div {
+        let Some(code) = &self.live_code else { return div() };
+        let body = body(460.).child(self.draw_title(tf(cx, "code.title", &[("login", &code.login)]), cx));
+        let line = |text: SharedString| wrap(text).mt(u(10.)).line_height(u(19.));
+        let close = button("cancel", t(cx, "button.close"), Kind::Plain, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.leave_code(window, cx)));
+        let Some(left) = code.left() else {
+            let words = self.fate_of(code, cx);
+            let words = said(div().id("code-fate"), words.clone()).child(line(words));
+            return body.child(words).child(buttons().child(close.track_focus(&self.panel)));
+        };
+        let seconds = left.as_secs();
+        let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
+        let minutes = seconds.div_ceil(60).to_string();
+        let shown = div().font(mono_font(true, false, cx)).text_size(u(26.)).line_height(u(36.)).child(wrap(code.code.0.clone()));
+        let shown = read(shown, code.code.0.clone().into());
+        let copy = button("copy-code", t(cx, "team.copy_code"), Kind::Main, cx).track_focus(&self.panel).on_click(cx.listener(
+            |this, _, _, cx| {
+                let Some(code) = this.live_code.as_ref().filter(|_| this.steady("code")) else { return };
+                cx.write_to_clipboard(ClipboardItem::new_string(code.code.0.clone()));
+                this.say(t(cx, "team.copied"), None, false, cx);
+            },
+        ));
+        body.child(line(self.code_saved(code, cx)))
+            .child(div().mt(u(12.)).p(u(14.)).bg(c(theme(cx).screen)).rounded(u(5.)).child(shown))
+            .child(line(tf(cx, "code.tell", &[("minutes", &minutes)])))
+            .child(line(tf(cx, "code.left", &[("left", &clock)])))
+            .child(line(t(cx, "code.window")))
+            .child(buttons().child(copy).child(close))
+    }
+
+    /// What is shared, and where the other person writes the code.
+    pub fn code_saved(&self, code: &LiveCode, cx: &gpui::App) -> SharedString {
+        let server = self.look.account.as_ref().map_or_else(|| self.desk.server(), |account| account.server.clone());
+        let named = [
+            ("terminal", code.terminal.as_str()),
+            ("login", &code.login),
+            ("until", &until(&code.until, cx)),
+            ("server", &server),
+        ];
+        tf(cx, "code.saved", &named)
+    }
+
+    fn fate_of(&self, code: &LiveCode, cx: &gpui::App) -> SharedString {
+        let (key, used) = code.fate();
+        let ago = used.map(|at| ago(at, cx)).unwrap_or_default();
+        tf(cx, key, &[("login", &code.login), ("terminal", &code.terminal), ("ago", &ago)])
     }
 
     /// Questions go to the agent in the terminal: said when none is open there now.
     fn asks_nobody(&self, form: &Form, cx: &Context<Self>) -> Option<SharedString> {
-        let Some(What::Terminal { id, name }) = form.what().filter(|_| form.asks) else { return None };
+        let Some(What::Terminal { id, name }) = form.what().filter(|_| form.asks()) else { return None };
         let agents = self.look.agents.as_ref()?;
         let none = agents.iter().all(|a| a.session_id != *id);
         none.then(|| tf(cx, "share.no_agent", &[("name", name)]))
@@ -276,7 +443,14 @@ impl Shell {
                 None if g.unlimited => t(cx, "share.without_end"),
                 None => t(cx, "questions.unknown"),
             };
-            let may = t(cx, if may_ask(g) { "share.may_ask" } else { "share.may_see" });
+            let may = match (g.allows(Capability::Control), g.allows(Capability::View)) {
+                (true, _) => "live.may_type",
+                (_, true) => "live.may_watch",
+                _ if may_ask(g) => "share.may_ask",
+                _ => "share.may_see",
+            };
+            let may = t(cx, may);
+            let came_of = self.came_of(&g.id, cx);
             let approves = self.look.approvals.get(&g.id).filter(|_| may_ask(g)).map(|mode| {
                 let kept = APPROVALS.iter().find(|(m, ..)| m == mode).map_or(APPROVALS[0].1, |(_, name, _)| name);
                 tf(cx, "share.approves", &[("what", &t(cx, kept))])
@@ -291,11 +465,26 @@ impl Shell {
                 .min_w_0()
                 .child(cut(format!("{who} · {what}")))
                 .child(small(cx).child(cut(format!("{may} · {until}"))))
-                .children(approves.map(|words| small(cx).child(cut(words))));
+                .children(approves.map(|words| small(cx).child(cut(words))))
+                .children(came_of.map(|words| small(cx).child(cut(words))));
             let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
             out.push(row.child(icon("shared", 14., c(t_.accent))).child(words).child(end));
         }
         out
+    }
+}
+
+/// The answer to a live sharing: only one with a code is a yes.
+fn live_reply(reply: Result<Response, String>) -> (Result<(), String>, Option<LiveCode>) {
+    match reply {
+        Ok(Response::SharedLive { grant, code, expires_in_secs }) => {
+            let ends = Instant::now() + Duration::from_secs(expires_in_secs.into());
+            (Ok(()), Some(LiveCode::new(&grant, code, ends)))
+        }
+        Ok(_) => (Err("no_answer".to_owned()), None),
+        // A live terminal has a longest time of its own.
+        Err(code) if code == "server:invalid_duration" => (Err("live_too_long".to_owned()), None),
+        Err(code) => (Err(code), None),
     }
 }
 

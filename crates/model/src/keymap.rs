@@ -5,6 +5,8 @@
 //! `Ctrl` with a digit, Tab or comma, `Ctrl+Alt` with an arrow, `Ctrl+Shift` with a page key, and
 //! F1, which can be given back.
 
+use crate::mac::MAC;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Left,
@@ -50,6 +52,7 @@ pub enum Command {
     ToggleColumn,
     OpenProject,
     Questions,
+    Team,
     CutBrowsers,
     Settings,
     Find,
@@ -108,6 +111,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::MoveProject(Side::Up), &[], "cmd.move_project_up", Needs::Project),
     entry(Command::MoveProject(Side::Down), &[], "cmd.move_project_down", Needs::Project),
     entry(Command::Questions, &["Ctrl+Shift+Q"], "cmd.questions", Needs::Nothing),
+    entry(Command::Team, &["Ctrl+Shift+M"], "cmd.team", Needs::Nothing),
     entry(Command::Settings, &["Ctrl+,"], "cmd.settings", Needs::Nothing),
     entry(Command::ToggleColumn, &["Ctrl+Shift+B"], "cmd.toggle_column", Needs::Nothing),
     entry(Command::FocusTree, &["Ctrl+Shift+L"], "cmd.focus_tree", Needs::Nothing),
@@ -136,6 +140,53 @@ pub const TABLE: &[Entry] = &[
     entry(Command::GoToTab(7), &["Ctrl+8"], "cmd.go_to_tab", Needs::Project),
     entry(Command::GoToTab(8), &["Ctrl+9"], "cmd.go_to_tab", Needs::Project),
 ];
+
+/// What Cmd does on a Mac, besides the keys of [`TABLE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacCommand {
+    Quit,
+    Copy,
+    Paste,
+    /// In a field.
+    Cut,
+    SelectAll,
+    /// A command of [`TABLE`], wherever the keyboard is.
+    Run(Command),
+}
+
+pub const MAC_TABLE: &[(MacCommand, &str)] = &[
+    (MacCommand::Quit, "Cmd+Q"),
+    (MacCommand::Copy, "Cmd+C"),
+    (MacCommand::Paste, "Cmd+V"),
+    (MacCommand::Cut, "Cmd+X"),
+    (MacCommand::SelectAll, "Cmd+A"),
+    (MacCommand::Run(Command::NewShellTab), "Cmd+T"),
+    (MacCommand::Run(Command::CloseTab), "Cmd+W"),
+    (MacCommand::Run(Command::Find), "Cmd+F"),
+    (MacCommand::Run(Command::Settings), "Cmd+,"),
+    (MacCommand::Run(Command::LargerText), "Cmd++"),
+    // The same key without Shift on many keyboards.
+    (MacCommand::Run(Command::LargerText), "Cmd+="),
+    (MacCommand::Run(Command::SmallerText), "Cmd+-"),
+];
+
+/// The command of a key pressed with Cmd and nothing else.
+pub fn mac_command(mac: bool, key: &str) -> Option<MacCommand> {
+    let named = |keys: &str| keys.strip_prefix("Cmd+").is_some_and(|k| k.eq_ignore_ascii_case(key));
+    MAC_TABLE.iter().find(|(_, keys)| mac && named(keys)).map(|(command, _)| *command)
+}
+
+impl MacCommand {
+    /// The one of [`TABLE`] that does the same.
+    fn command(self) -> Option<Command> {
+        match self {
+            MacCommand::Copy => Some(Command::Copy),
+            MacCommand::Paste => Some(Command::Paste),
+            MacCommand::Run(command) => Some(command),
+            MacCommand::Quit | MacCommand::Cut | MacCommand::SelectAll => None,
+        }
+    }
+}
 
 impl Command {
     /// Done to one terminal: the one it was asked for, not whichever has the keyboard by then.
@@ -183,6 +234,7 @@ impl Command {
             EndProgram => "words.end",
             ContinueAll => "words.continue",
             Questions => "words.questions",
+            Team => "words.messages",
             OpenProject => "words.project",
             Settings => "words.settings",
             ToggleColumn | FocusTree => "words.column",
@@ -236,6 +288,7 @@ impl Command {
         Command::ToggleColumn,
         Command::OpenProject,
         Command::Questions,
+        Command::Team,
         Command::CutBrowsers,
         Command::Settings,
         Command::Find,
@@ -245,10 +298,20 @@ impl Command {
         Command::SmallerText,
     ];
 
+    /// Its keys, on a Mac first those with Cmd.
+    pub fn keys(self, mac: bool) -> Vec<&'static str> {
+        let with_cmd = MAC_TABLE.iter().filter(|(c, _)| mac && c.command() == Some(self)).map(|(_, keys)| *keys);
+        let usual = TABLE.iter().filter(|e| e.command == self).flat_map(|e| e.keys);
+        with_cmd.chain(usual.copied()).collect()
+    }
+
     /// Its main shortcut as people read it, arrows as arrows. Empty when it has none.
     pub fn shortcut(self) -> String {
-        let keys = TABLE.iter().find(|e| e.command == self).and_then(|e| e.keys.first());
-        let mut shown = (*keys.unwrap_or(&"")).to_owned();
+        self.shortcut_on(MAC)
+    }
+
+    pub fn shortcut_on(self, mac: bool) -> String {
+        let mut shown = self.keys(mac).first().copied().unwrap_or_default().to_owned();
         for (name, arrow) in [("Left", "←"), ("Right", "→"), ("Up", "↑"), ("Down", "↓")] {
             if let Some(start) = shown.strip_suffix(name) {
                 shown = format!("{start}{arrow}");
