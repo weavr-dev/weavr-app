@@ -371,7 +371,7 @@
   "refused.relay_unauthorized": "The server no longer knows this computer. Log in again on the Team page.",
   "refused.relay_unreachable": "The server did not answer. Check the connection and try again.",
   "refused.role": "Your role in the team does not allow that. Owners and admins invite.",
-  "refused.server_old": "The server does not know this yet, so nothing changed. Ask whoever runs it to update it.",
+  "refused.server_old": "The server does not know this yet, so nothing changed. Try again later.",
   "refused.share_failed": "Nothing is shared. The terminal may have ended in the meantime, or an earlier share that allows more could not be taken back. Look at what is shared on the Team page and try again.",
   "refused.shared_to_type": "A teammate may type in this terminal, or has typed in it, or Weavr cannot tell it from one where that is so. So it cannot reach your other terminals or ask other agents. Use another terminal: a new one in Weavr, or an ordinary one outside it.",
   "refused.sharing_over": "It is over: nobody sees that terminal or types in it any more. The server could not be told, so it may still list it until its time is up.",
