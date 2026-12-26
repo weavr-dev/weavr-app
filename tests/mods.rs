@@ -81,7 +81,11 @@ fn until(
         if so(cx) {
             return;
         }
-        let trouble = || shell.read_with(cx, |s, _| s.mods.all.iter().map(|m| (m.trouble(), m.view.clone())).collect::<Vec<_>>());
+        let trouble = || {
+            shell.read_with(cx, |s, _| {
+                (s.mods.outcome.clone(), s.mods.all.iter().map(|m| (m.trouble(), m.view.clone())).collect::<Vec<_>>())
+            })
+        };
         assert!(begun.elapsed() < Duration::from_secs(10), "it never came: {what}: {:?}", trouble());
         std::thread::sleep(Duration::from_millis(15));
     }

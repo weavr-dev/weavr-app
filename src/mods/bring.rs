@@ -10,6 +10,7 @@ use weavr_app_model::mods::{Manifest, Source, Wrong};
 
 use super::outside::{of_windows, run};
 use super::store::{Decided, Kind, Store, files_in, print, read_in};
+use crate::ui::unsent::patiently;
 
 const MOST_FILES: usize = 400;
 const LARGEST: u64 = 20 << 20;
@@ -79,6 +80,12 @@ impl Drop for Workshop {
 
 fn not_saved(e: std::io::Error) -> Trouble {
     Trouble::NotSaved(e.to_string())
+}
+
+/// Windows renames no folder while a program has one of its files open, as a virus scanner does for
+/// a moment. Nobody waits for this but the one who pressed, so it may take two seconds.
+fn put_at(from: &Path, to: &Path) -> std::io::Result<()> {
+    patiently(&[20, 40, 80, 160, 300, 600, 800], || std::fs::rename(from, to))
 }
 
 struct Work<'a> {
@@ -216,11 +223,11 @@ fn put_one<T: Kind>(from: &Path, work: &Work) -> Result<String, Trouble> {
     std::fs::create_dir_all(store.folder::<T>()).map_err(not_saved)?;
     let old = workshop.join(format!("old-{}-{id}", T::FOLDER));
     if was_there {
-        std::fs::rename(&place, &old).map_err(not_saved)?;
+        put_at(&place, &old).map_err(not_saved)?;
     }
-    if let Err(e) = std::fs::rename(&new, &place) {
+    if let Err(e) = put_at(&new, &place) {
         if was_there {
-            let _ = std::fs::rename(&old, &place);
+            let _ = put_at(&old, &place);
         }
         return Err(not_saved(e));
     }
