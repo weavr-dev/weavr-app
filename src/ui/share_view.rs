@@ -6,6 +6,7 @@ use gpui::{Context, Div, FontWeight, SharedString, Stateful, Window, div, prelud
 use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
 use weavr_app_model::time::from_iso;
 use weavr_client::{Held, Request, ShareWhat};
+use weavr_types::Capability;
 
 use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
@@ -276,7 +277,14 @@ impl Shell {
                 None if g.unlimited => t(cx, "share.without_end"),
                 None => t(cx, "questions.unknown"),
             };
-            let may = t(cx, if may_ask(g) { "share.may_ask" } else { "share.may_see" });
+            let may = match (g.allows(Capability::Control), g.allows(Capability::View)) {
+                (true, _) => "live.may_type",
+                (_, true) => "live.may_watch",
+                _ if may_ask(g) => "share.may_ask",
+                _ => "share.may_see",
+            };
+            let may = t(cx, may);
+            let came_of = self.came_of(&g.id, cx);
             let approves = self.look.approvals.get(&g.id).filter(|_| may_ask(g)).map(|mode| {
                 let kept = APPROVALS.iter().find(|(m, ..)| m == mode).map_or(APPROVALS[0].1, |(_, name, _)| name);
                 tf(cx, "share.approves", &[("what", &t(cx, kept))])
@@ -291,7 +299,8 @@ impl Shell {
                 .min_w_0()
                 .child(cut(format!("{who} · {what}")))
                 .child(small(cx).child(cut(format!("{may} · {until}"))))
-                .children(approves.map(|words| small(cx).child(cut(words))));
+                .children(approves.map(|words| small(cx).child(cut(words))))
+                .children(came_of.map(|words| small(cx).child(cut(words))));
             let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
             out.push(row.child(icon("shared", 14., c(t_.accent))).child(words).child(end));
         }

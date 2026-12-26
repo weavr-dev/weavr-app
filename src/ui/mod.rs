@@ -10,6 +10,7 @@ pub mod find_view;
 pub mod finished;
 pub mod frame;
 pub mod going_on;
+pub mod guests;
 pub mod keyboard;
 pub mod keys;
 pub mod layouts;
