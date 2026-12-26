@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use weavr_app_model::design::Design;
 use weavr_app_model::gallery;
 use weavr_app_model::mods::{Manifest, Permissions, Side, Source, Wrong, id_is_good, script_is_good};
+use weavr_app_model::unseen::Deeds;
 use weavr_app_mods::Script;
 
 use crate::program::version;
@@ -48,6 +49,8 @@ pub struct Decided {
     pub design: Option<String>,
     /// Where each design was brought in from. Up to version 1.0.7 this was not noted.
     pub designs: BTreeMap<String, Came>,
+    /// Every mod asks before it acts, whatever was allowed for it.
+    pub always_ask: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -198,6 +201,23 @@ impl Store {
 
     fn data_file(&self, id: &str) -> PathBuf {
         self.root.join("mods-data").join(format!("{id}.json"))
+    }
+
+    fn deeds_file(&self) -> PathBuf {
+        self.root.join("mods-did.json")
+    }
+
+    /// What mods did without asking, and on being asked (`mods-3` 3.5).
+    pub fn deeds(&self, now_ms: i64) -> Deeds {
+        match std::fs::read_to_string(self.deeds_file()) {
+            Ok(text) => Deeds::read(&text, now_ms),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Deeds::default(),
+            Err(_) => Deeds::untold(now_ms),
+        }
+    }
+
+    pub fn note(&self, deeds: &Deeds) -> std::io::Result<()> {
+        write_whole(&self.deeds_file(), &serde_json::to_string(deeds)?)
     }
 
     pub fn decided(&self) -> Decided {

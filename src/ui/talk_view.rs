@@ -499,9 +499,10 @@ impl Shell {
 }
 
 /// A line with the name of a day.
-fn draw_day(which: i64, cx: &gpui::App) -> Div {
+/// What a day is called, by its number.
+pub fn day_words(which: i64, cx: &gpui::App) -> SharedString {
     let today = local(now_ms()).div_euclid(DAY);
-    let name = match day(which, today) {
+    match day(which, today) {
         Day::Today => t(cx, "talk.today"),
         Day::Yesterday => t(cx, "talk.yesterday"),
         Day::On { day, month, year } => {
@@ -511,7 +512,11 @@ fn draw_day(which: i64, cx: &gpui::App) -> Div {
             let key = if year.is_empty() { "talk.day" } else { "talk.day_of_year" };
             tf(cx, key, &[("day", &day.to_string()), ("month", month), ("year", &year)])
         }
-    };
+    }
+}
+
+fn draw_day(which: i64, cx: &gpui::App) -> Div {
+    let name = day_words(which, cx);
     let side = || line(cx).flex_1();
     let words = super::parts::read(small(cx).flex_none(), name.clone()).child(wrap(name));
     div().flex_none().flex().items_center().gap(u(10.)).pt(u(10.)).pb(u(4.)).child(side()).child(words).child(side())

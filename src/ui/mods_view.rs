@@ -26,6 +26,8 @@ const GUIDE: &str = "https://github.com/weavr-dev/weavr-app/blob/main/docs/mods.
 pub struct Chosen {
     pub id: String,
     fields: HashMap<String, Entity<Field>>,
+    /// The whole list of what it did, and not only its beginning.
+    pub all_deeds: bool,
 }
 
 pub fn lang(cx: &gpui::App) -> Lang {
@@ -66,7 +68,7 @@ impl Shell {
         self.mods.browsing = false;
         self.mods.pages.clear();
         let Some(manifest) = id.and_then(|id| self.mods.get(id)?.manifest()).cloned() else {
-            self.mods.chosen = id.map(|id| Chosen { id: id.to_owned(), fields: HashMap::new() });
+            self.mods.chosen = id.map(|id| Chosen { id: id.to_owned(), fields: HashMap::new(), all_deeds: false });
             return cx.notify();
         };
         let values = manifest.values(&self.mods.kept(&manifest.id).settings);
@@ -83,7 +85,7 @@ impl Shell {
             .detach();
             fields.insert(one.id.clone(), field);
         }
-        self.mods.chosen = Some(Chosen { id: manifest.id, fields });
+        self.mods.chosen = Some(Chosen { id: manifest.id, fields, all_deeds: false });
         cx.notify();
     }
 
@@ -116,6 +118,7 @@ impl Shell {
         div()
             .child(heading(t(cx, "mods.mods")))
             .children(self.draw_yours(cx))
+            .children(self.draw_unseen_switch(cx))
             .child(heading(t(cx, "mods.themes")))
             .children(self.draw_designs(cx))
             .child(heading(t(cx, "mods.write")))
@@ -244,6 +247,15 @@ impl Shell {
         self.mods.all.iter().map(|m| self.draw_mod(m, cx)).collect()
     }
 
+    /// One switch over all of them, where there is something to switch.
+    fn draw_unseen_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.mods.all.iter().filter_map(Mod::manifest).find(|manifest| manifest.permissions.send)?;
+        let on = !self.mods.decided.always_ask;
+        let all = switch("mods unseen", on, t(cx, "mods.unseen_all"), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.turn_unseen(!on, cx)));
+        Some(setting_said(t(cx, "mods.unseen_all"), t(cx, "mods.unseen_all_hint"), all, cx))
+    }
+
     fn draw_mod(&self, m: &Mod, cx: &mut Context<Self>) -> Div {
         let id = m.id().to_owned();
         let open = self.mods.chosen.as_ref().is_some_and(|chosen| chosen.id == id);
@@ -344,6 +356,7 @@ impl Shell {
                 out = out.child(setting_said(t(cx, "mods.unasked"), t(cx, "mods.unasked_hint"), unasked, cx));
             }
         }
+        let deeds = self.draw_deeds(&id, cx);
         let trouble = m.trouble().map(|why| {
             let words = small(cx).mt(u(8.)).text_color(c(t_.danger)).font(mono_font(false, false, cx));
             words.child(wrap(why))
@@ -367,7 +380,7 @@ impl Shell {
         let remove = button("mod remove", t(cx, "mods.remove"), Kind::Danger, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.ask_removal(&id, window, cx)));
         let ways = div().mt(u(10.)).flex().flex_wrap().gap(u(8.)).children(again).child(folder).child(remove);
-        out.children(trouble).children(said).children(from).child(ways)
+        out.children(deeds).children(trouble).children(said).children(from).child(ways)
     }
 
     // ---- what a mod may do ----

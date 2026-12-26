@@ -20,11 +20,11 @@ use weavr_types::workspace_key;
 
 use super::field::{Field, FieldEvent};
 use super::mods_choice::Choosing;
+use super::mods_unseen::{Line, Unseen};
 use super::overlay::{Overlay, Page};
 use super::palette::Act;
-use super::shell::{Shell, in_front, notify_if_seen};
+use super::shell::{Shell, in_front, notify_if_seen, now_ms};
 use super::style::{Style, t, tf, theme};
-use crate::link::{Attachment, Send};
 use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
 use crate::mods::outside;
 use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
@@ -33,15 +33,8 @@ use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
 const LOOK: Duration = Duration::from_secs(1);
 /// So long after a press a mod may do what needs one.
 const PRESSED: Duration = Duration::from_secs(3);
-/// So long a line waits for the agent.
-const WAITS: Duration = Duration::from_secs(600);
-/// Nobody typed in the terminal for so long: a line does not get between their words.
-const UNTOUCHED: Duration = Duration::from_secs(20);
 const BETWEEN_NOTICES: Duration = Duration::from_secs(3);
-/// A view of its own needs so long to be there, and one that did not come is tried again after so long.
-const TO_ATTACH: Duration = Duration::from_millis(500);
-const AGAIN: Duration = Duration::from_secs(1);
-/// Requests and programs of one mod at the same time, and lines that wait.
+/// Requests and programs of one mod at the same time.
 const AT_ONCE: usize = 8;
 /// What a mod wrote for its author.
 const LINES_KEPT: usize = 60;
@@ -139,24 +132,6 @@ impl Mod {
     }
 }
 
-/// A line that a mod wants to give to an agent.
-pub struct Line {
-    /// Its own number.
-    n: u64,
-    pub of: String,
-    run: u64,
-    call: u32,
-    pub terminal: String,
-    pub line: String,
-    since: Instant,
-    /// The person said yes, now or for all lines of this mod.
-    pub agreed: bool,
-    /// A view of its own is on its way to the terminal, for no pane shows it.
-    attaching: bool,
-    /// It is the message of a teammate that the person gave to an agent, and of no mod.
-    pub message: Option<String>,
-}
-
 /// A copy that is here, and what is to take its place.
 #[derive(Clone)]
 pub struct Replacing {
@@ -174,8 +149,7 @@ pub struct Mods {
     pub designs: Vec<Found<Design>>,
     /// Lines for agents, the oldest first.
     pub lines: Vec<Line>,
-    /// How many lines there were so far.
-    lines_so_far: u64,
+    pub unseen: Unseen,
     /// The open list of a choice.
     pub choosing: Option<Choosing>,
     /// The field for the place something is brought in from, while its page was seen.
@@ -219,31 +193,6 @@ impl Mods {
 
     pub fn kept(&self, id: &str) -> Kept {
         self.decided.mods.get(id).cloned().unwrap_or_default()
-    }
-
-    /// A line that waits for its owner's word, as if the mod had asked: for the test of the windows.
-    pub fn ask_for_a_test(&mut self, id: &str, terminal: &str, line: &str) {
-        let (of, terminal, line) = (id.to_owned(), terminal.to_owned(), line.to_owned());
-        self.put(of, (0, 0), terminal, line, false, None);
-    }
-
-    /// A teammate's message on its way to an agent: its owner pressed.
-    pub fn give(&mut self, message: &str, terminal: &str, line: String) {
-        self.put(String::new(), (0, 0), terminal.to_owned(), line, true, Some(message.to_owned()));
-    }
-
-    fn put(
-        &mut self,
-        of: String,
-        (run, call): (u64, u32),
-        terminal: String,
-        line: String,
-        agreed: bool,
-        message: Option<String>,
-    ) {
-        self.lines_so_far += 1;
-        let (n, since) = (self.lines_so_far, Instant::now());
-        self.lines.push(Line { n, of, run, call, terminal, line, since, agreed, attaching: false, message });
     }
 
     /// The design that is chosen and can be used.
@@ -299,15 +248,6 @@ fn fields_of<'a>(part: &'a Part, into: &mut Vec<&'a FieldPart>) {
     }
 }
 
-async fn write(line: String, way: &Attachment, timer: &gpui::BackgroundExecutor) {
-    let bracketed = way.screen.parser().screen().bracketed_paste();
-    let text = if bracketed { format!("\x1b[200~{line}\x1b[201~") } else { line };
-    let _ = way.send.send(Send::Input(text.into_bytes()));
-    // An agent takes an Enter that comes with the text for a part of it.
-    timer.timer(Duration::from_millis(200)).await;
-    let _ = way.send.send(Send::Input(b"\r".to_vec()));
-}
-
 impl Shell {
     // ---- the folders ----
 
@@ -316,6 +256,7 @@ impl Shell {
         let store = Store::new(root);
         let (tell, told) = unbounded_channel();
         self.mods.decided = store.decided();
+        self.mods.unseen.deeds = store.deeds(now_ms());
         self.mods.heard = Some(tell);
         self.mods.unheard = Some(told);
         self.mods.store = Some(store.clone());
@@ -481,6 +422,7 @@ impl Shell {
     pub fn remove_mod(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.turn_mod(id, false, window, cx);
         self.mods.decided.mods.remove(id);
+        self.mods.forget_deeds(id);
         self.keep_decisions(cx);
         let gone = self.mods.store.as_ref().map(|store| store.remove::<Manifest>(id));
         self.after_removal(gone, window, cx);
@@ -518,6 +460,8 @@ impl Shell {
     pub fn change_kept(&mut self, id: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Kept)) {
         change(self.kept_mut(id));
         self.keep_decisions(cx);
+        // One that waits may have to be shown from now on.
+        self.type_lines(cx);
     }
 
     /// Shows or hides its panel. One that is a window opens over the terminals.
@@ -680,6 +624,7 @@ impl Shell {
         }
         (kept.from, kept.print) = (from.to_owned(), print);
         if is_new {
+            self.mods.forget_deeds(id);
             if let Some(m) = self.mods.get_mut(id) {
                 m.end();
             }
@@ -851,7 +796,7 @@ impl Shell {
         }
     }
 
-    fn answer(&self, id: &str, run: u64, call: u32, result: Result<Value, String>) {
+    pub fn answer(&self, id: &str, run: u64, call: u32, result: Result<Value, String>) {
         if let Some(engine) = self.mods.get(id).and_then(|m| m.engine(run)) {
             engine.say(Say::Answer { call, result });
         }
@@ -994,141 +939,6 @@ impl Shell {
             cx.show_system_notification(SystemNotification { tag, title: text, body: body.into(), actions: Vec::new() });
         }
         Ok(())
-    }
-
-    // ---- lines for agents ----
-
-    fn take_line(
-        &mut self,
-        id: &str,
-        from: (u64, u32),
-        terminal: String,
-        line: String,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        match self.terminal(&terminal) {
-            None => return Err("there is no such terminal".to_owned()),
-            Some(t) if t.agent.is_none() => return Err("there is no agent in this terminal".to_owned()),
-            _ => {}
-        }
-        if self.mods.lines.iter().filter(|line| line.of == id).count() >= AT_ONCE {
-            return Err("too many lines wait already".to_owned());
-        }
-        let agreed = self.mods.kept(id).unasked;
-        self.mods.put(id.to_owned(), from, terminal, line, agreed, None);
-        self.type_lines(cx);
-        Ok(())
-    }
-
-    /// The line the person is asked about.
-    pub fn asked_line(&self) -> Option<&Line> {
-        self.mods.lines.iter().find(|line| !line.agreed && self.terminal(&line.terminal).is_some())
-    }
-
-    /// The answer of the person to that one.
-    pub fn answer_line(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let Some(at) = self.mods.lines.iter().position(|line| !line.agreed && self.terminal(&line.terminal).is_some()) else {
-            return;
-        };
-        if yes {
-            (self.mods.lines[at].agreed, self.mods.lines[at].since) = (true, Instant::now());
-            self.type_lines(cx);
-        } else {
-            let line = self.mods.lines.remove(at);
-            self.answer(&line.of, line.run, line.call, Err("the person said no".to_owned()));
-        }
-        cx.notify();
-    }
-
-    /// Types what was agreed to and whose agent is free now.
-    pub fn type_lines(&mut self, cx: &mut Context<Self>) {
-        let attaching = self.mods.lines.iter().filter(|line| line.attaching);
-        let mut busy: Vec<String> = attaching.map(|line| line.terminal.clone()).collect();
-        for mut line in std::mem::take(&mut self.mods.lines) {
-            let over = match self.terminal(&line.terminal) {
-                _ if line.attaching => None,
-                None => Some("the terminal is gone"),
-                Some(_) if line.since.elapsed() > WAITS => Some("the agent was not free in time"),
-                _ => None,
-            };
-            if let Some(why) = over {
-                self.tell_of_line(&line, Err(why), cx);
-                continue;
-            }
-            if !line.agreed || busy.contains(&line.terminal) || !self.is_free(&line.terminal, cx) {
-                self.mods.lines.push(line);
-                continue;
-            }
-            // One at a time: the agent works after the first.
-            busy.push(line.terminal.clone());
-            let view = self.views.get(&line.terminal).and_then(|(view, _)| view.read(cx).line());
-            if let Some((screen, send)) = view {
-                let (way, timer) = (Attachment { screen, send, dirty: unbounded_channel().1 }, cx.background_executor().clone());
-                let text = line.line.clone();
-                cx.background_executor().spawn(async move { write(text, &way, &timer).await }).detach();
-                self.tell_of_line(&line, Ok(()), cx);
-            } else {
-                line.attaching = true;
-                self.type_unseen(line.n, &line.terminal, cx);
-                self.mods.lines.push(line);
-            }
-        }
-    }
-
-    fn is_free(&self, terminal: &str, cx: &gpui::App) -> bool {
-        let rests = |mark| matches!(mark, None | Some(Mark::Done | Mark::Background));
-        self.terminal(terminal).is_some_and(|t| t.agent.is_some() && rests(t.mark))
-            && !self.views.get(terminal).is_some_and(|(view, _)| view.read(cx).typed_within(UNTOUCHED, cx))
-    }
-
-    /// Whoever gave the line learns what became of it.
-    fn tell_of_line(&mut self, line: &Line, went: Result<(), &str>, cx: &mut Context<Self>) {
-        match &line.message {
-            Some(message) => self.on_given(message, &line.terminal, went.is_ok(), cx),
-            None => self.answer(&line.of, line.run, line.call, went.map(|()| true.into()).map_err(str::to_owned)),
-        }
-    }
-
-    /// Into a terminal that no pane shows, through a view of its own. The line counts as gone once
-    /// that view is there, and is tried again if it did not come.
-    fn type_unseen(&self, n: u64, terminal: &str, cx: &mut Context<Self>) {
-        let mut way = self.link.attach(terminal);
-        // A view is attached once it told a size, and what it sends before that is lost. This size
-        // leaves the terminal the one it has.
-        let _ = way.send.send(Send::Resize(0, 0));
-        cx.spawn(async move |this, cx| {
-            let timer = cx.background_executor().clone();
-            timer.timer(TO_ATTACH).await;
-            // A view that could not be attached gives the same sign, but it has ended.
-            let is_there = way.dirty.try_recv().is_ok() && way.screen.end().is_none();
-            match this.update(cx, |this, cx| this.on_attached(n, is_there, cx)) {
-                Ok(Some(text)) => {
-                    write(text, &way, &timer).await;
-                    timer.timer(Duration::from_secs(1)).await;
-                }
-                Ok(None) => {
-                    drop(way);
-                    timer.timer(AGAIN).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.mods.lines.iter_mut().filter(|line| line.n == n).for_each(|line| line.attaching = false);
-                        this.type_lines(cx);
-                    });
-                }
-                Err(_) => {}
-            }
-        })
-        .detach();
-    }
-
-    /// The text to type now, if the line still waits and its agent is still free.
-    fn on_attached(&mut self, n: u64, is_there: bool, cx: &mut Context<Self>) -> Option<String> {
-        let at = self.mods.lines.iter().position(|line| line.n == n)?;
-        if !is_there || !self.is_free(&self.mods.lines[at].terminal, cx) {
-            return None;
-        }
-        let line = self.mods.lines.remove(at);
-        self.tell_of_line(&line, Ok(()), cx);
-        Some(line.line)
     }
 
     /// What the mods that run add to the command list.
