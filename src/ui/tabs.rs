@@ -32,8 +32,9 @@ const ICON: f32 = 25.;
 const COVERED: f32 = 13.;
 /// Beside the button for hidden tabs the row fades out over this length.
 const FADE: f32 = 16.;
-/// The ribbon at the top of a tab: what is beside it, its height, and the gap between its pieces.
-const BESIDE_RIBBON: f32 = 6.;
+/// A tab is this round at its top.
+const ROUND: f32 = 7.;
+/// The ribbon at the top of a tab: its height, and the gap between its pieces.
 const RIBBON: f32 = 3.;
 const APART: f32 = 4.;
 /// Its pieces take so long until they are where they were, and move so many times a second.
@@ -187,11 +188,11 @@ impl Shell {
         };
         let ribbon = ribbon.map(|(what, first, second, apart)| {
             let place = div().debug_selector(|| format!("ribbon {i} {what}")).absolute().top_0().h(u(RIBBON));
-            let place = place.left(u(BESIDE_RIBBON)).right(u(BESIDE_RIBBON));
+            let place = place.left_0().right_0();
             if what == "works" && !still {
                 let moves = div().debug_selector(|| format!("ribbon {i} moves")).size_full().overflow_hidden();
                 // Without the edges of the tab.
-                let wide = (width - BETWEEN - 2. * BESIDE_RIBBON) * scale - 2.;
+                let wide = (width - BETWEEN) * scale - 2.;
                 return place.child(moves.children(moving_ribbon(wide, [first, second], window)));
             }
             place
@@ -200,11 +201,17 @@ impl Shell {
                 .child(div().w(relative(0.58)).h_full().bg(c(first)))
                 .child(div().flex_1().h_full().bg(c(second)))
         });
+        let corners = ribbon.is_some().then(|| {
+            let (left, right) = (corner(Side::Left, window, cx), corner(Side::Right, window, cx));
+            let place = |name: &str| div().debug_selector(|| format!("corner {i} {name}")).absolute().top(px(-1.));
+            [place("left").left(px(-1.)).child(left), place("right").right(px(-1.)).child(right)]
+        });
         // As in the list on the left: of several panes the one with the focus.
         let terminal = panes::focused(tab).unwrap_or_default();
         let agent = self.terminal(terminal).and_then(|terminal| terminal.agent.as_deref());
         let program = div().flex_none().debug_selector(|| format!("icon {i} {}", agent.unwrap_or("terminal")));
         let face = div()
+            .debug_selector(|| format!("face {i}"))
             .relative()
             .flex_1()
             .min_w_0()
@@ -217,10 +224,11 @@ impl Shell {
             .border_1()
             .border_b_0()
             .border_color(c(if active { t_.border } else { t_.line }))
-            .rounded_t(u(7.))
+            .rounded_t(u(ROUND))
             .child(program.child(badge(terminal, agent, cx)))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .children(ribbon)
+            .children(corners.into_iter().flatten())
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
             .when((pointed || window.is_a11y_active()) && !renames, |d| {
                 d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))
@@ -302,6 +310,23 @@ impl Shell {
             [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
+}
+
+/// What a round corner of a tab leaves free, in the colour behind the tabs: it lies over the end of
+/// the ribbon, for the toolkit cuts off along straight lines only. The line around the tab is drawn
+/// after what is in it, so it covers the edge.
+fn corner(side: Side, window: &Window, cx: &gpui::App) -> Svg {
+    let dots = window.scale_factor();
+    let round = ROUND * Shell::scale(window) * dots;
+    // Up to the middle of that line.
+    let (long, half) = (round.ceil(), dots.round() / 2.);
+    let arc = round - half;
+    let turn = if side == Side::Left { String::new() } else { format!("translate({long} 0) scale(-1 1)") };
+    let free = format!("M0 0H{round}V{half}A{arc} {arc} 0 0 0 {half} {round}V{long}H0z");
+    let picture = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{long}" height="{long}"><path transform="{turn}" d="{free}"/></svg>"#
+    );
+    svg().data(picture.as_bytes()).size(px(long / dots)).text_color(c(theme(cx).base))
 }
 
 /// The pieces of a ribbon `wide` pixels wide on their way to the right, one picture for each colour.
