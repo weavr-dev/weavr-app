@@ -90,9 +90,23 @@ pub enum Send {
     Resize(u16, u16),
 }
 
+pub type Parser = vt100::Parser<Fallen>;
+
+/// Counts the rows that fall off the top of a history.
+#[derive(Default)]
+pub struct Fallen(Arc<AtomicUsize>);
+
+impl vt100::Callbacks for Fallen {
+    fn on_scroll(&mut self, _: vt100::capture::RowContents<'_>, alternate_screen: bool) {
+        if !alternate_screen {
+            self.0.fetch_add(1, Relaxed);
+        }
+    }
+}
+
 /// A terminal's screen, written by the runtime and read by the interface.
 pub struct Screen {
-    parser: Mutex<vt100::Parser>,
+    parser: Mutex<Parser>,
     /// A repaint was asked for and has not been drawn: much output asks only once a frame.
     asked: AtomicBool,
     /// The service cut the view, or the program ended.
@@ -101,8 +115,8 @@ pub struct Screen {
     followed: AtomicBool,
     /// The view stays where it is, also at the end.
     held: AtomicBool,
-    /// Rows that fell off the top of the history while it was followed.
-    gone: AtomicUsize,
+    /// Rows that fell off the top of the history.
+    gone: Arc<AtomicUsize>,
     /// Another number whenever its text may be another.
     version: AtomicUsize,
     /// Whether the conversation of the agent that ended here goes on, once the service said so.
@@ -119,13 +133,18 @@ pub enum End {
 
 impl Screen {
     pub fn new() -> Arc<Screen> {
+        Screen::sized(80, 24, HISTORY)
+    }
+
+    pub fn sized(cols: u16, rows: u16, history: usize) -> Arc<Screen> {
+        let gone = Arc::<AtomicUsize>::default();
         Arc::new(Screen {
-            parser: Mutex::new(vt100::Parser::new(cells(24), cells(80), HISTORY)),
+            parser: Mutex::new(Parser::new_with_callbacks(cells(rows), cells(cols), history, Fallen(gone.clone()))),
             asked: AtomicBool::new(false),
             ended: Mutex::new(None),
             followed: AtomicBool::new(false),
             held: AtomicBool::new(false),
-            gone: AtomicUsize::new(0),
+            gone,
             version: AtomicUsize::new(0),
             continues: Mutex::new(None),
             lost: AtomicBool::new(false),
@@ -138,7 +157,7 @@ impl Screen {
         self.lost.load(Relaxed)
     }
 
-    pub fn parser(&self) -> MutexGuard<'_, vt100::Parser> {
+    pub fn parser(&self) -> MutexGuard<'_, Parser> {
         self.parser.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -152,6 +171,7 @@ impl Screen {
         self.held.store(on, Relaxed);
     }
 
+    /// How many rows fell off the top of the history up to now, so the number of its oldest one.
     pub fn gone(&self) -> usize {
         self.gone.load(Relaxed)
     }
@@ -169,26 +189,27 @@ impl Screen {
     pub fn feed(&self, bytes: &[u8]) {
         let mut parser = self.parser();
         self.changed();
-        if !self.followed.load(Relaxed) {
-            return parser.process(bytes);
-        }
-        let screen = parser.screen_mut();
-        let (before, up) = (screen.scrollback_len(), screen.scrollback());
-        let program = screen.alternate_screen();
-        // A full history does not grow, but a view one line up counts the lines that pass.
-        let count = before > 0 && before + bytes.len() >= screen.scrollback_capacity();
-        if count {
-            screen.set_scrollback(1);
-        }
+        let screen = parser.screen();
+        let (program, up) = (screen.alternate_screen(), screen.scrollback());
+        let before = self.gone() + screen.scrollback_len();
         parser.process(bytes);
         let screen = parser.screen_mut();
+        let followed = self.followed.load(Relaxed);
         if screen.alternate_screen() != program {
             // Another screen, with a history of its own.
-            return screen.set_scrollback(0);
+            return if followed {
+                screen.set_scrollback(0)
+            };
         }
-        let after = screen.scrollback_len();
-        let moved = if count { screen.scrollback().saturating_sub(1) } else { after.saturating_sub(before) };
-        self.gone.fetch_add((before + moved).saturating_sub(after), Relaxed);
+        let after = self.gone() + screen.scrollback_len();
+        if after < before && !program {
+            // The terminal was reset, and nobody heard of the rows.
+            self.gone.fetch_add(before - after, Relaxed);
+        }
+        if !followed {
+            return;
+        }
+        let moved = after.saturating_sub(before);
         let at_the_end = up == 0 && !self.held.load(Relaxed);
         screen.set_scrollback(if at_the_end { 0 } else { up + moved });
     }
@@ -730,7 +751,7 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
                 screen.redraw(&bytes);
             }
             AttachEvent::Output(bytes) => screen.feed(&bytes),
-            AttachEvent::Resized { cols, rows, .. } => screen.parser().screen_mut().set_size(cells(rows), cells(cols)),
+            AttachEvent::Resized { cols, rows, .. } => screen.parser().set_size(cells(rows), cells(cols)),
             AttachEvent::Ended { exit_code, continues } => {
                 *screen.continues.lock().unwrap_or_else(PoisonError::into_inner) = continues;
                 break End::Exited(exit_code);

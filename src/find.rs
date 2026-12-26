@@ -324,8 +324,7 @@ mod tests {
 
     /// A terminal that printed a hundred lines, every tenth an `Error`, and a search in it.
     fn searched(wanted: &str) -> (std::sync::Arc<Screen>, Find) {
-        let screen = Screen::new();
-        *screen.parser() = parser(80, 22, 200);
+        let screen = Screen::sized(80, 22, 200);
         screen.feed(
             (0..100).map(|i| format!("{} {i}\r\n", if i % 10 == 0 { "Error" } else { "line" })).collect::<String>().as_bytes(),
         );

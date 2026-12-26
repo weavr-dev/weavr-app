@@ -193,7 +193,7 @@ impl TerminalView {
         }
     }
 
-    pub fn screen(&self) -> std::sync::MutexGuard<'_, vt100::Parser> {
+    pub fn screen(&self) -> std::sync::MutexGuard<'_, crate::link::Parser> {
         self.screen.parser()
     }
 
@@ -605,7 +605,7 @@ impl TerminalView {
             self.grid = (cols, rows);
             self.selection = None;
             if self.end().is_none() {
-                self.screen.parser().screen_mut().set_size(cells(rows), cells(cols));
+                self.screen.parser().set_size(cells(rows), cells(cols));
                 let _ = self.send.send(Send::Resize(cols, rows));
             }
         }
