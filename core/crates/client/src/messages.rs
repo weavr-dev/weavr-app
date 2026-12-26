@@ -39,7 +39,16 @@ pub const PROTOCOL: u32 = 1;
 /// 9: `unseen` in [`Request::OpenWorkspace`].
 ///
 /// 10: [`Request::Talk`], [`Request::TalkSend`], [`Request::TalkRead`].
-pub const CONTRACT: u32 = 10;
+///
+/// 11: [`Response::SharedLive`] to a [`Request::Grant`] of a live terminal.
+///
+/// 12: `watching` in a [`RemoteStatus`]. A window sends [`Request::ShowsSign`] only to a service
+/// that says who watches: without it the window would stand for a sign that it cannot show.
+///
+/// 13: `shared` in a [`RemoteStatus`].
+///
+/// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
+pub const CONTRACT: u32 = 14;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,9 +316,6 @@ pub enum Request {
     /// window counts until the connection ends, which anything else said on it does too. An
     /// interface keeps another one for its requests, and says it again to a service that started
     /// anew. A person's: a program started from a session is told so and does not count.
-    ///
-    /// No surface relies on it yet, so [`CONTRACT`] stays: whoever is refused, also with
-    /// `unsupported_request` by a service from before it, does not count.
     ShowsSign,
     /// What is known about newer versions of Weavr (`update-1`); [`Response::Update`], as for
     /// the two below. `look`: asks weavr.dev now, and installs nothing.
@@ -412,6 +418,9 @@ pub enum Request {
     TeamRemove {
         team: String,
         member: String,
+        /// Whose sharings end here at once; without it those of everybody on the team.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
     },
     TeamLeave {
         team: String,
@@ -716,6 +725,14 @@ pub enum Response {
         offer: u64,
         expires_in_secs: u32,
     },
+    /// A terminal is shared live with one person (`remote-2`).
+    SharedLive {
+        /// As [`Request::Grant`] is answered for the other capabilities.
+        grant: serde_json::Value,
+        /// For that person's browser, once. The owner tells it to them.
+        code: PairCode,
+        expires_in_secs: u32,
+    },
     /// Remote access was turned off; every browser is cut.
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
@@ -885,6 +902,61 @@ pub struct RemoteStatus {
     /// ring then.
     #[serde(default)]
     pub last_arrival: i64,
+    /// Teammates who are connected to a terminal that is shared live (`remote-2` R-7), each
+    /// sharing once: who may type first, then the longest connected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watching: Vec<RemoteWatching>,
+    /// Every terminal of this computer that is shared live, whether somebody is there or not, and
+    /// for a minute also one whose sharing ended; the one that was shared first comes first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<RemoteShared>,
+}
+
+/// One live sharing, and what came of it so far (`remote-2` R-7): a short visit counts as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteShared {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    /// Whether the teammate may type.
+    pub types: bool,
+    /// When it was shared.
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
+    /// What came of its code.
+    pub code: PairState,
+    /// When the code was used. From then on that browser may come back without one.
+    pub used_at_ms: Option<i64>,
+    /// How often the teammate came; a higher number than before rings. Who was away for less
+    /// than a minute did not come anew.
+    pub visits: u32,
+    /// Whether they are connected now.
+    pub here: bool,
+    /// When they were connected last.
+    pub last_here_ms: Option<i64>,
+    /// Whether they typed there.
+    pub typed: bool,
+    /// The sign names them: they are connected, or were until a moment ago.
+    pub on_sign: bool,
+    /// The sharing is over.
+    pub ended: bool,
+}
+
+/// A teammate who sees one terminal of this computer now, and may type in it if it was shared so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWatching {
+    pub grant_id: String,
+    pub login: String,
+    pub session_id: String,
+    /// The terminal's name now.
+    pub alias: String,
+    pub types: bool,
+    pub since_ms: i64,
+    /// When it ends by itself, in UTC as in a grant.
+    pub expires_at: String,
 }
 
 /// A browser that is connected now.

@@ -13,7 +13,7 @@ use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::tree::Row;
-use weavr_client::{Request, SessionView};
+use weavr_client::{PairState, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView};
 use weavr_types::{Child, Continues, Kind, SessionState, Work};
 
 /// What a screen reader knows of the window now.
@@ -74,6 +74,55 @@ fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
     assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
     assert!(said.has(&["tests", "ended"]), "{}", said.all());
     assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+/// R-7, R-16: who comes to a terminal, and that one is shared, is said wherever the keyboard is; and
+/// a button that ends it says which one.
+#[gpui::test]
+fn r_7_a_teammate_at_a_terminal_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.look.remote = Some(RemoteStatus::default());
+    fake.show(cx);
+    let watching = RemoteWatching {
+        grant_id: "grt_1".into(),
+        login: "deniz".into(),
+        session_id: id(1),
+        alias: "api".into(),
+        types: true,
+        since_ms: 1,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+    };
+    let shared = RemoteShared {
+        grant_id: "grt_2".into(),
+        login: "elif".into(),
+        session_id: id(2),
+        alias: "tests".into(),
+        types: false,
+        since_ms: 1,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+        code: PairState::Waiting { expires_in_secs: 290 },
+        used_at_ms: None,
+        visits: 0,
+        here: false,
+        last_here_ms: None,
+        typed: false,
+        on_sign: false,
+        ended: false,
+    };
+    let shared = vec![shared];
+    fake.look.remote = Some(RemoteStatus { watching: vec![watching], shared, ..RemoteStatus::default() });
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    let told = |words: &str| said.nodes().any(|n| n["aria"]["role"] == "Status" && Said::label(n).starts_with(words));
+    assert!(told("@deniz can type in api"), "{}", said.all());
+    assert!(told("Shared live from this computer: @elif may watch tests"), "{}", said.all());
+    assert!(said.has(&["End sharing: tests (@elif)"]), "{}", said.all());
+    assert_eq!(said.node("guests-sign").as_deref(), Some("@deniz can type in api"));
+    let sign = cx.debug_bounds("guests sign").unwrap().center();
+    cx.simulate_click(sign, Default::default());
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Connected to your terminals", "@deniz can type in api"]), "{}", said.all());
+    assert!(said.has(&["End sharing: api (@deniz)"]), "{}", said.all());
 }
 
 /// The icon is never the only thing that says it.

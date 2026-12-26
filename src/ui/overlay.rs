@@ -574,6 +574,14 @@ impl Shell {
         }
         let m = ev.keystroke.modifiers;
         let plain = !m.control && !m.alt && !m.platform;
+        let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
+        let command = command_for(&chord, self.settings.f1);
+        if plain && command.is_none() && self.has_visits_open() {
+            if self.visits_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if plain && ev.keystroke.key == "enter" && !ev.is_held && self.enter_in_mod(window, cx) {
             return cx.stop_propagation();
         }
@@ -613,8 +621,7 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        let chord = Chord { key: &ev.keystroke.key, ctrl: m.control, shift: m.shift, alt: m.alt };
-        let Some(command) = command_for(&chord, self.settings.f1) else { return };
+        let Some(command) = command else { return };
         // While something is typed into a field these belong to it.
         if (self.overlay.is_some() || self.in_a_mod_field(window, cx)) && matches!(command, Command::Copy | Command::Paste) {
             return;
@@ -645,7 +652,7 @@ impl Shell {
     }
 
     /// Tab. What lies behind an open window is passed over: nobody sees it.
-    fn move_on(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn move_on(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let from = window.focused(cx);
         let mut first = None;
         loop {
@@ -655,7 +662,8 @@ impl Shell {
                 window.focus_next(cx)
             }
             let now = window.focused(cx);
-            if self.overlay.is_none() || self.over.contains_focused(window, cx) {
+            let within = self.within_visits().or(self.overlay.as_ref().map(|_| &self.over));
+            if within.is_none_or(|within| within.contains_focused(window, cx)) {
                 return;
             }
             // Once around, and nothing in the window can have it.

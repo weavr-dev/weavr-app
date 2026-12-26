@@ -218,6 +218,8 @@ pub struct Shell {
     pub keyboard: Keyboard,
     pub mods: super::mods::Mods,
     pub talks: super::talk::Talks,
+    /// Teammates at terminals of this computer.
+    pub visits: super::guests::Visits,
 }
 
 pub fn now_ms() -> i64 {
@@ -257,6 +259,10 @@ const REFUSALS: &[(&str, &str)] = &[
     ("empty_message", "refused.message_empty"),
     ("message_too_long", "refused.message_long"),
     ("server_too_old", "refused.server_old"),
+    ("shared_to_type", "refused.shared_to_type"),
+    // Before the shorter one: the first that fits counts.
+    ("share_ended_here_only", "refused.sharing_over_only"),
+    ("share_ended_here", "refused.sharing_over"),
     ("not_waiting", "refused.question_over"),
     ("no_draft", "refused.question_over"),
     ("gone", "refused.question_over"),
@@ -355,6 +361,7 @@ impl Shell {
         cx.observe_window_bounds(window, |this, window, cx| this.keep_place(window, cx)).detach();
         // What had the keyboard went away, a card with its button for example.
         cx.on_focus_lost(window, |this, window, cx| match this.overlay {
+            _ if this.keep_keyboard_in_visits(window, cx) => {}
             Some(_) if this.over_the_terminals().is_some() => window.focus(&this.panel.clone(), cx),
             // The name that was being changed went away.
             Some(_) => this.close_overlay(window, cx),
@@ -444,6 +451,7 @@ impl Shell {
             keyboard: Keyboard::default(),
             mods: Default::default(),
             talks,
+            visits: Default::default(),
         }
     }
 
@@ -486,6 +494,7 @@ impl Shell {
                 }
             }
         }
+        self.leave_empty_visits(window, cx);
         // A hidden window draws no frames.
         self.watch_finished(window, cx);
         notify_if_seen(window, cx);
@@ -552,6 +561,7 @@ impl Shell {
             self.done = done;
             self.save_settings(cx);
         }
+        self.on_visits(window, cx);
         self.on_questions(window, cx);
         self.on_answers(window, cx);
         self.on_talk(window, cx);
@@ -730,6 +740,7 @@ impl Shell {
     /// A Windows notification was clicked.
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
+        self.close_visits(window, cx);
         // What a mod told is about nothing that could be opened.
         if tag.starts_with("mod:") {
             return;
@@ -882,6 +893,11 @@ impl Shell {
         self.messages.retain(|m| about.is_none() || m.about != about);
         let time = if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN };
         self.show_message(Message { id: 0, text, about, offer: None, failure }, time, cx);
+    }
+
+    /// Something to read for so long, about nothing that a click could go to.
+    pub fn say_for(&mut self, text: SharedString, time: Duration, cx: &mut Context<Self>) {
+        self.show_message(Message { id: 0, text, about: None, offer: None, failure: false }, time, cx);
     }
 
     /// A message that does something when it is clicked.
@@ -1250,6 +1266,9 @@ impl Shell {
     }
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.go_to_begun(window, cx) {
+            return;
+        }
         let candidate = |t: &Terminal| {
             let waiting = t.mark == Some(Mark::Waiting);
             (waiting || t.mark == Some(Mark::Done)).then(|| Candidate { id: t.id.clone(), waiting, since: t.since })
@@ -1609,7 +1628,10 @@ impl Shell {
             _ if command == Command::TakeBack => self.can_take_back(),
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
-            Needs::Nothing => command != Command::CutBrowsers || self.remote().is_some_and(|r| r.on),
+            Needs::Nothing if command == Command::CutBrowsers => {
+                self.remote().is_some_and(|r| r.on) || !self.guests().is_empty() || self.begun_sharing().is_some()
+            }
+            Needs::Nothing => true,
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
@@ -1625,9 +1647,14 @@ impl Shell {
     }
 
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        // One gesture, whatever is open and whoever is there.
+        if command == Command::CutBrowsers {
+            return self.cut_everybody(window, cx);
+        }
         if !self.possible(command) {
             return;
         }
+        self.close_visits(window, cx);
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }
@@ -1697,7 +1724,6 @@ impl Shell {
             Command::OpenProject => self.open_project_field(window, cx),
             Command::Questions => self.open_questions(None, window, cx),
             Command::Team => self.open_team(None, window, cx),
-            Command::CutBrowsers => self.cut_browsers(window, cx),
             Command::Settings => self.open_settings(window, cx),
             Command::LargerText => self.grow_text(1, cx),
             Command::SmallerText => self.grow_text(-1, cx),
