@@ -22,9 +22,11 @@ use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::pasting::Lines;
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
+use weavr_app::ui::stops::go_to;
 use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
 use weavr_app_model::calls::Start;
+use weavr_app_model::gallery::Entry;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
@@ -1100,6 +1102,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
         }
         shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
     }
+    look_at_a_readme(room, shell, home, &entries[3], cx);
     // Today's list says less.
     let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
     let one = list[0].clone();
@@ -1109,6 +1112,81 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
     room.look("a page of today", cx);
     shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
     go(false, cx);
+}
+
+/// A README that tries to leave its box: nothing of it does, and no part lies on another.
+fn look_at_a_readme(room: &mut Room, shell: &Entity<Shell>, home: &std::path::Path, entry: &Entry, cx: &mut VisualTestContext) {
+    let text = |words: &str| json!([{"s": words}]);
+    let p = |words: &str| json!({"t": "p", "text": text(words)});
+    let unbroken = "unbroken".repeat(60);
+    let address = format!("https://example.com/{}", "a".repeat(280));
+    let row = |sign: &str, cells: usize| (0..cells).map(|n| text(&format!("{sign}{n} longwordinacell"))).collect::<Vec<_>>();
+    let deep = |inside: Value| json!({"t": "list", "start": 999_999, "items": [[{"t": "quote", "blocks": [{"t": "list", "items": [[inside]]}]}]]});
+    let picture = |n: usize| json!({"t": "picture", "name": format!("p{n}"), "alt": format!("A picture {n} {unbroken}")});
+    let blocks = json!([
+        {"t": "h", "level": 2, "text": text(&format!("H{unbroken}"))}, p(&unbroken), p("ملاحظات المتجر"), p("Z\u{351}\u{352}\u{353}\u{354}algo"),
+        {"t": "p", "text": [{"s": "Press "}, {"s": "here", "to": address, "b": true, "i": true}, {"s": unbroken, "c": true}]},
+        {"t": "code", "code": format!("let a;\n{unbroken}")}, deep(p(&format!("deep {unbroken}"))),
+        {"t": "table", "head": row("h", 4), "rows": [row("a", 4), row("b", 1)]}, {"t": "table", "head": row("k", 12), "rows": [row("c", 12)]},
+        picture(0), picture(1), picture(2), {"t": "rule"}, p("The very end"),
+    ]);
+    let sizes = [(4000, 1000), (4000, 1), (1, 4000)].into_iter().enumerate();
+    let named = |(n, (width, height)): (usize, (u32, u32))| {
+        (format!("p{n}"), json!({"large": format!("picture-{}.png", n.to_string().repeat(64)), "width": width, "height": height}))
+    };
+    let pictures: serde_json::Map<String, Value> = sizes.map(named).collect();
+    let file =
+        json!({"format": 1, "entry": {"from": entry.from.words()}, "pictures": pictures, "readme": {"en": blocks}, "cut": true});
+    let place = home.join(entry.readme().unwrap());
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(&place, file.to_string()).unwrap();
+    shell.update_in(cx, |s, window, cx| s.open_entry(entry, window, cx));
+    room.look("the beginning of a README", cx);
+    cx.update(|window, cx| go_to("readme all".into(), window, cx));
+    cx.run_until_parked();
+    read_it(cx);
+    press(cx, "enter");
+    room.look("all of a README", cx);
+    let frame = cx.debug_bounds("readme").unwrap();
+    let press_here = format!("words Press here{unbroken}");
+    let order = [
+        format!("words H{unbroken}"),
+        format!("words {unbroken}"),
+        "words ملاحظات المتجر".into(),
+        press_here,
+        format!("link {address}"),
+        format!("words let a;\n{unbroken}"),
+        format!("words deep {unbroken}"),
+        "words h0 longwordinacell".into(),
+        "words b0 longwordinacell".into(),
+        "words c0 longwordinacell".into(),
+        "words c11 longwordinacell".into(),
+        "picture 0".into(),
+        "picture 1".into(),
+        "picture 2".into(),
+        "words The very end".into(),
+    ];
+    let mut below = frame.top();
+    for selector in order {
+        let least = if selector.starts_with("picture") { px(0.) } else { px(8.) };
+        match cx.debug_bounds(selector.clone().leak()) {
+            Some(b) if b.left() > frame.left() && b.right() < frame.right() && b.size.width >= least && b.top() >= below => {
+                below = b.bottom()
+            }
+            found => room.tell("a README", &format!("{selector:.60}: {found:?} in {frame:?}, below {below:?}")),
+        }
+    }
+    for n in 0..4 {
+        for sign in ["h", "a"] {
+            let selector: &'static str = format!("words {sign}{n} longwordinacell").leak();
+            match cx.debug_bounds(selector) {
+                Some(b) if b.right() < frame.right() && b.size.width >= px(8.) => {}
+                found => room.tell("a README", &format!("{selector}: {found:?} in {frame:?}")),
+            }
+        }
+    }
+    std::fs::remove_file(&place).unwrap();
+    shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
 }
 
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.

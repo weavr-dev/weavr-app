@@ -92,16 +92,24 @@ fn only_joins(c: char) -> bool {
     matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
 }
 
+/// A mark on top of the letter before it.
+pub(crate) fn on_top(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+/// A longer text of a stranger, with its lines.
+pub(crate) fn shown(text: &str) -> String {
+    let text = visible(&printable(text));
+    if text.chars().all(only_joins) { String::new() } else { text }
+}
+
 /// Without signs that take room or no room and show nothing, and with no more than three marks on
 /// top of one letter: more of them reach into the lines around it.
 fn visible(text: &str) -> String {
     let unseen = |c: char| {
         matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
             | '\u{200b}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
-    };
-    let on_top = |c: char| {
-        matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
-            | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
     };
     let mut marks = 0;
     let few = |c: &char| {

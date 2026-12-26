@@ -19,6 +19,7 @@ pub mod pictures;
 pub mod places;
 pub mod program_icon;
 pub mod questions;
+pub mod readme;
 pub mod round;
 pub mod search;
 pub mod settings;

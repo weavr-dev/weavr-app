@@ -32,6 +32,7 @@ pub mod parts;
 pub mod pasting;
 pub mod pins;
 pub mod questions_view;
+pub mod readme_view;
 pub mod restarting;
 pub mod rows;
 pub mod settings_view;

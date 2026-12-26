@@ -179,6 +179,10 @@ pub struct Mods {
     pub unreached: bool,
     /// The entries whose own pages are open, the one that is seen last.
     pub pages: Vec<gallery::Entry>,
+    /// The README of that one.
+    pub opened: Option<super::readme_view::Opened>,
+    /// How many pages were opened until now.
+    pub turns: u64,
     /// The field to look through the list, while its page was seen.
     pub search: Option<Entity<Field>>,
     /// How often its owner asked for more of the list than its first part.

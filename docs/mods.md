@@ -213,6 +213,12 @@ After a while it is on [weavr.dev](https://weavr.dev) and in the app, under **Se
 
 Shown are the `name` (up to 60 characters), the `about` (up to 400, as plain text) and the `version` from your file, what a mod may do, and from GitHub the name of your account, the repository, its stars, its licence and the day of the last change. The `author` in the file is not shown there: anybody can write any name.
 
+The page of an entry in the app also shows your `README.md`, below what the app says itself: first its beginning, as far as its first picture if that comes soon, and the rest when somebody asks for it. So put a picture of what people get near the top.
+
+- Shown are headings, lists, tables, quotes, code, links and pictures. A README with HTML in it is not shown.
+- Pictures are PNG files in your repository, up to 12 of them, each up to 1 MB and 4000 × 4000. The words you give a picture are read to people who cannot see it. Instead of any other picture its words are shown.
+- A long README ends after 400 paragraphs, list entries and the like, or 200 KB.
+
 **Nobody at Weavr has looked at an entry unless it says so,** and the app writes that on each one. Even where somebody has, it is no promise that it is safe. What protects people is that a mod is off until they have read what it may do.
 
 People install one commit, the one in the list. When you push another, they are offered it as a newer version, whatever `version` says, and nothing is replaced until they press. Their settings and what the mod kept stay. If it asks for more than before, it stops until they agree.
