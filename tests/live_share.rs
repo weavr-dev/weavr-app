@@ -68,7 +68,7 @@ fn open_with(may: &[May], fake: &mut Fake, shell: &Entity<Shell>, cx: &mut Visua
         cx.notify();
     });
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
 }
 
 fn grants(fake: &Fake) -> Vec<&Request> {
@@ -135,7 +135,7 @@ fn ac_12_the_window_offers_only_what_a_release_opens(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
     shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
-    read_it();
+    read_it(cx);
     choose(cx, "@deniz");
     assert!(there(cx, "choice only see it and its state"));
     for (may, choice) in [(May::Watch, "watch only"), (May::Type, "watch and type")] {
@@ -224,7 +224,7 @@ fn ac_4_what_a_note_covers_was_not_read(cx: &mut TestAppContext) {
         !fake.hold(|r| matches!(r, Request::Grant { .. }), cx).is_empty()
     };
     assert!(!shares(cx) && says(cx, read_on));
-    read_it();
+    read_it(cx);
     let note = cx.debug_bounds("begun").expect("the note is there").origin;
     cx.simulate_click(note + gpui::point(px(60.), px(14.)), Modifiers::default());
     assert!(!there(cx, "begun"));
@@ -414,7 +414,7 @@ fn the_code_is_not_lost_by_a_key_that_was_meant_for_something_else(cx: &mut Test
     assert!(says(cx, CODE));
     press(cx, "enter");
     assert_eq!(cx.read_from_clipboard(), None);
-    read_it();
+    read_it(cx);
     press(cx, "enter");
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(CODE), "the keyboard is on Copy");
     press(cx, "escape");
@@ -430,7 +430,7 @@ fn the_code_window_closes_by_its_cross(cx: &mut TestAppContext) {
         let title = cx.debug_bounds("words The code for @deniz").expect("no title");
         cx.simulate_click(gpui::point(title.right() + px(25.), title.center().y), Modifiers::default());
         assert_eq!(says(cx, CODE), !seen);
-        read_it();
+        read_it(cx);
     }
     cx.executor().advance_clock(Duration::from_secs(3));
     assert!(!says(cx, CODE), "it does not come again");
@@ -480,7 +480,7 @@ fn ac_15_a_window_does_not_warn_of_its_own_sharing(cx: &mut TestAppContext) {
         assert_eq!(there(cx, "button End sharing"), warns);
         assert_eq!(says(cx, CODE), !warns);
         if !warns {
-            read_it();
+            read_it(cx);
             press(cx, "escape");
             open(&mut fake, &shell, cx);
         }

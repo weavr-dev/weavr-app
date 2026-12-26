@@ -144,7 +144,7 @@ fn the_owner_can_answer_also_where_an_agent_could(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("button Send the answer").is_none());
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxAccept { .. })), 1);

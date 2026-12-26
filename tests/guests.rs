@@ -172,7 +172,7 @@ fn ac_6_the_menu_says_who_since_when_and_until_when_and_ends_it(cx: &mut TestApp
     // It has just come under the pointer: that click was meant for something else.
     press_on(cx, "button End sharing");
     assert_eq!(ended(&mut fake, cx).0, [""; 0]);
-    read_it();
+    read_it(cx);
     press_on(cx, "button End sharing");
     assert_eq!(ended(&mut fake, cx), (vec!["grt_1".into()], false));
     assert!(sees(cx, "words Sharing ended: api (@deniz)."));
@@ -183,7 +183,7 @@ fn ac_6_each_of_several_can_be_ended_and_the_own_browser_too(cx: &mut TestAppCon
     let (mut fake, shell, cx) = at_work_told(with_own(there(vec![deniz(true), elif()])), cx);
     press_on(cx, "guests sign");
     assert!(sees(cx, "words Chrome · Windows") && sees(cx, "words Disconnecting also turns remote access off."));
-    read_it();
+    read_it(cx);
     press_on(cx, "end grt_2");
     assert_eq!(ended(&mut fake, cx), (vec!["grt_2".into()], false));
     press_on(cx, "button Disconnect your browser");
@@ -209,7 +209,7 @@ fn ac_6_the_menu_takes_nothing_from_what_is_open(cx: &mut TestAppContext) {
         press(cx, "tab");
     }
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     press(cx, "enter");
     assert_eq!(ended(&mut fake, cx).0, ["grt_1"]);
     press(cx, "escape");
@@ -251,7 +251,7 @@ fn ac_6_the_sign_is_reached_with_the_keyboard(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(sees(cx, "guests menu") && !on_sign(cx));
     press(cx, "tab");
-    read_it();
+    read_it(cx);
     press(cx, "enter");
     assert_eq!(ended(&mut fake, cx).0, ["grt_1"]);
     press(cx, "escape");
@@ -307,7 +307,7 @@ fn ac_5_the_key_ends_every_sharing_that_stands(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work_told(known(vec![shared[1].clone()]), cx);
     let offered = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.possible(Command::CutBrowsers));
     assert!(offered(cx), "though nobody is there");
-    read_it();
+    read_it(cx);
     press_on(cx, "begun");
     assert!(!sees(cx, "begun"));
     told(&mut fake, RemoteStatus { watching: vec![deniz(false)], ..known(shared) }, cx);
@@ -349,7 +349,7 @@ fn ac_14_the_sign_names_who_has_just_gone(cx: &mut TestAppContext) {
     fake.asked.clear();
     press(cx, "ctrl-shift-k");
     assert_eq!(ended(&mut fake, cx).0, [""; 0]);
-    read_it();
+    read_it(cx);
     press_on(cx, "button Close");
     assert!(!sees(cx, "guests menu"));
 }
@@ -396,7 +396,7 @@ fn ac_15_a_window_says_that_a_terminal_is_shared_live(cx: &mut TestAppContext) {
         // It stays, however long nobody reads it.
         cx.executor().advance_clock(std::time::Duration::from_secs(60));
         assert!(sees(cx, "begun"));
-        read_it();
+        read_it(cx);
         press_on(cx, "end begun");
         assert_eq!(ended(&mut fake, cx).0, ["grt_1"]);
         assert!(!sees(cx, "begun"));
@@ -409,7 +409,7 @@ fn ac_15_a_click_beside_its_button_only_closes_the_note(cx: &mut TestAppContext)
     let beside = at(cx, "begun").unwrap().origin + gpui::point(px(6.), px(6.));
     cx.simulate_click(beside, Modifiers::default());
     assert!(sees(cx, "begun"), "nobody has read it yet");
-    read_it();
+    read_it(cx);
     cx.simulate_click(beside, Modifiers::default());
     assert_eq!(ended(&mut fake, cx).0, [""; 0]);
     assert!(!sees(cx, "begun"));
@@ -478,7 +478,7 @@ fn ac_15_the_note_covers_no_button_of_a_window(cx: &mut TestAppContext) {
     let (note, share, cancel) = (at(cx, "begun").unwrap(), at(cx, "button Share").unwrap(), at(cx, "button Cancel").unwrap());
     assert!(!note.intersects(&share) && !note.intersects(&cancel), "{note:?} {share:?} {cancel:?}");
     // The window had the keyboard, and has it still.
-    read_it();
+    read_it(cx);
     press_on(cx, "end begun");
     assert_eq!(ended(&mut fake, cx).0, ["grt_1"]);
     shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Share(_)))));

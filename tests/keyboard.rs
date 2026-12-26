@@ -489,7 +489,7 @@ fn a_held_enter_belongs_to_where_it_was_pressed(cx: &mut TestAppContext) {
     let hold = |fake: &mut Fake, cx: &mut VisualTestContext| {
         enter(cx, false);
         fake.run(cx);
-        read_it();
+        read_it(cx);
         for _ in 0..3 {
             enter(cx, true);
             fake.run(cx);

@@ -404,7 +404,7 @@ impl Shell {
             service: Service::Starting,
             look: Look::default(),
             watch: Watch::remembering(unseen),
-            shown: Shown::default(),
+            shown: Shown::new(cx.background_executor().clone()),
             done: HashSet::new(),
             questions: Vec::new(),
             written: HashMap::new(),
