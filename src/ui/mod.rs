@@ -27,6 +27,7 @@ pub mod moving;
 pub mod overlay;
 pub mod palette;
 pub mod parts;
+pub mod pasting;
 pub mod pins;
 pub mod questions_view;
 pub mod restarting;

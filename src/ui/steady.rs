@@ -39,6 +39,7 @@ impl Shell {
                 Overlay::End { .. }
                 | Overlay::Close(_)
                 | Overlay::Restart(_)
+                | Overlay::Paste(_)
                 | Overlay::Forget { .. }
                 | Overlay::LogOut
                 | Overlay::ChangeUser

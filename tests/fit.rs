@@ -18,6 +18,7 @@ use weavr_app::mods::bring::{InTheWay, Wish};
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
+use weavr_app::ui::pasting::Lines;
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
@@ -46,7 +47,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 21] = [
+const WINDOWS: [(&str, Open); 22] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -87,6 +88,10 @@ const WINDOWS: [(&str, Open); 21] = [
         };
         let lines = s.before_restart(&[going.clone(), going], cx);
         s.open_overlay(Overlay::Restart(lines), window, cx)
+    }),
+    ("paste", |s, window, cx| {
+        let lines = "cargo test --package orders --test refunds -- --nocapture --exact\n".repeat(7);
+        s.open_overlay(Overlay::Paste(Lines::new(id(1), lines.into())), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("change user", |s, window, cx| s.open_overlay(Overlay::ChangeUser, window, cx)),

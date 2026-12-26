@@ -2,8 +2,8 @@
 //! table, so they cannot disagree.
 //!
 //! A key taken here is taken from the program in the terminal. So: `Ctrl+Shift` with a letter,
-//! `Ctrl` with a digit, Tab or comma, `Ctrl+Alt` with an arrow, `Ctrl+Shift` with a page key, and
-//! F1, which can be given back.
+//! `Ctrl` with a digit, Tab, comma, plus or minus, `Ctrl+Alt` with an arrow, `Ctrl+Shift` with a
+//! page key, and F1, which can be given back.
 
 use crate::mac::MAC;
 
@@ -119,8 +119,9 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Find, &["Ctrl+Shift+F"], "cmd.find", Needs::Project),
     entry(Command::Copy, &["Ctrl+Shift+C"], "cmd.copy", Needs::Terminal),
     entry(Command::Paste, &["Ctrl+Shift+V"], "cmd.paste", Needs::Terminal),
-    entry(Command::LargerText, &[], "cmd.larger_text", Needs::Nothing),
-    entry(Command::SmallerText, &[], "cmd.smaller_text", Needs::Nothing),
+    // The second is the same key without Shift on many keyboards.
+    entry(Command::LargerText, &["Ctrl++", "Ctrl+="], "cmd.larger_text", Needs::Nothing),
+    entry(Command::SmallerText, &["Ctrl+-"], "cmd.smaller_text", Needs::Nothing),
     entry(Command::Focus(Side::Left), &["Ctrl+Alt+Left"], "cmd.focus_left", Needs::Project),
     entry(Command::Focus(Side::Right), &["Ctrl+Alt+Right"], "cmd.focus_right", Needs::Project),
     entry(Command::Focus(Side::Up), &["Ctrl+Alt+Up"], "cmd.focus_up", Needs::Project),
@@ -341,7 +342,12 @@ pub fn command_for(chord: &Chord<'_>, f1: bool) -> Option<Command> {
             name.push_str(part);
         }
     }
-    name.push_str(chord.key);
+    // What Linux calls the keys of the number pad.
+    name.push_str(match chord.key {
+        "add" => "+",
+        "subtract" => "-",
+        key => key,
+    });
     let hit = TABLE.iter().find(|e| e.keys.iter().any(|k| k.eq_ignore_ascii_case(&name)));
     hit.map(|e| e.command)
 }

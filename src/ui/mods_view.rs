@@ -6,7 +6,7 @@ use gpui::{Context, Div, Entity, FontWeight, SharedString, Stateful, Window, div
 use serde_json::Value;
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::{Care, Kind as Sort, Manifest, Permissions, Side, Source, Wrong};
-use weavr_app_model::text::Lang;
+use weavr_app_model::text::{Lang, printable};
 
 use super::dialogs::{body, buttons, segments};
 use super::field::{Field, FieldEvent};
@@ -234,7 +234,7 @@ impl Shell {
             Wrong::Broken(why) => tf(cx, "mods.broken", &[("name", why)]),
         };
         let why = small(cx).text_color(c(theme(cx).danger)).child(wrap(why));
-        div().flex_1().min_w(u(130.)).child(wrap(id.to_owned())).child(why)
+        div().flex_1().min_w(u(130.)).child(wrap(printable(id))).child(why)
     }
 
     fn draw_yours(&self, cx: &mut Context<Self>) -> Vec<Div> {

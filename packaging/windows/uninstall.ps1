@@ -42,4 +42,4 @@ if ($key) { $key.DeleteSubKeyTree("dev.weavr.app", $false); $key.Close() }
 if ($busy) {
     Say "still running, so left where it is: {0}. Delete it when your terminals have ended." "h\u00e2l\u00e2 \u00e7al\u0131\u015ft\u0131\u011f\u0131 i\u00e7in yerinde kald\u0131: {0}. Terminallerin bitince silebilirsin." (($busy | ForEach-Object { "$dir\$_" }) -join ", ")
 }
-Say "removed. Your workspaces and settings are kept in {0}." "kald\u0131r\u0131ld\u0131. \u00c7al\u0131\u015fma alanlar\u0131n ve ayarlar\u0131n {0} i\u00e7inde duruyor." "%LOCALAPPDATA%\weavr"
+Say "removed. Your workspaces and settings are kept in {0}." "kald\u0131r\u0131ld\u0131. \u00c7al\u0131\u015fma alanlar\u0131n ve ayarlar\u0131n {0} i\u00e7inde duruyor." "%LOCALAPPDATA%\weavr\weavr\data"

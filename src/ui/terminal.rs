@@ -16,6 +16,7 @@ use weavr_app_model::theme::Theme;
 use super::keys::{self, Press};
 use super::mouse::{self, Act};
 use super::parts::said;
+use super::pasting::{self, Paste};
 use super::shell::notify_if_seen;
 use super::spoken::{Reading, Told};
 use super::style::{c, mono_font, mono_size, theme};
@@ -38,6 +39,8 @@ pub enum TerminalEvent {
     OpenCut,
     /// Something was typed.
     Typed,
+    /// Something was pasted that is not sent at once, or not at all.
+    Paste(Paste),
     /// Enter was pressed after the program had ended.
     Again,
     Ended,
@@ -362,11 +365,38 @@ impl TerminalView {
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        // The window says why no key arrives.
+        if self.frozen {
+            return;
+        }
+        if self.end().is_some() {
+            // The Enter behind it belongs to it, and does not start the program again.
+            self.begun = true;
+            cx.emit(TerminalEvent::Paste(Paste::Nowhere));
+        } else if text.len() > pasting::MOST {
+            cx.emit(TerminalEvent::Paste(Paste::TooLong));
+        } else if text.contains(['\r', '\n']) && !self.takes_whole() {
+            cx.emit(TerminalEvent::Paste(Paste::Asks(text.into())));
+        } else {
+            self.put_in(&text, cx);
+        }
+    }
+
+    /// Whether the program asked to get a paste as one piece.
+    fn takes_whole(&self) -> bool {
+        self.screen.parser().screen().bracketed_paste()
+    }
+
+    /// What was pasted, after any question; `false` if no program is there to get it.
+    pub fn put_in(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.frozen || self.end().is_some() {
+            return false;
+        }
         // An escape in the pasted text must not end the bracket early.
         let text = text.replace("\r\n", "\r").replace('\n', "\r").replace('\x1b', "");
-        let bracketed = self.screen.parser().screen().bracketed_paste();
-        let text = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text };
+        let text = if self.takes_whole() { format!("\x1b[200~{text}\x1b[201~") } else { text };
         self.input(text.into_bytes(), cx);
+        true
     }
 
     /// Copies the selection; `false` if there is none.

@@ -171,6 +171,8 @@ pub enum Overlay {
     Close(Box<Leaving>),
     /// What goes on before Weavr starts again.
     Restart(Vec<SharedString>),
+    /// Lines for a program that would run each of them at once.
+    Paste(super::pasting::Lines),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -647,7 +649,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
-        self.run(command, window, cx);
+        self.run_by_key(command, window, cx);
     }
 
     /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal.

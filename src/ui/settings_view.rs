@@ -214,6 +214,8 @@ impl Shell {
                 }
             });
         }));
+        // Before the code (`remote-1` §8, question 1).
+        page = page.child(note(t(cx, "remote.allows"), cx)).child(note(t(cx, "remote.page"), cx));
         page = page.child(div().mt(u(12.)).flex().child(pair));
         page.children(self.code_shown().map(|code| {
             let code = div().font(mono_font(true, false, cx)).text_size(u(20.)).line_height(u(28.)).child(code);
