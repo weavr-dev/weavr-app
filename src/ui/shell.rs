@@ -1610,7 +1610,12 @@ impl Shell {
 
     /// The height of the team's part, with its heading.
     pub fn shares_height(&self, window: &Window) -> f32 {
-        places::shares_height(self.settings.shares_height, self.list_bottom(window) - LIST_TOP)
+        places::shares_height(self.settings.shares_height, &self.column_needs(), self.list_room(window))
+    }
+
+    /// For the terminals and what teammates share, together.
+    pub fn list_room(&self, window: &Window) -> f32 {
+        self.list_bottom(window) - LIST_TOP
     }
 
     pub fn narrow(window: &Window) -> bool {

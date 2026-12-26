@@ -20,7 +20,7 @@ pub fn sign_of(name: &str, cx: &gpui::App) -> Div {
 impl Shell {
     /// How many of them are seen at once.
     fn seen_mods(&self, window: &Window) -> usize {
-        mods_rows(self.mods.with_panel().count(), Self::height(window) - self.foot_height() - 1. - LIST_TOP)
+        mods_rows(&self.column_needs(), Self::height(window) - self.foot_height() - 1. - LIST_TOP)
     }
 
     /// 0 while there are none.

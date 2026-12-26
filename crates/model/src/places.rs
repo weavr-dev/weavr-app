@@ -23,7 +23,7 @@ pub const LEAST_MAIN: f32 = 480.;
 pub const LEAST_BESIDE: f32 = 80.;
 
 /// The heading of the team's part and one row.
-pub const LEAST_SHARES: f32 = 78.;
+pub const LEAST_SHARES: f32 = shares_full(1);
 pub const LEAST_TREE: f32 = 110.;
 
 /// The heading of the part with the mods, and each of its rows.
@@ -32,11 +32,31 @@ pub const MODS_ROW: f32 = 28.;
 /// More than these are scrolled.
 const MOST_MODS: usize = 5;
 
+/// What the parts of the column would take if nothing of them were scrolled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Needs {
+    /// The workspaces and their terminals.
+    pub tree: f32,
+    /// What teammates share, with its heading; 0 if there is nothing.
+    pub team: f32,
+    /// How many mods there are.
+    pub mods: usize,
+}
+
+impl Needs {
+    /// What the terminals always keep.
+    fn least_tree(&self) -> f32 {
+        self.tree.min(LEAST_TREE)
+    }
+}
+
 /// How many mods are seen at once in a column that has `room` for them and its lists. In a low
-/// window there are none: the terminals and what teammates share come first.
-pub fn mods_rows(count: usize, room: f32) -> usize {
-    let fit = ((room - LEAST_TREE - LEAST_SHARES - mods_height(1)) / MODS_ROW).floor() + 1.;
-    count.min(MOST_MODS).min(fit.max(0.) as usize)
+/// window there are none: the terminals and what teammates share come first. What these leave
+/// blank is theirs.
+pub fn mods_rows(needs: &Needs, room: f32) -> usize {
+    let beside = |taken: f32| (((room - taken - mods_height(1)) / MODS_ROW).floor() + 1.).max(0.) as usize;
+    let usual = beside(needs.least_tree() + needs.team.min(LEAST_SHARES)).min(MOST_MODS);
+    needs.mods.min(usual.max(beside(needs.tree + needs.team)))
 }
 
 /// Of their part, with the line above it and what is around the rows.
@@ -128,12 +148,37 @@ pub fn strip_width(strip: Strip) -> f32 {
     }
 }
 
-/// The height of the team's part, when it shares `room` with the list of terminals.
-pub fn shares_height(kept: Option<u16>, room: f32) -> f32 {
-    if room < LEAST_SHARES + LEAST_TREE {
-        return LEAST_SHARES.min(room / 2.);
+/// The team's part with all of its rows: the line above it, its heading and what is around them.
+pub const fn shares_full(rows: usize) -> f32 {
+    1. + 4. + 30. + rows as f32 * 42. + 6.
+}
+
+/// How high the team's part may be, when it shares `room` with the list of terminals: as somebody
+/// made it, or up to a third and all that the terminals leave blank.
+fn shares_most(kept: Option<u16>, needs: &Needs, room: f32) -> f32 {
+    let (most, blank) = (room - needs.least_tree(), room - needs.tree);
+    if most < LEAST_SHARES {
+        return LEAST_SHARES.min(blank.max(room / 2.));
     }
-    kept.map_or((room * 0.34).min(160.), f32::from).clamp(LEAST_SHARES, room - LEAST_TREE)
+    kept.map_or((room * 0.34).min(160.).max(blank), f32::from).clamp(LEAST_SHARES, most)
+}
+
+/// The height of the team's part: never more than what is in it.
+pub fn shares_height(kept: Option<u16>, needs: &Needs, room: f32) -> f32 {
+    shares_most(kept, needs, room).min(needs.team)
+}
+
+/// What is kept once its edge was pulled to make it `asked` high. All of it is seen from some
+/// height on: beyond that only more than before is a new choice.
+pub fn shares_pulled(before: Option<u16>, asked: f32, needs: &Needs, room: f32) -> Option<u16> {
+    let asked = asked.round().clamp(1., 60_000.) as u16;
+    let high = shares_most(Some(asked), needs, room);
+    if high >= needs.team && shares_most(before, needs, room) >= high { before } else { Some(high as u16) }
+}
+
+/// Whether its edge can be pulled anywhere.
+pub fn can_pull_shares(needs: &Needs, room: f32) -> bool {
+    needs.team.min(room - needs.least_tree()) > LEAST_SHARES
 }
 
 /// Between which parts something is let go, by the middles of those parts: 0 is before the first.

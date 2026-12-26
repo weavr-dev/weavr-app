@@ -9,7 +9,7 @@ use gpui::{
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mac::{MAC, bar_left};
-use weavr_app_model::places::USUAL_COLUMN;
+use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
@@ -36,6 +36,12 @@ pub const BAR: f32 = 17.;
 /// What is above the lists: the title, the field, the weave and the counts.
 pub const LIST_TOP: f32 = TITLE_HEIGHT + 30. + 38. + 26.;
 const FOOT_ROW: f32 = 28.;
+pub const ABOVE_HEADING: f32 = 6.;
+pub const BELOW_HEADING: f32 = 2.;
+/// Below the last row of a list.
+const BELOW_ROWS: f32 = 6.;
+/// The line that says that there are no workspaces.
+const NOTHING: f32 = 24.;
 /// How far a helper stands to the right of its starter, and how often at most.
 const BELOW: f32 = 14.;
 const DEEPEST: usize = 3;
@@ -62,6 +68,26 @@ impl Shell {
             rows.extend(shares.iter().filter(|_| !folded).cloned().map(Row::Theirs));
         }
         rows
+    }
+
+    /// What its parts take when nothing is scrolled.
+    pub fn column_needs(&self) -> Needs {
+        let rows = self.tree_rows();
+        let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
+        let team = match rows.get(own) {
+            Some(Row::TeamShares { folded: true, .. }) => shares_full(0) - BELOW_ROWS,
+            Some(_) => shares_full(rows.len() - own - 1),
+            None => 0.,
+        };
+        // A heading has more above it than below, and of two margins the wider one counts.
+        let mut tree = if own == 0 { NOTHING } else { 0. };
+        for (at, row) in rows[..own].iter().enumerate() {
+            let above = if row.is_heading() { ABOVE_HEADING } else { 0. };
+            let before = at.checked_sub(1).is_some_and(|at| rows[at].is_heading());
+            tree += row.height() + above.max(if before { BELOW_HEADING } else { 0. });
+        }
+        let tree = tree + ABOVE_HEADING + FOOT_ROW + BELOW_ROWS;
+        Needs { tree, team, mods: self.mods.with_panel().count() }
     }
 
     /// The row the keys are on: rows come and go while they rest there.
@@ -183,11 +209,11 @@ impl Shell {
                     .overflow_y_scroll()
                     .track_scroll(&self.tree_scroll)
                     .px(u(if strip.is_some() { strip::SIDE } else { 6. }))
-                    .pb(u(6.))
+                    .pb(u(BELOW_ROWS))
                     .children(list)
                     .when(empty, |d| d.child(nothing))
                     .child(
-                        open.mt(u(6.))
+                        open.mt(u(ABOVE_HEADING))
                             .text_color(c(t_.muted))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
                     ),
@@ -220,7 +246,7 @@ impl Shell {
             )
     }
 
-    /// What teammates share: below the workspaces, as high as a person made it.
+    /// What teammates share: below the workspaces, as high as its rows or as a person made it.
     fn draw_team_part(
         &self,
         heading: AnyElement,
@@ -231,7 +257,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let t_ = theme(cx);
-        let held = matches!(self.drag, Some(Grip::Shares(_)));
+        let can_pull = can_pull_shares(&self.column_needs(), self.list_room(window));
+        let held = matches!(self.drag, Some(Grip::Shares(..)));
         let edge = div().id("shares-edge").debug_selector(|| "shares edge".into()).absolute().left_0().right_0().top(px(-3.));
         let edge = edge
             .h(px(7.))
@@ -247,19 +274,28 @@ impl Shell {
                         this.settings.shares_height = None;
                         this.save_settings(cx);
                     } else {
-                        this.drag = Some(Grip::Shares(this.settings.shares_height));
+                        let line = this.list_bottom(window) - this.shares_height(window);
+                        let beside = f32::from(ev.position.y) / Self::scale(window) - line;
+                        this.drag = Some(Grip::Shares(this.settings.shares_height, beside));
                     }
                     window.prevent_default();
                     cx.notify();
                 }),
             );
-        let list = div().id("shares").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.team_scroll).children(rows);
+        let list = div()
+            .id("shares")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .pb(u(BELOW_ROWS))
+            .track_scroll(&self.team_scroll)
+            .children(rows);
         let part = div().relative().flex_none().pt(u(4.)).flex().flex_col().border_t_1().border_color(c(t_.line));
         part.px(u(if strip.is_some() { strip::SIDE } else { 6. }))
             .when(!folded, |d| d.h(u(self.shares_height(window))))
             .child(heading)
             .when(!folded, |d| d.child(list))
-            .when(!folded && strip.is_none(), |d| d.child(edge))
+            .when(!folded && strip.is_none() && can_pull, |d| d.child(edge))
     }
 
     fn draw_find(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -360,8 +396,9 @@ impl Shell {
         let chosen = chosen && self.tree_focus.is_focused(window);
         // Not the place in the list: rows come and go.
         let id = SharedString::from(row.id());
+        let high = u(row.height());
         match row {
-            Row::Pinned => self.draw_pins_heading(chosen, strip, cx).into_any_element(),
+            Row::Pinned => self.draw_pins_heading(chosen, strip, cx).h(high).into_any_element(),
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
@@ -380,9 +417,9 @@ impl Shell {
                     .aria_label(said.clone())
                     .aria_expanded(!folded)
                     .when(chosen, |d| d.aria_active_descendant())
-                    .mt(u(6.))
-                    .mb(u(2.))
-                    .h(u(28.))
+                    .mt(u(ABOVE_HEADING))
+                    .mb(u(BELOW_HEADING))
+                    .h(high)
                     .px(u(8.))
                     .flex()
                     .items_center()
@@ -432,11 +469,13 @@ impl Shell {
                 let running = (running > 0).then(|| small(cx).flex_none().child(running.to_string()));
                 row.child(arrow).child(name).children(running).into_any_element()
             }
-            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, strip, cx).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(ended, chosen, strip, window, cx).into_any_element(),
-            Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, strip, cx).into_any_element(),
-            Row::Theirs(share) => self.draw_team_share(&share, chosen, strip, cx).into_any_element(),
-            Row::Child(work) => self.draw_work_row((id, index), work, chosen, strip, cx).into_any_element(),
+            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, strip, cx).h(high).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, strip, window, cx).h(high).into_any_element(),
+            Row::TeamShares { count, folded } => {
+                self.draw_team_group(count, folded, chosen, strip, cx).h(high).into_any_element()
+            }
+            Row::Theirs(share) => self.draw_team_share(&share, chosen, strip, cx).h(high).into_any_element(),
+            Row::Child(work) => self.draw_work_row((id, index), work, chosen, strip, cx).h(high).into_any_element(),
         }
     }
 
@@ -468,7 +507,6 @@ impl Shell {
             .debug_selector(|| format!("row {}", terminal.id))
             .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
             .aria_label(said.clone())
-            .h(u(if agent.is_some() { 42. } else { 28. }))
             .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
@@ -570,7 +608,6 @@ impl Shell {
         let row = tree_row(ended.id, here, chosen, cx)
             .debug_selector(|| format!("row {id}"))
             .aria_label(said.clone())
-            .h(u(42.))
             .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
             .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))

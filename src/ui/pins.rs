@@ -5,6 +5,7 @@ use weavr_app_model::keymap::Side;
 use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 
+use super::column::{ABOVE_HEADING, BELOW_HEADING};
 use super::parts::{cut, icon};
 use super::shell::Shell;
 use super::strip::little_heading;
@@ -77,9 +78,8 @@ impl Shell {
             .role(Role::TreeItem)
             .aria_label(name.clone())
             .when(chosen, |d| d.aria_active_descendant())
-            .mt(u(6.))
-            .mb(u(2.))
-            .h(u(28.))
+            .mt(u(ABOVE_HEADING))
+            .mb(u(BELOW_HEADING))
             .px(u(8.))
             .flex()
             .items_center()

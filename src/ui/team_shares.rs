@@ -154,7 +154,6 @@ impl Shell {
             .aria_expanded(!folded)
             .when(chosen, |d| d.aria_active_descendant())
             .flex_none()
-            .h(u(30.))
             .px(u(8.))
             .flex()
             .items_center()
@@ -193,7 +192,6 @@ impl Shell {
         let row = tree_row(format!("theirs {id}"), false, chosen, cx)
             .debug_selector(|| format!("theirs {id}"))
             .aria_label(said.clone())
-            .h(u(42.))
             .on_click(cx.listener(move |this, _, window, cx| this.choose_team_share(&id, window, cx)));
         if let Some(strip) = strip {
             // Never the eye of what is shared: this one belongs to somebody else.
