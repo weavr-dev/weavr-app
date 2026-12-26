@@ -30,7 +30,7 @@ pub struct Guest {
 }
 
 /// A name that somebody else gave, on one line.
-fn name(text: &str) -> String {
+pub(crate) fn name(text: &str) -> String {
     printable(text).replace(['\n', '\t'], " ")
 }
 
@@ -119,10 +119,12 @@ pub struct Sharings {
     heard: bool,
     /// How often its teammate came.
     visits: BTreeMap<String, u32>,
-    /// Those that this window told of.
+    /// Those that this window told of, or began itself.
     told: BTreeSet<String>,
     /// Those whose end it told of.
     over: BTreeSet<String>,
+    /// What this window asked to share and has no answer for.
+    asked: Vec<String>,
     /// Those that began elsewhere and that nobody has clicked away yet, the first one first.
     begun: Vec<Guest>,
 }
@@ -146,7 +148,10 @@ impl Sharings {
             }
         }
         let stand = || status.shared.iter().filter(|s| !s.ended);
-        news.begun = stand().filter(|s| self.told.insert(s.grant_id.clone())).map(Guest::from).collect();
+        // The one that this window is asking for may be among them already.
+        if self.asked.is_empty() {
+            news.begun = stand().filter(|s| self.told.insert(s.grant_id.clone())).map(Guest::from).collect();
+        }
         self.begun.extend(news.begun.iter().cloned());
         self.begun.retain(|b| stand().any(|s| s.grant_id == b.grant));
         let over = status.shared.iter().filter(|s| s.ended && s.typed);
@@ -160,6 +165,19 @@ impl Sharings {
     /// The sharing that the note on the screen is about.
     pub fn begun(&self) -> Option<&Guest> {
         self.begun.first()
+    }
+
+    /// This window asks for a live sharing; until the answer it is not known which one it is.
+    pub fn asks(&mut self, about: &str) {
+        self.asked.push(about.to_owned());
+    }
+
+    /// The answer came; `grant`: the sharing that this window began.
+    pub fn answered(&mut self, about: &str, grant: Option<&str>) {
+        if let Some(at) = self.asked.iter().position(|asked| asked == about) {
+            self.asked.remove(at);
+        }
+        self.told.extend(grant.map(str::to_owned));
     }
 
     /// Closes that note; the next one takes its place.
@@ -345,5 +363,39 @@ mod tests {
             assert_eq!(one.look(&over).goes_on.len(), usize::from(typed));
             assert_eq!(one.look(&over).goes_on, [], "once");
         }
+    }
+
+    /// AC-15: the window that began a sharing shows its code instead. The service may tell of it
+    /// before the answer is there.
+    #[test]
+    fn ac_15_a_window_does_not_warn_of_its_own_sharing() {
+        for answer in [Some("grt_1"), None] {
+            let mut one = Sharings::default();
+            one.look(&known(Vec::new()));
+            one.asks("api (@deniz)");
+            assert!(!rings(&mut one, &known(vec![just_begun(false)])));
+            assert_eq!(one.begun(), None);
+            one.answered("api (@deniz)", answer);
+            // Without an answer it is not known whose it is: then it is said like any other.
+            assert_eq!(rings(&mut one, &known(vec![just_begun(false)])), answer.is_none());
+            assert_eq!(one.begun().is_some(), answer.is_none());
+        }
+    }
+
+    /// AC-15: what somebody else began meanwhile is only told later.
+    #[test]
+    fn ac_15_another_sharing_is_told_once_the_own_one_is_known() {
+        let other = RemoteShared { grant_id: "grt_2".into(), alias: "web".into(), ..just_begun(false) };
+        let both = known(vec![just_begun(false), other]);
+        let mut one = Sharings::default();
+        one.look(&known(Vec::new()));
+        one.asks("api (@deniz)");
+        one.asks("db (@can)");
+        assert!(!rings(&mut one, &both));
+        one.answered("api (@deniz)", Some("grt_1"));
+        assert!(!rings(&mut one, &both), "the second is not answered");
+        one.answered("db (@can)", None);
+        let begun = one.look(&both).begun;
+        assert_eq!(begun.iter().map(Guest::about).collect::<Vec<_>>(), ["web (@deniz)"]);
     }
 }
