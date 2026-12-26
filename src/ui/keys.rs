@@ -198,6 +198,16 @@ mod tests {
         assert_eq!(press(&c, false, true), if MAC { Press::Bytes(vec![3]) } else { Press::Copy });
     }
 
+    /// What the app keeps for the size of the text never said anything to a program.
+    #[test]
+    fn control_with_plus_and_minus_was_nobodys_and_with_an_underscore_it_is_the_programs() {
+        let with_control = |key| press(&down(key, None, Modifiers::control(), false), false, false);
+        for key in ["+", "=", "-"] {
+            assert_eq!(with_control(key), Press::Bytes(Vec::new()), "{key}");
+        }
+        assert_eq!(with_control("_"), Press::Bytes(vec![0x1f]));
+    }
+
     #[test]
     fn control_v_goes_to_the_program_on_a_mac_and_pastes_elsewhere() {
         let v = |modifiers| press(&down("v", None, modifiers, false), false, false);

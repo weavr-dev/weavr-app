@@ -640,7 +640,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
-        self.run(command, window, cx);
+        self.run_by_key(command, window, cx);
     }
 
     /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal.

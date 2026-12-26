@@ -50,8 +50,8 @@ fn a_mac_shows_the_keys_with_cmd_and_others_what_they_did() {
         (Command::Settings, "Cmd+,", "Ctrl+,"),
         (Command::Copy, "Cmd+C", "Ctrl+Shift+C"),
         (Command::Paste, "Cmd+V", "Ctrl+Shift+V"),
-        (Command::LargerText, "Cmd++", ""),
-        (Command::SmallerText, "Cmd+-", ""),
+        (Command::LargerText, "Cmd++", "Ctrl++"),
+        (Command::SmallerText, "Cmd+-", "Ctrl+-"),
         (Command::ClosePane, "Ctrl+Shift+W", "Ctrl+Shift+W"),
         (Command::Focus(Side::Left), "Ctrl+Alt+←", "Ctrl+Alt+←"),
     ] {

@@ -1676,6 +1676,15 @@ impl Shell {
         self.look.remote.as_ref()
     }
 
+    /// By its key. The settings, which name the keys for the size of the text, stay open.
+    pub fn run_by_key(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::LargerText => self.grow_text(1, cx),
+            Command::SmallerText => self.grow_text(-1, cx),
+            _ => self.run(command, window, cx),
+        }
+    }
+
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         // One gesture, whatever is open and whoever is there.
         if command == Command::CutBrowsers {
