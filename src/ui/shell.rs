@@ -1188,6 +1188,7 @@ impl Shell {
                 self.watch.looked_at(id);
                 self.helpers.by_hand(id);
             }
+            TerminalEvent::Paste(paste) => self.on_paste(id, paste, window, cx),
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
             }

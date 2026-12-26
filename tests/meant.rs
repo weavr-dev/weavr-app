@@ -5,6 +5,7 @@ mod support;
 
 use gpui::{ClipboardItem, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use support::*;
+use weavr_app::link::End;
 use weavr_app::ui::overlay::{About, Overlay};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
@@ -14,6 +15,7 @@ use weavr_client::Request;
 use weavr_types::SessionId;
 
 const RENAME: &str = "Rename…";
+const NOWHERE: &str = "Nothing was pasted: no program runs there.";
 
 fn right_click(shell: &Entity<Shell>, n: u8, cx: &mut VisualTestContext) {
     let (first, cell) = shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).place());
@@ -232,4 +234,110 @@ fn a_split_that_was_chosen_in_the_list_stays_beside_its_terminal(cx: &mut TestAp
     press(cx, "enter");
     fake.run(cx);
     assert_eq!(panes::terminals_in(&fake.layout(API).tabs[0]).len(), 3);
+}
+
+/// Copies `text` and pastes it with the keyboard on "api".
+fn paste(shell: &Entity<Shell>, text: &str, cx: &mut VisualTestContext) {
+    shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    press(cx, "ctrl-shift-v");
+    cx.run_until_parked();
+}
+
+fn shows(cx: &mut VisualTestContext, words: &str) -> bool {
+    cx.run_until_parked();
+    ["words", "cut"].iter().any(|how| cx.debug_bounds(format!("{how} {words}").leak()).is_some())
+}
+
+/// `session-7` P-4, P-5: a shell runs every line as it comes.
+#[gpui::test]
+fn several_lines_go_into_a_shell_only_after_a_yes(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.typed(1);
+    for (text, title, runs, sent) in [
+        ("cargo build\r\ncargo\ttest", "Paste 2 lines?", "Each line runs at once.", "cargo build\rcargo\ttest"),
+        ("cargo build\n", "Paste 1 line?", "It runs at once.", "cargo build\r"),
+    ] {
+        paste(&shell, text, cx);
+        assert_eq!(fake.typed(1), "", "{text:?}");
+        assert!(shows(cx, title) && shows(cx, runs) && shows(cx, "cargo build"), "{text:?}");
+        // Who pastes and presses Enter at once meant none of the buttons.
+        press(cx, "enter");
+        assert!(click(cx, "Paste") && shows(cx, title), "{text:?}");
+        assert_eq!(fake.typed(1), "", "{text:?}");
+        assert!(click_seen(cx, "Paste"));
+        assert_eq!(fake.typed(1), sent);
+        assert!(!shows(cx, title));
+    }
+    // Cancel has the keyboard.
+    for no in ["enter", "escape"] {
+        paste(&shell, "a\nb", cx);
+        read_it(cx);
+        press(cx, no);
+        assert!(!shows(cx, "Paste 2 lines?"), "{no}");
+        assert_eq!(fake.typed(1), "", "{no}");
+    }
+}
+
+#[gpui::test]
+fn the_question_shows_five_lines_and_signs_for_what_cannot_be_seen(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    paste(&shell, "a\tb\x1b[31m\u{202e}c\n\n3\n4\n5\n6\n7", cx);
+    assert!(shows(cx, "Paste 7 lines?") && shows(cx, "a b\u{241b}[31m\u{fffd}c") && shows(cx, "5") && shows(cx, "…"));
+    assert!(!shows(cx, "6"));
+}
+
+/// P-3: tools for code ask for a paste as one piece.
+#[gpui::test]
+fn a_program_that_takes_a_paste_whole_gets_it_without_a_question(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    piece(&fake, 1, "\x1b[?2004h");
+    fake.typed(1);
+    paste(&shell, "fix this:\n  a", cx);
+    assert_eq!(fake.typed(1), "\x1b[200~fix this:\r  a\x1b[201~");
+    assert!(!shows(cx, "Paste 2 lines?"));
+    // P-10.
+    paste(&shell, &"a".repeat((4 << 20) + 1), cx);
+    assert_eq!(fake.typed(1), "");
+    assert!(shows(cx, "Nothing was pasted: the text is too long."));
+}
+
+/// P-6, P-7: also from the menu, and whatever has the keyboard by then.
+#[gpui::test]
+fn pasted_lines_go_where_they_were_meant_or_nowhere(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("a\nb".into()));
+    let ask = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+        right_click(&shell, 2, cx);
+        choose(cx, "Paste");
+        assert!(shows(cx, "Paste 2 lines?"));
+        assert_eq!((fake.typed(1), fake.typed(2)), (String::new(), String::new()));
+    };
+    ask(&mut fake, cx);
+    assert!(click_seen(cx, "Paste"));
+    assert_eq!((fake.typed(1), fake.typed(2)), (String::new(), "a\rb".into()));
+    ask(&mut fake, cx);
+    end(&fake, 2, End::Exited(Some(0)));
+    assert!(click_seen(cx, "Paste"));
+    assert_eq!((fake.typed(1), fake.typed(2)), (String::new(), String::new()));
+    assert!(shows(cx, NOWHERE));
+}
+
+/// P-8.
+#[gpui::test]
+fn a_paste_starts_no_program_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    end(&fake, 1, End::Exited(Some(0)));
+    a_while_later(cx);
+    fake.asked.clear();
+    for text in ["\n", "cargo test\n"] {
+        paste(&shell, text, cx);
+        assert!(shows(cx, NOWHERE) && !shows(cx, "Paste 1 line?"), "{text:?}");
+    }
+    // The Enter behind it belongs to it.
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "");
+    assert_eq!(fake.count(|r| matches!(r, Request::StartSession { .. } | Request::StartAgain { .. })), 0);
 }
