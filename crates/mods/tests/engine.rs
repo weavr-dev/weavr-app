@@ -1,5 +1,6 @@
 //! A script runs, draws, asks and fails; whatever it does, it does it to itself only.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -74,6 +75,17 @@ impl Mod {
                 return why;
             }
         }
+    }
+
+    /// All it says until it is stopped or says nothing more.
+    fn told_until_it_ends(&self) -> Vec<Told> {
+        let mut all = Vec::new();
+        while !matches!(all.last(), Some(Told::Stopped(_)))
+            && let Ok(told) = self.told.recv_timeout(Duration::from_secs(5))
+        {
+            all.push(told);
+        }
+        all
     }
 
     fn quiet(&self, time: u64) -> bool {
@@ -326,6 +338,47 @@ fn too_much_memory_ends_the_mod() {
     // Promises that wait for each other without an end.
     let m = main_js("const again = () => Promise.resolve().then(again); again();");
     assert!(matches!(m.stopped(), Why::Memory | Why::Slow));
+}
+
+/// Which of its parts finds no room is a matter of a few bytes, and the engine says it in several
+/// ways. These limits lie less far apart than its smallest part, and go over more than one round of
+/// the promise: whatever the system, each part is the one without room once.
+#[test]
+fn the_end_of_memory_is_noticed_wherever_it_comes() {
+    let ends = |n: usize| {
+        let files =
+            BTreeMap::from([("main.js".to_owned(), "const again = () => Promise.resolve().then(again); again();".into())]);
+        let limits = Limits { memory: (3 << 20) + n * 32, ..limits() };
+        let (tell, told) = channel();
+        let script = Script { main: "main.js".into(), files };
+        let begin = Begin { world: json!({}), ..Begin::default() };
+        let running = start("test", script, begin, limits, move |what| drop(tell.send(what))).unwrap();
+        let why = Mod { running, told }.told_until_it_ends();
+        (!matches!(why.last(), Some(Told::Stopped(Why::Memory | Why::Slow)))).then(|| format!("{n}: {why:?}"))
+    };
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let some = |first: usize| scope.spawn(move || (first..96).step_by(4).filter_map(ends).collect::<Vec<_>>());
+        let all: Vec<_> = (0..4).map(some).collect();
+        all.into_iter().flat_map(|some| some.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{} of 96: {wrong:?}", wrong.len());
+}
+
+/// An error whose name cannot be read leaves a second one behind, and that is not the next turn's.
+#[test]
+fn an_error_is_not_told_again_in_the_next_turn() {
+    let m = main_js(
+        "weavr.on('command', (id) => {
+           if (id === 'bad') throw Object.defineProperty(new Error('boom'), 'name', { get() { throw new Error('unread'); } });
+           console.log('fine');
+         });",
+    );
+    assert_eq!(m.next(), Told::Ready);
+    m.running.say(Say::Command("bad".into()));
+    assert!(m.wrong().text.contains("boom"));
+    m.running.say(Say::Command("good".into()));
+    assert_eq!(m.next(), Told::Said("fine".into()));
+    assert!(m.quiet(200));
 }
 
 #[test]
