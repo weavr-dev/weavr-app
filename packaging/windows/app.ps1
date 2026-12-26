@@ -27,7 +27,7 @@ $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $turkish = (Get-Culture).Name -like "tr*"
-# $what takes the place of {0}: a path must not go through Unescape.
+# $what takes the place of {0} and {1}: a path must not go through Unescape.
 function Text($en, $tr, $what) { $(if ($turkish) { [regex]::Unescape($tr) } else { $en }) -f $what }
 function Say($en, $tr, $what) { Write-Host ("weavr: " + (Text $en $tr $what)) }
 # throw, not exit: under "irm | iex", exit would close the person's window.
@@ -47,7 +47,7 @@ function Get-Url($url, $file) {
     # Windows' own curl.exe when there is one (Windows 10 1803 or newer); PowerShell otherwise.
     $curl = Join-Path $env:SystemRoot "System32\curl.exe"
     if (Test-Path $curl) {
-        & $curl -fsSL $url -o $file
+        & $curl -fsSL --connect-timeout 20 $url -o $file
         if ($LASTEXITCODE) { Fail "cannot download {0}" "{0} indirilemedi" $url }
     } else {
         try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file }
@@ -110,7 +110,15 @@ try {
     Get-Url "$site/install.ps1" "$tmp\install.ps1"
     Get-Url "$site/app-uninstall.ps1" "$tmp\uninstall.ps1"
     Say "downloading the app {0}..." "uygulama {0} indiriliyor..." $m.version
-    Get-Url $t.url "$tmp\app.zip"
+    # The file may be at GitHub, which some networks block. A copy is beside the list, and is
+    # compared like the file itself.
+    $copy = "$releases/app/files/" + $t.url.Substring($t.url.LastIndexOf("/") + 1)
+    try { Get-Url $t.url "$tmp\app.zip" }
+    catch {
+        if ($t.url -eq $copy) { throw }
+        Say "cannot download {0}; taking the copy at {1}" "{0} indirilemedi; {1} adresindeki kopyas\u0131 al\u0131n\u0131yor" @($t.url, $copy)
+        Get-Url $copy "$tmp\app.zip"
+    }
     # .NET, not Get-FileHash or Expand-Archive: those fail when PowerShell 7 starts 5.1.
     $stream = [IO.File]::OpenRead("$tmp\app.zip")
     try { $got = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Close() }
