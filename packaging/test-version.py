@@ -41,6 +41,12 @@ class Version(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 version.following("1.0.1", wrong)
 
+    def test_the_last_number_is_the_highest_of_those_given_out(self):
+        self.assertEqual(version.highest(["1.0.9", "1.0.10", "app-1.0.2"]), "1.0.10")
+        self.assertEqual(version.highest(["1.0.4", "app-1.0.5"]), "1.0.5")
+        with self.assertRaises(SystemExit):
+            version.highest(["1.0.4", "app-next"])
+
     def test_only_our_own_packages_get_the_number(self):
         changed = version.in_lock(LOCK, {"shop", "serde"}, "1.0.2")
         self.assertEqual(changed, LOCK.replace('"shop"\nversion = "0.1.0"', '"shop"\nversion = "1.0.2"'))

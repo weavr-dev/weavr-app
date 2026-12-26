@@ -1,13 +1,25 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::share::{APPROVALS, Form, LENGTHS, What, Who};
+use weavr_app_model::share::{APPROVALS, Form, LENGTHS, May, Read, What, Who};
 use weavr_types::{ApprovalMode, Capability};
 
 fn form() -> Form {
+    form_that(false)
+}
+
+/// `live`: in a build that can share a terminal live.
+fn form_that(live: bool) -> Form {
     let terminal = What::Terminal { id: "ses_1".into(), name: "payments".into() };
     let project = What::Project { folder: "C:\\code\\shop-api".into(), name: "shop-api".into() };
-    let mut form = Form::new(vec![terminal, project, What::Computer]);
+    let mut form = Form::new(vec![terminal, project, What::Computer], live);
     form.settle(Some("team_1"), &team());
     form
+}
+
+/// The words were on the screen from one end to the other.
+fn read(words: &str) -> Read {
+    let mut read = Read::default();
+    read.saw(words, 100., (0., 100.));
+    read
 }
 
 fn team() -> Vec<String> {
@@ -54,7 +66,7 @@ fn another_team_is_another_choice() {
 
 #[test]
 fn everyone_is_never_chosen_by_itself() {
-    let mut form = Form::new(vec![What::Computer]);
+    let mut form = Form::new(vec![What::Computer], true);
     form.settle(Some("team_1"), &[]);
     assert_eq!(form.who(), None, "nobody else is in the team");
     form.choose(Who::Everyone);
@@ -65,9 +77,9 @@ fn everyone_is_never_chosen_by_itself() {
 #[test]
 fn each_wider_choice_says_what_it_means() {
     let mut form = form();
-    form.place = 1;
+    form.choose_place(1);
     assert_eq!(form.means(), ["share.means_project"]);
-    form.place = 2;
+    form.choose_place(2);
     form.approval = 3;
     form.choose(Who::Everyone);
     assert_eq!(form.means(), ["share.means_computer", "share.means_everyone", "share.means_nothing"]);
@@ -88,7 +100,7 @@ fn the_owner_chooses_at_which_step_they_are_asked() {
 fn without_questions_there_is_nothing_to_approve() {
     let mut form = form();
     form.approval = 3;
-    form.asks = false;
+    form.choose_may(May::See);
     assert_eq!((form.mode(), form.approval_means()), (ApprovalMode::Manual, None));
     assert_eq!(form.capabilities(), [Capability::Discover, Capability::Status]);
 }
@@ -97,4 +109,117 @@ fn without_questions_there_is_nothing_to_approve() {
 fn only_the_last_length_has_no_end() {
     let endless: Vec<usize> = (0..LENGTHS.len()).filter(|i| LENGTHS[*i].0.is_none()).collect();
     assert_eq!(endless, [LENGTHS.len() - 1]);
+}
+
+/// AC-4: for each choice and person anew, and only when every line of exactly these words was there.
+#[test]
+fn ac_4_a_terminal_cannot_be_shared_before_its_warning_was_shown() {
+    let words = "Live: @deniz sees everything. They cannot type.";
+    assert!(!Read::default().whole(words), "nothing was drawn yet");
+    assert!(read(words).whole(words));
+    for other in ["", "Live: @can sees everything. They cannot type.", "Live: @deniz sees everything."] {
+        assert!(!read(other).whole(words), "{other:?}");
+    }
+    assert!(!read("").whole(""), "without words nothing was said");
+}
+
+/// AC-4: whoever jumps to the last line has not read what is above it.
+#[test]
+fn ac_4_in_a_small_window_the_warning_is_read_to_its_end() {
+    let words = "a long warning";
+    let after = |parts: &[(f32, f32)]| {
+        let mut read = Read::default();
+        parts.iter().for_each(|part| read.saw(words, 100., *part));
+        read.whole(words)
+    };
+    assert!(!after(&[(0., 40.)]));
+    assert!(!after(&[(60., 100.)]));
+    assert!(!after(&[(0., 40.), (60., 100.)]), "something was left out");
+    assert!(after(&[(0., 40.), (60., 100.), (35., 70.), (60., 100.)]));
+    assert!(after(&[(0., 40.), (40., 80.), (20., 30.), (80., 99.8)]), "the screen rounds");
+    assert!(!after(&[(0., 40.), (0., 0.), (40., 90.)]));
+    // In a window of another width its lines are others.
+    let mut wider = Read::default();
+    wider.saw(words, 100., (0., 60.));
+    wider.saw(words, 80., (50., 80.));
+    assert!(!wider.whole(words));
+}
+
+/// AC-12, D-2: a build that cannot do it neither offers the two choices nor takes them.
+#[test]
+fn ac_12_only_a_build_that_can_has_the_two_choices() {
+    assert_eq!(form().choices(), [May::Ask, May::See]);
+    assert_eq!(form_that(true).choices(), [May::Ask, May::See, May::Watch, May::Type]);
+    for may in [May::Watch, May::Type] {
+        let mut form = form();
+        form.choose_may(may);
+        assert_eq!((form.may(), form.seconds()), (May::See, Some(3600)));
+        assert_eq!(form.capabilities(), [Capability::Discover, Capability::Status]);
+    }
+}
+
+/// R-1, R-2: neither is made beforehand, and each asks for what it says and nothing to approve.
+#[test]
+fn r_1_a_terminal_is_shared_to_be_watched_or_to_be_typed_in() {
+    let mut form = form_that(true);
+    assert_eq!(form.may(), May::Ask);
+    form.approval = 3;
+    form.choose_may(May::Watch);
+    assert_eq!(form.capabilities(), [Capability::Discover, Capability::Status, Capability::View]);
+    assert_eq!((form.mode(), form.approval_means()), (ApprovalMode::Manual, None));
+    assert_eq!(form.means(), ["share.warns_seen", "share.warns_watch"]);
+    form.choose_may(May::Type);
+    let types = [Capability::Discover, Capability::Status, Capability::View, Capability::Control];
+    assert_eq!(form.capabilities(), types);
+    assert_eq!(form.means(), ["share.warns_seen", "share.warns_type"]);
+}
+
+/// AC-8, R-1: neither goes along when the window turns to more than one terminal or person, and it
+/// falls back to the narrowest choice.
+#[test]
+fn ac_8_live_is_for_one_terminal_and_one_person() {
+    let changes: [fn(&mut Form); 4] = [
+        |form| form.choose_place(1),
+        |form| form.choose_place(2),
+        |form| form.choose(Who::Everyone),
+        |form| form.settle(Some("team_1"), &["deniz".into()]),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        for may in [May::Watch, May::Type] {
+            let mut form = form_that(true);
+            form.choose_may(may);
+            change(&mut form);
+            assert_eq!((form.may(), form.choices()), (May::See, &[May::Ask, May::See][..]), "{i}");
+            form.choose_may(may);
+            assert_eq!(form.may(), May::See, "{i}");
+            form.choose_place(0);
+            form.choose(Who::One("elif".into()));
+            assert_eq!(form.may(), May::See, "{i}: also on the way back");
+        }
+    }
+    // For another person it is still one.
+    let mut form = form_that(true);
+    form.choose_may(May::Watch);
+    form.choose(Who::One("deniz".into()));
+    assert_eq!(form.may(), May::Watch);
+}
+
+/// R-1: 15 minutes or an hour, never without an end.
+#[test]
+fn r_1_it_starts_at_fifteen_minutes_and_lasts_an_hour_at_most() {
+    let mut form = form_that(true);
+    form.choose_length(4);
+    assert_eq!(form.seconds(), None);
+    form.choose_may(May::Watch);
+    assert_eq!(form.seconds(), Some(900));
+    assert_eq!(form.lengths().0.iter().map(|(secs, _)| *secs).collect::<Vec<_>>(), [Some(900), Some(3600)]);
+    form.choose_length(1);
+    assert_eq!(form.seconds(), Some(3600));
+    form.choose_may(May::Type);
+    assert_eq!(form.seconds(), Some(3600));
+    form.choose_may(May::Ask);
+    assert_eq!(form.seconds(), None);
+    form.choose_may(May::Type);
+    assert_eq!(form.seconds(), Some(900));
+    assert!(Capability::View.catalog_max_secs() >= 3600);
 }

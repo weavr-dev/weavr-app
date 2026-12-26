@@ -22,14 +22,19 @@ use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Manifest;
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::share::{Form, May};
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
-use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
+use weavr_client::{
+    PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView,
+    WentOn,
+};
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
 /// The size of small words beside that of the others.
@@ -605,8 +610,8 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {
             form.choose(weavr_app_model::share::Who::Everyone);
-            form.place = form.places.len() - 1;
-            form.length = weavr_app_model::share::LENGTHS.len() - 1;
+            form.choose_place(form.places.len() - 1);
+            form.choose_length(weavr_app_model::share::LENGTHS.len() - 1);
             form.approval = 3;
         }
         cx.notify();
@@ -619,6 +624,33 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.notify();
     });
     room.look("share with nobody", cx);
+    // Live, as a build can that is not a release (`remote-2`): the longest warning there is, and why
+    // it cannot be shared yet.
+    for may in [May::Watch, May::Type] {
+        shell.update(cx, |s, cx| {
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                *form = Form::new(form.places.clone(), true);
+            }
+            s.settle_share();
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                form.choose_may(may);
+                assert_eq!(form.may(), may);
+                form.unread = true;
+            }
+            cx.notify();
+        });
+        room.look(&format!("share, {may:?}"), cx);
+    }
+    let grant = json!({"id": "grt_1", "grantee": "a-colleague-with-a-long-name", "session_alias": "payments-and-refunds",
+        "expires_at": "2027-01-01T10:15:00Z"});
+    for secs in [290, 0] {
+        shell.update_in(cx, |s, window, cx| {
+            let ends = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            s.live_code = Some(LiveCode::new(&grant, PairCode("7K3M-Q2XV-9TBD-H4NE".into()), ends));
+            s.open_overlay(Overlay::LiveCode, window, cx);
+        });
+        room.look(&format!("the code, {secs} s left"), cx);
+    }
     assert!(fake.count(|r| matches!(r, Request::Grant { .. })) == 0);
     shell.update_in(cx, |s, window, cx| {
         s.close_overlay(window, cx);
@@ -649,6 +681,152 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
     assert!(!seen(cx), "it can be read again without moving the keyboard");
     press(cx, "pagedown");
     assert!(seen(cx));
+}
+
+/// AC-6, WR-UI-10: the sign of a teammate says who and what they may do in every window, and pushes
+/// nothing out of it. Its menu and the note that a terminal is shared are read there to their end.
+#[test]
+fn ac_6_the_sign_of_a_teammate_has_its_room() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, width, height) in
+            [(1., 1440., 900.), (1., 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.), (1.25, 640., 420.), (1.5, 640., 420.)]
+        {
+            // The last one alone has a name that no title bar has room for.
+            for (tabs, people, own) in [(1, &[0][..], false), (8, &[0], true), (8, &[0, 1, 2], true), (1, &[2], true)] {
+                let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+                let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+                look_at_guests(&mut room, size(px(width), px(height)), (tabs, people, own), &mut cx);
+                let place = format!("{width}, {tabs} tabs, people {people:?}, own {own}:");
+                problems.extend(room.problems.into_iter().map(|p| format!("{place} {p}")));
+                cx.quit();
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+fn look_at_guests(
+    room: &mut Room,
+    window_size: gpui::Size<Pixels>,
+    (tabs, people, own): (usize, &[usize], bool),
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(window_size);
+    cx.simulate_accessibility_activation();
+    let scale = room.scale;
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        for _ in 1..tabs {
+            s.open.as_mut().unwrap().layout.new_tab("a tab");
+        }
+    });
+    let one = |n: usize| RemoteWatching {
+        grant_id: format!("grt_{n}"),
+        login: ["deniz", "elif", "a-colleague-with-a-long-name"][n].into(),
+        session_id: id(1),
+        alias: ["api", "cart", "payments-and-refunds-of-the-shop"][n].into(),
+        types: n != 1,
+        since_ms: now_ms() - 95 * 60_000,
+        expires_at: weavr_types::iso8601_utc(now_ms() + 600_000),
+    };
+    let label = "Samsung Internet · Android".to_owned();
+    let browser = RemoteConnected { browser_id: "b1".into(), label, since_ms: now_ms() };
+    let status = RemoteStatus {
+        on: own,
+        connected: own.then_some(browser).into_iter().collect(),
+        watching: people.iter().map(|n| one(*n)).collect(),
+        ..RemoteStatus::default()
+    };
+    fake.look.remote = Some(RemoteStatus::default());
+    fake.show(cx);
+    fake.look.remote = Some(status.clone());
+    fake.show(cx);
+    let bounds = |selector: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(selector.to_owned().leak()).unwrap_or_else(|| panic!("no {selector}"))
+    };
+    let sign = bounds("guests sign", cx);
+    for control in ["minimise", "maximise", "close-window"] {
+        room.whole("the sign", format!("control {control}"), "", cx);
+    }
+    if sign.right() > bounds("control minimise", cx).left() || sign.left() < px(0.) {
+        room.tell("the sign", &format!("{sign:?}"));
+    }
+    // The terminal's name may be cut short, never who it is and what they may do.
+    let says = Texts::new(room.lang).get("guests.types").replace("{login}", "@deniz").replace("{terminal}", "api");
+    let least = says.split("api").next().unwrap().trim().to_owned();
+    let words = cx.update(|window, _| {
+        let run = gpui::TextRun { len: least.len(), font: ui_font(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+        window.text_system().shape_line(least.into(), px(13. * scale), &[run], None).width
+    });
+    if cx.debug_bounds(format!("cut {says}").leak()).is_some_and(|b| b.size.width < words) {
+        room.tell("the sign", &format!("needs {words:?}, has {:?}", cx.debug_bounds(format!("cut {says}").leak())));
+    }
+    // Its menu: whole at the sides, and what is longer than the window is scrolled to.
+    cx.simulate_click(sign.center(), Default::default());
+    let menu = bounds("guests menu", cx);
+    if menu.left() < px(0.) || menu.right() > window_size.width || menu.bottom() > window_size.height {
+        room.tell("the menu", &format!("{menu:?}"));
+    }
+    room.look("the menu of the sign", cx);
+    for n in people {
+        let end = bounds(&format!("end grt_{n}"), cx);
+        if end.left() < menu.left() || end.right() > menu.right() {
+            room.tell("the menu", &format!("{end:?} in {menu:?}"));
+        }
+    }
+    // Every button in it comes into sight when the keyboard comes to it.
+    for _ in people {
+        press(cx, "tab");
+        cx.run_until_parked();
+        shell.update(cx, |_, cx| cx.notify());
+    }
+    let last = *people.last().unwrap();
+    let foot = bounds(&format!("end grt_{last}"), cx);
+    if foot.top() < menu.top() || foot.bottom() > menu.bottom() {
+        room.tell("the last button of the menu", &format!("{foot:?} in {menu:?}"));
+    }
+    press(cx, "escape");
+    // The note, also beside a question of a teammate.
+    let begun = |n: usize| {
+        let w = one(n);
+        let code = weavr_client::PairState::Waiting { expires_in_secs: 290 };
+        RemoteShared {
+            grant_id: format!("begun {n}"),
+            login: w.login,
+            session_id: w.session_id,
+            alias: w.alias,
+            types: w.types,
+            since_ms: w.since_ms,
+            expires_at: w.expires_at,
+            code,
+            used_at_ms: None,
+            visits: 0,
+            here: false,
+            last_here_ms: None,
+            typed: false,
+            on_sign: false,
+            ended: false,
+        }
+    };
+    fake.look.remote = Some(RemoteStatus { shared: vec![begun(last)], ..status });
+    fake.show(cx);
+    for asks in [false, true] {
+        if asks {
+            fake.log_in();
+            fake.question(|q| q["question"] = json!("Which table holds refunds, and may I add a column to it? ".repeat(3)));
+            fake.show(cx);
+        }
+        room.look("the note that a terminal is shared", cx);
+        let (note, end) = (bounds("begun", cx), bounds("end begun", cx));
+        let sees = note.left() >= px(0.) && note.right() <= window_size.width && note.bottom() <= window_size.height;
+        if !sees || !note.contains(&end.origin) || end.bottom() > note.bottom() {
+            room.tell("the note", &format!("{note:?} {end:?}"));
+        }
+    }
 }
 
 /// The tab in front says its name however many there are, and nothing pushes the window's own
@@ -897,7 +1075,7 @@ fn fullest(id: &str, lang: Lang) -> Option<Shown> {
             let trial = new(nothing(), json!({"2020-01-01": day, "2020-01-02": day, "2020-01-03": day}));
             trial.until(word("Today", "Bugün"), yes);
             trial.press(word("The day before", "Önceki gün"));
-            trial.until("23", yes);
+            trial.until(word("2020-01-03", "03.01.2020"), yes);
             trial.press(word("The day before", "Önceki gün"));
             trial.until(word("2020-01-02", "02.01.2020"), yes);
             trial.view()

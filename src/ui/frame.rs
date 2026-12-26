@@ -8,6 +8,8 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
+use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
@@ -17,6 +19,8 @@ use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::keys::opens_links;
+use super::mac;
 use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
@@ -36,9 +40,16 @@ const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
+/// All of them. macOS draws its own.
+const CONTROLS: f32 = if MAC { 0. } else { 3. * CONTROL };
 const DRAG: f32 = 24.;
-/// The button for a new terminal.
+/// Before the first button of the title bar.
+const LEFT: f32 = 12.;
+/// The button for a new terminal, and the one that shows the column.
 const NEW: f32 = 38.;
+const SHOW: f32 = 46.;
+/// Tabs in less than this say nothing.
+const LEAST_ROOM: f32 = 60.;
 /// The sign of a connected browser: its icon, what is between its parts, the inside of its button
 /// on both sides, and the most a browser's name gets.
 const MARKER_ICON: f32 = 14.;
@@ -72,6 +83,7 @@ impl Render for Shell {
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        let visits = self.draw_visits(window, cx);
         let carried = self.draw_carried(window, cx);
         div()
             .id("window")
@@ -94,7 +106,7 @@ impl Render for Shell {
             }))
             .capture_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
-                let ctrl = ev.modifiers.control && this.overlay.is_none();
+                let ctrl = opens_links(&ev.modifiers) && this.overlay.is_none();
                 for (view, _) in this.views.values() {
                     view.update(cx, |view, cx| view.look_over(window.mouse_position(), ctrl, cx));
                 }
@@ -123,6 +135,7 @@ impl Render for Shell {
             .children(over)
             .children(messages)
             .children(overlay)
+            .children(visits)
             .children(carried)
     }
 }
@@ -160,17 +173,26 @@ impl Shell {
 
     fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let marker = self.browser_marker(window, cx);
-        let Bar { bars, tabs } = self.bar_parts(marker.as_ref(), window);
+        // While a teammate is there their sign says it all: its menu has the own browser too.
+        let guests = self.sign_in_bar(window, cx);
+        let marker = if guests.is_none() { self.browser_marker(window, cx) } else { None };
+        let signs = guests.as_ref().map(|sign| sign.width).or(marker.as_ref().map(|marker| marker.width));
+        let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
         let narrow = !self.column_beside(window);
         let show = narrow.then(|| {
-            let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
+            let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
+                .debug_selector(|| "show column".into())
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            div().flex_none().pl(u(12.)).flex().items_center().child(show)
+            mac::moves_window(div())
+                .flex_none()
+                .pl(u(bar_left(MAC, window.is_fullscreen(), LEFT)))
+                .flex()
+                .items_center()
+                .child(show)
         });
         let weave = narrow.then(|| {
-            let left = div().flex_none().px(u(4.)).flex().items_center();
+            let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
         // Before everything that comes and goes: there it stays.
@@ -192,6 +214,13 @@ impl Shell {
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
         });
         let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
+        let controls = (!MAC).then(|| {
+            [
+                control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx),
+                control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx),
+                control("close-window", "win-close", WindowControlArea::Close, "window.close", cx),
+            ]
+        });
         div()
             .h(u(TITLE_HEIGHT))
             .flex_none()
@@ -213,30 +242,50 @@ impl Shell {
                     .children(show)
                     .children(new)
                     .children(weave)
-                    .children(self.draw_tabs(tabs, window, cx))
-                    .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
+                    .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
+                    .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
-            .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
-            .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
-            .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
+            .children(guests.map(|sign| self.draw_sign(sign, cx)))
+            .children(controls.into_iter().flatten())
     }
 
-    /// What fits into the title bar. The name of the tab in front and the window's own buttons
-    /// always do; the weave and the words give way first.
-    fn bar_parts(&self, marker: Option<&Marker>, window: &Window) -> Bar {
-        let mut room = self.main_width(window) - 3. * CONTROL - DRAG - marker.map_or(0., |m| m.width);
-        room -= if self.open.is_some() { NEW } else { 0. };
+    /// What fits into the title bar. The window's own buttons always do, and the name of the tab in
+    /// front unless a teammate is there; the weave and the words give way first.
+    fn bar_parts(&self, signs: f32, window: &Window) -> Bar {
+        let room = self.bar_room(window) - signs;
         let beside = self.column_beside(window);
-        // Several tabs are several on the screen too.
-        let tabs = match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
+        let bars = if beside { 0. } else { ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor() };
+        let tabs = room - bars * BAR;
+        // Only for the sign of a teammate do they give way altogether.
+        Bar { bars: bars as usize, tabs: if self.guests().is_empty() { tabs.max(LEAST_ROOM) } else { tabs } }
+    }
+
+    /// What the title bar has for tabs, the weave and signs.
+    fn bar_room(&self, window: &Window) -> f32 {
+        let new = if self.open.is_some() { NEW } else { 0. };
+        let show = if self.column_beside(window) { 0. } else { SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT) };
+        self.main_width(window) - self.beside_controls() - DRAG - new - show
+    }
+
+    /// Several tabs are several on the screen too.
+    fn room_for_tabs(&self) -> f32 {
+        match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
             0 | 1 => TAB,
             2 => 2. * LEAST_TAB,
             _ => 2.5 * LEAST_TAB,
-        };
-        let bars = if beside { 0. } else { ((room - 56. - tabs) / BAR).clamp(0., BARS as f32).floor() };
-        room -= if beside { 0. } else { 46. };
-        Bar { bars: bars as usize, tabs: (room - bars * BAR).max(60.) }
+        }
+    }
+
+    /// The window's own buttons, at its right end.
+    pub fn beside_controls(&self) -> f32 {
+        CONTROLS
+    }
+
+    /// The sign of the teammates who are there.
+    pub fn sign_in_bar(&self, window: &Window, cx: &gpui::App) -> Option<super::guests::Sign> {
+        let room = self.bar_room(window);
+        self.sign_of_guests(room - self.room_for_tabs(), room, window, cx)
     }
 
     /// While a browser is connected, that is always on the screen and one action ends it.
@@ -699,7 +748,8 @@ impl Shell {
         // A question of a teammate comes first.
         let line = if free && card.is_none() { self.draw_line_card(cx) } else { None };
         let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
-        if card.is_none() && line.is_none() && called.is_none() && self.messages.is_empty() {
+        let begun = self.draw_begun(window, cx);
+        if card.is_none() && line.is_none() && called.is_none() && begun.is_none() && self.messages.is_empty() {
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -717,9 +767,11 @@ impl Shell {
             Some(_) => div().right(u(12.)).bottom(u(12.)),
         }
         .absolute();
+        let room = Self::height(window) - top - 12.;
         let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        // Beside a question the note keeps its button; the question scrolls.
+        out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
-            let room = Self::height(window) - top - 12.;
             let q = self.waiting_question();
             let words = q.map(|q| format!("{} {}", title_of(q, cx), q.text)).unwrap_or_default();
             let facts = q.map(|q| self.facts_said(q, cx)).unwrap_or_default();
@@ -734,10 +786,15 @@ impl Shell {
             telling(over(line, cx), words).max_w(u(Self::width(window) - 24.))
         }));
         out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
+        // Over a window in the middle it stands at the other side: the buttons there are at the right.
+        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let (left, begun) = if middle { (begun, None) } else { (None, begun) };
+        out = out.children(begun);
         for message in &self.messages {
             out = out.child(self.draw_message(message, window, cx));
         }
-        Some(out)
+        let left = left.map(|note| div().absolute().left(u(12.)).bottom(u(12.)).child(note));
+        Some(div().absolute().inset_0().child(out).children(left))
     }
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -816,6 +873,10 @@ impl Shell {
                 let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
                 (tf(cx, "share.title", &[("name", &name)]), SharedString::default())
             }
+            Overlay::LiveCode => {
+                let named = |code: &LiveCode| (tf(cx, "code.title", &[("login", &code.login)]), self.code_saved(code, cx));
+                self.live_code.as_ref().map(named).unwrap_or_default()
+            }
         }
     }
 
@@ -840,6 +901,7 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
+            Overlay::LiveCode => high(40., named(over(self.draw_code(cx), cx))),
             Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),

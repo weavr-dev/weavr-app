@@ -420,6 +420,11 @@ pub fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
 }
 
+/// What is held to open a web address: Ctrl, and Cmd on a Mac.
+pub fn opens() -> Modifiers {
+    if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() }
+}
+
 /// Clicks a button by its words; `false` if there is none.
 pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.run_until_parked();

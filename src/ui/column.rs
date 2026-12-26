@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::places::USUAL_COLUMN;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
@@ -15,6 +16,7 @@ use weavr_client::LinkState;
 use weavr_types::workspace_key;
 
 use super::agents::badge;
+use super::mac;
 use super::moving::{Grip, Thing};
 use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
@@ -103,10 +105,10 @@ impl Shell {
             .border_r_1()
             .border_color(c(t_.line))
             .child(
-                div()
+                mac::moves_window(div())
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
-                    .pl(u(14.))
+                    .pl(u(bar_left(MAC, window.is_fullscreen(), 14.)))
                     .pr(u(10.))
                     .flex()
                     .items_center()
@@ -123,7 +125,8 @@ impl Shell {
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
                     .child(
-                        icon_button("hide-column", "column", t(cx, "cmd.toggle_column"), cx)
+                        mac::keeps_press(icon_button("hide-column", "column", t(cx, "cmd.toggle_column"), cx))
+                            .debug_selector(|| "hide column".into())
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
                     ),
             )
@@ -264,7 +267,7 @@ impl Shell {
             .collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
-            div()
+            mac::keeps_press(div())
                 .id(SharedString::from(format!("bar-{id}")))
                 .debug_selector(|| format!("bar {id}"))
                 .role(Role::Button)

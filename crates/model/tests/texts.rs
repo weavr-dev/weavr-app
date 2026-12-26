@@ -30,7 +30,9 @@ fn the_screen_says_terminal_and_never_session() {
     let (en, tr) = (Texts::new(Lang::En), Texts::new(Lang::Tr));
     for key in en.keys() {
         assert!(!en.get(key).to_lowercase().contains("session"), "{key}");
-        assert!(!tr.get(key).to_lowercase().contains("oturum") || key.starts_with("account."), "{key}");
+        // To log in is "oturum açmak", also in the warning that the terminal interface has as well.
+        let logs_in = key.starts_with("account.") || key == "share.warns_type";
+        assert!(!tr.get(key).to_lowercase().contains("oturum") || logs_in, "{key}");
     }
 }
 

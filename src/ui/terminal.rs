@@ -444,7 +444,7 @@ impl TerminalView {
         let at = self.cell_at(ev.position);
         cx.notify();
         // The program hears nothing of a Ctrl+click on an address; every other press is its own.
-        if ev.modifiers.control
+        if keys::opens_links(&ev.modifiers)
             && let Some((_, link)) = self.link_at(ev.position)
         {
             self.selection = None;
@@ -485,7 +485,7 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.look_over(ev.position, ev.modifiers.control && ev.pressed_button.is_none(), cx);
+        self.look_over(ev.position, keys::opens_links(&ev.modifiers) && ev.pressed_button.is_none(), cx);
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
         }

@@ -16,6 +16,8 @@ pub struct Stops {
     shown: RefCell<Option<FocusHandle>>,
     /// The part of the open window that scrolls.
     pub scroll: ScrollHandle,
+    /// The same of what lies over that window, while it does.
+    over: RefCell<Option<ScrollHandle>>,
 }
 
 impl Global for Stops {}
@@ -32,6 +34,12 @@ impl Stops {
         self.shown.take();
     }
 
+    /// Something with this scrolling part lies over the open window, or nothing does any more.
+    pub fn lies_over(&self, scroll: Option<ScrollHandle>) {
+        *self.over.borrow_mut() = scroll;
+        self.shown.take();
+    }
+
     /// Whether the part with this id has the keyboard.
     pub fn is_on(&self, id: &'static str, window: &Window) -> bool {
         self.handles.borrow().get(&id.into()).is_some_and(|handle| handle.is_focused(window))
@@ -45,12 +53,14 @@ impl Stops {
         if let Some(inner) = inner {
             bring(inner, at, px(12.), window, cx);
         }
-        let view = self.scroll.bounds();
+        let over = self.over.borrow();
+        let scroll = over.as_ref().unwrap_or(&self.scroll);
+        let view = scroll.bounds();
         // What is beside the scrolled part is always seen.
         if at.center().x < view.left() || at.center().x > view.right() {
             return;
         }
-        bring(&self.scroll, at, px(12.), window, cx);
+        bring(scroll, at, px(12.), window, cx);
     }
 }
 
@@ -73,6 +83,11 @@ pub fn bring(scroll: &ScrollHandle, at: Bounds<Pixels>, room: Pixels, window: &W
     };
     let y = (scroll.offset().y + by).max(-scroll.max_offset().y).min(px(0.));
     scroll.set_offset(point(px(0.), y));
+    draw_again(window, cx);
+}
+
+/// For what is only known once the window was drawn.
+pub fn draw_again(window: &Window, cx: &App) {
     let window = window.window_handle();
     cx.spawn(async move |cx| window.update(cx, |_, window, _| window.refresh())).detach();
 }

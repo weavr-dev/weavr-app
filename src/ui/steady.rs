@@ -35,6 +35,9 @@ impl Shell {
             ) => {
                 now.insert("sure", window.to_string());
             }
+            Some(Overlay::LiveCode) => {
+                now.insert("code", window.to_string());
+            }
             // Its manifest may change while the window is read.
             Some(Overlay::Permit(id)) => {
                 now.insert("sure", format!("{window} {:?}", self.mods.get(id).map(|m| m.found.stamp)));
@@ -73,6 +76,7 @@ impl Shell {
         let called = self.called_card().map(|(m, command)| (m.id.clone(), self.target_of(command)));
         let last = self.talks.messages.last().map(|m| &m.id);
         now.insert("message", format!("{panel} {called:?} {last:?} {:?}", self.agent_in_front()));
+        now.extend(self.visits_shown().into_iter().flatten());
         now.insert("step", format!("{:?}", self.next_step()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
         now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
