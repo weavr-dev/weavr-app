@@ -6,6 +6,7 @@ pub mod conversation;
 pub mod design;
 pub mod emojis;
 pub mod gallery;
+pub mod guests;
 pub mod keymap;
 pub mod launch;
 pub mod mods;
