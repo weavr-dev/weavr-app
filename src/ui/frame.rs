@@ -60,6 +60,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_what_is_shown();
+        self.forget_lost_choice();
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         let t_ = theme(cx);
@@ -84,6 +85,7 @@ impl Render for Shell {
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        let choosing = self.draw_choosing(window, cx);
         let visits = self.draw_visits(window, cx);
         let carried = self.draw_carried(window, cx);
         div()
@@ -136,6 +138,7 @@ impl Render for Shell {
             .children(over)
             .children(messages)
             .children(overlay)
+            .children(choosing)
             .children(visits)
             .children(carried)
     }
@@ -862,6 +865,10 @@ impl Shell {
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),
             Overlay::Restart(lines) => (t(cx, "restart.title"), lines.join(" ").into()),
             Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
+            Overlay::Paste(lines) => {
+                let (title, runs, first) = lines.words(cx);
+                (title, format!("{runs} {}", first.join(" ")).into())
+            }
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
             Overlay::ChangeUser => (t(cx, "team.change_title"), self.change_words(cx).join(" ").into()),
@@ -911,6 +918,7 @@ impl Shell {
             Overlay::LiveCode => high(40., named(over(self.draw_code(cx), cx))),
             Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
+            Overlay::Paste(lines) => high(40., named(over(self.draw_paste(lines, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::ChangeUser => high(40., named(over(self.draw_change_user(cx), cx))),

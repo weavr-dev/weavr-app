@@ -15,6 +15,7 @@ pub mod mods;
 pub mod names;
 pub mod panes;
 pub mod parts;
+pub mod pictures;
 pub mod places;
 pub mod program_icon;
 pub mod questions;

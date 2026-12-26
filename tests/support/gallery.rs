@@ -32,7 +32,8 @@ impl One {
     /// It is a mod, and works without a program of this computer.
     pub fn starts_nothing(&self) -> bool {
         let text = std::fs::read_to_string(self.folder.join("mod.json")).unwrap_or_default();
-        !self.is_design && Manifest::read(&text).is_ok_and(|manifest| manifest.permissions.run.is_empty())
+        !self.is_design
+            && Manifest::read(&text, weavr_app::program::version()).is_ok_and(|manifest| manifest.permissions.run.is_empty())
     }
 }
 
@@ -182,6 +183,9 @@ pub fn words_of(part: &Part, into: &mut Vec<String>) {
         Part::Button(button) => into.push(button.text.clone()),
         Part::Field(field) => into.extend([field.label.clone(), field.value.clone()]),
         Part::Icon(icon) => into.extend(icon.label.clone()),
+        Part::Choice(choice) => into.extend([choice.label.clone(), choice.title().unwrap_or_default().to_owned()]),
+        Part::Ring(ring) => into.extend(ring.words()),
+        Part::Bars(bars) => into.extend(bars.words()),
         _ => {}
     }
 }
@@ -198,6 +202,8 @@ fn press_of(part: &Part, words: &str) -> Option<u32> {
         Part::Button(button) => button.press.filter(|_| button.text == words && !button.off),
         Part::Icon(icon) => icon.press.filter(|_| icon.label.as_deref() == Some(words)),
         Part::Field(field) => field.enter.filter(|_| field.label == words),
+        // With the id of the one that is chosen.
+        Part::Choice(choice) => choice.change.filter(|_| choice.label == words),
         _ => None,
     }
 }

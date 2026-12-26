@@ -1,14 +1,28 @@
 //! What a mod says about itself, what it may do and what it draws.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
-use weavr_app_model::mods::{Kind, Manifest, Permissions, Side, Source, Wrong, allowed_address, id_is_good, plain_line};
-use weavr_app_model::parts::{Colour, MOST_PARTS, Part, read};
+use weavr_app_model::mods::{Kind, Manifest, Permissions, Side, Source, Version, Wrong, allowed_address, id_is_good, plain_line};
+use weavr_app_model::parts::{self, Colour, ICONS, MOST_PARTS, Part};
+use weavr_app_model::pictures::around;
 use weavr_app_model::text::Lang;
+
+const NOW: Version = Version::new(1, 0, 12);
+
+fn read(view: &Value) -> Result<Part, String> {
+    parts::read(view, &mut Default::default())
+}
+
+/// What is in a view, and what of it this Weavr does not know.
+fn seen(view: &Value) -> (Vec<Part>, Vec<String>) {
+    let mut unknown = Default::default();
+    let Part::Group(group) = parts::read(view, &mut unknown).unwrap() else { unreachable!() };
+    (group.of, unknown.into_iter().collect())
+}
 
 fn manifest(more: Value) -> Result<Manifest, Wrong> {
     let mut all = json!({"format": 1, "id": "agent-board", "name": "Agent board", "version": "1.0.0"});
     all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-    Manifest::read(&all.to_string())
+    Manifest::read(&all.to_string(), NOW)
 }
 
 #[test]
@@ -29,8 +43,8 @@ fn names_come_in_the_language_of_the_person() {
 #[test]
 fn a_newer_format_is_told_apart_from_a_broken_file() {
     assert_eq!(manifest(json!({"format": 2, "panel": "something new"})), Err(Wrong::Newer));
-    assert!(matches!(Manifest::read("{\n \"format\": 1,\n oops"), Err(Wrong::Broken(why)) if why.contains("line 3")));
-    assert!(matches!(Manifest::read("[]"), Err(Wrong::Broken(_))));
+    assert!(matches!(Manifest::read("{\n \"format\": 1,\n oops", NOW), Err(Wrong::Broken(why)) if why.contains("line 3")));
+    assert!(matches!(Manifest::read("[]", NOW), Err(Wrong::Broken(_))));
 }
 
 #[test]
@@ -180,9 +194,32 @@ fn a_view_becomes_parts() {
 
 #[test]
 fn what_is_wrong_with_a_view_is_said() {
-    assert!(read(&json!({"is": "colum"})).unwrap_err().contains("colum"));
     assert!(read(&json!({"is": "text", "text": "x", "colour": "pinkish"})).unwrap_err().contains("pinkish"));
     assert!(read(&json!({"text": "x"})).unwrap_err().contains("is"));
+}
+
+/// A mod for a newer Weavr goes on in this one.
+#[test]
+fn an_unknown_part_or_icon_draws_nothing_and_is_named() {
+    let icon = |name: &str| json!({"is": "icon", "name": name});
+    let view =
+        json!({"is": "row", "of": ["before", icon("sparkle"), {"is": "map", "of": ["inside"]}, icon("bell"), icon("sparkle")]});
+    let (parts, unknown) = seen(&view);
+    assert!(matches!(&parts[..], [Part::Text(_), Part::Icon(bell)] if bell.name == "bell"), "{parts:?}");
+    assert_eq!(unknown.len(), 2, "each once: {unknown:?}");
+    assert!(unknown[0].contains("`map`") && unknown[1].contains("`sparkle`") && unknown[1].contains("bell"), "{unknown:?}");
+    assert_eq!(read(&json!({"is": "map"})).unwrap(), Part::Group(Default::default()), "also all of it");
+    let many: Vec<_> = (0..500).map(|n| icon(&format!("{n}{}", "x".repeat(9000)))).collect();
+    let (_, unknown) = seen(&json!({"is": "row", "of": many}));
+    assert!(unknown.len() <= 20 && unknown.iter().all(|line| line.len() < 1500), "{}", unknown.len());
+}
+
+/// They say that somebody else is there. A panel that has them could say so too.
+#[test]
+fn no_sign_that_protects_somebody_is_an_icon_for_mods() {
+    let protect = ["eye", "eye-reads", "pupil", "shared", "browser", "win-close", "sign-waiting", "mark-a"];
+    let there: Vec<_> = protect.iter().filter(|name| ICONS.contains(name)).collect();
+    assert!(there.is_empty(), "{there:?}");
 }
 
 #[test]
@@ -212,4 +249,129 @@ fn numbers_stay_within_reason() {
 fn a_written_colour_is_possible() {
     let Part::Text(text) = read(&json!({"is": "text", "text": "x", "colour": "#FF8800"})).unwrap() else { unreachable!() };
     assert_eq!(text.colour, Some(Colour::Written(0xFF8800)));
+}
+
+// ---- something to choose from, and pictures ----
+
+fn choice(more: Value) -> Result<Part, String> {
+    let mut all = json!({"is": "choice", "id": "of", "label": "Repository", "choices": [{"id": "a", "title": "A"}, {"id": "b"}]});
+    all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    read(&all)
+}
+
+#[test]
+fn a_choice_has_its_choices_and_the_one_that_is_chosen() {
+    let Part::Choice(one) = choice(json!({"value": "b", "change": 4})).unwrap() else { unreachable!() };
+    assert_eq!((one.id.as_str(), one.label.as_str(), one.change), ("of", "Repository", Some(4)));
+    assert_eq!(one.title(), Some("b"), "without a title its id says what it is");
+    let Part::Choice(one) =
+        choice(json!({"value": "gone", "choices": [{"id": 1, "title": "One"}, null, {"id": 1}, {"title": "x"}]})).unwrap()
+    else {
+        unreachable!()
+    };
+    let ids: Vec<_> = one.choices.iter().map(|c| (c.id.as_str(), c.title.as_str())).collect();
+    assert_eq!(ids, [("1", "One")], "one id is one choice, and one without an id is none");
+    assert_eq!(one.title(), None);
+    let same = json!({"is": "choice", "id": "of"});
+    assert!(read(&json!({"is": "row", "of": [same, same]})).unwrap_err().contains("`of`"));
+}
+
+#[test]
+fn a_choice_is_looked_through_by_typing() {
+    let titles = ["example/shop", "example/shop-api", "deniz/ödeme"];
+    let choices: Vec<_> = titles.iter().map(|t| json!({"id": t, "title": t})).collect();
+    let Part::Choice(one) = choice(json!({"choices": choices})).unwrap() else { unreachable!() };
+    let fitting = |typed: &str| one.fitting(typed).iter().map(|c| c.title.clone()).collect::<Vec<_>>();
+    assert_eq!(fitting(" "), titles);
+    assert_eq!(fitting("shop api"), ["example/shop-api"]);
+    assert_eq!(fitting("odeme"), ["deniz/ödeme"]);
+    assert!(fitting("nowhere").is_empty());
+}
+
+#[test]
+fn a_ring_and_bars_have_their_values_and_their_words() {
+    let view = json!({"is": "ring", "text": 5, "size": 9000, "parts": [
+        {"value": 2, "label": "Failed", "colour": "danger"}, {"value": -3, "label": "None"}, null, {"value": "x"}, {"value": 2.5},
+    ]});
+    let Part::Ring(ring) = read(&view).unwrap() else { unreachable!() };
+    assert_eq!((ring.size, ring.text.as_str(), ring.parts.len()), (200., "5", 4));
+    assert_eq!(ring.parts[0].colour, Some(Colour::Danger));
+    assert_eq!(ring.words(), ["5", "Failed: 2", "None: 0", "0", "2.5"].map(str::to_owned));
+
+    let view = json!({"is": "bars", "bars": [{"value": 12, "label": "Mon"}, {"value": 0, "label": "Tue"}]});
+    let Part::Bars(bars) = read(&view).unwrap() else { unreachable!() };
+    assert_eq!((bars.height, bars.words()), (48., vec!["Mon: 12".to_owned(), "Tue: 0".to_owned()]));
+    assert_eq!(bars.heights(), [1., 0.]);
+    let Part::Bars(none) = read(&json!({"is": "bars", "bars": [{"value": 0}]})).unwrap() else { unreachable!() };
+    assert_eq!(none.heights(), [0.], "nothing is not a whole");
+}
+
+#[test]
+fn a_picture_and_a_choice_have_an_end() {
+    let one = |is: &str, field: &str, many: usize| {
+        let all: Vec<_> = (0..many).map(|n| json!({"id": n, "value": n, "title": "x"})).collect();
+        read(&json!({"is": is, "id": "of", field: all}))
+    };
+    for (is, field, most) in [("ring", "parts", 12), ("bars", "bars", 60), ("choice", "choices", 200)] {
+        assert!(one(is, field, most).is_ok(), "{is}");
+        assert!(one(is, field, most + 1).unwrap_err().contains(&most.to_string()), "{is}");
+    }
+    // Each bar is drawn, so each one counts.
+    let bars = json!({"is": "bars", "bars": vec![json!({"value": 1}); 60]});
+    assert!(read(&json!({"is": "column", "of": vec![bars; MOST_PARTS / 60]})).is_err());
+}
+
+#[test]
+fn a_ring_is_cut_by_its_values() {
+    let near = |values: &[f64], at: &[(f32, f32)]| {
+        let is = around(values);
+        let same = is.len() == at.len() && is.iter().zip(at).all(|(a, b)| (a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001);
+        assert!(same, "{values:?}: {is:?}");
+    };
+    near(&[1., 1., 2.], &[(0., 0.25), (0.25, 0.5), (0.5, 1.)]);
+    near(&[0., 5.], &[(0., 0.), (0., 1.)]);
+    near(&[0., 0.], &[(0., 0.), (0., 0.)]);
+    near(&[], &[]);
+    // One of a thousand can still be seen, and all of them together are one ring.
+    near(&[1., 999.], &[(0., 0.04), (0.04, 1.)]);
+    for values in [vec![1e15, 1., 1., 1.], vec![1.; 12], (0..12).map(|n| f64::from(n * n)).collect()] {
+        let is = around(&values);
+        assert!((is[is.len() - 1].1 - 1.).abs() < 0.001, "{is:?}");
+        assert!(is.iter().zip(&values).all(|((from, to), v)| if *v > 0. { to - from > 0.039 } else { from == to }), "{is:?}");
+    }
+}
+
+// ---- which Weavr it needs ----
+
+#[test]
+fn a_version_is_three_numbers() {
+    let version = |text: &str| Version::read(text);
+    assert!(version("1.0.9") < version("1.0.10") && version("1.0.10") < version("1.1.0") && version("1.9.9") < version("2.0.0"));
+    assert_eq!(version("1.0.10").unwrap().to_string(), "1.0.10");
+    for bad in ["", "1", "1.0", "1.0.0.0", "v1.0.0", "1.0.x", "1.0.-1", "1.0.+1", "1.0.0+abcdef1", "1. 0.0", "1.0.99999999999"] {
+        assert_eq!(version(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_mod_for_a_later_version_says_which_one_it_needs() {
+    let of = |more: Value| {
+        let mut all = json!({"format": 1, "id": "agent-board", "name": "Agent board"});
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        Manifest::read(&all.to_string(), Version::read("1.0.12").unwrap())
+    };
+    for fine in ["1.0.12", "1.0.2", "0.9.40"] {
+        assert!(of(json!({"needs": fine})).is_ok(), "{fine}");
+    }
+    let later = Err(Wrong::Needs(Version::read("1.0.13").unwrap()));
+    assert_eq!(of(json!({"needs": "1.0.13"})), later);
+    // Also where it says things that only the later one understands.
+    assert_eq!(of(json!({"needs": "1.0.13", "permissions": {"fly": true}, "wings": 2})), later);
+    for bad in [json!("soon"), json!("1.0"), json!(1), json!(["1.0.13"])] {
+        assert!(
+            matches!(of(json!({"needs": bad})), Err(Wrong::Broken(why)) if why.contains("needs") || why.contains("string")),
+            "{bad}"
+        );
+    }
+    assert!(matches!(of(json!({"needs": "1.0.0", "wings": 2})), Err(Wrong::Broken(why)) if why.contains("wings")));
 }

@@ -18,6 +18,7 @@ use weavr_app::mods::bring::{InTheWay, Wish};
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
+use weavr_app::ui::pasting::Lines;
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
@@ -46,7 +47,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 21] = [
+const WINDOWS: [(&str, Open); 22] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -87,6 +88,10 @@ const WINDOWS: [(&str, Open); 21] = [
         };
         let lines = s.before_restart(&[going.clone(), going], cx);
         s.open_overlay(Overlay::Restart(lines), window, cx)
+    }),
+    ("paste", |s, window, cx| {
+        let lines = "cargo test --package orders --test refunds -- --nocapture --exact\n".repeat(7);
+        s.open_overlay(Overlay::Paste(Lines::new(id(1), lines.into())), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
     ("change user", |s, window, cx| s.open_overlay(Overlay::ChangeUser, window, cx)),
@@ -183,6 +188,17 @@ impl Room {
             Shown::Text(text) => (if text.cut { "cut" } else { "words" }, &text.text, 40.),
             Shown::Badge(text) => ("cut", &text.text, 40.),
             Shown::Button(button) => ("button", &button.text, 40.),
+            Shown::Choice(choice) => ("cut", choice.title().map_or(&choice.label, |_| &choice.choices[0].title), 40.),
+            Shown::Ring(ring) => ("cut", &ring.text, 40.),
+            Shown::Bars(bars) => {
+                for bar in bars.words() {
+                    match cx.debug_bounds(format!("bar {bar}").leak()) {
+                        Some(b) if b.left() >= panel.left() && b.right() <= panel.right() && b.size.width >= px(1.) => {}
+                        found => self.tell(place, &format!("the bar {bar} has {found:?} in {panel:?}")),
+                    }
+                }
+                return;
+            }
             _ => return,
         };
         // Small words are a little narrower than those that are measured here.
@@ -1199,6 +1215,49 @@ fn panels_of_the_gallery_keep_their_words_inside() {
         }
     }
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// A choice, a ring and as many bars as there can be, up to twice the size of text, and the open
+/// list whole in the window.
+#[test]
+fn a_choice_and_the_pictures_have_their_room() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let all = gallery::all();
+    let one = all.iter().find(|one| one.id == "to-do").unwrap();
+    let title = |n: usize| if n == 0 { "example/cart-and-checkout-pages".to_owned() } else { format!("example/shop-{n}") };
+    let bars: Vec<_> = (0..60).map(|n| json!({"value": n, "label": format!("day {n}")})).collect();
+    let choices: Vec<_> = (0..40).map(|n| json!({"id": format!("shop-{n}"), "title": title(n)})).collect();
+    let view = json!({"is": "column", "pad": 12, "gap": 8, "of": [
+        {"is": "row", "of": [
+            {"is": "choice", "id": "of", "label": "Repository", "value": "shop-0", "choices": choices, "change": 1},
+            {"is": "button", "text": "Look"}]},
+        {"is": "row", "of": [
+            {"is": "ring", "size": 56, "text": "12/14", "parts": [{"value": 12, "label": "Passed"}, {"value": 2, "label": "Failed"}]},
+            {"is": "column", "of": [{"is": "text", "text": "12 passed"}, {"is": "text", "text": "2 failed"}]}]},
+        {"is": "bars", "bars": bars},
+    ]});
+    let view = weavr_app_model::parts::read(&view, &mut Default::default()).unwrap();
+    let mut problems = Vec::new();
+    for (scale, width, window) in [(1., 300, 1440.), (1., 160, 1440.), (1.25, 200, 1440.), (1.5, 200, 1440.), (2., 200, 1920.)] {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        let mut room = Room { lang: Lang::Tr, scale, problems: Vec::new(), behind: HashMap::new() };
+        let home = std::env::temp_dir().join(format!("weavr-fit-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let cx = show_panel(&mut room, one, width, window, &view, &home, &mut cx);
+        let part = cx.debug_bounds("choose of").unwrap();
+        cx.simulate_click(part.center(), Default::default());
+        cx.run_until_parked();
+        let (list, first) = (cx.debug_bounds("choices").unwrap(), cx.debug_bounds("one shop-0").unwrap());
+        let whole = cx.update(|window, _| Bounds { origin: Default::default(), size: window.viewport_size() });
+        if whole.intersect(&list) != list || list.intersects(&part) || list.intersect(&first) != first {
+            room.tell("the list", &format!("{list:?} of {part:?} with {first:?} in {whole:?}"));
+        }
+        room.whole("the list", format!("cut {}", title(1)), &title(1), cx);
+        cx.quit();
+        let _ = std::fs::remove_dir_all(&home);
+        problems.append(&mut room.problems);
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// Beside open terminals there is little room below them: the calm words are cut short, and the

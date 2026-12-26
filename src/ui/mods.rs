@@ -19,6 +19,7 @@ use weavr_app_mods::{Begin, Fault, Limits, Running, Say, Told, Why, start};
 use weavr_types::workspace_key;
 
 use super::field::{Field, FieldEvent};
+use super::mods_choice::Choosing;
 use super::overlay::{Overlay, Page};
 use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen};
@@ -166,6 +167,8 @@ pub struct Mods {
     pub designs: Vec<Found<Design>>,
     /// Lines for agents, the oldest first.
     pub lines: Vec<Line>,
+    /// The open list of a choice.
+    pub choosing: Option<Choosing>,
     /// The field for the place something is brought in from, while its page was seen.
     pub from: Option<Entity<Field>>,
     pub bringing: bool,
@@ -733,8 +736,9 @@ impl Shell {
     }
 
     pub fn in_a_mod_field(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let mut fields = self.mods.all.iter().flat_map(|m| m.fields.values());
-        fields.any(|typed| typed.entity.read(cx).focus.is_focused(window))
+        let fields = self.mods.all.iter().flat_map(|m| m.fields.values()).map(|typed| &typed.entity);
+        let mut fields = fields.chain(self.mods.choosing.iter().filter_map(|open| open.field.as_ref()));
+        fields.any(|field| field.read(cx).focus.is_focused(window))
     }
 
     /// Enter in a field of a mod; `false` if the keyboard is in none.
@@ -943,7 +947,7 @@ impl Shell {
 
     pub fn name_of_mod(&self, id: &str, cx: &gpui::App) -> String {
         let lang = cx.global::<Style>().texts.lang;
-        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| id.to_owned(), |m| m.name.get(lang).to_owned())
+        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
     }
 
     pub fn name_of_design(&self, id: &str, cx: &gpui::App) -> String {
@@ -1102,6 +1106,7 @@ fn trouble_words(trouble: &Trouble) -> (&'static str, String) {
         Trouble::NoFolder => ("mods.no_folder", ""),
         Trouble::Nothing => ("mods.nothing_in", ""),
         Trouble::Wrong(Wrong::Newer) => ("mods.newer", ""),
+        Trouble::Wrong(Wrong::Needs(version)) => return ("mods.needs", version.to_string()),
         Trouble::Wrong(Wrong::Broken(why)) => ("mods.broken", why.as_str()),
         Trouble::TooLarge => ("mods.too_large", ""),
         Trouble::Unreachable => ("mods.unreachable", ""),

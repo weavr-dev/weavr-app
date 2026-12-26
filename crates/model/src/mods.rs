@@ -1,6 +1,7 @@
 //! What a mod says about itself: its manifest, the permissions it asks for, and the checks of
 //! what it wants to reach (`mods-1`). Nothing here runs anything.
 use std::collections::BTreeSet;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,11 +15,36 @@ const LINE: usize = 4000;
 const NAME: usize = 60;
 const ABOUT: usize = 400;
 
+/// The number of a release: three numbers, compared as numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(u32, u32, u32);
+
+impl Version {
+    pub const fn new(first: u32, second: u32, third: u32) -> Version {
+        Version(first, second, third)
+    }
+
+    pub fn read(text: &str) -> Option<Version> {
+        let digits = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let parts: Vec<u32> = text.split('.').map(|part| Some(part).filter(digits)?.parse().ok()).collect::<Option<_>>()?;
+        let [first, second, third] = parts[..] else { return None };
+        Some(Version(first, second, third))
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
 /// Why a mod or a design cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wrong {
     /// It was written for a later Weavr.
     Newer,
+    /// It says itself that it needs this version of the app, and this one is an earlier one.
+    Needs(Version),
     /// In the words of whoever reads the file, for its author.
     Broken(String),
 }
@@ -299,6 +325,7 @@ struct Written {
     #[serde(default)]
     author: String,
     home: Option<String>,
+    needs: Option<String>,
     main: Option<String>,
     panel: Option<WrittenPanel>,
     #[serde(default)]
@@ -361,9 +388,22 @@ fn program_is_good(name: &str) -> bool {
     signs && !name.is_empty() && name.len() <= 60 && !name.starts_with(['.', '-'])
 }
 
+/// The version of the app a mod needs, as far as that can be read.
+fn needs(text: &str) -> Option<Version> {
+    Version::read(serde_json::from_str::<Value>(text).ok()?["needs"].as_str()?)
+}
+
 impl Manifest {
-    pub fn read(text: &str) -> Result<Manifest, Wrong> {
+    /// `app`: the version of the app that reads it.
+    pub fn read(text: &str, app: Version) -> Result<Manifest, Wrong> {
+        // Before the rest: that may hold what only a later app understands.
+        if let Some(needs) = needs(text).filter(|needs| *needs > app) {
+            return Err(Wrong::Needs(needs));
+        }
         let w: Written = read_format(text)?;
+        if w.needs.is_some_and(|needs| Version::read(&needs).is_none()) {
+            return Err(Wrong::at("needs", "the lowest version of Weavr it works with, such as 1.0.12"));
+        }
         check_id("id", &w.id)?;
         let main = w.main.unwrap_or_else(|| "main.js".to_owned());
         if !script_is_good(&main) {

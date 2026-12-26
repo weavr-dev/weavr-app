@@ -777,6 +777,7 @@ impl Shell {
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.close_visits(window, cx);
+        self.close_choice(window, cx);
         // What a mod told is about nothing that could be opened.
         if tag.starts_with("mod:") {
             return;
@@ -1192,6 +1193,7 @@ impl Shell {
                 self.watch.looked_at(id);
                 self.helpers.by_hand(id);
             }
+            TerminalEvent::Paste(paste) => self.on_paste(id, paste, window, cx),
             TerminalEvent::Again => {
                 self.start_again(id, window, cx);
             }
@@ -1680,6 +1682,15 @@ impl Shell {
         self.look.remote.as_ref()
     }
 
+    /// By its key. The settings, which name the keys for the size of the text, stay open.
+    pub fn run_by_key(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::LargerText => self.grow_text(1, cx),
+            Command::SmallerText => self.grow_text(-1, cx),
+            _ => self.run(command, window, cx),
+        }
+    }
+
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         // One gesture, whatever is open and whoever is there.
         if command == Command::CutBrowsers {
@@ -1689,6 +1700,7 @@ impl Shell {
             return;
         }
         self.close_visits(window, cx);
+        self.close_choice(window, cx);
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }

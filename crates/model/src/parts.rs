@@ -1,19 +1,57 @@
 //! What the panel of a mod shows: a tree of known parts. The mod says it, this checks it, and
 //! the app draws it.
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 
+use crate::pictures::{Bars, Measure, Ring};
+use crate::search;
 use crate::text::printable;
 
 /// The most parts one panel has, and how deep they lie in each other.
 pub const MOST_PARTS: usize = 3000;
 const DEEPEST: usize = 40;
 const LONGEST: usize = 8000;
+/// So many names that this Weavr does not know are told to the author, each with so many signs.
+const MOST_UNKNOWN: usize = 20;
+const LONGEST_UNKNOWN: usize = 40;
+/// The largest value of a picture. Up to here every whole number is written as it is.
+const MOST_VALUE: f64 = 1e15;
 
 /// The icons a mod can use. The signs that protect a person are not among them: the eye of a
 /// shared terminal, the browser that is connected, and the window's own buttons.
 pub const ICONS: &[&str] = &[
-    "close", "split", "plus", "find", "settings", "right", "down", "up", "column", "folder", "people", "question", "pin", "back",
-    "terminal", "menu",
+    "close",
+    "split",
+    "plus",
+    "find",
+    "settings",
+    "right",
+    "down",
+    "up",
+    "column",
+    "folder",
+    "people",
+    "question",
+    "pin",
+    "back",
+    "terminal",
+    "menu",
+    "pull-request",
+    "draft",
+    "merged",
+    "branch",
+    "check",
+    "cross",
+    "clock",
+    "comment",
+    "tag",
+    "bolt",
+    "filter",
+    "play",
+    "pause",
+    "bell",
+    "bin",
 ];
 
 /// By what it is for, so that a panel fits every design; or as it is written.
@@ -131,7 +169,7 @@ pub struct Icon {
     pub name: String,
     pub size: f32,
     pub colour: Option<Colour>,
-    /// With a name for a screen reader it can be pressed.
+    /// What a screen reader says, and what stands beside the pointer.
     pub label: Option<String>,
     pub press: Option<u32>,
 }
@@ -162,6 +200,38 @@ pub struct Switch {
     pub press: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choosable {
+    pub id: String,
+    pub title: String,
+}
+
+/// One of several.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choice {
+    /// The same choice from one view to the next.
+    pub id: String,
+    pub label: String,
+    /// The id of the one that is chosen.
+    pub value: String,
+    pub choices: Vec<Choosable>,
+    pub change: Option<u32>,
+}
+
+impl Choice {
+    pub const MOST: usize = 200;
+
+    /// What the chosen one is called; `None` if it is not among them.
+    pub fn title(&self) -> Option<&str> {
+        self.choices.iter().find(|one| one.id == self.value).map(|one| one.title.as_str())
+    }
+
+    /// Those that fit what was typed, best first.
+    pub fn fitting(&self, typed: &str) -> Vec<&Choosable> {
+        search::rank(typed, self.choices.iter(), |one| (one.title.as_str(), "")).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Group(Box<Group>),
@@ -174,14 +244,25 @@ pub enum Part {
     Badge(Text),
     Field(Field),
     Switch(Switch),
+    Choice(Choice),
+    Ring(Ring),
+    Bars(Bars),
     Line,
     Space,
 }
 
-/// Reads a whole view; the error is for the author of the mod.
-pub fn read(view: &Value) -> Result<Part, String> {
-    let mut count = 0;
-    Ok(part(view, 0, &mut count)?.unwrap_or_else(|| Part::Group(Box::default())))
+/// Reads a whole view; the error is for the author of the mod. What a later Weavr may draw and this
+/// one does not know is left out and named in `unknown`, so that a mod for that one goes on here.
+pub fn read(view: &Value, unknown: &mut BTreeSet<String>) -> Result<Part, String> {
+    let mut reading = Reading { count: 0, choices: BTreeSet::new(), unknown };
+    Ok(reading.part(view, 0)?.unwrap_or_else(|| Part::Group(Box::default())))
+}
+
+struct Reading<'a> {
+    count: usize,
+    /// The ids of the choices: a list that opens belongs to one of them.
+    choices: BTreeSet<String>,
+    unknown: &'a mut BTreeSet<String>,
 }
 
 struct Props<'a>(&'a Map<String, Value>);
@@ -217,6 +298,13 @@ impl Props<'_> {
         Colour::read(said).map(Some).ok_or_else(|| format!("`{said}` is not a colour"))
     }
 
+    /// The objects in a list; `condition && object` is nothing where the condition does not hold.
+    fn list(&self, name: &str, most: usize) -> Result<Vec<Props<'_>>, String> {
+        let all = self.0.get(name).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let all: Vec<_> = all.iter().filter_map(Value::as_object).map(Props).collect();
+        if all.len() > most { Err(format!("{name}: more than {most}")) } else { Ok(all) }
+    }
+
     fn one_of<T: Copy + Default>(&self, name: &str, known: &[(&str, T)]) -> Result<T, String> {
         let Some(Value::String(said)) = self.0.get(name) else { return Ok(T::default()) };
         known.iter().find(|(n, _)| n == said).map(|(_, v)| *v).ok_or_else(|| format!("{name}: `{said}` is not known"))
@@ -232,98 +320,151 @@ fn tidy(text: &str) -> String {
     text
 }
 
-fn part(value: &Value, depth: usize, count: &mut usize) -> Result<Option<Part>, String> {
-    *count += 1;
-    if *count > MOST_PARTS {
-        return Err(format!("more than {MOST_PARTS} parts in one view"));
+/// Those with an id, each once.
+fn choices(all: Vec<Props>) -> Vec<Choosable> {
+    let mut there = BTreeSet::new();
+    let one = |p: Props| {
+        let id = p.some_words("id").filter(|id| there.insert(id.clone()))?;
+        Some(Choosable { title: p.some_words("title").unwrap_or_else(|| id.clone()), id })
+    };
+    all.into_iter().filter_map(one).collect()
+}
+
+impl Reading<'_> {
+    fn count(&mut self, more: usize) -> Result<(), String> {
+        self.count += more;
+        if self.count > MOST_PARTS { Err(format!("more than {MOST_PARTS} parts in one view")) } else { Ok(()) }
     }
-    if depth > DEEPEST {
-        return Err(format!("parts lie more than {DEEPEST} deep in each other"));
-    }
-    let map = match value {
-        // `condition && part` draws nothing where the condition does not hold.
-        Value::Null | Value::Bool(_) => return Ok(None),
-        Value::String(text) => return Ok(Some(Part::Text(Text { text: tidy(text), ..Text::default() }))),
-        Value::Number(number) => return Ok(Some(Part::Text(Text { text: number.to_string(), ..Text::default() }))),
-        Value::Array(_) => return Err("a list stands where one part is expected".to_owned()),
-        Value::Object(map) => map,
-    };
-    let p = Props(map);
-    let Some(Value::String(is)) = map.get("is") else {
-        return Err("a part has no `is`; use the functions of `ui`".to_owned());
-    };
-    let text = |p: &Props| -> Result<Text, String> {
-        Ok(Text {
-            text: p.words("text"),
-            size: p.number("size", 9., 48.),
-            colour: p.colour("colour")?,
-            bold: p.words("weight") == "bold",
-            mono: p.on("mono"),
-            cut: p.on("cut"),
-            grow: p.on("grow"),
-        })
-    };
-    Ok(Some(match is.as_str() {
-        "column" | "row" | "scroll" => {
-            let mut of = Vec::new();
-            if let Some(Value::Array(parts)) = map.get("of") {
-                for inner in parts {
-                    of.extend(part(inner, depth + 1, count)?);
-                }
-            }
-            let align = [("stretch", Align::Stretch), ("start", Align::Start), ("middle", Align::Middle), ("end", Align::End)];
-            let spread =
-                [("start", Spread::Start), ("middle", Spread::Middle), ("end", Spread::End), ("between", Spread::Between)];
-            Part::Group(Box::new(Group {
-                of,
-                down: is != "row",
-                scroll: is == "scroll",
-                wrap: p.on("wrap"),
-                grow: p.on("grow") || is == "scroll",
-                gap: p.number("gap", 0., 200.).unwrap_or(0.),
-                pad: p.number("pad", 0., 200.).unwrap_or(0.),
-                width: p.number("width", 0., 2000.),
-                height: p.number("height", 0., 2000.),
-                align: p.one_of("align", &align)?,
-                spread: p.one_of("spread", &spread)?,
-                back: p.colour("back")?,
-                border: p.colour("border")?,
-                radius: p.number("radius", 0., 40.).unwrap_or(0.),
-                press: p.does("press"),
-                tip: p.some_words("tip"),
-            }))
+
+    fn unknown(&mut self, name: &str, what: &str) {
+        if self.unknown.len() < MOST_UNKNOWN {
+            let name: String = tidy(name).chars().take(LONGEST_UNKNOWN).collect();
+            self.unknown.insert(format!("`{name}` {what}"));
         }
-        "text" => Part::Text(text(&p)?),
-        "badge" => Part::Badge(text(&p)?),
-        "button" => Part::Button(Button {
-            text: p.words("text"),
-            main: p.on("main"),
-            danger: p.on("danger"),
-            off: p.on("off"),
-            press: p.does("press"),
-        }),
-        "icon" => Part::Icon(Icon {
-            name: Some(p.words("name"))
-                .filter(|name| ICONS.contains(&name.as_str()))
-                .ok_or_else(|| format!("`{}` is not an icon; there are: {}", p.words("name"), ICONS.join(", ")))?,
-            size: p.number("size", 8., 64.).unwrap_or(16.),
-            colour: p.colour("colour")?,
-            label: p.some_words("label"),
-            press: p.does("press"),
-        }),
-        "sign" => Part::Sign(p.words("state")),
-        "bar" => Part::Bar(Bar { value: p.number("value", 0., 1.).unwrap_or(0.), colour: p.colour("colour")? }),
-        "field" => Part::Field(Field {
-            id: p.words("id"),
-            label: p.words("label"),
-            hint: p.words("hint"),
-            value: p.words("value"),
-            change: p.does("change"),
-            enter: p.does("enter"),
-        }),
-        "switch" => Part::Switch(Switch { label: p.words("label"), on: p.on("on"), press: p.does("press") }),
-        "line" => Part::Line,
-        "space" => Part::Space,
-        other => return Err(format!("`{other}` is not a part that Weavr knows")),
-    }))
+    }
+
+    /// Each of them is drawn, so each one counts.
+    fn measures(&mut self, all: Vec<Props>) -> Result<Vec<Measure>, String> {
+        self.count(all.len())?;
+        let value = |p: &Props| p.0.get("value").and_then(Value::as_f64).unwrap_or_default().clamp(0., MOST_VALUE);
+        all.iter().map(|p| Ok(Measure { value: value(p), label: p.words("label"), colour: p.colour("colour")? })).collect()
+    }
+
+    fn part(&mut self, value: &Value, depth: usize) -> Result<Option<Part>, String> {
+        self.count(1)?;
+        if depth > DEEPEST {
+            return Err(format!("parts lie more than {DEEPEST} deep in each other"));
+        }
+        let map = match value {
+            // `condition && part` draws nothing where the condition does not hold.
+            Value::Null | Value::Bool(_) => return Ok(None),
+            Value::String(text) => return Ok(Some(Part::Text(Text { text: tidy(text), ..Text::default() }))),
+            Value::Number(number) => return Ok(Some(Part::Text(Text { text: number.to_string(), ..Text::default() }))),
+            Value::Array(_) => return Err("a list stands where one part is expected".to_owned()),
+            Value::Object(map) => map,
+        };
+        let p = Props(map);
+        let Some(Value::String(is)) = map.get("is") else {
+            return Err("a part has no `is`; use the functions of `ui`".to_owned());
+        };
+        let text = |p: &Props| -> Result<Text, String> {
+            Ok(Text {
+                text: p.words("text"),
+                size: p.number("size", 9., 48.),
+                colour: p.colour("colour")?,
+                bold: p.words("weight") == "bold",
+                mono: p.on("mono"),
+                cut: p.on("cut"),
+                grow: p.on("grow"),
+            })
+        };
+        Ok(Some(match is.as_str() {
+            "column" | "row" | "scroll" => {
+                let mut of = Vec::new();
+                if let Some(Value::Array(parts)) = map.get("of") {
+                    for inner in parts {
+                        of.extend(self.part(inner, depth + 1)?);
+                    }
+                }
+                let align =
+                    [("stretch", Align::Stretch), ("start", Align::Start), ("middle", Align::Middle), ("end", Align::End)];
+                let spread =
+                    [("start", Spread::Start), ("middle", Spread::Middle), ("end", Spread::End), ("between", Spread::Between)];
+                Part::Group(Box::new(Group {
+                    of,
+                    down: is != "row",
+                    scroll: is == "scroll",
+                    wrap: p.on("wrap"),
+                    grow: p.on("grow") || is == "scroll",
+                    gap: p.number("gap", 0., 200.).unwrap_or(0.),
+                    pad: p.number("pad", 0., 200.).unwrap_or(0.),
+                    width: p.number("width", 0., 2000.),
+                    height: p.number("height", 0., 2000.),
+                    align: p.one_of("align", &align)?,
+                    spread: p.one_of("spread", &spread)?,
+                    back: p.colour("back")?,
+                    border: p.colour("border")?,
+                    radius: p.number("radius", 0., 40.).unwrap_or(0.),
+                    press: p.does("press"),
+                    tip: p.some_words("tip"),
+                }))
+            }
+            "text" => Part::Text(text(&p)?),
+            "badge" => Part::Badge(text(&p)?),
+            "button" => Part::Button(Button {
+                text: p.words("text"),
+                main: p.on("main"),
+                danger: p.on("danger"),
+                off: p.on("off"),
+                press: p.does("press"),
+            }),
+            "icon" if !ICONS.contains(&p.words("name").as_str()) => {
+                self.unknown(&p.words("name"), &format!("is not an icon that this Weavr knows; there are: {}", ICONS.join(", ")));
+                return Ok(None);
+            }
+            "icon" => Part::Icon(Icon {
+                name: p.words("name"),
+                size: p.number("size", 8., 64.).unwrap_or(16.),
+                colour: p.colour("colour")?,
+                label: p.some_words("label"),
+                press: p.does("press"),
+            }),
+            "sign" => Part::Sign(p.words("state")),
+            "bar" => Part::Bar(Bar { value: p.number("value", 0., 1.).unwrap_or(0.), colour: p.colour("colour")? }),
+            "field" => Part::Field(Field {
+                id: p.words("id"),
+                label: p.words("label"),
+                hint: p.words("hint"),
+                value: p.words("value"),
+                change: p.does("change"),
+                enter: p.does("enter"),
+            }),
+            "switch" => Part::Switch(Switch { label: p.words("label"), on: p.on("on"), press: p.does("press") }),
+            "choice" if !self.choices.insert(p.words("id")) => {
+                return Err(format!("two choices with the id `{}`", p.words("id")));
+            }
+            "choice" => Part::Choice(Choice {
+                id: p.words("id"),
+                label: p.words("label"),
+                value: p.words("value"),
+                choices: choices(p.list("choices", Choice::MOST)?),
+                change: p.does("change"),
+            }),
+            "ring" => Part::Ring(Ring {
+                parts: self.measures(p.list("parts", Ring::MOST)?)?,
+                size: p.number("size", 40., 200.).unwrap_or(72.),
+                text: p.words("text"),
+            }),
+            "bars" => Part::Bars(Bars {
+                bars: self.measures(p.list("bars", Bars::MOST)?)?,
+                height: p.number("height", 16., 200.).unwrap_or(48.),
+            }),
+            "line" => Part::Line,
+            "space" => Part::Space,
+            other => {
+                self.unknown(other, "is not a part that this Weavr knows");
+                return Ok(None);
+            }
+        }))
+    }
 }

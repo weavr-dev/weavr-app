@@ -59,14 +59,11 @@ impl Shell {
     /// `held`: the key is still down since an earlier press.
     pub fn run_with_cmd(&mut self, command: Command, held: bool, window: &mut Window, cx: &mut Context<Self>) {
         match command {
-            // Not by `run`: the settings, which name these keys, stay open.
-            Command::LargerText => self.grow_text(1, cx),
-            Command::SmallerText => self.grow_text(-1, cx),
             // One tab for each press.
-            _ if held => {}
+            _ if held && !matches!(command, Command::LargerText | Command::SmallerText) => {}
             // What is in front goes, not the tab behind it.
             Command::CloseTab if self.over_the_terminals().is_some() => self.leave_overlay(window, cx),
-            _ => self.run(command, window, cx),
+            _ => self.run_by_key(command, window, cx),
         }
     }
 }

@@ -23,15 +23,18 @@ fn every_key_of_the_table_gives_its_command() {
     for entry in TABLE {
         for shown in entry.keys {
             let mut c = Chord { key: "", ctrl: false, shift: false, alt: false };
-            let mut name = String::new();
-            for part in shown.split('+') {
-                match part {
+            let mut name = *shown;
+            // The key itself may be a plus.
+            while let Some((held, rest)) = name.split_once('+').filter(|(held, _)| !held.is_empty()) {
+                match held {
                     "Ctrl" => c.ctrl = true,
                     "Shift" => c.shift = true,
                     "Alt" => c.alt = true,
-                    key => name = key.to_lowercase(),
+                    other => assert_eq!(other, "Ctrl, Shift or Alt"),
                 }
+                name = rest;
             }
+            let name = name.to_lowercase();
             c.key = &name;
             assert_eq!(command_for(&c, true), Some(entry.command), "{shown}");
         }
@@ -48,6 +51,20 @@ fn what_programs_need_stays_theirs() {
     for key in ["escape", "enter", "tab", "up", "f2", "f10"] {
         assert_eq!(command_for(&chord(key, false, false, false), true), None, "{key}");
     }
+}
+
+/// Also on the number pad, whose keys have names of their own on Linux, and on keyboards that have
+/// the plus on the key of the equals sign.
+#[test]
+fn plus_and_minus_with_control_change_the_size_of_the_text() {
+    for (keys, command) in [(["+", "=", "add"].as_slice(), Command::LargerText), (&["-", "subtract"], Command::SmallerText)] {
+        for key in keys {
+            assert_eq!(command_for(&chord(key, true, false, false), true), Some(command), "Ctrl+{key}");
+            assert_eq!(command_for(&chord(key, false, false, false), true), None, "{key}");
+        }
+    }
+    // Editors and shells take back a change with it.
+    assert_eq!(command_for(&chord("_", true, false, false), true), None);
 }
 
 #[test]

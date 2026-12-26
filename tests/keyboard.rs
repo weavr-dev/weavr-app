@@ -60,6 +60,23 @@ fn shift_enter_begins_a_new_line_where_an_agent_is(cx: &mut TestAppContext) {
     assert_eq!(fake.typed(1), "\r", "the agent is gone");
 }
 
+/// The page that names these keys stays open, and the program hears nothing of them.
+#[gpui::test]
+fn control_with_plus_and_minus_changes_the_size_of_the_text(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_api(cx);
+    let size = |cx: &VisualTestContext| shell.read_with(cx, |s, _| s.settings.text_size);
+    let usual = size(cx);
+    for (key, larger) in [("ctrl-+", 1), ("ctrl-=", 2), ("ctrl--", 1)] {
+        press(cx, key);
+        assert_eq!(size(cx), usual + larger, "{key}");
+    }
+    assert_eq!(fake.typed(1), "");
+    press(cx, "ctrl-,");
+    press(cx, "ctrl--");
+    assert_eq!(size(cx), usual);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(_)))));
+}
+
 fn back_to_api(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
     cx.run_until_parked();

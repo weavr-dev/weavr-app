@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use weavr_app_model::calls::COMMANDS;
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::Manifest;
@@ -21,11 +21,23 @@ fn example(language: &str, with: &str) -> String {
 
 #[test]
 fn the_first_mod_of_the_guide_draws_who_waits() {
-    let manifest = Manifest::read(&example("json", "who-waits")).unwrap();
+    let manifest = Manifest::read(&example("json", "who-waits"), weavr_app::program::version()).unwrap();
     assert!(manifest.permissions.terminals);
-    let files = BTreeMap::from([("main.js".to_owned(), example("js", "weavr.view"))]);
     let one = |id: &str, name: &str, state: &str| json!({"id": id, "name": name, "state": state});
     let world = json!({"language": "en", "terminals": [one("1", "api", "waiting"), one("2", "tests", "working")]});
+    let view = shown(example("js", "weavr.view"), world);
+    assert!(view.contains("1 waiting") && view.contains("\"api\"") && !view.contains("\"tests\""), "{view}");
+}
+
+#[test]
+fn the_picture_of_the_guide_is_drawn() {
+    let view = shown(format!("weavr.view(() => {});", example("js", "ui.ring").trim().trim_end_matches(';')), json!({}));
+    assert!(view.contains("Ring") && view.contains("\"Passed\"") && view.contains("\"1 failed\""), "{view}");
+}
+
+/// What a mod with this script shows first.
+fn shown(script: String, world: Value) -> String {
+    let files = BTreeMap::from([("main.js".to_owned(), script)]);
     let (tell, told) = channel();
     let begin = Begin { world, ..Begin::default() };
     let script = Script { main: "main.js".into(), files };
@@ -33,14 +45,13 @@ fn the_first_mod_of_the_guide_draws_who_waits() {
         let _ = tell.send(t);
     })
     .unwrap();
-    let view = loop {
+    loop {
         match told.recv_timeout(Duration::from_secs(10)).unwrap() {
             Told::Shown(view) => break format!("{view:?}"),
             Told::Wrong(fault) => panic!("{fault:?}"),
             _ => {}
         }
-    };
-    assert!(view.contains("1 waiting") && view.contains("\"api\"") && !view.contains("\"tests\""), "{view}");
+    }
 }
 
 #[test]

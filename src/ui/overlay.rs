@@ -171,6 +171,8 @@ pub enum Overlay {
     Close(Box<Leaving>),
     /// What goes on before Weavr starts again.
     Restart(Vec<SharedString>),
+    /// Lines for a program that would run each of them at once.
+    Paste(super::pasting::Lines),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -202,6 +204,7 @@ impl Shell {
     /// Puts `overlay` over the terminals, with the keyboard on its first part.
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Some(overlay);
+        self.mods.choosing = None;
         self.opened += 1;
         cx.global::<Stops>().to_top();
         window.focus(&self.panel.clone(), cx);
@@ -591,6 +594,12 @@ impl Shell {
             }
             return;
         }
+        if plain && command.is_none() && self.mods.choosing.is_some() {
+            if self.choosing_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if plain && ev.keystroke.key == "enter" && !ev.is_held && self.enter_in_mod(window, cx) {
             return cx.stop_propagation();
         }
@@ -640,7 +649,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
-        self.run(command, window, cx);
+        self.run_by_key(command, window, cx);
     }
 
     /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal.
