@@ -140,6 +140,7 @@ try {
     Check "uninstalling takes the app, the shortcut, the entry and the PATH" (-not (Test-Path "$dir\weavr-app.exe") -and -not (Test-Path "$menu\Weavr.lnk") -and -not (Get-Entry) -and (Get-TestPath) -eq "%USERPROFILE%\tools")
     $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$testKey\AppUserModelId"); $left = $k.GetSubKeyNames() -join ","; $k.Close()
     Check "it takes the app's name for messages, and no other program's" ($left -eq "org.example.other")
+    Check "it says where workspaces and settings are" ($said.Replace("`r`n", "") -match "%LOCALAPPDATA%\\weavr\\weavr\\data")
     Check "it says which file still runs" ($code -eq 0 -and $said -match "weavr-core\.old-\d+\.exe")
     Check "it neither ends the service nor deletes other files" (-not $running[0].HasExited -and (Test-Path "$dir\mine.txt"))
 } finally {
