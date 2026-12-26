@@ -34,6 +34,8 @@ pub struct Kept {
     pub print: Option<String>,
     /// Lines for agents go without being shown first.
     pub unasked: bool,
+    /// The same for agents that it starts.
+    pub starts_unasked: bool,
     /// Its panel was closed.
     pub hidden: bool,
     pub side: Option<Side>,
@@ -221,11 +223,22 @@ impl Store {
     }
 
     pub fn decided(&self) -> Decided {
-        std::fs::read_to_string(self.decided_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+        let text = std::fs::read_to_string(self.decided_file()).ok();
+        let written: Value = text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let mut decided = Decided::deserialize(&written).unwrap_or_default();
+        for (id, kept) in &mut decided.mods {
+            kept.agreed.act = written["mods"][id]["act"] == true;
+        }
+        decided
     }
 
     pub fn decide(&self, decided: &Decided) -> std::io::Result<()> {
-        write_whole(&self.decided_file(), &serde_json::to_string_pretty(decided)?)
+        let mut written = serde_json::to_value(decided)?;
+        // Beside what was agreed to and not in it: an earlier app reads past this, and asks again.
+        for (id, _) in decided.mods.iter().filter(|(_, kept)| kept.agreed.act) {
+            written["mods"][id]["act"] = true.into();
+        }
+        write_whole(&self.decided_file(), &serde_json::to_string_pretty(&written)?)
     }
 
     /// Every folder of that kind, in the order of their ids. One whose name cannot be an id is among

@@ -38,6 +38,7 @@
   const weavr = {
     get language() { return world.language; },
     get theme() { return copy(world.theme); },
+    get may() { return copy(world.may) ?? { start: "no", lines: "no" }; },
     view(how) {
       if (typeof how !== "function") throw new TypeError("weavr.view takes a function that returns parts of `ui`");
       draw = how;
@@ -57,6 +58,10 @@
     workspaces() {
       if (!world.workspaces) throw new Error("the permission `folders` is missing");
       return copy(world.workspaces);
+    },
+    agents() {
+      if (!world.agents) throw new Error("the permission `act` is missing");
+      return copy(world.agents);
     },
     settings: () => copy(settings),
     store: Object.freeze({
@@ -79,6 +84,8 @@
     hide: () => call("hide"),
     notify: (title, body = "") => call("notify", { title: String(title), body: String(body) }),
     send: (terminal, line) => call("send", { terminal: String(terminal?.id ?? terminal), line: String(line) }),
+    start: ({ agent, workspace, name, task } = {}) =>
+      call("start", { agent: agent?.id ?? agent, workspace: workspace?.folder ?? workspace?.name ?? workspace, name, task }),
     async fetch(address, { method = "GET", headers = {}, body = null } = {}) {
       const text = body === null || typeof body === "string" ? body : stringify(body);
       const answer = await call("fetch", { address: String(address), method: String(method), headers, body: text });

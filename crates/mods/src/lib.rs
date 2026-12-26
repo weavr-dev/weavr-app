@@ -254,6 +254,11 @@ impl<'js> Api<'js> {
             let value = error.into_value(&self.ctx)?;
             return Err(self.ctx.throw(value));
         }
+        // Without room for what a promise does next, the engine leaves that out and answers as if
+        // all went well. Only the error it threw is still there.
+        if self.ctx.has_exception() {
+            return Err(Error::Exception);
+        }
         self.call("lost", ())
     }
 
@@ -280,6 +285,8 @@ impl<'js> Api<'js> {
                 let message = e.message().unwrap_or_default();
                 (format!("{}: {message}", name.as_deref().unwrap_or("Error")), e.stack().unwrap_or_default())
             }
+            // As a promise that was refused with it says it.
+            CaughtError::Value(value) if value.is_null() => ("Error: null".to_owned(), String::new()),
             CaughtError::Value(value) => (format!("{value:?}"), String::new()),
             CaughtError::Error(e) => (e.to_string(), String::new()),
         };
@@ -378,6 +385,8 @@ fn live(
     // One thing that happened: the script answers, and what it shows then is told.
     let turn = |time: Duration, work: &mut dyn FnMut() -> rquickjs::Result<()>| -> Result<Result<Option<Part>, Fault>, Why> {
         watch.until.set(Some(Instant::now() + time));
+        // Reading an earlier error may have left one of its own, which is not of this turn.
+        drop(api.ctx.catch());
         let done = work().and_then(|()| api.settle()).map_err(|e| api.fault(e, files));
         // What went wrong in an answer does not keep the panel from showing what it has.
         let view = if watch.cut.get() { Ok(None) } else { api.view() };

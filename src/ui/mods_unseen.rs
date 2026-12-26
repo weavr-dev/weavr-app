@@ -1,15 +1,17 @@
-//! Lines that mods give to agents, and what their owner sees of it (`mods-3`): when one is shown
-//! first, when it waits, when it goes, and the list of what was done.
+//! Lines that mods give to agents, and agents that they start (`mods-3`): when one is shown to its
+//! owner first, when it waits, when it goes, and the list of what was done. The start itself is in
+//! `mods_start`.
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
 use tokio::sync::mpsc::unbounded_channel;
-use weavr_app_model::unseen::{Deed, Deeds, Facts, LINES_AN_HOUR, Next, Word, next};
+use weavr_app_model::unseen::{Deed, Deeds, Facts, Kind as What, Next, Word, next};
 use weavr_app_model::watch::Mark;
 
 use super::dialogs::buttons;
 use super::mods::Mods;
+use super::mods_start::New;
 use super::parts::{Kind, button, read, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::stop;
@@ -39,12 +41,14 @@ const AT_FIRST: usize = 10;
 
 /// A line that a mod wants to give to an agent.
 pub struct Line {
-    n: u64,
+    pub n: u64,
     pub of: String,
-    run: u64,
-    call: u32,
+    pub run: u64,
+    pub call: u32,
     pub terminal: String,
     pub line: String,
+    /// It is the task of an agent that is to be started, and `terminal` is empty.
+    pub start: Option<Box<New>>,
     since: Instant,
     word: Word,
     /// Who else sees the terminal live, as its owner is told when they are asked.
@@ -64,10 +68,21 @@ pub struct Unseen {
     follows: bool,
     /// When a line went into a terminal last.
     went: HashMap<String, Instant>,
-    /// The notice of each mod: since when it is there, how many lines it tells of, its number.
-    told: HashMap<String, (Instant, usize, u64)>,
-    /// When it was said that a mod wanted more than may go.
-    enough: HashMap<String, Instant>,
+    /// The notice of each mod: since when it is there, how many lines or starts it tells of, its
+    /// number.
+    told: HashMap<(String, What), (Instant, usize, u64)>,
+    /// When it was said that a mod wanted more than one of the limits lets go.
+    enough: HashMap<(String, &'static str), Instant>,
+}
+
+impl Line {
+    pub fn word(&self) -> &Word {
+        &self.word
+    }
+
+    pub fn what(&self) -> What {
+        if self.start.is_some() { What::Start } else { What::Line }
+    }
 }
 
 impl Mods {
@@ -81,23 +96,28 @@ impl Mods {
         self.unseen.lines
     }
 
-    /// Whether this mod may write without its owner seeing it first.
-    fn may_unseen(&self, id: &str) -> bool {
-        self.kept(id).unasked && !self.decided.always_ask
+    /// Whether this mod may do that without its owner seeing it first.
+    pub fn may_unseen(&self, id: &str, what: What) -> bool {
+        let kept = self.kept(id);
+        let is_let = if what == What::Start { kept.starts_unasked } else { kept.unasked };
+        is_let && !self.decided.always_ask
+    }
+
+    /// Writes down what was done.
+    pub fn note_deeds(&self) -> bool {
+        self.store.as_ref().is_none_or(|store| store.note(&self.unseen.deeds).is_ok())
     }
 
     /// Takes the list of what a mod did away.
     pub fn forget_deeds(&mut self, id: &str) {
         self.unseen.deeds.clear(id);
-        if let Some(store) = &self.store {
-            let _ = store.note(&self.unseen.deeds);
-        }
+        self.note_deeds();
     }
 }
 
 fn line(of: &str, terminal: &str, line: String, word: Word, since: Instant) -> Line {
-    let (of, terminal) = (of.to_owned(), terminal.to_owned());
-    Line { n: 0, of, run: 0, call: 0, terminal, line, since, word, live: None, looking: false, message: None }
+    let (of, terminal, start) = (of.to_owned(), terminal.to_owned(), None);
+    Line { n: 0, of, run: 0, call: 0, terminal, line, start, since, word, live: None, looking: false, message: None }
 }
 
 /// Types the line and Enter.
@@ -117,7 +137,7 @@ impl Shell {
     pub fn take_line(
         &mut self,
         id: &str,
-        (run, call): (u64, u32),
+        from: (u64, u32),
         terminal: String,
         text: String,
         cx: &mut Context<Self>,
@@ -127,19 +147,33 @@ impl Shell {
             Some(t) if t.agent.is_none() => return Err("there is no agent in this terminal".to_owned()),
             _ => {}
         }
+        self.take_one(id, from, terminal, text, None, cx)
+    }
+
+    /// Takes a line, or the task for a new agent.
+    pub fn take_one(
+        &mut self,
+        id: &str,
+        (run, call): (u64, u32),
+        terminal: String,
+        text: String,
+        start: Option<Box<New>>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if self.mods.lines.iter().filter(|line| line.of == id).count() >= AT_ONCE {
-            return Err("too many lines wait already".to_owned());
+            return Err("too many lines and starts wait already".to_owned());
         }
-        let word = if self.mods.may_unseen(id) { Word::Unseen } else { Word::Shown };
-        if word == Word::Unseen
-            && self.mods.unseen.deeds.are_enough(now_ms())
-            && facts::known(&self.look, &terminal).live.is_some_and(|live| live.is_empty())
-        {
-            self.mods.unseen.lines += 1;
-            return Err(self.say_enough(id, cx));
+        let line = line(id, &terminal, text, Word::Shown, cx.background_executor().now());
+        let mut line = Line { run, call, start, ..line };
+        if self.mods.may_unseen(id, line.what()) {
+            line.word = Word::Unseen;
+            let is_free = self.facts_known(&line, cx).live.is_some_and(|live| live.is_empty());
+            if is_free && self.mods.unseen.deeds.are_enough(line.what(), now_ms()) {
+                self.mods.unseen.lines += 1;
+                return Err(self.say_enough(id, line.what(), cx));
+            }
         }
-        let since = cx.background_executor().now();
-        self.mods.put(Line { run, call, ..line(id, &terminal, text, word, since) });
+        self.mods.put(line);
         self.type_lines(cx);
         Ok(())
     }
@@ -162,7 +196,8 @@ impl Shell {
 
     /// The line the person is asked about.
     pub fn asked_line(&self) -> Option<&Line> {
-        self.mods.lines.iter().find(|line| line.word == Word::Shown && self.terminal(&line.terminal).is_some())
+        let is_there = |line: &&Line| line.start.is_some() || self.terminal(&line.terminal).is_some();
+        self.mods.lines.iter().filter(is_there).find(|line| line.word == Word::Shown)
     }
 
     /// What the card about it has to be read for, and who sees the terminal.
@@ -196,7 +231,15 @@ impl Shell {
     /// What is to become of a line, as far as the facts go. A teammate's message was given by the
     /// owner's own hand, and waits only for the agent.
     fn next_of(&self, line: &Line, facts: &Facts) -> Next {
-        if line.message.is_some() { Next::Go } else { next(&line.word, self.mods.may_unseen(&line.of), facts) }
+        if line.message.is_some() { Next::Go } else { next(&line.word, self.mods.may_unseen(&line.of, line.what()), facts) }
+    }
+
+    /// As the last look had it.
+    fn facts_known(&self, line: &Line, cx: &gpui::App) -> Facts {
+        match &line.start {
+            Some(new) => Facts::of_a_start(Some(self.who_reaches(new, &self.shares, cx))),
+            None => facts::known(&self.look, &line.terminal),
+        }
     }
 
     /// Whoever gave the line learns what became of it.
@@ -214,25 +257,31 @@ impl Shell {
         self.mods.unseen.went.retain(|_, at| now.saturating_duration_since(*at) < BETWEEN_LINES);
         let mut busy: HashSet<String> = self.mods.unseen.went.keys().cloned().collect();
         busy.extend(self.mods.lines.iter().filter(|line| line.looking).map(|line| line.terminal.clone()));
+        // A start has no terminal yet, so all of them stand under the same empty name.
+        busy.extend(self.mods.is_starting.then(String::new));
         for mut line in std::mem::take(&mut self.mods.lines) {
             let terminal = self.terminal(&line.terminal);
             let over = match terminal {
-                None => Some("the terminal is gone"),
-                Some(_) if now.saturating_duration_since(line.since) > WAITS => Some("the agent was not free in time"),
+                None if line.start.is_none() => Some("the terminal is gone"),
+                _ if now.saturating_duration_since(line.since) > WAITS => Some("the agent was not free in time"),
                 _ => None,
             };
             if let Some(why) = over {
                 self.tell_of_line(&line, Err(why), cx);
                 continue;
             }
-            let facts = facts::known(&self.look, &line.terminal);
+            let facts = self.facts_known(&line, cx);
             match self.next_of(&line, &facts) {
                 Next::Show => (line.word, line.live) = (Word::Shown, facts.live),
-                // One at a time: the agent works after the first.
-                Next::Go if !busy.contains(&line.terminal) && self.is_free(&line.terminal, cx) => {
+                // One at a time: the agent works after the first. So do starts, which are counted.
+                Next::Go if !busy.contains(&line.terminal) && (line.start.is_some() || self.is_free(&line.terminal, cx)) => {
                     busy.insert(line.terminal.clone());
                     line.looking = true;
-                    self.look_and_type(&line, cx);
+                    if line.start.is_some() {
+                        self.look_and_start(line.n, cx);
+                    } else {
+                        self.look_and_type(&line, cx);
+                    }
                 }
                 _ => {}
             }
@@ -287,8 +336,8 @@ impl Shell {
             let facts = if is_there && !is_message { facts::ask(&link, contract, &terminal).await } else { Facts::default() };
             // A view that could not be attached gives the same sign, but it has ended.
             is_there &= way.screen.end().is_none();
-            if let Ok(Some(text)) = this.update(cx, |this, cx| this.on_facts(n, is_there, &facts, cx)) {
-                write(text, &way, &timer).await;
+            if let Ok(Some(line)) = this.update(cx, |this, cx| this.on_facts(n, is_there, &facts, cx)) {
+                write(line.line, &way, &timer).await;
                 // A view of its own goes away with this.
                 timer.timer(Duration::from_secs(1)).await;
             }
@@ -296,8 +345,8 @@ impl Shell {
         .detach();
     }
 
-    /// The text of the line if it goes now. It is noted before that.
-    fn on_facts(&mut self, n: u64, is_there: bool, facts: &Facts, cx: &mut Context<Self>) -> Option<String> {
+    /// The line if it goes now, or the agent if it starts. It is noted before that.
+    pub fn on_facts(&mut self, n: u64, is_there: bool, facts: &Facts, cx: &mut Context<Self>) -> Option<Line> {
         let at = self.mods.lines.iter().position(|line| line.n == n)?;
         self.mods.lines[at].looking = false;
         // It is tried again with the next look.
@@ -305,6 +354,7 @@ impl Shell {
             return None;
         }
         let (of, terminal) = (self.mods.lines[at].of.clone(), self.mods.lines[at].terminal.clone());
+        let what = self.mods.lines[at].what();
         let show = |this: &mut Shell, cx: &mut Context<Self>| {
             let line = &mut this.mods.lines[at];
             (line.word, line.live) = (Word::Shown, facts.live.clone());
@@ -316,46 +366,61 @@ impl Shell {
         match self.next_of(&self.mods.lines[at], facts) {
             Next::Show => return show(self, cx),
             Next::Wait => return None,
-            Next::Go if !self.is_free(&terminal, cx) => return None,
+            Next::Go if what == What::Line && !self.is_free(&terminal, cx) => return None,
             Next::Go => {}
         }
         if self.mods.lines[at].message.is_some() {
             let line = self.mods.lines.remove(at);
             self.mods.unseen.went.insert(terminal, cx.background_executor().now());
             self.tell_of_line(&line, Ok(()), cx);
-            return Some(line.line);
+            return Some(line);
         }
         let (at_ms, seen) = (now_ms(), self.mods.lines[at].word != Word::Unseen);
-        if !seen && self.mods.unseen.deeds.are_enough(at_ms) {
-            let why = self.say_enough(&of, cx);
+        let too_many = if what == What::Start && self.are_open_enough(cx) {
+            Some(self.say_enough_open(&of, cx))
+        } else if !seen && self.mods.unseen.deeds.are_enough(what, at_ms) {
+            Some(self.say_enough(&of, what, cx))
+        } else {
+            None
+        };
+        if let Some(why) = too_many {
             let line = self.mods.lines.remove(at);
             self.tell_of_line(&line, Err(&why), cx);
             return None;
         }
-        let (name, text) = (self.full_name(&terminal).unwrap_or_default(), self.mods.lines[at].line.clone());
+        let (name, terminal) = match &self.mods.lines[at].start {
+            // There is no terminal yet.
+            Some(new) => (new.workspace.clone(), format!("new {at_ms} {n}")),
+            None => (self.full_name(&terminal).unwrap_or_default(), terminal),
+        };
+        let text = self.mods.lines[at].line.clone();
         let before = self.mods.unseen.deeds.clone();
-        self.mods.unseen.deeds.note(Deed { of: of.clone(), at_ms, terminal: terminal.clone(), name, text, seen });
-        let is_noted = self.mods.store.as_ref().is_none_or(|store| store.note(&self.mods.unseen.deeds).is_ok());
+        self.mods.unseen.deeds.note(Deed { of: of.clone(), kind: what, at_ms, terminal: terminal.clone(), name, text, seen });
         // Nothing goes unseen that its owner could not read about afterwards.
-        if !is_noted && !seen {
+        if !self.mods.note_deeds() && !seen {
             self.mods.unseen.deeds = before;
             return show(self, cx);
         }
-        let line = self.mods.lines.remove(at);
-        self.mods.unseen.went.insert(terminal.clone(), cx.background_executor().now());
-        self.tell_of_line(&line, Ok(()), cx);
-        if !seen {
-            self.say_unseen(&of, &terminal, cx);
+        let mut line = self.mods.lines.remove(at);
+        if what == What::Start {
+            // Whoever starts it tells of it when the terminal is there.
+            line.terminal = terminal;
+        } else {
+            self.mods.unseen.went.insert(terminal.clone(), cx.background_executor().now());
+            self.tell_of_line(&line, Ok(()), cx);
+            if !seen {
+                self.say_unseen(&of, What::Line, &terminal, cx);
+            }
         }
-        Some(line.line)
+        Some(line)
     }
 
     // ---- what its owner hears and reads ----
 
-    /// Who wrote where, never what (WR-UI-09). Several within a minute are one notice.
-    fn say_unseen(&mut self, id: &str, terminal: &str, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let told = self.mods.unseen.told.get(id).filter(|told| now.saturating_duration_since(told.0) < ONE_NOTICE).copied();
+    /// Who did what where, never the text (WR-UI-09). Several within a minute are one notice.
+    pub fn say_unseen(&mut self, id: &str, what: What, terminal: &str, cx: &mut Context<Self>) {
+        let (now, of) = (cx.background_executor().now(), (id.to_owned(), what));
+        let told = self.mods.unseen.told.get(&of).filter(|told| now.saturating_duration_since(told.0) < ONE_NOTICE).copied();
         let (since, many) = told.map_or((now, 1), |(since, many, notice)| {
             self.dismiss(notice, cx);
             (since, many + 1)
@@ -366,45 +431,78 @@ impl Shell {
             ("count", many.to_string()),
         ];
         let about: Vec<(&str, &str)> = about.iter().map(|(key, value)| (*key, value.as_str())).collect();
-        let words = tf(cx, if many == 1 { "mods.wrote" } else { "mods.wrote_more" }, &about);
+        let words = match (what, many) {
+            (What::Line, 1) => "mods.wrote",
+            (What::Line, _) => "mods.wrote_more",
+            (What::Start, 1) => "mods.began",
+            (What::Start, _) => "mods.began_more",
+        };
+        let words = tf(cx, words, &about);
         let notice = self.say_noted(words, terminal.to_owned(), cx);
-        self.mods.unseen.told.insert(id.to_owned(), (since, many, notice));
+        self.mods.unseen.told.insert(of, (since, many, notice));
     }
 
-    /// Says once an hour that this mod wants more than may go, and why in words for its author.
-    fn say_enough(&mut self, id: &str, cx: &mut Context<Self>) -> String {
-        let (now, count) = (cx.background_executor().now(), LINES_AN_HOUR.to_string());
-        let told = self.mods.unseen.enough.get(id);
+    /// Says that this mod wants more than may go, and why in words for its author.
+    fn say_enough(&mut self, id: &str, what: What, cx: &mut Context<Self>) -> String {
+        let count = what.an_hour().to_string();
+        let (words, why) = match what {
+            What::Line => ("mods.enough", "lines an hour go"),
+            What::Start => ("mods.enough_starts", "agents an hour are started"),
+        };
+        self.say_once(id, words, &[("count", &count)], cx);
+        format!("no more than {count} {why} without being seen first")
+    }
+
+    /// One of the limits, once an hour for each mod.
+    pub fn say_once(&mut self, id: &str, words: &'static str, more: &[(&str, &str)], cx: &mut Context<Self>) {
+        let (now, of) = (cx.background_executor().now(), (id.to_owned(), words));
+        let told = self.mods.unseen.enough.get(&of);
         if told.is_none_or(|at| now.saturating_duration_since(*at) >= HOUR) {
-            self.mods.unseen.enough.insert(id.to_owned(), now);
-            let words = tf(cx, "mods.enough", &[("name", &self.name_of_mod(id, cx)), ("count", &count)]);
-            self.say(words, None, false, cx);
+            self.mods.unseen.enough.insert(of, now);
+            let name = self.name_of_mod(id, cx);
+            let about: Vec<(&str, &str)> = std::iter::once(("name", name.as_str())).chain(more.iter().copied()).collect();
+            self.say(tf(cx, words, &about), None, false, cx);
         }
-        format!("no more than {count} lines an hour go without being seen first")
     }
 
-    /// Who else sees the terminal of the line that is asked about, if somebody does or nobody can
-    /// tell.
+    /// Who else sees the terminal of the line that is asked about, or could reach that of the agent,
+    /// if somebody does or nobody can tell.
     fn seen_by(&self, line: &Line, cx: &gpui::App) -> Option<SharedString> {
+        let (names, untold) = match line.what() {
+            What::Line => ("mods.line_live", "mods.line_untold"),
+            What::Start => ("mods.start_reached", "mods.start_untold"),
+        };
         match line.live.as_deref() {
             Some([]) => None,
-            Some(logins) => Some(tf(cx, "mods.line_live", &[("names", &logins.join(", "))])),
-            None => Some(t(cx, "mods.line_untold")),
+            Some(logins) => Some(tf(cx, names, &[("names", &logins.join(", "))])),
+            None => Some(t(cx, untold)),
         }
     }
 
     /// The whole question for a screen reader.
     pub fn words_of_line(&self, cx: &gpui::App) -> Option<String> {
         let line = self.asked_line()?;
-        Some([Some(line.line.clone().into()), self.seen_by(line, cx)].into_iter().flatten().collect::<Vec<_>>().join(" "))
+        let plan = line.start.as_ref().map(|new| tf(cx, "mods.start_what", &[("agent", &new.tool.name)]));
+        let words = [Some(line.line.clone().into()), self.seen_by(line, cx), plan];
+        Some(words.into_iter().flatten().collect::<Vec<_>>().join(" "))
     }
 
     /// The line a mod wants to give to an agent, over the terminals, until the person decides.
     pub fn draw_line_card(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
         let asked = self.asked_line()?;
-        let terminal = self.full_name(&asked.terminal).unwrap_or_default();
-        let title = tf(cx, "mods.line_title", &[("name", &self.name_of_mod(&asked.of, cx)), ("terminal", &terminal)]);
+        let name = self.name_of_mod(&asked.of, cx);
+        let (title, what, yes_) = match &asked.start {
+            Some(new) => {
+                let about = [("name", name.as_str()), ("agent", &new.tool.name), ("workspace", &new.workspace)];
+                (tf(cx, "mods.start_title", &about), tf(cx, "mods.start_what", &about), t(cx, "mods.start_yes"))
+            }
+            None => {
+                let terminal = self.full_name(&asked.terminal).unwrap_or_default();
+                let title = tf(cx, "mods.line_title", &[("name", &name), ("terminal", &terminal)]);
+                (title, t(cx, "mods.line_what"), t(cx, "mods.line_yes"))
+            }
+        };
         let answer = |yes: bool| {
             cx.listener(move |this: &mut Shell, _: &ClickEvent, _, cx| {
                 if this.steady("line") {
@@ -414,7 +512,7 @@ impl Shell {
         };
         let (no, yes) = (answer(false), answer(true));
         let no = button("line no", t(cx, "mods.line_no"), Kind::Plain, cx).on_click(no);
-        let yes = button("line yes", t(cx, "mods.line_yes"), Kind::Main, cx).on_click(yes);
+        let yes = button("line yes", yes_, Kind::Main, cx).on_click(yes);
         let line = div().mt(u(8.)).p(u(10.)).rounded(u(5.)).bg(c(t_.screen)).font(mono_font(false, false, cx));
         let seen_by = self.seen_by(asked, cx).map(|words| {
             small(cx).mt(u(6.)).text_color(c(t_.warning)).debug_selector(|| "line seen by".into()).child(wrap(words))
@@ -428,7 +526,7 @@ impl Shell {
                 .child(wrap(title).font_weight(FontWeight::SEMIBOLD))
                 .child(line.child(wrap(asked.line.clone())))
                 .children(seen_by)
-                .child(small(cx).mt(u(6.)).child(wrap(t(cx, "mods.line_what"))))
+                .child(small(cx).mt(u(6.)).child(wrap(what)))
                 .child(buttons().child(no).child(yes)),
         )
     }
@@ -438,6 +536,7 @@ impl Shell {
         self.mods.decided.always_ask = !on;
         self.keep_decisions(cx);
         self.type_lines(cx);
+        self.tell_mods(cx);
     }
 
     /// The last things a mod did, for its owner. Nothing if there is nothing.
@@ -479,7 +578,8 @@ impl Shell {
         let is_today = which == local(now_ms()).div_euclid(DAY);
         let day = (!is_today).then(|| day_words(which, cx).to_string());
         let how = t(cx, if deed.seen { "mods.did_seen" } else { "mods.did_unseen" }).to_string();
-        let head = [day, Some(time_of_day(deed.at_ms)), Some(deed.name.clone()), Some(how)];
+        let began = (deed.kind == What::Start).then(|| t(cx, "mods.did_start").to_string());
+        let head = [day, Some(time_of_day(deed.at_ms)), Some(deed.name.clone()), began, Some(how)];
         let head = head.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let id: SharedString = format!("deed {n}").into();
         let row = div()
