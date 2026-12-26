@@ -15,7 +15,7 @@ use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
-use weavr_app::ui::stops::Stops;
+use weavr_app::ui::stops::{Stops, go_to};
 use weavr_app_model::mods::Source;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
@@ -524,6 +524,38 @@ fn the_list_comes_when_its_owner_goes_there(cx: &mut TestAppContext) {
     assert!(shows(cx, "field search") && !shows(cx, "button Try again"));
 }
 
+/// A long list is slow to draw and to go through with the keyboard: it comes in parts.
+#[gpui::test]
+fn a_long_list_comes_in_parts(cx: &mut TestAppContext) {
+    let home = Home::new("long");
+    let (_, shell, cx) = at_work(cx);
+    open(&shell, &home.0, cx);
+    let place = |n: usize| format!("elif/mod-{n}");
+    let list: Vec<_> = (0..130).map(|n| listed("mod", &place(n), &format!("mod-{n}"), 'a', json!({}))).collect();
+    browse(&shell, &home, &list, cx);
+    let there = |cx: &mut VisualTestContext| (0..130).filter(|n| shows(cx, &card(&place(*n), 'a'))).count();
+    assert_eq!(there(cx), 50);
+    let more = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| go_to("gallery more".into(), window, cx));
+        cx.run_until_parked();
+        press(cx, "enter");
+        cx.run_until_parked();
+    };
+    more(cx);
+    assert_eq!(there(cx), 100);
+    let first_new: &'static str = card(&place(50), 'a').leak();
+    assert!(cx.update(|window, cx| cx.global::<Stops>().is_on(first_new, window)), "the keyboard goes on there");
+    more(cx);
+    assert!(there(cx) == 130 && !shows(cx, "button Show more"));
+    // What is looked for is found in all of it.
+    shell.update(cx, |s, cx| s.show_gallery(true, cx));
+    cx.run_until_parked();
+    assert_eq!(there(cx), 50);
+    assert!(click_on(cx, "field search"));
+    cx.simulate_input("mod-129");
+    assert!(there(cx) == 1 && shows(cx, &card(&place(129), 'a')));
+}
+
 /// B-3 (AC-11).
 #[gpui::test]
 fn without_a_connection_the_page_says_so_and_what_is_here_runs(cx: &mut TestAppContext) {
@@ -578,6 +610,11 @@ fn an_entry_has_a_page_with_one_button(cx: &mut TestAppContext) {
     }
     assert!(seen(cx, "In the words of elif:") && seen(cx, "Writes down what you sell"));
     assert!(seen(cx, "Show you notices, always with its own name") && seen(cx, "Nobody at Weavr has looked at it"));
+    let said = told(cx);
+    for words in ["The notes", "by elif", "In the words of elif:", "Writes down what you sell", "Licence MIT", "Install"] {
+        assert!(said.contains(words), "a screen reader does not find {words}");
+    }
+    assert!(said.contains("Show you notices, always with its own name") && said.contains("Nobody at Weavr has looked at it"));
 
     // Esc goes back to the card, and only then away.
     press(cx, "escape");

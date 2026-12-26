@@ -719,6 +719,7 @@
   "mods.search_hint": "Name, owner or what it does",
   "mods.looking": "Looking in the gallery…",
   "mods.none_fits": "Nothing in the gallery fits that.",
+  "mods.show_more": "Show more",
   "mods.is_theme": "Theme",
   "mods.by_owner": "by {owner}",
   "mods.version": "Version {version}",

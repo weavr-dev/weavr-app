@@ -186,6 +186,8 @@ pub struct Mods {
     pub pages: Vec<gallery::Entry>,
     /// The field to look through the list, while its page was seen.
     pub search: Option<Entity<Field>>,
+    /// How often its owner asked for more of the list than its first part.
+    pub parts: usize,
     /// Only mods are listed, or only designs.
     pub only: Option<bool>,
     heard: Option<UnboundedSender<Heard>>,

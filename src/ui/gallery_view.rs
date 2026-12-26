@@ -14,6 +14,9 @@ use super::stops::{Stops, go_to, stop};
 use super::style::{c, t, tf, theme, u};
 use crate::mods::bring::Wish;
 
+/// So many entries at once: each card takes time to draw, and is a stop for the keyboard.
+const PART: usize = 50;
+
 /// What can be done with an entry, by what is on this computer. The id is that of the copy.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Next {
@@ -82,6 +85,7 @@ impl Shell {
     pub fn show_gallery(&mut self, browsing: bool, cx: &mut Context<Self>) {
         self.mods.browsing = browsing;
         self.mods.outcome = None;
+        self.mods.parts = 0;
         cx.global::<Stops>().to_top();
         if browsing {
             self.look_in_gallery(cx);
@@ -104,12 +108,22 @@ impl Shell {
         let typed = field.map(|field| field.read(cx).text().to_owned()).unwrap_or_default();
         let lang = lang(cx);
         let fits = |e: &&Entry| self.mods.only.is_none_or(|only| only == e.is_design) && e.fits(&typed, lang);
-        let cards: Vec<_> = entries.iter().filter(fits).map(|entry| self.draw_gallery_card(entry, cx)).collect();
+        let mut fitting = entries.iter().filter(fits);
+        let shown = (self.mods.parts + 1) * PART;
+        let cards: Vec<_> = fitting.by_ref().take(shown).map(|entry| self.draw_gallery_card(entry, cx)).collect();
+        let more = fitting.next().map(card_id).map(|next| {
+            let press = cx.listener(move |this, _, window, cx| {
+                this.mods.parts += 1;
+                go_to(next.clone().into(), window, cx);
+                cx.notify();
+            });
+            div().py(u(8.)).flex().child(button("gallery more", t(cx, "mods.show_more"), Kind::Plain, cx).on_click(press))
+        });
         let none = cards.is_empty().then(|| {
             let words = t(cx, if entries.is_empty() { "mods.gallery_empty" } else { "mods.none_fits" });
             said(div().id("none fits"), words.clone()).py(u(8.)).child(wrap(words))
         });
-        page.children(none).child(list(cards))
+        page.children(none).child(list(cards)).children(more)
     }
 
     /// Whether the list is on its way, or did not come.

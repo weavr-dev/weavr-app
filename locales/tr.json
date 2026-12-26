@@ -719,6 +719,7 @@
   "mods.search_hint": "Ad, sahibi ya da ne yaptığı",
   "mods.looking": "Galeriye bakılıyor…",
   "mods.none_fits": "Galeride buna uyan bir şey yok.",
+  "mods.show_more": "Daha fazla göster",
   "mods.is_theme": "Tema",
   "mods.by_owner": "Sahibi: {owner}",
   "mods.version": "Sürüm {version}",
