@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use weavr_app_model::design::Design;
-use weavr_app_model::mods::{Manifest, Permissions, Side, Wrong, id_is_good, script_is_good};
+use weavr_app_model::gallery;
+use weavr_app_model::mods::{Manifest, Permissions, Side, Source, Wrong, id_is_good, script_is_good};
 use weavr_app_mods::Script;
 
 use crate::ui::unsent::write_whole;
@@ -25,6 +26,8 @@ pub struct Kept {
     pub agreed: Permissions,
     /// Where it was brought in from.
     pub from: String,
+    /// What `print` said of it then.
+    pub print: Option<String>,
     /// Lines for agents go without being shown first.
     pub unasked: bool,
     /// Its panel was closed.
@@ -40,6 +43,31 @@ pub struct Decided {
     pub mods: BTreeMap<String, Kept>,
     /// The chosen design; `None`: the one everybody starts with.
     pub design: Option<String>,
+    /// Where each design was brought in from. Up to version 1.0.7 this was not noted.
+    pub designs: BTreeMap<String, Came>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Came {
+    pub from: String,
+    pub print: Option<String>,
+}
+
+/// The designs that came with the app as long as it brought some.
+const WITH_THE_APP: [&str; 3] = ["harbour", "paper", "control-room"];
+
+impl Decided {
+    /// Where the copy that is here came from, as far as that is known, and what it was like then.
+    pub fn came(&self, id: &str, is_design: bool) -> (Option<Source>, Option<&str>) {
+        let (from, print) = match (self.mods.get(id), self.designs.get(id)) {
+            (Some(kept), _) if !is_design => (kept.from.as_str(), kept.print.as_deref()),
+            (_, Some(came)) if is_design => (came.from.as_str(), came.print.as_deref()),
+            _ if is_design && WITH_THE_APP.contains(&id) => ("weavr", None),
+            _ => return (None, None),
+        };
+        (gallery::origin(from, id, is_design), print)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +147,22 @@ fn stamp(folder: &Path) -> u64 {
         (path, data.len(), data.modified().ok()).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+/// A short text for what is in the files of a folder: another one when somebody changed them. It
+/// protects from nothing; it is there to ask before work is lost.
+pub fn print(folder: &Path) -> Option<String> {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |bytes: &[u8]| {
+        for byte in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for (name, path, _) in files_in(folder) {
+        add(name.as_bytes());
+        add(&std::fs::read(path).ok()?);
+    }
+    Some(format!("{hash:016x}"))
 }
 
 /// The text of a file, without the mark some editors put before it.

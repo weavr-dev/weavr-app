@@ -10,10 +10,12 @@ use weavr_app_model::text::Lang;
 use super::dialogs::{body, buttons, segments};
 use super::field::{Field, FieldEvent};
 use super::mods::Mod;
+use super::mods::Replacing;
 use super::parts::{Kind, button, icon, small, wrap};
 use super::settings_view::{note, setting_said, switch};
 use super::shell::Shell;
 use super::style::{Style, c, mono_font, t, tf, theme, u};
+use crate::mods::bring::{InTheWay, Wish};
 use crate::mods::ours::{self, OURS, Ours};
 use crate::mods::store::Found;
 
@@ -370,10 +372,10 @@ impl Shell {
             let words = div().flex_1().min_w(u(130.)).child(wrap(entry.name.get(lang).to_owned()));
             let words = words.child(small(cx).child(wrap(entry.about.get(lang).to_owned())));
             let words = words.child(small(cx).child(wrap(format!("{sort} · {from}"))));
-            let source = entry.from.clone();
+            let wish = Wish { source: entry.from.clone(), is_design: Some(entry.is_design), sure: false };
             let bring = button(SharedString::from(format!("gallery {at}")), t(cx, "mods.bring"), Kind::Plain, cx)
                 .when(self.mods.bringing, |d| d.opacity(0.5))
-                .on_click(cx.listener(move |this, _, window, cx| this.bring_in(source.clone(), window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| this.bring_in(wish.clone(), window, cx)));
             out.push(row(cx).child(words).child(bring));
         }
         if entries.is_empty() {
@@ -449,6 +451,34 @@ impl Shell {
             }
         }));
         self.draw_sure(tf(cx, "mods.remove_title", &[("name", &name)]), t(cx, "mods.remove_what"), yes, cx)
+    }
+
+    /// The title and the reason of the question before a copy is replaced.
+    pub fn words_of_replacing(&self, asked: &Replacing, cx: &gpui::App) -> (SharedString, SharedString) {
+        let design = self.mods.designs.iter().find(|d| d.id == asked.id).and_then(|d| d.what.as_ref().ok());
+        let name = match design.filter(|_| asked.is_design) {
+            Some(design) => design.name.get(lang(cx)).to_owned(),
+            None => self.name_of_mod(&asked.id, cx),
+        };
+        let what = match &asked.why {
+            InTheWay::Changed => t(cx, "mods.replace_changed"),
+            InTheWay::NotNoted => t(cx, "mods.replace_not_noted"),
+            InTheWay::Other(from) if from.is_empty() => t(cx, "mods.replace_unknown"),
+            InTheWay::Other(from) => tf(cx, "mods.replace_other", &[("place", from)]),
+        };
+        (tf(cx, "mods.replace_title", &[("name", &name)]), what)
+    }
+
+    pub fn draw_replacing(&self, asked: &Replacing, cx: &mut Context<Self>) -> Div {
+        let wish = Wish { sure: true, ..asked.wish.clone() };
+        let yes = button("replace", t(cx, "mods.replace"), Kind::Danger, cx).on_click(cx.listener(move |this, _, window, cx| {
+            if this.steady("sure") {
+                this.leave_overlay(window, cx);
+                this.bring_in(wish.clone(), window, cx);
+            }
+        }));
+        let (title, what) = self.words_of_replacing(asked, cx);
+        self.draw_sure(title, what, yes, cx)
     }
 
     fn ask_removal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

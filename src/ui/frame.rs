@@ -863,6 +863,7 @@ impl Shell {
             Overlay::RemoveMod(id) => {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
             }
+            Overlay::Replace(asked) => self.words_of_replacing(asked, cx),
             Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
@@ -908,6 +909,7 @@ impl Shell {
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
+            Overlay::Replace(asked) => high(40., named(over(self.draw_replacing(asked, cx), cx))),
             Overlay::Mod(id) => high(40., named(over(self.draw_mod_window(id, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
             Overlay::Work(looked) => high(FROM_TOP, named(over(self.draw_work(looked, window, cx), cx)).track_focus(&self.panel)),

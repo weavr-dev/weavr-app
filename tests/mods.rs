@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 use support::*;
+use weavr_app::mods::bring::Wish;
+use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
-use weavr_app_model::mods::Manifest;
+use weavr_app_model::mods::{Manifest, Source};
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
 
@@ -40,6 +42,16 @@ impl Home {
 
     fn a_mod(&self, id: &str, more: Value, script: &str) {
         self.write("mods", id, more, &[("main.js", script)]);
+    }
+
+    /// The folder that stands for GitHub, with this in the repository `place`.
+    fn publish(&self, place: &str, id: &str, more: Value, script: &str) -> PathBuf {
+        let folder = self.0.join("github").join(place);
+        self.a_mod(id, more, script);
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::rename(self.0.join("mods").join(id), &folder).unwrap();
+        self.0.join("github")
     }
 }
 
@@ -298,6 +310,111 @@ fn a_design_changes_the_window_at_once_and_back(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.choose_design(None, window, cx));
     assert_eq!(cx.update(|_, cx| weavr_app::ui::style::theme(cx)), DARK);
     assert_eq!(shell.read_with(cx, |s, _| s.gap()), 0.);
+}
+
+/// Installs what is at `place` on the made-up GitHub, at the commit that is called this.
+fn install(shell: &Entity<Shell>, place: &str, commit: char, cx: &mut VisualTestContext) {
+    let source = Source::read(&format!("{place}@{}", commit.to_string().repeat(40))).unwrap();
+    let wish = Wish { source, is_design: Some(false), sure: false };
+    shell.update_in(cx, |s, window, cx| s.bring_in(wish, window, cx));
+    cx.run_until_parked();
+}
+
+fn kept(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Kept {
+    shell.read_with(cx, |s, _| s.mods.kept("notes"))
+}
+
+fn asks_to_replace(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Replace(_))))
+}
+
+/// U-3, U-4, U-6 (AC-7, AC-10): what came with an earlier app goes on as the one in its new place.
+#[gpui::test]
+fn a_newer_one_keeps_what_its_owner_decided(cx: &mut TestAppContext) {
+    let home = Home::new("newer");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let more = |version: &str, permissions: Value| {
+        let settings = json!([{"id": "large", "title": "Large", "kind": "switch"}]);
+        json!({"panel": {"side": "right"}, "version": version, "permissions": permissions, "settings": settings})
+    };
+    let script =
+        |n: u8| format!("weavr.view(() => ui.text(`number {n} ${{weavr.settings().large}} ${{weavr.store.get('seen')}}`));");
+    let usual = json!({"terminals": true});
+    let github = home.publish("weavr-dev/mod-notes", "notes", more("2", usual.clone()), &script(2));
+    home.a_mod("notes", more("1", usual.clone()), &script(1));
+    let decided = json!({"mods": {"notes": {"on": true, "agreed": usual, "from": "weavr", "settings": {"large": true}}}});
+    std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+    std::fs::create_dir_all(home.0.join("mods-data")).unwrap();
+    std::fs::write(home.0.join("mods-data/notes.json"), r#"{"seen": "yes"}"#).unwrap();
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1 true yes"));
+
+    // Nobody knows what it was like when it came.
+    install(&shell, "weavr-dev/mod-notes", 'a', cx);
+    assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+    until(&mut fake, &shell, cx, "the new one", |cx| seen(cx, "number 2 true yes"));
+    assert_eq!(kept(&shell, cx).from, format!("weavr-dev/mod-notes@{}", "a".repeat(40)));
+
+    // From now on it is known.
+    home.publish("weavr-dev/mod-notes", "notes", more("3", json!({"terminals": true})), &script(3));
+    install(&shell, "weavr-dev/mod-notes", 'b', cx);
+    assert!(!asks_to_replace(&shell, cx));
+    until(&mut fake, &shell, cx, "the next one", |cx| seen(cx, "number 3 true yes"));
+
+    // One that wants more stops, and says what is new.
+    let more_of_it = json!({"terminals": true, "notify": true});
+    home.publish("weavr-dev/mod-notes", "notes", more("4", more_of_it), &script(4));
+    install(&shell, "weavr-dev/mod-notes", 'c', cx);
+    let state = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| (matches!(s.overlay, Some(Overlay::Permit(_))), s.mods.get("notes").unwrap().runs()))
+    };
+    assert_eq!(state(cx), (true, false));
+    assert!(
+        cx.debug_bounds("button Agree").is_some()
+            && !seen(cx, "See the names of your workspaces and terminals and what the agents there are doing")
+    );
+    assert!(click_seen(cx, "Agree"));
+    until(&mut fake, &shell, cx, "the last one", |cx| seen(cx, "number 4 true yes"));
+
+    // One that is off stays off, and nobody is asked.
+    shell.update_in(cx, |s, window, cx| s.turn_mod("notes", false, window, cx));
+    install(&shell, "weavr-dev/mod-notes", 'd', cx);
+    assert!(!kept(&shell, cx).on && !state(cx).0);
+}
+
+/// U-1, U-5 (AC-8, AC-9).
+#[gpui::test]
+fn the_same_id_from_somebody_else_is_another_mod(cx: &mut TestAppContext) {
+    let home = Home::new("another");
+    let (_, shell, cx) = at_work(cx);
+    let github = home.publish("elif/notes", "notes", json!({"permissions": {"send": true}}), "1;");
+    home.publish("can/notes", "notes", json!({"permissions": {"send": true}}), "2;");
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    install(&shell, "elif/notes", 'a', cx);
+    assert!(click_seen(cx, "Turn on"));
+    shell.update(cx, |s, cx| s.set_of_mod("notes", "large", true.into(), cx));
+    let before = kept(&shell, cx);
+    assert!(before.on && before.agreed.send && before.print.is_some());
+
+    install(&shell, "can/notes", 'a', cx);
+    assert!(asks_to_replace(&shell, cx));
+    assert!(seen(
+        cx,
+        "Something else with this id is here. It came from elif/notes@aaaaaaa, and goes with everything that belongs to it."
+    ));
+    assert!(click_seen(cx, "Cancel"));
+    assert_eq!(kept(&shell, cx), before);
+    assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "1;");
+
+    install(&shell, "can/notes", 'a', cx);
+    assert!(click_seen(cx, "Replace"));
+    let after = kept(&shell, cx);
+    assert!(!after.on && !after.agreed.send && after.settings.is_empty(), "{after:?}");
+    assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "2;");
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Permit(_)))));
 }
 
 #[gpui::test]
