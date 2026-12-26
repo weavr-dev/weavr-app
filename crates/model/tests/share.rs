@@ -149,7 +149,8 @@ fn ac_4_in_a_small_window_the_warning_is_read_to_its_end() {
 #[test]
 fn ac_4_what_lies_under_something_else_was_not_read() {
     let words = "a long warning";
-    let after = |looks: &[((f32, f32), &[(f32, f32)])]| {
+    type Part = (f32, f32);
+    let after = |looks: &[(Part, &[Part])]| {
         let mut read = Read::default();
         looks.iter().for_each(|(part, covers)| read.saw(words, 100., *part, covers));
         read.whole(words)
