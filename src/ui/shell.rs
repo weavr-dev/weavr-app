@@ -123,7 +123,7 @@ pub struct Shell {
     /// Shown here, and the service was told: its next words may still be older.
     reading: HashSet<String>,
     /// The service has listed this person's questions since it is there.
-    heard: bool,
+    pub heard: bool,
     /// Questions put aside, with the time of their last change.
     pub later: HashMap<String, i64>,
     pub desk: Desk,
@@ -564,7 +564,11 @@ impl Shell {
     }
 
     fn on_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        let whose = self.whose();
         self.look = look;
+        if self.whose() != whose {
+            self.forget_account();
+        }
         self.keep_order();
         self.learn(self.look.sessions.clone());
         let samples = self.look.agents.iter().flatten().map(sample).collect();

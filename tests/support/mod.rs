@@ -53,6 +53,8 @@ pub struct Fake {
     /// Who is in the team beside Can, who owns it.
     pub members: Vec<&'static str>,
     pub attached: Vec<Attach>,
+    /// What it says to somebody who waits for a login, one after the other; then that it still waits.
+    pub logins: Vec<Response>,
     /// What the relay says to everything about teams, instead of an answer.
     pub relay: Option<RelayError>,
     /// What teammates share with Can.
@@ -87,6 +89,18 @@ impl Held {
 
 pub fn id(n: u8) -> String {
     format!("ses_{n:032x}")
+}
+
+pub fn account(login: &str, account_id: &str) -> Account {
+    let text = |s: &str| s.to_owned();
+    Account {
+        server: text("https://weavr.example"),
+        account_id: text(account_id),
+        login: text(login),
+        device_id: format!("dev_of_{account_id}"),
+        device_name: text("desk"),
+        team: None,
+    }
 }
 
 pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
@@ -241,6 +255,14 @@ impl Fake {
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
+            Request::LoginStart { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::LoginStart { .. } => Response::LoginStarted {
+                login: "log_1".into(),
+                user_code: "AB12-CD34".into(),
+                verification_uri: "https://github.com/login/device".into(),
+            },
+            Request::LoginWait { .. } if self.logins.is_empty() => Response::LoginWaiting { again_in_ms: 5000 },
+            Request::LoginWait { .. } => self.logins.remove(0),
             _ => Response::Saved,
         }
     }
@@ -297,16 +319,12 @@ impl Fake {
     }
 
     pub fn log_in(&mut self) {
-        let text = |s: &str| s.to_owned();
+        self.log_in_as("can", "acc_1");
+    }
+
+    pub fn log_in_as(&mut self, login: &str, account_id: &str) {
         self.look.link = Some(LinkState::Connected { since_ms: 1 });
-        self.look.account = Some(Account {
-            server: text("https://weavr.example"),
-            account_id: text("acc_1"),
-            login: text("can"),
-            device_id: text("dev_1"),
-            device_name: text("desk"),
-            team: None,
-        });
+        self.look.account = Some(account(login, account_id));
     }
 
     /// What teammates wrote and Can has not read, the oldest first: the writer, whether to all, the text.
@@ -494,6 +512,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         asked: Vec::new(),
         members: vec!["elif", "deniz"],
         attached: Vec::new(),
+        logins: Vec::new(),
         relay: None,
         shared: json!([]),
         sent: Vec::new(),
