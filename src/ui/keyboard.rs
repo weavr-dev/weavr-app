@@ -58,6 +58,7 @@ impl Shell {
 
     pub fn note_typed(&mut self) {
         self.keyboard.typed += 1;
+        self.touch();
     }
 
     /// The person went somewhere.

@@ -166,6 +166,7 @@ impl Shell {
     }
 
     pub fn load_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_count(window, cx);
         if self.updates.doing.is_none() {
             self.ask_updates(Request::UpdateStatus { look: false }, None, window, cx);
         }
@@ -177,7 +178,11 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(GLANCE_EVERY).await;
-                if this.update_in(cx, |this, window, cx| this.glance_at_updates(window, cx)).is_err() {
+                let glance = |this: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+                    this.glance_at_updates(window, cx);
+                    this.look_at_the_count(window, cx);
+                };
+                if this.update_in(cx, glance).is_err() {
                     return;
                 }
             }
@@ -213,6 +218,7 @@ impl Shell {
             if this.updates.doing == doing {
                 this.updates.doing = None;
             }
+            this.lead_on();
             match reply {
                 Ok(Response::Update(view)) => this.updates.learn(*view, doing.is_some()),
                 Ok(_) => {}
@@ -236,6 +242,7 @@ impl Shell {
                 }));
             page = page.child(setting("updates.automatic", "updates.automatic_hint", flip, cx));
         }
+        page = page.children(self.draw_count(cx));
         page = page.child(version("updates.app", weavr_client::number(BUILD), cx));
         if !known.running.is_empty() {
             page = page.child(version("updates.service", weavr_client::number(&known.running), cx));

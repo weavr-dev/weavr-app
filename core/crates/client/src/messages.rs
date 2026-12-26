@@ -50,7 +50,16 @@ pub const PROTOCOL: u32 = 1;
 /// 14: `login` in [`Request::TeamRemove`]; `shared_to_type` and `typing_ended_only` as answers.
 ///
 /// 15: [`Request::TalkCommands`]; `commands` in a [`TalkList`].
-pub const CONTRACT: u32 = 15;
+///
+/// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
+///
+/// 17: [`Request::CountStatus`] and the three below it. A service that says 16 may know them, but
+/// takes no yes: a surface shows it neither the question nor a switch.
+pub const CONTRACT: u32 = 17;
+
+/// The number of the question about the daily count that this build's surfaces have the text of
+/// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
+pub const COUNT_QUESTION: u32 = 1;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +328,15 @@ pub enum Request {
         /// Its id.
         browser: String,
     },
+    /// Whether its owner may decide on teammates' questions in a paired browser
+    /// (`conversation-6` S-2). `on` is a person's, for one browser and only while remote access is
+    /// on; [`Response::Saved`].
+    RemoteApproval {
+        on: bool,
+        /// Its id. Without one it is turned off for all.
+        #[serde(default)]
+        browser: Option<String>,
+    },
     /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
@@ -337,6 +355,23 @@ pub enum Request {
     /// Whether newer versions are installed without being asked for. A person's.
     UpdateAutomatic {
         on: bool,
+    },
+    /// The daily count (`count-1`); [`Response::Count`], as for the three below. Sends nothing.
+    CountStatus,
+    /// A window in front would show the question now. `ask` in the answer is true for the first
+    /// one only, so a surface whose question has another number than `question` in a
+    /// [`CountView`] does not send this. A person's.
+    CountAsk,
+    /// The answer to the question with this number. A yes is a person's, a no anybody's.
+    CountAnswer {
+        question: u32,
+        yes: bool,
+    },
+    /// The app is open now, in this version and with these mods of the gallery on:
+    /// `owner/repository`, at most 50. A person's.
+    CountApp {
+        version: String,
+        mods: Vec<String>,
     },
     /// Starts logging this computer in; [`Response::LoginStarted`] has what to show. A person's,
     /// like everything that changes the account, its devices and its teams (OQ-19).
@@ -770,6 +805,7 @@ pub enum Response {
     },
     Remote(Box<RemoteStatus>),
     Update(Box<UpdateView>),
+    Count(Box<CountView>),
     RemoteCode {
         code: PairCode,
         /// [`RemoteStatus::offer`] while the status is about this code.
@@ -963,6 +999,24 @@ pub struct UpdateView {
     pub app: Option<String>,
 }
 
+/// The daily count (`count-1`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountView {
+    pub on: bool,
+    /// `not_a_release`, `other_folder`, `environment`, `said_no` or `not_answered`: the first
+    /// that holds.
+    pub off_because: Option<String>,
+    /// The number of the question that is asked now.
+    pub question: u32,
+    /// The question is to be shown now: only ever in the answer to a [`Request::CountAsk`].
+    #[serde(default)]
+    pub ask: bool,
+    /// Exactly what belongs to today, or would if it were on.
+    pub messages: Vec<String>,
+    /// The last day in UTC on which something was sent, `YYYY-MM-DD`.
+    pub last_day: Option<String>,
+}
+
 /// Remote access as this computer's surfaces show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteStatus {
@@ -1083,6 +1137,10 @@ pub struct RemoteBrowser {
     pub label: String,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
+    /// Whether questions may be decided on there ([`Request::RemoteApproval`]). `None`: the
+    /// service does not offer that, so surfaces do not either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_approval: Option<bool>,
 }
 
 /// What a grant is asked for (`policy-2` P-1).
@@ -1247,6 +1305,29 @@ mod tests {
             }
             let list: TalkList = serde_json::from_value(said.clone()).unwrap();
             assert_eq!(serde_json::to_value(list).unwrap(), said);
+        }
+    }
+
+    /// `conversation-6`: a service that does not offer the switch says nothing of it.
+    #[test]
+    fn a_browser_has_a_switch_only_where_the_service_offers_one() {
+        let all = r#"{"type":"RemoteApproval","on":false}"#;
+        let request: Request = serde_json::from_str(all).unwrap();
+        let expected = Request::RemoteApproval {
+            on: false,
+            browser: None,
+        };
+        assert_eq!(request, expected);
+
+        let mut said = serde_json::json!({"id": "rbr_1", "label": "Chrome · Android",
+            "paired_at_ms": 1, "last_used_at_ms": 2});
+        for switch in [None, Some(false), Some(true)] {
+            if let Some(on) = switch {
+                said["remote_approval"] = on.into();
+            }
+            let browser: RemoteBrowser = serde_json::from_value(said.clone()).unwrap();
+            assert_eq!(browser.remote_approval, switch);
+            assert_eq!(serde_json::to_value(browser).unwrap(), said);
         }
     }
 

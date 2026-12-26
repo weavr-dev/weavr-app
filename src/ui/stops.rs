@@ -120,6 +120,19 @@ pub fn into_sight_if(moved: Rc<Cell<bool>>, scroll: ScrollHandle) -> Canvas<()> 
     canvas(bring, |_, _, _, _| {}).absolute().inset_0()
 }
 
+/// The top of that part goes to the top of what is seen, for so many frames: how far a page can be
+/// scrolled is only known once it was drawn.
+pub fn to_its_top(frames: Rc<Cell<u8>>, scroll: ScrollHandle) -> Canvas<()> {
+    let lead = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let Some(left) = frames.get().checked_sub(1) else { return };
+        frames.set(left);
+        let y = scroll.offset().y + scroll.bounds().top() - bounds.top();
+        scroll.set_offset(point(px(0.), y.max(-scroll.max_offset().y).min(px(0.))));
+        draw_again(window, cx);
+    };
+    canvas(lead, |_, _, _, _| {}).absolute().inset_0()
+}
+
 /// `part` can have the keyboard, in the order in which it is drawn, and is in sight when it has.
 pub fn stop(part: Stateful<gpui::Div>, id: ElementId, cx: &App) -> Stateful<gpui::Div> {
     stop_in(part, id, None, cx)

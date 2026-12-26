@@ -12,7 +12,7 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, AccountView, CONTRACT, GoingOnView, LinkState, RelayError, RemoteStatus, Request, Response, SessionView,
+    Account, AccountView, CONTRACT, CountView, GoingOnView, LinkState, RelayError, RemoteStatus, Request, Response, SessionView,
     ShownCommands, StageView, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
@@ -79,6 +79,12 @@ pub struct Fake {
     pub newer: UpdateView,
     /// The background work it can tell about, by its id.
     pub works: HashMap<String, Work>,
+    /// The daily count; `None`: it does not know it.
+    pub count: Option<CountView>,
+    /// The question was shown on this computer.
+    pub question_shown: bool,
+    /// The code with which it refuses an answer to it.
+    pub refuse_answer: Option<&'static str>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -276,6 +282,9 @@ impl Fake {
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
                 Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::CountStatus | Request::CountAsk | Request::CountAnswer { .. } | Request::CountApp { .. } => {
+                self.reply_about_count(request)
+            }
             Request::Work { id } => match self.works.get(id) {
                 Some(work) => Response::Work { work: work.clone() },
                 None => Response::NotFound,
@@ -327,6 +336,28 @@ impl Fake {
             Request::LoginWait { .. } => self.logins.remove(0),
             _ => Response::Saved,
         }
+    }
+
+    /// As the service does it (`count-1`).
+    fn reply_about_count(&mut self, request: &Request) -> Response {
+        let refused = |code: &str| Response::Error { code: code.into() };
+        let Some(view) = &mut self.count else { return refused("invalid_request") };
+        let mut ask = false;
+        match request {
+            Request::CountAsk if view.off_because.as_deref() == Some("not_answered") => {
+                ask = !std::mem::replace(&mut self.question_shown, true);
+            }
+            Request::CountAnswer { .. } if self.refuse_answer.is_some() => return refused(self.refuse_answer.unwrap()),
+            Request::CountAnswer { question, yes: true } if *question != view.question => return refused("count_other_question"),
+            Request::CountAnswer { yes, .. } => {
+                let answers = view.on || matches!(view.off_because.as_deref(), Some("not_answered" | "said_no"));
+                if answers {
+                    (view.on, view.off_because) = (*yes, (!yes).then(|| "said_no".into()));
+                }
+            }
+            _ => {}
+        }
+        Response::Count(Box::new(CountView { ask, ..view.clone() }))
     }
 
     /// The active account first, then those that are kept.
@@ -638,6 +669,9 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         sent: Vec::new(),
         newer: UpdateView::default(),
         works: HashMap::new(),
+        count: None,
+        question_shown: false,
+        refuse_answer: None,
     };
     (fake, shell, cx)
 }

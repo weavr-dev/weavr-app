@@ -315,7 +315,8 @@ fn that_the_two_places_differ_is_said_by_itself(cx: &mut TestAppContext) {
 /// The page moves when that comes or goes: a click then was meant for something else.
 #[gpui::test]
 fn a_page_that_moves_by_itself_takes_no_click(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work(cx);
+    // A service from before the daily count: both places are in sight without scrolling.
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| fake.look.contract = 16);
     fake.newer = newer(true);
     page(&mut fake, &shell, cx);
     let changes = |fake: &Fake| fake.count(|r| matches!(r, Request::UpdateNow | Request::UpdateAutomatic { .. }));

@@ -45,12 +45,13 @@ fn a_team_has_one_word_in_turkish() {
 }
 
 /// The word of the terminal interface for a folder with its tabs. The words only typed to find a
-/// command (`words.`) still know the one the app used before.
+/// command (`words.`) still know the one the app used before. The question about the daily count
+/// speaks of what people work on, and its words are those of `count-1`.
 #[test]
 fn a_folder_with_its_tabs_is_a_workspace() {
     for (lang, other) in [(Lang::En, "project"), (Lang::Tr, "proje")] {
         let texts = Texts::new(lang);
-        let shown = texts.keys().filter(|k| !k.starts_with("words."));
+        let shown = texts.keys().filter(|k| !k.starts_with("words.") && *k != "count.question");
         // What stands in `{places}` is a name in the code; nobody reads it.
         let blank = |k: &str| texts.with(k, &places(&texts.get(k)).iter().map(|p| (p.as_str(), "")).collect::<Vec<_>>());
         let wrong: Vec<_> = shown.filter(|k| blank(k).to_lowercase().contains(other)).collect();

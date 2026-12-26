@@ -61,6 +61,10 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_readme(window, cx);
+        self.stand_back();
+        if self.has_count_band() {
+            self.measure_count(window, cx);
+        }
         self.note_what_is_shown();
         self.forget_lost_choice();
         self.covers.borrow_mut().clear();
@@ -113,6 +117,7 @@ impl Render for Shell {
             // moving the window by its title must not take the keyboard from a terminal.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                this.touch();
                 if ev.click_count == 1 {
                     this.clicked = None;
                 }
@@ -125,6 +130,9 @@ impl Render for Shell {
                 }
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                if ev.pressed_button.is_some() {
+                    this.touch();
+                }
                 this.pull(ev, window, cx);
             }))
             .on_mouse_up(
@@ -357,7 +365,8 @@ impl Shell {
             }
             let new = self.has_new_app().then(|| self.draw_new_app(window, cx)).flatten();
             let go_on = || self.offers().then(|| self.draw_offer(window, cx));
-            return new.or_else(go_on).or_else(|| self.draw_teaching(window, cx));
+            let teach = new.or_else(go_on).or_else(|| self.draw_teaching(window, cx));
+            return teach.or_else(|| self.has_count_band().then(|| self.draw_count_band(window, cx)));
         };
         let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
             0 => t(cx, "service.just_now"),
