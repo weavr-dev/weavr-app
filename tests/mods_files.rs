@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
 use weavr_app::mods::store::{Came, Decided, Kept, Store, files_in, print};
+use weavr_app::program::version;
 use weavr_app_model::design::Design;
-use weavr_app_model::mods::{Manifest, Source, Wrong};
+use weavr_app_model::mods::{Manifest, Source, Version, Wrong};
 
 struct Place(PathBuf);
 
@@ -175,6 +176,11 @@ fn what_cannot_be_used_is_not_brought_in() {
     assert_eq!(place.bring("missing"), Err(Trouble::NoFolder));
     place.write("later/mod.json", r#"{"format": 7}"#);
     assert_eq!(place.bring("later"), Err(Trouble::Wrong(Wrong::Newer)));
+    // The number of this app is known, and one that needs more does not take the place of another.
+    assert_eq!(version().to_string(), env!("CARGO_PKG_VERSION"));
+    let needs = Version::new(900, 0, 1);
+    place.write("needs/mod.json", &format!(r#"{{"format": 1, "id": "notes", "name": "Notes", "needs": "{needs}"}}"#));
+    assert_eq!(place.bring("needs"), Err(Trouble::Wrong(Wrong::Needs(needs))));
     place.write("broken/mod.json", "{");
     assert!(matches!(place.bring("broken"), Err(Trouble::Wrong(Wrong::Broken(_)))));
     // AC-10.

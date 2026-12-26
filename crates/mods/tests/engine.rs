@@ -231,8 +231,55 @@ fn an_error_names_its_file_and_line() {
     let m = main_js("const a = 1;\nlet = ;");
     assert_eq!(m.wrong().line, Some(2), "also when it cannot be read");
 
-    let m = main_js("weavr.view(() => ({ is: 'colum' }));");
-    assert!(m.wrong().text.contains("colum"));
+    let m = main_js("weavr.view(() => ({ text: 'a part of its own' }));");
+    assert!(m.wrong().text.contains("use the functions of `ui`"));
+}
+
+/// A mod for a newer Weavr goes on in this one, and its author can see why something is missing.
+#[test]
+fn what_this_weavr_does_not_know_draws_nothing_and_is_named_once() {
+    let m = main_js(
+        "let n = 0; weavr.on('command', () => { n += 1 });
+         weavr.view(() => ui.column(ui.text(`n ${n}`), ui.icon('sparkle'), ui.constellation([n], { size: 3 }), 'constellation' in ui));",
+    );
+    for _ in 0..3 {
+        m.running.say(Say::Command("x".into()));
+    }
+    let (mut said, mut shown) = (Vec::new(), String::new());
+    while !shown.contains('3') {
+        match m.next() {
+            Told::Said(line) => said.push(line),
+            Told::Shown(part) => shown = words(&part),
+            Told::Ready => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(shown, "n 3");
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].contains("`constellation`") && said[1].contains("`sparkle`"), "{said:?}");
+}
+
+#[test]
+fn the_parts_of_a_picture_and_the_things_to_choose_from_come_as_they_are_said() {
+    let m = main_js(
+        "const failed = 2; let is = 'b';
+         weavr.view(() => ui.column(
+            ui.ring([failed && { value: failed, label: 'failed', colour: 'danger' }, false], { size: 90, text: failed }),
+            ui.bars([{ value: 1, label: 'Mon' }, { value: 3, label: 'Tue' }], { height: 50 }),
+            ui.choice('of', { label: 'Of', value: is, choices: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], change: (id) => { is = id } })));",
+    );
+    let shown = |m: &Mod| loop {
+        if let Told::Shown(Part::Group(all)) = m.next() {
+            return all.of;
+        }
+    };
+    let all = shown(&m);
+    let [Part::Ring(ring), Part::Bars(bars), Part::Choice(choice)] = &all[..] else { panic!("{all:?}") };
+    assert_eq!((ring.parts.len(), ring.text.as_str(), ring.size), (1, "2", 90.));
+    assert_eq!((bars.bars.len(), bars.height, choice.id.as_str(), choice.value.as_str()), (2, 50., "of", "b"));
+    m.running.say(Say::Press { what: choice.change.unwrap(), value: json!("a") });
+    let all = shown(&m);
+    assert!(matches!(&all[2], Part::Choice(choice) if choice.value == "a"), "{all:?}");
 }
 
 #[test]

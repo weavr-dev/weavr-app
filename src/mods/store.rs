@@ -10,6 +10,7 @@ use weavr_app_model::gallery;
 use weavr_app_model::mods::{Manifest, Permissions, Side, Source, Wrong, id_is_good, script_is_good};
 use weavr_app_mods::Script;
 
+use crate::program::version;
 use crate::ui::unsent::write_whole;
 
 /// What a mod may keep, in bytes.
@@ -90,7 +91,7 @@ impl Kind for Manifest {
     const FOLDER: &'static str = "mods";
     const FILE: &'static str = "mod.json";
     fn read(text: &str) -> Result<Self, Wrong> {
-        Manifest::read(text)
+        Manifest::read(text, version())
     }
     fn id(&self) -> &str {
         &self.id

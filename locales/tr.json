@@ -766,6 +766,7 @@
   "mods.no_folder": "Böyle bir yer yok. Özel bir depo GitHub'dan kurulamaz.",
   "mods.nothing_in": "İçinde mod.json ya da design.json yok.",
   "mods.newer": "Daha yeni bir Weavr için yapılmış. Weavr'ı güncelleyip yeniden dene.",
+  "mods.needs": "Daha yeni bir Weavr uygulaması gerekiyor: {name} ya da sonrası. Weavr'ı güncelleyip yeniden dene.",
   "mods.broken": "Okunamıyor: {name}",
   "mods.too_large": "Çok büyük. Bir mod en çok 400 dosya ve 20 MB olabilir.",
   "mods.unreachable": "GitHub'a ulaşılamadı. Birazdan yeniden dene.",

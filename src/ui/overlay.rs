@@ -202,6 +202,7 @@ impl Shell {
     /// Puts `overlay` over the terminals, with the keyboard on its first part.
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = Some(overlay);
+        self.mods.choosing = None;
         self.opened += 1;
         cx.global::<Stops>().to_top();
         window.focus(&self.panel.clone(), cx);
@@ -587,6 +588,12 @@ impl Shell {
         let command = command_for(&chord, self.settings.f1);
         if plain && command.is_none() && self.has_visits_open() {
             if self.visits_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if plain && command.is_none() && self.mods.choosing.is_some() {
+            if self.choosing_key(ev, window, cx) {
                 cx.stop_propagation();
             }
             return;
