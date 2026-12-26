@@ -874,8 +874,12 @@ impl Shell {
                 (title, format!("{runs} {}", first.join(" ")).into())
             }
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
-            Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
-            Overlay::ChangeUser => (t(cx, "team.change_title"), self.change_words(cx).join(" ").into()),
+            Overlay::LogOut => (t(cx, "team.log_out_title"), self.log_out_words(cx)),
+            Overlay::EndLive(to, ends) => {
+                let (title, lines) = Self::end_live_words(to, ends, cx);
+                (title, lines.join(" ").into())
+            }
+            Overlay::RemoveAccount(account) => Self::remove_account_words(account, cx),
             Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
             Overlay::RemoveMod(id) => {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
@@ -925,7 +929,8 @@ impl Shell {
             Overlay::Paste(lines) => high(40., named(over(self.draw_paste(lines, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
-            Overlay::ChangeUser => high(40., named(over(self.draw_change_user(cx), cx))),
+            Overlay::EndLive(to, ends) => high(40., named(over(self.draw_end_live(to, ends, cx), cx))),
+            Overlay::RemoveAccount(account) => high(40., named(over(self.draw_remove_account(account, cx), cx))),
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
             Overlay::Replace(asked) => high(40., named(over(self.draw_replacing(asked, cx), cx))),

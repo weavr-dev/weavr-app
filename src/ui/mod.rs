@@ -1,3 +1,4 @@
+pub mod accounts_view;
 pub mod agents;
 pub mod asked_view;
 pub mod closing;

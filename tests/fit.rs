@@ -35,8 +35,8 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::Deed;
 use weavr_client::{
-    PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView,
-    WentOn,
+    AccountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView,
+    UpdateView, WentOn,
 };
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
@@ -48,7 +48,7 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 22] = [
+const WINDOWS: [(&str, Open); 23] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -95,7 +95,11 @@ const WINDOWS: [(&str, Open); 22] = [
         s.open_overlay(Overlay::Paste(Lines::new(id(1), lines.into())), window, cx)
     }),
     ("log out", |s, window, cx| s.open_overlay(Overlay::LogOut, window, cx)),
-    ("change user", |s, window, cx| s.open_overlay(Overlay::ChangeUser, window, cx)),
+    ("end what is live", |s, window, cx| {
+        let ends = ["Firefox on Windows", "payments-and-refunds"].map(gpui::SharedString::from).to_vec();
+        s.open_overlay(Overlay::EndLive(kept("a-teammate-with-a-long-name"), ends), window, cx)
+    }),
+    ("remove account", |s, window, cx| s.open_overlay(Overlay::RemoveAccount(kept("a-teammate-with-a-long-name")), window, cx)),
     ("which did not go on", |s, window, cx| {
         let went = |alias: &str| WentOn { old: id(1), alias: alias.into(), new: None, refused: Some("program_missing".into()) };
         let all = ["api", "checkout", "payments"].map(|alias| ("C:/code/shop-web".into(), went(alias)));
@@ -425,6 +429,13 @@ fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
     }
 }
 
+/// One that can be switched to, and one that needs a login, at another server.
+fn accounts_here() -> Vec<AccountView> {
+    let server = "https://weavr.a-company-with-a-long-name.example".to_owned();
+    let needs = AccountView { server, login_needed: true, ..kept("a-teammate-with-a-long-name") };
+    vec![kept("deniz"), needs]
+}
+
 fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
     let scale = room.scale;
     {
@@ -432,6 +443,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.simulate_resize(window_size);
         cx.simulate_accessibility_activation();
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        fake.kept = Some(accounts_here());
         fake.show(cx);
         room.look("first run", cx);
         for page in [Page::Team, Page::Remote] {
@@ -447,6 +459,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
     fake.log_in();
     let label = "Firefox on Windows, at home".to_owned();
+    fake.kept = Some(accounts_here());
     fake.look.older = true;
     fake.look.remote = Some(RemoteStatus {
         on: true,

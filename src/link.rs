@@ -348,6 +348,9 @@ fn goes_far(request: &Request) -> bool {
         LoginStart { .. }
             | LoginWait { .. }
             | Logout
+            | AccountUse { .. }
+            | AccountAdd { .. }
+            | AccountRemove { .. }
             | AccountCheck
             | Devices
             | DeviceFind { .. }

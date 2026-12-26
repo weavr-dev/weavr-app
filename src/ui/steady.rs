@@ -42,7 +42,8 @@ impl Shell {
                 | Overlay::Paste(_)
                 | Overlay::Forget { .. }
                 | Overlay::LogOut
-                | Overlay::ChangeUser
+                | Overlay::EndLive(..)
+                | Overlay::RemoveAccount(_)
                 | Overlay::RemoveMod(_)
                 | Overlay::Replace(_),
             ) => {

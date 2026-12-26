@@ -179,8 +179,9 @@ pub enum Overlay {
         name: String,
     },
     LogOut,
-    /// What ends when the user changes, before anything does.
-    ChangeUser,
+    /// What a switch to this account would end now.
+    EndLive(weavr_client::AccountView, Vec<SharedString>),
+    RemoveAccount(weavr_client::AccountView),
     /// A title and lines with nothing to decide.
     Read(SharedString, Vec<SharedString>),
     Settings(Page),
@@ -220,7 +221,7 @@ impl Shell {
     pub fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let of_team = match &self.overlay {
             Some(Overlay::Dialog(dialog)) => dialog.goes_to_team(),
-            Some(Overlay::LogOut | Overlay::ChangeUser) => true,
+            Some(Overlay::LogOut | Overlay::EndLive(..) | Overlay::RemoveAccount(_)) => true,
             _ => false,
         };
         if of_team {
@@ -563,7 +564,10 @@ impl Shell {
     /// Asks for what a page shows and nothing else needs.
     pub fn load_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         match page {
-            Page::Team => self.load_team(window, cx),
+            Page::Team => {
+                self.load_accounts(window, cx);
+                self.load_team(window, cx);
+            }
             Page::Updates => self.load_updates(window, cx),
             Page::Mods => self.load_mods(cx),
             _ => {}
