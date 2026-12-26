@@ -98,6 +98,11 @@ try {
 
     # ---- install, and again ----
 
+    # The list names the file at GitHub, and nobody answers there.
+    Write-App "1.0.0" $null "$base/releases/nowhere/weavr-app-1.0.0-windows-x86_64.zip"
+    Install-It
+    Check "then the copy beside the list is taken" ($said -match "$base/releases/app/files/weavr-app-1\.0\.0-" -and (Test-Holds "weavr-app" "weavr-app 1.0.0"))
+
     Write-App "1.0.0"
     Install-It
     Check "service, command and app are installed together" ((Test-Holds "weavr-core" "weavr-core 1.0.0") -and (Test-Holds "weavr" "weavr 1.0.0") -and (Test-Holds "weavr-app" "weavr-app 1.0.0"))
