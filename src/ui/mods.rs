@@ -943,7 +943,7 @@ impl Shell {
 
     pub fn name_of_mod(&self, id: &str, cx: &gpui::App) -> String {
         let lang = cx.global::<Style>().texts.lang;
-        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| id.to_owned(), |m| m.name.get(lang).to_owned())
+        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
     }
 
     pub fn name_of_design(&self, id: &str, cx: &gpui::App) -> String {

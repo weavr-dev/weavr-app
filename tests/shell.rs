@@ -371,11 +371,32 @@ fn above_the_button_for_a_code_stands_what_a_browser_can_do_and_who_sends_its_pa
     cx.run_until_parked();
     let texts = Texts::new(Lang::En);
     let button = cx.debug_bounds("button New code for a browser").unwrap();
-    for (key, part) in [("remote.allows", "can do on this computer what you can do"), ("remote.page", "comes from Weavr's server")] {
+    for (key, part) in
+        [("remote.allows", "can do on this computer what you can do"), ("remote.page", "comes from Weavr's server")]
+    {
         let text = texts.get(key);
         assert!(text.contains(part), "{key}: {text}");
         let shown = cx.debug_bounds(format!("words {text}").leak()).unwrap_or_else(|| panic!("{key} is not shown"));
         assert!(shown.bottom() <= button.top(), "{key}");
+    }
+}
+
+/// Its author made the folder by hand, and would look for the mistake everywhere else.
+#[gpui::test]
+fn a_mod_whose_folder_has_a_wrong_name_is_in_the_list_with_the_reason(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    let root = std::env::temp_dir().join(format!("weavr-app-names-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("mods/My Board")).unwrap();
+    std::fs::write(root.join("mods/My Board/mod.json"), "{}").unwrap();
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods(&root, window, cx);
+        s.open_settings_page(Page::Mods, window, cx);
+    });
+    cx.run_until_parked();
+    let _ = std::fs::remove_dir_all(&root);
+    let reason = "It cannot be read: the name of the folder has to be the id: 2 to 40 lower-case letters, digits and -";
+    for words in ["My Board", reason] {
+        assert!(cx.debug_bounds(format!("words {words}").leak()).is_some(), "{words}");
     }
 }
 

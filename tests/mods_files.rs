@@ -207,7 +207,6 @@ fn a_design_brings_its_mods_and_changes_none_that_is_here() {
 fn a_folder_with_another_name_than_its_id_is_told() {
     let place = Place::new("name");
     place.a_mod("home/mods/board", "agent-board");
-    place.a_mod("home/mods/Not Good", "agent-board");
     let found = Store::new(&place.home()).found::<Manifest>();
     assert_eq!(found.len(), 1);
     assert!(matches!(&found[0].what, Err(Wrong::Broken(why)) if why.contains("board")));
@@ -224,6 +223,34 @@ fn decisions_are_kept_and_a_broken_file_starts_anew() {
     assert_eq!(store.decided(), decided);
     place.write("home/mods.json", "{");
     assert_eq!(store.decided(), Decided::default());
+}
+
+/// Whoever makes a mod names its folder by hand, and has to see what is wrong with it.
+#[test]
+fn a_folder_that_is_not_named_like_an_id_is_shown_with_the_reason() {
+    let place = Place::new("names");
+    for folder in ["My Board", "agent_board", ".kept-apart", "agent-board"] {
+        place.a_mod(&format!("home/mods/{folder}"), "agent-board");
+    }
+    place.write("home/designs/Night Sky/design.json", "{}");
+    // Tools put such folders beside the mods; they are none.
+    place.write("home/mods/node_modules/left/index.js", "");
+    let store = Store::new(&place.home());
+    let ids = |found: Vec<weavr_app::mods::store::Found<Manifest>>| found.into_iter().map(|one| one.id).collect::<Vec<_>>();
+    assert_eq!(ids(store.found()), ["My Board", "agent-board", "agent_board"]);
+    for one in store.found::<Manifest>().iter().filter(|one| one.id != "agent-board") {
+        let Err(Wrong::Broken(why)) = &one.what else { panic!("{:?}", one.what) };
+        assert!(why.contains("folder") && why.contains("lower-case letters"), "{why}");
+    }
+    assert_eq!(store.found::<Design>().len(), 1);
+
+    // What is in the list can be taken from it, and nothing else.
+    store.remove::<Manifest>("My Board").unwrap();
+    assert_eq!(ids(store.found()), ["agent-board", "agent_board"]);
+    for other in ["My Board", ".", "..", "../mods", "agent_board/", ""] {
+        assert!(store.remove::<Manifest>(other).is_err(), "{other}");
+    }
+    assert_eq!(ids(store.found()), ["agent-board", "agent_board"]);
 }
 
 #[test]

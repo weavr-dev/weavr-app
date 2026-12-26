@@ -17,6 +17,8 @@ const MOST_KEPT: usize = 1 << 20;
 const MOST_FILES: usize = 500;
 const DEEPEST: usize = 8;
 const LARGEST_SCRIPTS: u64 = 4 << 20;
+/// For an author who named the folder in another way.
+const NAME: &str = "the name of the folder has to be the id: 2 to 40 lower-case letters, digits and -";
 
 /// What a person decided about a mod.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -205,7 +207,8 @@ impl Store {
         write_whole(&self.decided_file(), &serde_json::to_string_pretty(decided)?)
     }
 
-    /// Every folder of that kind, in the order of their ids.
+    /// Every folder of that kind, in the order of their ids. One whose name cannot be an id is among
+    /// them if somebody means it: it holds a manifest.
     pub fn found<T: Kind>(&self) -> Vec<Found<T>> {
         let mut all: Vec<Found<T>> = std::fs::read_dir(self.folder::<T>())
             .into_iter()
@@ -213,7 +216,8 @@ impl Store {
             .flatten()
             .filter_map(|entry| {
                 let (id, folder) = (entry.file_name().to_string_lossy().into_owned(), entry.path());
-                (id_is_good(&id) && folder.is_dir()).then(|| self.look::<T>(id, folder))
+                let meant = id_is_good(&id) || !id.starts_with('.') && folder.join(T::FILE).is_file();
+                (meant && folder.is_dir()).then(|| self.look::<T>(id, folder))
             })
             .collect();
         all.sort_by(|a, b| a.id.cmp(&b.id));
@@ -231,6 +235,7 @@ impl Store {
                 Err(Wrong::Broken(format!("id: the folder is called `{id}`, and the id is another one")))
             }
         });
+        let what = if id_is_good(&id) { what } else { Err(Wrong::Broken(NAME.to_owned())) };
         Found { id, folder, what, stamp }
     }
 
@@ -266,9 +271,14 @@ impl Store {
         write_whole(&self.data_file(id), &text).map_err(|e| e.to_string())
     }
 
+    /// Whether it is the name of something in the folder of that kind, and no way out of it.
+    fn holds<T: Kind>(&self, name: &str) -> bool {
+        std::fs::read_dir(self.folder::<T>()).into_iter().flatten().flatten().any(|entry| entry.file_name() == name)
+    }
+
     /// Takes away the folder; for a mod also what it kept.
     pub fn remove<T: Kind>(&self, id: &str) -> std::io::Result<()> {
-        if !id_is_good(id) {
+        if !id_is_good(id) && !self.holds::<T>(id) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         let folder = self.folder::<T>().join(id);
