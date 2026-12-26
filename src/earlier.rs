@@ -4,20 +4,32 @@
 //! An agent draws a sent prompt behind the sign of its input row but paints it, and paints neither
 //! the input row, nor what is typed there and not sent, nor what the agent quotes. An agent that
 //! uses the screen of full-screen programs leaves no history, so there is nothing to find.
+//!
+//! A row of the history takes the memory of the whole width once it was read, as one does that
+//! somebody scrolled to. So the prompts are taken from the screen, while they are on it, and a row
+//! of the history is read only if it was not on the screen at an earlier reading.
 
 use std::time::{Duration, Instant};
 
 use weavr_types::Provider;
 
+use crate::link::Screen;
+
 /// So much of a prompt is shown.
 pub const LENGTH: usize = 200;
 /// New output is looked through at most this often.
 pub const AGAIN_AFTER: Duration = Duration::from_millis(500);
+/// Rows of the history that one reading looks at. As many come with a terminal that is opened.
+const REACH: usize = 1_000;
+/// So far above its input row an agent still draws, so a prompt may yet come there.
+const UNSETTLED: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
-    /// Its first row, counted from the oldest one the terminal has now.
+    /// Its first row, counted from the first one the terminal ever had ([`Screen::gone`]).
     pub row: usize,
+    /// The row below what was read of it.
+    end: usize,
     /// Its beginning, on one line.
     pub text: String,
 }
@@ -61,32 +73,41 @@ impl Look {
     }
 }
 
-/// The history and the screen as one list of rows, the oldest first.
+/// The history and the screen as one list of rows, numbered from the first the terminal ever had.
 struct Rows<'a> {
     screen: &'a mut vt100::Screen,
     look: Look,
-    above: usize,
+    /// The oldest row that is still there.
+    oldest: usize,
+    /// The first row of the screen: only those above it are history.
+    top: usize,
     page: usize,
+    /// None above this one is wanted.
+    from: usize,
 }
 
 impl Rows<'_> {
-    fn len(&self) -> usize {
-        self.above + self.page
+    fn end(&self) -> usize {
+        self.top + self.page
     }
 
-    /// Scrolls `row` in sight unless it is there; its place on the page.
+    /// Scrolls `row` in sight unless it is there; its place on the page. Rows above the wanted ones
+    /// stay out of sight.
     fn bring(&mut self, row: usize) -> u16 {
-        let top = self.above - self.screen.scrollback();
-        let top = if row < top {
-            // The way goes up: the whole page above is wanted next.
-            row.saturating_sub(self.page - 1)
-        } else if row >= top + self.page {
-            row.min(self.above)
+        let sight = self.top - self.screen.scrollback();
+        let sight = if row >= self.top {
+            self.top
+        } else if row < sight {
+            (row + 1).saturating_sub(self.page).max(self.from).min(row)
+        } else if row >= sight + self.page {
+            row
         } else {
-            top
+            sight
         };
-        self.screen.set_scrollback(self.above - top);
-        u16::try_from(row - top).unwrap_or_default()
+        self.screen.set_scrollback(self.top - sight);
+        #[cfg(test)]
+        tests::READ.with_borrow_mut(|read| read.extend(sight..self.top.min(sight + self.page)));
+        u16::try_from(row - sight).unwrap_or_default()
     }
 
     /// The paint of `row`, if it is one of a sent prompt.
@@ -105,7 +126,19 @@ impl Rows<'_> {
             let at = rows.bring(row - 1);
             rows.screen.cell(at, 0).is_some_and(|cell| cell.contents() == "─")
         };
-        self.has_sign(row) && self.paint(row).is_some() && (matches!(self.look, Look::Filled) || row == 0 || below_a_line(self))
+        self.has_sign(row)
+            && self.paint(row).is_some()
+            && (matches!(self.look, Look::Filled) || row == self.oldest || below_a_line(self))
+    }
+
+    /// How many rows of the screen are settled: a prompt that is sent from now on stands below them.
+    fn settled(&mut self) -> usize {
+        let input = (self.top + 1..self.end()).rev().find(|row| {
+            let line = self.bring(row - 1);
+            let line = self.screen.cell(line, 0).is_some_and(|cell| cell.contents() == "─");
+            line && self.has_sign(*row) && self.paint(*row).is_none()
+        });
+        input.map_or(0, |row| (row - self.top).saturating_sub(1 + UNSETTLED))
     }
 
     /// The words of `row` behind the sign, also those that a narrower window cuts off.
@@ -122,11 +155,13 @@ impl Rows<'_> {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// The prompt whose first row is `first`; `None` for one that stands there twice.
+    /// The prompt whose first row is `first`, which [`Rows::begins`]; `None` for one that stands
+    /// there twice.
     fn prompt(&mut self, first: usize) -> Option<Prompt> {
         let paint = self.paint(first);
         let mut text = self.words(first);
-        for row in first + 1..self.len() {
+        let mut end = first + 1;
+        for row in first + 1..self.end() {
             if text.chars().count() >= LENGTH || self.paint(row) != paint {
                 break;
             }
@@ -144,59 +179,37 @@ impl Rows<'_> {
                 text.push(' ');
                 text.push_str(&more);
             }
+            end = row + 1;
         }
-        Some(Prompt { row: first, text: text.chars().take(LENGTH).collect() })
+        Some(Prompt { row: first, end, text: text.chars().take(LENGTH).collect() })
     }
 }
 
-/// The last `count` prompts to `agent` (the name people read), the oldest first. The view stays
-/// where it is.
-///
-/// It reads from the newest row on and stops at the last one it needs. A row of the history that is
-/// read, as one that is scrolled to, takes the memory of the whole width from then on: call it only
-/// for a terminal in sight.
-pub fn prompts(screen: &mut vt100::Screen, agent: &str, count: usize) -> Vec<Prompt> {
-    let Some(look) = Look::of(agent).filter(|_| !screen.alternate_screen()) else {
-        return Vec::new();
-    };
-    let was = screen.scrollback();
-    let (above, page) = (screen.scrollback_len(), usize::from(screen.size().0.get()));
-    let mut rows = Rows { screen, look, above, page };
-    let mut found = Vec::new();
-    for row in (0..rows.len()).rev() {
-        if found.len() >= count {
-            break;
-        }
-        if rows.begins(row) {
-            found.extend(rows.prompt(row));
-        }
-    }
-    found.reverse();
-    screen.set_scrollback(was);
-    found
+/// What a reading saw of the terminal, for the next one.
+#[derive(Clone)]
+struct Seen {
+    agent: String,
+    size: (u16, u16),
+    oldest: usize,
+    top: usize,
+    settled: usize,
 }
 
-/// Where `was` stands in the list of the next reading. Output only moves rows up, when the oldest
-/// ones fall off. `None` for one that fell off itself, and mostly after a resize, which can move
-/// rows down: then the newer list is the one to show.
-pub fn again<'a>(now: &'a [Prompt], was: &Prompt) -> Option<&'a Prompt> {
-    now.iter().rfind(|prompt| prompt.row <= was.row && prompt.text == was.text)
-}
-
-/// Scrolls so that `prompt` is the first row in sight, or as near to it as the terminal goes.
-pub fn show(screen: &mut vt100::Screen, prompt: &Prompt) {
-    screen.set_scrollback(screen.scrollback_len().saturating_sub(prompt.row));
-}
-
-/// The prompts as they were last read.
-#[derive(Default)]
+/// The last prompts to the agent of one terminal.
+#[derive(Clone, Default)]
 pub struct Earlier {
-    pub prompts: Vec<Prompt>,
-    /// Which text of the terminal was read ([`crate::link::Screen::version`]), and when.
+    prompts: Vec<Prompt>,
+    seen: Option<Seen>,
+    /// Which text of the terminal was read ([`Screen::version`]), and when.
     read: Option<(usize, Instant)>,
 }
 
 impl Earlier {
+    /// The oldest first.
+    pub fn prompts(&self) -> &[Prompt] {
+        &self.prompts
+    }
+
     /// When the terminal is to be read again, `None` while its text is the one that was read.
     pub fn due(&self, version: usize, now: Instant) -> Option<Instant> {
         match self.read {
@@ -206,10 +219,90 @@ impl Earlier {
         }
     }
 
-    pub fn read(&mut self, screen: &crate::link::Screen, agent: &str, count: usize, now: Instant) {
+    /// Looks for the last `count` prompts to `agent` (the name people read). The view stays where
+    /// it is. Of an agent that nobody can be read of, nothing is read.
+    pub fn read(&mut self, screen: &Screen, agent: &str, count: usize, now: Instant) {
+        let Some(look) = Look::of(agent) else {
+            *self = Earlier::default();
+            return;
+        };
         let mut parser = screen.parser();
         self.read = Some((screen.version(), now));
-        self.prompts = prompts(parser.screen_mut(), agent, count);
+        let oldest = screen.gone();
+        let screen = parser.screen_mut();
+        if screen.alternate_screen() {
+            // The history waits behind it, as it was.
+            return;
+        }
+        let (was, above, size) = (screen.scrollback(), screen.scrollback_len(), screen.size());
+        let (size, top) = ((size.0.get(), size.1.get()), oldest + above);
+        let mut rows = Rows { screen, look, oldest, top, page: size.0.into(), from: top };
+        let reach = top.saturating_sub(REACH).max(oldest);
+        // Rows fell off although there was room: the history was cleared.
+        let cleared = |seen: &Seen| oldest > seen.oldest && above < rows.screen.scrollback_capacity();
+        let same = |seen: &Seen| seen.agent == agent && seen.size == size && seen.top <= top && !cleared(seen);
+        let from = match self.seen.take().filter(same) {
+            Some(seen) => {
+                let from = (seen.top + seen.settled).min(top).max(reach);
+                self.keep(&mut rows, from, seen.top);
+                from
+            }
+            None => {
+                self.prompts.clear();
+                reach
+            }
+        };
+        rows.from = from;
+        let mut found = Vec::new();
+        for row in (from..rows.end()).rev() {
+            if found.len() >= count {
+                break;
+            }
+            if rows.begins(row) {
+                found.extend(rows.prompt(row));
+            }
+        }
+        self.prompts.extend(found.into_iter().rev());
+        self.prompts.drain(..self.prompts.len().saturating_sub(count));
+        self.seen = Some(Seen { agent: agent.to_owned(), size, oldest, top, settled: rows.settled() });
+        screen.set_scrollback(was);
+    }
+
+    /// Keeps what is above the rows that are read now. A prompt that was on the screen, which began
+    /// at `was`, is looked at once more: the agent may have drawn it anew before it left.
+    fn keep(&mut self, rows: &mut Rows<'_>, from: usize, was: usize) {
+        self.prompts.retain_mut(|prompt| {
+            if prompt.row < rows.oldest || prompt.row >= from {
+                return false;
+            }
+            if prompt.end <= was {
+                return true;
+            }
+            rows.from = prompt.row;
+            let now = rows.begins(prompt.row).then(|| rows.prompt(prompt.row)).flatten();
+            now.map(|now| *prompt = now).is_some()
+        });
+    }
+
+    /// Scrolls so that `prompt` is the first row in sight, or as near to it as the terminal goes.
+    /// `false` when it is not there any more; then the next reading begins anew.
+    pub fn show(&mut self, screen: &Screen, prompt: &Prompt) -> bool {
+        let mut parser = screen.parser();
+        let oldest = screen.gone();
+        let screen = parser.screen_mut();
+        let look = self.seen.as_ref().and_then(|seen| Look::of(&seen.agent));
+        let Some(look) = look.filter(|_| !screen.alternate_screen() && prompt.row >= oldest) else { return false };
+        let (top, page) = (oldest + screen.scrollback_len(), usize::from(screen.size().0.get()));
+        let was = screen.scrollback();
+        let mut rows = Rows { screen, look, oldest, top, page, from: prompt.row };
+        let there = prompt.row < rows.end()
+            && rows.begins(prompt.row)
+            && rows.prompt(prompt.row).is_some_and(|now| now.text == prompt.text);
+        screen.set_scrollback(if there { top.saturating_sub(prompt.row) } else { was });
+        if !there {
+            *self = Earlier::default();
+        }
+        there
     }
 }
 
@@ -217,19 +310,20 @@ impl Earlier {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::link::{Screen, cells};
+    use crate::link::cells;
 
     const CLAUDE: &str = "Claude Code";
     const AGY: &str = "Antigravity";
 
     fn screen(cols: u16, rows: u16, history: usize) -> std::sync::Arc<Screen> {
-        let screen = Screen::new();
-        *screen.parser() = vt100::Parser::new(cells(rows), cells(cols), history);
-        screen
+        Screen::sized(cols, rows, history)
     }
 
+    /// What a first reading finds.
     fn found(screen: &Screen, agent: &str, count: usize) -> Vec<Prompt> {
-        prompts(screen.parser().screen_mut(), agent, count)
+        let mut earlier = Earlier::default();
+        earlier.read(screen, agent, count, Instant::now());
+        earlier.prompts
     }
 
     fn texts(prompts: &[Prompt]) -> Vec<&str> {
@@ -238,6 +332,7 @@ mod tests {
 
     /// What stands at `row`, also when it is not in sight.
     fn text_at(screen: &Screen, row: usize) -> String {
+        let row = row - screen.gone();
         let mut parser = screen.parser();
         let screen = parser.screen_mut();
         let above = screen.scrollback_len();
@@ -292,7 +387,8 @@ mod tests {
         screen.feed(lines(20).as_bytes());
         screen.feed("    > npm test\r\n> quoted\r\n\x1b[1;34m> bold without a line above\x1b[m\r\n".as_bytes());
         screen.feed("────\r\n\x1b[94m>\x1b[m typed and not sent\r\n────".as_bytes());
-        assert_eq!(found(&screen, AGY, 5), [Prompt { row: 1, text: "Count the orders > of deniz".into() }]);
+        let found_here = found(&screen, AGY, 5);
+        assert_eq!((texts(&found_here), found_here[0].row), (vec!["Count the orders > of deniz"], 1));
         assert_eq!(found(&screen, CLAUDE, 5), [], "each agent has its own way");
     }
 
@@ -327,7 +423,8 @@ mod tests {
         let screen = screen(60, 12, 100);
         screen.feed("\x1b[48;2;50;50;50m❯ Add a cart to the shop\x1b[m\r\n".as_bytes());
         screen.feed(claude(40, &["Add a cart to the", "shop"]).as_bytes());
-        assert_eq!(found(&screen, CLAUDE, 5), [Prompt { row: 1, text: "Add a cart to the shop".into() }]);
+        let once = found(&screen, CLAUDE, 5);
+        assert_eq!((texts(&once), once[0].row), (vec!["Add a cart to the shop"], 1));
         // Two that only follow each other stay two.
         screen.feed(claude(60, &["yes"]).as_bytes());
         screen.feed(claude(60, &["yes"]).as_bytes());
@@ -344,43 +441,177 @@ mod tests {
         assert_eq!(texts(&found(&screen, CLAUDE, 5)), ["Add a cart to the shop of deniz and elif"]);
     }
 
-    #[test]
-    fn a_prompt_is_found_again_after_output_and_after_old_lines_went() {
-        let screen = screen(60, 12, 100);
-        for n in 1..=3 {
-            screen.feed(claude(60, &[format!("Task {n}").as_str(), "go on"]).as_bytes());
-            screen.feed(claude(60, &["continue"]).as_bytes());
-            screen.feed(lines(20).as_bytes());
-        }
-        let mut was = found(&screen, CLAUDE, 5);
-        assert_eq!(was.len(), 5);
-        let (third, last) = (was[3].clone(), was[4].clone());
-        assert_eq!((third.text.as_str(), last.text.as_str()), ("Task 3 go on", "continue"));
-        for round in 0..90 {
-            screen.feed(format!("  more {round}\r\n").as_bytes());
-            let now = found(&screen, CLAUDE, 5);
-            for prompt in &was {
-                let Some(same) = again(&now, prompt) else { continue };
-                assert!(same.row <= prompt.row, "rows only go up");
-                assert!(text_at(&screen, same.row).starts_with(&format!("❯ {}", &prompt.text[..6])));
-            }
-            was = now;
-        }
-        assert_eq!(again(&was, &third), None, "it fell off");
-        assert_eq!(again(&was, &last), was.last(), "one row a line");
-        screen.feed(lines(200).as_bytes());
-        assert_eq!(found(&screen, CLAUDE, 5), [], "all of them did");
+    /// The input box of an agent. Its next output begins with [`AWAY`], which takes it away.
+    const BOX: &str = "────\r\n❯ \r\n────";
+    const AWAY: &str = "\x1b[2A\r\x1b[J";
+
+    thread_local! {
+        /// The rows of the history that were in sight of a reading, and so are wide now.
+        pub(super) static READ: std::cell::RefCell<std::collections::BTreeSet<usize>> = std::cell::RefCell::default();
     }
 
-    /// Of two with the same words the one that was meant is found.
+    fn read_rows() -> usize {
+        READ.with_borrow(std::collections::BTreeSet::len)
+    }
+
     #[test]
-    fn equal_prompts_are_told_apart_by_their_place() {
-        let at = |row| Prompt { row, text: "continue".into() };
-        let now = [at(10), at(40), at(90)];
-        assert_eq!(again(&now, &at(12)), Some(&now[0]));
-        assert_eq!(again(&now, &at(89)), Some(&now[1]));
-        assert_eq!(again(&now, &at(4)), None, "it fell off, and the next one is another");
-        assert_eq!(again(&now, &Prompt { row: 90, text: "stop".into() }), None);
+    fn a_first_reading_goes_back_a_thousand_rows() {
+        let screen = screen(60, 12, 10_000);
+        screen.feed(claude(60, &["Long ago"]).as_bytes());
+        screen.feed(lines(1_200).as_bytes());
+        screen.feed(claude(60, &["Lately"]).as_bytes());
+        screen.feed((lines(900) + BOX).as_bytes());
+        screen.parser().screen_mut().set_scrollback(77);
+        assert_eq!(texts(&found(&screen, CLAUDE, 5)), ["Lately"]);
+        assert!(read_rows() <= REACH, "{} rows", read_rows());
+        assert_eq!(screen.parser().screen().scrollback(), 77);
+    }
+
+    /// Rows that were on the screen at a reading are not read again in the history.
+    #[test]
+    fn an_agent_at_work_costs_no_history() {
+        let screen = screen(60, 40, 2_000);
+        screen.feed((claude(60, &["Add a cart"]) + BOX).as_bytes());
+        let (mut earlier, now) = (Earlier::default(), Instant::now());
+        for _ in 0..500 {
+            earlier.read(&screen, CLAUDE, 5, now);
+            screen.feed((AWAY.to_owned() + &lines(10) + BOX).as_bytes());
+        }
+        assert!(read_rows() <= 40, "{} rows of 5000", read_rows());
+    }
+
+    #[test]
+    fn prompts_stay_known_beyond_the_reach_until_they_fall_off() {
+        let screen = screen(60, 12, 3_000);
+        let (mut earlier, now) = (Earlier::default(), Instant::now());
+        screen.feed((claude(60, &["First", "of deniz"]) + BOX).as_bytes());
+        earlier.read(&screen, CLAUDE, 5, now);
+        let first = earlier.prompts()[0].clone();
+        for round in 0..400 {
+            let sent = if round == 200 { claude(60, &["Second"]) } else { lines(10) };
+            screen.feed((AWAY.to_owned() + &sent + BOX).as_bytes());
+            earlier.read(&screen, CLAUDE, 5, now);
+            assert_eq!(earlier.prompts().contains(&first), screen.gone() <= first.row, "round {round}");
+            for prompt in earlier.prompts() {
+                assert_eq!(
+                    text_at(&screen, prompt.row),
+                    format!("❯ {}", &prompt.text[..5 + usize::from(prompt.text.len() == 6)])
+                );
+            }
+        }
+        assert!(screen.gone() > 900, "the history is full");
+        assert_eq!(texts(earlier.prompts()), ["Second"]);
+        let second = earlier.prompts()[0].clone();
+        assert!(earlier.show(&screen, &second));
+        assert_eq!(screen.parser().screen().rows(0, 60).next().unwrap().trim_end(), "❯ Second");
+    }
+
+    /// Much output at once, as after a while in which nobody saw the terminal.
+    #[test]
+    fn rows_that_were_never_on_a_read_screen_are_read() {
+        let screen = screen(60, 12, 10_000);
+        let (mut earlier, now) = (Earlier::default(), Instant::now());
+        screen.feed((claude(60, &["First"]) + BOX).as_bytes());
+        earlier.read(&screen, CLAUDE, 5, now);
+        screen.feed((AWAY.to_owned() + &lines(300) + &claude(60, &["Second"]) + &lines(300) + BOX).as_bytes());
+        earlier.read(&screen, CLAUDE, 5, now);
+        assert_eq!(texts(earlier.prompts()), ["First", "Second"]);
+        // Beyond the reach it is not seen, and those that are known stand where they stood.
+        let sent = AWAY.to_owned() + &claude(60, &["Third"]) + &lines(1_200) + &claude(60, &["Fourth"]) + BOX;
+        screen.feed(sent.as_bytes());
+        earlier.read(&screen, CLAUDE, 5, now);
+        assert_eq!(texts(earlier.prompts()), ["First", "Second", "Fourth"]);
+        assert_eq!(text_at(&screen, earlier.prompts()[1].row), "❯ Second");
+    }
+
+    #[test]
+    fn another_history_is_read_anew() {
+        type Change = fn(&Screen);
+        let changes: [(&str, Change); 6] = [
+            ("cleared", |screen| screen.feed(b"\x1b[2J\x1b[3J\x1b[H")),
+            ("reset", |screen| screen.feed(b"\x1bc")),
+            ("reset, and longer than before", |screen| {
+                screen.feed(b"\x1bc");
+                screen.feed(lines(1_200).as_bytes());
+            }),
+            ("narrower", |screen| screen.parser().set_size(cells(30), cells(40))),
+            ("higher", |screen| screen.parser().set_size(cells(40), cells(60))),
+            ("ended", |screen| crate::last_screen::lay_out(&mut screen.parser(), cells(8), 3_000)),
+        ];
+        for (what, change) in changes {
+            let screen = screen(60, 30, 3_000);
+            let (mut earlier, now) = (Earlier::default(), Instant::now());
+            // Farther back than a reading that begins anew goes.
+            screen.feed((claude(60, &["First"]) + &lines(20) + BOX).as_bytes());
+            earlier.read(&screen, CLAUDE, 5, now);
+            screen.feed((AWAY.to_owned() + &lines(REACH) + BOX).as_bytes());
+            earlier.read(&screen, CLAUDE, 5, now);
+            let first = earlier.prompts()[0].clone();
+            change(&screen);
+            screen.feed(("\r\n".to_owned() + &lines(7) + &claude(60, &["Again"]) + &lines(40) + BOX).as_bytes());
+            if what == "cleared" || what.starts_with("reset") {
+                assert!(!earlier.clone().show(&screen, &first), "{what}: it is gone");
+            }
+            earlier.read(&screen, CLAUDE, 5, now);
+            assert_eq!(texts(earlier.prompts()), texts(&found(&screen, CLAUDE, 5)), "{what}");
+            assert_eq!(earlier.prompts().last().unwrap().text, "Again", "{what}");
+            for prompt in earlier.prompts() {
+                assert_eq!(text_at(&screen, prompt.row), format!("❯ {}", prompt.text), "{what}");
+            }
+        }
+    }
+
+    /// The agent draws its screen anew and what is on it moves. Then all of it leaves the screen.
+    #[test]
+    fn a_prompt_that_moved_on_the_screen_is_at_its_new_row_or_nowhere() {
+        let screen = screen(60, 30, 1_000);
+        let (mut earlier, now) = (Earlier::default(), Instant::now());
+        screen.feed((lines(40) + &claude(60, &["First"]) + &lines(15) + BOX).as_bytes());
+        earlier.read(&screen, CLAUDE, 5, now);
+        let was = earlier.prompts()[0].clone();
+        screen.feed(("\x1b[H\x1b[J".to_owned() + &lines(6) + &claude(60, &["First"]) + &lines(40) + BOX).as_bytes());
+        assert!(!earlier.clone().show(&screen, &was), "another text is there now");
+        earlier.read(&screen, CLAUDE, 5, now);
+        for prompt in earlier.prompts() {
+            assert_eq!(text_at(&screen, prompt.row), "❯ First");
+        }
+    }
+
+    /// Whatever comes between two readings: a mark stands at its prompt, and all prompts have one.
+    #[test]
+    fn marks_and_prompts_agree_through_a_long_day() {
+        let screen = screen(60, 24, 1_500);
+        let (mut earlier, now) = (Earlier::default(), Instant::now());
+        let mut dice = 7_u32;
+        let mut roll = |sides: u32| {
+            dice = dice.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (dice >> 16) % sides
+        };
+        screen.feed(BOX.as_bytes());
+        let mut sent = Vec::new();
+        for round in 0..3_000 {
+            let mut out = AWAY.to_owned();
+            if roll(8) == 0 {
+                // Now and then the same words again.
+                sent.push(if roll(3) == 0 { "go on".to_owned() } else { format!("Task {round}") });
+                out += &claude(60, &[sent[sent.len() - 1].as_str()]);
+            } else {
+                let most = if roll(20) == 0 { 90 } else { 9 };
+                out += &lines(roll(most) as usize);
+            }
+            screen.feed((out + BOX).as_bytes());
+            if roll(3) == 0 {
+                continue;
+            }
+            earlier.read(&screen, CLAUDE, 20, now);
+            for prompt in earlier.prompts() {
+                assert_eq!(text_at(&screen, prompt.row), format!("❯ {}", prompt.text), "round {round}");
+            }
+            let last = &sent[sent.len() - earlier.prompts().len()..];
+            assert_eq!(texts(earlier.prompts()), last, "round {round}");
+            assert!(earlier.prompts().len() == 20 || screen.gone() > 0 || earlier.prompts().len() == sent.len());
+        }
+        assert!(screen.gone() > 5_000);
     }
 
     /// Antigravity clears everything after a resize and prints its conversation again.
@@ -429,11 +660,13 @@ mod tests {
         screen.feed(claude(60, &["First"]).as_bytes());
         screen.feed(lines(30).as_bytes());
         screen.feed(claude(60, &["Last"]).as_bytes());
-        let found = found(&screen, CLAUDE, 5);
+        let mut earlier = Earlier::default();
+        earlier.read(&screen, CLAUDE, 5, Instant::now());
+        let found = earlier.prompts().to_vec();
         let first_row = || screen.parser().screen().rows(0, 60).next().unwrap().trim_end().to_owned();
-        show(screen.parser().screen_mut(), &found[0]);
+        assert!(earlier.show(&screen, &found[0]));
         assert_eq!(first_row(), "❯ First");
-        show(screen.parser().screen_mut(), &found[1]);
+        assert!(earlier.show(&screen, &found[1]));
         assert_eq!(screen.parser().screen().scrollback(), 0, "it stands on the last page");
     }
 
@@ -450,6 +683,6 @@ mod tests {
         let later = start + 3 * AGAIN_AFTER;
         assert_eq!(earlier.due(screen.version(), later), Some(later));
         earlier.read(&screen, CLAUDE, 5, later);
-        assert_eq!(texts(&earlier.prompts), ["Add a cart"]);
+        assert_eq!(texts(earlier.prompts()), ["Add a cart"]);
     }
 }
