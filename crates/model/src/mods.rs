@@ -44,13 +44,45 @@ impl Words {
         }
     }
 
-    /// One line of it, no longer than this and without signs that play tricks.
+    /// One line of it, no longer than this and without signs that play tricks. A language in which
+    /// nothing could be seen says nothing.
     pub fn trimmed(self, most: usize) -> Words {
         let trim = |text: String| -> String {
-            printable(&text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect()
+            let line = visible(&printable(&text)).split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.chars().all(only_joins) { String::new() } else { line.chars().take(most).collect() }
         };
-        Words { en: trim(self.en), tr: self.tr.map(trim) }
+        Words { en: trim(self.en), tr: self.tr.map(trim).filter(|tr| !tr.is_empty()) }
     }
+
+    /// Itself, or these words where it says nothing.
+    pub fn or(self, other: &str) -> Words {
+        let en = if self.en.is_empty() { self.tr.as_deref().unwrap_or(other).to_owned() } else { self.en };
+        Words { en, tr: self.tr }
+    }
+}
+
+/// Signs of a text of which nothing is seen by themselves. Some scripts and emojis need them.
+fn only_joins(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// Without signs that take room or no room and show nothing, and with no more than three marks on
+/// top of one letter: more of them reach into the lines around it.
+fn visible(text: &str) -> String {
+    let unseen = |c: char| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let on_top = |c: char| {
+        matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+            | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+    };
+    let mut marks = 0;
+    let few = |c: &char| {
+        marks = if on_top(*c) { marks + 1 } else { 0 };
+        marks <= 3
+    };
+    text.chars().filter(|c| !unseen(*c)).filter(few).collect()
 }
 
 impl From<&str> for Words {
@@ -150,6 +182,20 @@ impl Permissions {
             net: self.net.difference(&agreed.net).cloned().collect(),
             run: self.run.difference(&agreed.run).cloned().collect(),
         }
+    }
+
+    /// Whether each name in it is one, and not a sentence or an address nearby.
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
+        if let Some(host) = self.net.iter().find(|host| !host_is_good(host)) {
+            return Err(Wrong::at(
+                "permissions.net",
+                &format!("`{host}` is not the plain name of a server, such as api.example.com"),
+            ));
+        }
+        if let Some(name) = self.run.iter().find(|name| !program_is_good(name)) {
+            return Err(Wrong::at("permissions.run", &format!("`{name}` is not the plain name of a program, such as git")));
+        }
+        Ok(())
     }
 
     /// For the window that asks: the text of each, its care, and what it names. The strongest
@@ -323,15 +369,7 @@ impl Manifest {
         if !script_is_good(&main) {
             return Err(Wrong::at("main", "a .js file in the folder of the mod"));
         }
-        if let Some(host) = w.permissions.net.iter().find(|host| !host_is_good(host)) {
-            return Err(Wrong::at(
-                "permissions.net",
-                &format!("`{host}` is not the plain name of a server, such as api.example.com"),
-            ));
-        }
-        if let Some(name) = w.permissions.run.iter().find(|name| !program_is_good(name)) {
-            return Err(Wrong::at("permissions.run", &format!("`{name}` is not the plain name of a program, such as git")));
-        }
+        w.permissions.check()?;
         let name = w.name.trimmed(NAME);
         if name.en.is_empty() {
             return Err(Wrong::at("name", "it is empty"));
@@ -435,7 +473,43 @@ impl Source {
         Some(Source::GitHub { owner: parts[0].to_owned(), repository, folder: parts[2..].join("/"), at })
     }
 
-    /// As it is shown and kept.
+    /// The account on GitHub.
+    pub fn owner(&self) -> Option<&str> {
+        match self {
+            Source::GitHub { owner, .. } => Some(owner),
+            Source::Folder(_) => None,
+        }
+    }
+
+    /// The same folder of the same repository, at whatever commit. GitHub does not tell capital
+    /// letters in names apart.
+    pub fn is_same_place(&self, other: &Source) -> bool {
+        match (self, other) {
+            (
+                Source::GitHub { owner, repository, folder, .. },
+                Source::GitHub { owner: other_owner, repository: other_repository, folder: other_folder, .. },
+            ) => {
+                owner.eq_ignore_ascii_case(other_owner)
+                    && repository.eq_ignore_ascii_case(other_repository)
+                    && folder == other_folder
+            }
+            _ => self == other,
+        }
+    }
+
+    /// As it is kept, but with only the beginning of a commit: for people.
+    pub fn short(&self) -> String {
+        let cut = |at: &String| if at.len() == 40 { at.chars().take(7).collect() } else { at.clone() };
+        match self {
+            Source::GitHub { owner, repository, folder, at } => {
+                let (owner, repository, folder) = (owner.clone(), repository.clone(), folder.clone());
+                Source::GitHub { owner, repository, folder, at: at.as_ref().map(cut) }.words()
+            }
+            Source::Folder(_) => self.words(),
+        }
+    }
+
+    /// As it is typed and kept.
     pub fn words(&self) -> String {
         match self {
             Source::Folder(folder) => folder.clone(),
