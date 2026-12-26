@@ -491,6 +491,31 @@ fn the_ribbon_moves_only_while_an_agent_works(cx: &mut TestAppContext) {
     assert!(moving(cx).is_empty() && there(cx, "ribbon 0 works"));
 }
 
+/// A tab is round at its top: a ribbon with square ends beside that looks like a mistake.
+#[gpui::test]
+fn the_ribbon_goes_from_one_round_corner_of_its_tab_to_the_other(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    fake.stage(&[(1, "working"), (5, "waiting")]);
+    fake.show(cx);
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.6);
+    for (scale, still) in [(1., false), (1., true), (1.3, false), (1.3, true)] {
+        shell.update_in(cx, |s, window, cx| {
+            cx.set_reduce_motion(still);
+            s.follow_text_scale(scale, window, cx);
+        });
+        for (i, what) in [(0, "works"), (2, "waits")] {
+            let (face, ribbon) = (bounds(cx, &format!("face {i}")), bounds(cx, &format!("ribbon {i} {what}")));
+            // Inside the line around the tab.
+            assert!(near(ribbon.left(), face.left() + px(1.)), "{scale} {still} {what}: {ribbon:?} in {face:?}");
+            assert!(near(ribbon.right(), face.right() - px(1.)), "{scale} {still} {what}: {ribbon:?} in {face:?}");
+            let corners = ["left", "right"].map(|side| bounds(cx, &format!("corner {i} {side}")));
+            assert!(corners[0].origin == face.origin && corners[1].top_right() == face.top_right(), "{corners:?} on {face:?}");
+            assert!(corners.iter().all(|corner| corner.bottom() >= ribbon.bottom()), "all of the ribbon ends at a round corner");
+        }
+        assert!(!there(cx, "corner 1 left"), "nothing is cut off where nothing goes on");
+    }
+}
+
 /// Agents work for hours: their ribbons may not have the terminals drawn again and again.
 #[gpui::test]
 fn a_ribbon_that_moves_draws_nothing_again(cx: &mut TestAppContext) {
