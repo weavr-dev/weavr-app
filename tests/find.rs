@@ -85,7 +85,7 @@ fn ctrl_click_opens_an_address_and_says_which(cx: &mut TestAppContext) {
     // A program that wants the mouse, and an address hidden behind words.
     print(&fake, 1, "\x1b[?1000h\x1b[?1006hsee http://localhost:3000/a, \x1b]8;;https://evil.example/\x07here\x1b]8;;\x07", cx);
     cx.run_until_parked();
-    let ctrl = Modifiers { control: true, ..Default::default() };
+    let ctrl = opens();
     cx.simulate_click(cell(0, 6, &shell, cx), ctrl);
     cx.run_until_parked();
     assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3000/a"));
@@ -134,7 +134,7 @@ fn an_address_is_underlined_only_while_a_click_would_open_it(cx: &mut TestAppCon
     print(&fake, 1, "\x1b[Hhttp://localhost:3000 is up", cx);
     cx.run_until_parked();
     let lit = |cx: &VisualTestContext| shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).over_link.len());
-    let ctrl = Modifiers { control: true, ..Default::default() };
+    let ctrl = opens();
     cx.simulate_mouse_move(cell(0, 4, &shell, cx), None, Modifiers::default());
     assert_eq!(lit(cx), 0);
     cx.simulate_modifiers_change(ctrl);

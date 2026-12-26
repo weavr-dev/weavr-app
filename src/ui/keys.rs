@@ -3,7 +3,9 @@
 //! Two paths on Windows. A key-down the element handles is turned into bytes here. One it leaves
 //! alone becomes text: the platform translates it (dead keys, AltGr, IME) and hands the
 //! characters to the element's input handler.
-use gpui::KeyDownEvent;
+use gpui::{KeyDownEvent, Modifiers};
+use weavr_app_model::keymap::{MacCommand, mac_command};
+use weavr_app_model::mac::{MAC, option_types};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Press {
@@ -36,6 +38,16 @@ pub fn is_new_line(ev: &KeyDownEvent) -> bool {
     ev.keystroke.key == "enter" && m.shift && !m.control && !m.alt && !m.platform
 }
 
+/// What Cmd and this key do on a Mac.
+pub fn with_cmd(ev: &KeyDownEvent) -> Option<MacCommand> {
+    (ev.keystroke.modifiers == Modifiers::command()).then(|| mac_command(MAC, &ev.keystroke.key)).flatten()
+}
+
+/// Whether a click opens a web address: Ctrl is held, on a Mac Cmd. There Ctrl makes it a right click.
+pub fn opens_links(held: &Modifiers) -> bool {
+    if MAC { held.platform } else { held.control }
+}
+
 pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press {
     // AltGr arrives as control+alt with a character of its own: that is text, never a chord.
     if ev.prefer_character_input {
@@ -44,13 +56,19 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
     let k = &ev.keystroke;
     let m = &k.modifiers;
     if m.platform {
-        return Press::Text;
+        return match with_cmd(ev) {
+            Some(MacCommand::Copy) => Press::Copy,
+            Some(MacCommand::Paste) => Press::Paste,
+            _ => Press::Text,
+        };
     }
     let key = k.key.as_str();
     match (m.control, m.shift, m.alt, key) {
         (true, true, false, "c") => return Press::Copy,
-        (true, false, false, "c") if has_selection => return Press::Copy,
-        (true, _, false, "v") | (false, true, false, "insert") => return Press::Paste,
+        // On a Mac Cmd does these, and Ctrl is the program's: Claude Code takes a picture with Ctrl+V.
+        (true, false, false, "c") if has_selection && !MAC => return Press::Copy,
+        (true, shift, false, "v") if shift || !MAC => return Press::Paste,
+        (false, true, false, "insert") => return Press::Paste,
         _ => {}
     }
     // xterm's modifier parameter: 1 + shift + 2*alt + 4*control.
@@ -122,6 +140,7 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
         return Press::Bytes(Vec::new());
     }
     if m.alt
+        && !option_types(MAC, key)
         && let Some(text) = &k.key_char
     {
         return escaped(text.as_bytes());
@@ -132,7 +151,7 @@ pub fn press(ev: &KeyDownEvent, app_cursor: bool, has_selection: bool) -> Press 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Keystroke, Modifiers};
+    use gpui::Keystroke;
 
     fn down(key: &str, ch: Option<&str>, modifiers: Modifiers, text: bool) -> KeyDownEvent {
         KeyDownEvent {
@@ -151,10 +170,39 @@ mod tests {
     }
 
     #[test]
+    fn option_makes_text_on_a_mac_and_alt_a_chord_elsewhere() {
+        for (key, ch) in [("q", "@"), ("3", "#"), ("ü", "~"), ("7", "{"), ("-", "|")] {
+            let chord = Press::Bytes(format!("\x1b{ch}").into_bytes());
+            let expected = if MAC { Press::Text } else { chord };
+            assert_eq!(press(&down(key, Some(ch), Modifiers::alt(), false), false, false), expected);
+        }
+        let left = down("left", None, Modifiers::alt(), false);
+        assert_eq!(press(&left, false, false), Press::Bytes(b"\x1b[1;3D".to_vec()));
+        assert_eq!(press(&down("enter", Some("\n"), Modifiers::alt(), false), false, false), Press::Bytes(NEW_LINE.to_vec()));
+        assert_eq!(press(&down("space", Some(" "), Modifiers::alt(), false), false, false), Press::Bytes(b"\x1b ".to_vec()));
+    }
+
+    #[test]
+    fn cmd_copies_and_pastes_only_on_a_mac() {
+        for (key, there) in [("c", Press::Copy), ("v", Press::Paste)] {
+            let expected = if MAC { there } else { Press::Text };
+            assert_eq!(press(&down(key, None, Modifiers::command(), false), false, false), expected);
+        }
+        assert_eq!(press(&down("k", None, Modifiers::command(), false), false, false), Press::Text);
+    }
+
+    #[test]
     fn control_c_interrupts_unless_text_is_selected() {
         let c = down("c", None, Modifiers::control(), false);
         assert_eq!(press(&c, false, false), Press::Bytes(vec![3]));
-        assert_eq!(press(&c, false, true), Press::Copy);
+        assert_eq!(press(&c, false, true), if MAC { Press::Bytes(vec![3]) } else { Press::Copy });
+    }
+
+    #[test]
+    fn control_v_goes_to_the_program_on_a_mac_and_pastes_elsewhere() {
+        let v = |modifiers| press(&down("v", None, modifiers, false), false, false);
+        assert_eq!(v(Modifiers::control()), if MAC { Press::Bytes(vec![0x16]) } else { Press::Paste });
+        assert_eq!(v(Modifiers::control_shift()), Press::Paste);
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod guests;
 pub mod keymap;
 pub mod launch;
 pub mod live_code;
+pub mod mac;
 pub mod mods;
 pub mod names;
 pub mod panes;

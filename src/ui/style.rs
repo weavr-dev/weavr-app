@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::{
     App, AssetSource, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Global, Hsla, Pixels, Rems, SharedString, px, rgb,
 };
+use weavr_app_model::mac::MAC;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::theme::{self, Theme};
 
@@ -12,8 +13,10 @@ use weavr_app_model::theme::{self, Theme};
 pub const UI_FONT: &str = "Segoe UI Variable Text";
 pub const UI_FALLBACK: &str = "Segoe UI";
 pub const TITLE_FONT: &str = "Segoe UI Variable Display";
-pub const MONO: &str = "Cascadia Mono";
-pub const MONO_FALLBACK: &str = "Consolas";
+/// Words in terminals. Every Mac has Menlo; without the first one the toolkit takes Helvetica.
+pub const MONO: &str = if MAC { "Menlo" } else { "Cascadia Mono" };
+pub const MONO_FALLBACK: &str = if MAC { "Monaco" } else { "Consolas" };
+const SYMBOLS: &str = if MAC { "Apple Symbols" } else { "Segoe UI Symbol" };
 
 /// The length `u(1.)` stands for this many parts of what the window calls a rem.
 pub const REM: f32 = 16.;
@@ -82,7 +85,7 @@ pub fn mono_font(bold: bool, italic: bool, cx: &App) -> Font {
         // Joined signs would break the grid.
         features: FontFeatures::disable_ligatures(),
         // Named before the system's own choice, which draws a check mark as a colour picture.
-        fallbacks: Some(FontFallbacks::from_fonts(vec![MONO.into(), MONO_FALLBACK.into(), "Segoe UI Symbol".into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![MONO.into(), MONO_FALLBACK.into(), SYMBOLS.into()])),
         weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
         style: if italic { FontStyle::Italic } else { FontStyle::Normal },
     }

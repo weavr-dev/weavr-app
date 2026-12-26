@@ -132,7 +132,9 @@ fn ac_6_the_sign_names_the_person_and_what_they_may_do(cx: &mut TestAppContext) 
     cx.simulate_resize(size(px(640.), px(420.)));
     assert!(sees(cx, "cut @deniz can type in api") && sees(cx, "guests more +1"));
     let sign = at(cx, "guests sign").unwrap();
-    assert!(sign.right() <= at(cx, "control minimise").unwrap().left() && sign.size.width > px(100.), "{sign:?}");
+    // macOS draws its own buttons, at the left.
+    let end = at(cx, "control minimise").map_or(px(640.), |button| button.left());
+    assert!(sign.right() <= end && sign.size.width > px(100.), "{sign:?}");
     told(&mut fake, with_own(RemoteStatus::default()), cx);
     assert!(!sees(cx, "guests sign") && sees(cx, "browser marker"));
 }
