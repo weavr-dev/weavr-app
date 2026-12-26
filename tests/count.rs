@@ -310,11 +310,15 @@ fn another_band_stands_there_first_and_the_question_comes_back_after_it(cx: &mut
     fake.run(cx);
     assert_eq!((answers(&fake), asks(&fake)), (vec![], 1));
 
+    read_it(cx);
     fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
     fake.run(cx);
     assert!(!there(cx));
     fake.show(cx);
     assert!(there(cx));
+    assert!(click(cx, "Yes"), "the same after the one that says that the service is away");
+    fake.run(cx);
+    assert!(answers(&fake).is_empty());
 }
 
 #[gpui::test]
