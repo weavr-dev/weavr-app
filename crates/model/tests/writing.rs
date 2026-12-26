@@ -1,10 +1,10 @@
 //! What is offered while somebody writes to the team, and what a pick writes (`conversation-5`,
 //! W-1 to W-5).
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::talk::{Message, Person, TeamCommand, called, names};
+use weavr_app_model::talk::{MOST_SHOWN, Message, Person, Room, TeamCommand, called, names, shown_names};
 use weavr_app_model::text::Lang;
-use weavr_app_model::writing::{Begun, List, after, before, begun, commands, people, whole, with_sign};
-use weavr_client::TalkState;
+use weavr_app_model::writing::{Begun, List, Shown, after, before, begun, commands, people, shown_in, whole, with_sign};
+use weavr_client::{ShownCommands, TalkState};
 
 /// `|` is the cursor.
 fn at_cursor(text: &str) -> (String, usize) {
@@ -128,20 +128,65 @@ fn a_pick_takes_the_place_of_what_was_typed() {
     assert_eq!(picked("ship it :roc|", |b| b.emoji("🚀")), "ship it 🚀|");
 }
 
-/// W-2.
+fn command(owner: &str, name: &str) -> Shown {
+    Shown { owner: person(owner), name: name.into() }
+}
+
+fn room(id: &str, to_all: bool) -> Room {
+    Room { id: id.into(), team: "team_1".into(), name: "Shop".into(), to_all, unread: 0 }
+}
+
+/// W-2, D-1: also nobody who left the team, though their names stay known for a while.
 #[test]
-fn commands_are_found_by_how_they_begin() {
-    let command = |name: &str| TeamCommand { name: name.into(), skill: "review.md".into(), to: None };
-    let all = ["review", "Prices", "deploy", "pre-review"].map(command);
-    let found = |typed: &str| commands(typed, &all).iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
-    assert_eq!(found(""), ["deploy", "pre-review", "Prices", "review"]);
-    assert_eq!(found("re"), ["review", "pre-review"]);
-    assert_eq!(found("x"), [""; 0]);
-    for text in ["/|", "look? /re|", "/Rev|iew", "@elif\n/r|", "/| the prices"] {
-        let written = picked(text, |b| b.command("review")).replace('|', "");
-        assert!(called(&message("acc_elif", &written), "elif", &all).is_some(), "{written}");
+fn commands_are_those_of_whoever_reads_the_room() {
+    let of = |login: &str, names: &[&str]| ShownCommands {
+        account: format!("acc_{login}"),
+        names: names.iter().map(|&n| n.to_owned()).collect(),
+    };
+    let all =
+        [of("deniz", &["deploy", "review"]), of("elif", &["Prices", "review"]), of("zeynep", &["left"]), of("can", &["own"])];
+    let people = ["can", "deniz", "elif"].map(person);
+    let found = |typed: &str, room: &Room| {
+        let shown = shown_in(room, &people, "acc_can", &all);
+        commands(typed, &shown).iter().map(|c| format!("{} {}", c.name, c.owner.login)).collect::<Vec<_>>()
+    };
+    let team = room("team_1", true);
+    assert_eq!(found("", &team), ["deploy deniz", "Prices elif", "review deniz", "review elif"]);
+    assert_eq!(found("re", &team), ["review deniz", "review elif"]);
+    assert_eq!(found("", &room("acc_elif", false)), ["Prices elif", "review elif"]);
+    assert_eq!(found("", &room("acc_zeynep", false)), [""; 0]);
+}
+
+/// AC-3: also if the message named nobody before; and what the owner's computer makes of it.
+#[test]
+fn a_command_that_is_picked_calls_it_at_its_owner() {
+    let review = command("elif", "review");
+    let theirs = [TeamCommand { name: "Review".into(), skill: "review.md".into(), to: None, shown: true }];
+    let pick = |text: &str, to_all: bool| picked(text, |b| b.command(&review, to_all));
+    assert_eq!(pick("/|", true), "@elif /review |");
+    assert_eq!(pick("could you look? /re|", true), "could you look? @elif /review |");
+    assert_eq!(pick("@Elif /re|", true), "@Elif /review |", "named already");
+    assert_eq!(pick("@deniz /re|", true), "@deniz @elif /review |", "somebody else is");
+    assert_eq!(pick("/re|", false), "/review |", "for a reader of two nobody is named");
+    assert_eq!(pick("/Rev|iew it", false), "/review |it");
+    for text in ["/|", "look? /re|", "@elif /|", "@deniz\n/r|", "/| the prices"] {
+        let written = pick(text, true).replace('|', "");
+        assert!(called(&message("team_1", &written), "elif", &theirs).is_some(), "{written}");
+        let written = pick(text, false).replace('|', "");
+        assert!(called(&message("acc_elif", &written), "elif", &theirs).is_some(), "{written}");
     }
-    assert_eq!(picked("/Rev|iew it", |b| b.command("review")), "/review |it");
+}
+
+/// N-1, AC-6, and what the service takes: 50 names, each once whatever its capital letters.
+#[test]
+fn only_what_is_shown_goes_to_teammates() {
+    let old: TeamCommand = serde_json::from_str(r#"{"name": "review", "skill": "review.md"}"#).unwrap();
+    assert!(!old.shown, "it was made when nobody saw any");
+    let make = |name: &str, shown| TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown };
+    let all = [old, make("Deploy", true), make("deploy", true), make("no name", true), make("prices", true), make("own", false)];
+    assert_eq!(shown_names(&all), ["Deploy", "prices"]);
+    let many: Vec<TeamCommand> = (0..60).map(|n| make(&format!("c{n:02}"), true)).collect();
+    assert_eq!(shown_names(&many).len(), MOST_SHOWN);
 }
 
 /// W-5: a button writes the sign where a list opens, and nothing is lost.

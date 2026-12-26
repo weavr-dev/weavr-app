@@ -14,6 +14,7 @@ use weavr_app_model::asked::{self, Asked};
 use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
 use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::mac::MAC;
 use weavr_app_model::names;
 use weavr_app_model::panes;
 use weavr_app_model::places;
@@ -366,6 +367,15 @@ impl Shell {
             });
             true
         });
+        // Cmd+Q and the Dock close no window first.
+        if MAC {
+            let keep = |this: &mut Shell, cx: &mut Context<Shell>| {
+                this.save_settings(cx);
+                this.save_unsent(cx);
+                std::future::ready(())
+            };
+            cx.on_app_quit(keep).detach();
+        }
         cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)).detach();
         cx.observe_window_bounds(window, |this, window, cx| this.keep_place(window, cx)).detach();
         // What had the keyboard went away, a card with its button for example.
@@ -481,6 +491,7 @@ impl Shell {
                 self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
                 self.leave_the_others(cx);
+                self.talks.told = None;
                 if again {
                     self.on_down_while_restarting(window, cx);
                 }
@@ -576,6 +587,7 @@ impl Shell {
         self.on_questions(window, cx);
         self.on_answers(window, cx);
         self.on_talk(window, cx);
+        self.tell_names(window, cx);
         // Later ones come with the time.
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);
@@ -1493,7 +1505,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
+    pub fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
         self.settings.grow_text(by);
         cx.global_mut::<Style>().text_size = self.settings.text_size;
         self.save_settings(cx);

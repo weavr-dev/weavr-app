@@ -140,7 +140,8 @@ pub struct Place {
     pub name: String,
 }
 
-/// A word in a teammate's message that means work here. Nobody else sees which there are.
+/// A word in a teammate's message that means work here. Teammates see its name if it is `shown`,
+/// and nothing else of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamCommand {
     /// Without the slash.
@@ -150,6 +151,24 @@ pub struct TeamCommand {
     /// `None`: the terminal in front.
     #[serde(default)]
     pub to: Option<Place>,
+    /// Not so in settings that do not say it: it was made when nobody saw any.
+    #[serde(default)]
+    pub shown: bool,
+}
+
+/// So many names go to teammates, the service takes no more.
+pub const MOST_SHOWN: usize = 50;
+
+/// The names that teammates may see. The service refuses all of them if one cannot be a name.
+pub fn shown_names(commands: &[TeamCommand]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in commands.iter().filter(|c| c.shown).filter_map(|c| command_name(&c.name)) {
+        if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out.truncate(MOST_SHOWN);
+    out
 }
 
 /// What somebody typed for the name of a command, without its slash; `None` if it cannot be one.
@@ -266,7 +285,7 @@ mod tests {
     }
 
     fn review() -> Vec<TeamCommand> {
-        vec![TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None }]
+        vec![TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None, shown: true }]
     }
 
     #[test]

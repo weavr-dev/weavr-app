@@ -9,6 +9,7 @@ use gpui::{
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
 use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
@@ -18,6 +19,8 @@ use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::keys::opens_links;
+use super::mac;
 use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
@@ -37,7 +40,11 @@ const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
+/// All of them. macOS draws its own.
+const CONTROLS: f32 = if MAC { 0. } else { 3. * CONTROL };
 const DRAG: f32 = 24.;
+/// Before the first button of the title bar.
+const LEFT: f32 = 12.;
 /// The button for a new terminal, and the one that shows the column.
 const NEW: f32 = 38.;
 const SHOW: f32 = 46.;
@@ -99,7 +106,7 @@ impl Render for Shell {
             }))
             .capture_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, window, cx| {
-                let ctrl = ev.modifiers.control && this.overlay.is_none();
+                let ctrl = opens_links(&ev.modifiers) && this.overlay.is_none();
                 for (view, _) in this.views.values() {
                     view.update(cx, |view, cx| view.look_over(window.mouse_position(), ctrl, cx));
                 }
@@ -174,12 +181,18 @@ impl Shell {
         // The glance at everything goes on without the column.
         let narrow = !self.column_beside(window);
         let show = narrow.then(|| {
-            let show = icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx)
+            let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
+                .debug_selector(|| "show column".into())
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            div().flex_none().pl(u(12.)).flex().items_center().child(show)
+            mac::moves_window(div())
+                .flex_none()
+                .pl(u(bar_left(MAC, window.is_fullscreen(), LEFT)))
+                .flex()
+                .items_center()
+                .child(show)
         });
         let weave = narrow.then(|| {
-            let left = div().flex_none().px(u(4.)).flex().items_center();
+            let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
         // Before everything that comes and goes: there it stays.
@@ -201,6 +214,13 @@ impl Shell {
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::NewTerminal, window, cx)))
         });
         let maximise = if window.is_maximized() { "win-restore" } else { "win-max" };
+        let controls = (!MAC).then(|| {
+            [
+                control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx),
+                control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx),
+                control("close-window", "win-close", WindowControlArea::Close, "window.close", cx),
+            ]
+        });
         div()
             .h(u(TITLE_HEIGHT))
             .flex_none()
@@ -223,13 +243,11 @@ impl Shell {
                     .children(new)
                     .children(weave)
                     .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
-                    .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
+                    .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .children(guests.map(|sign| self.draw_sign(sign, cx)))
-            .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
-            .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
-            .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
+            .children(controls.into_iter().flatten())
     }
 
     /// What fits into the title bar. The window's own buttons always do, and the name of the tab in
@@ -246,7 +264,7 @@ impl Shell {
     /// What the title bar has for tabs, the weave and signs.
     fn bar_room(&self, window: &Window) -> f32 {
         let new = if self.open.is_some() { NEW } else { 0. };
-        let show = if self.column_beside(window) { 0. } else { SHOW };
+        let show = if self.column_beside(window) { 0. } else { SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT) };
         self.main_width(window) - self.beside_controls() - DRAG - new - show
     }
 
@@ -261,7 +279,7 @@ impl Shell {
 
     /// The window's own buttons, at its right end.
     pub fn beside_controls(&self) -> f32 {
-        3. * CONTROL
+        CONTROLS
     }
 
     /// The sign of the teammates who are there.

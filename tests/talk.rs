@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use support::*;
+use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::settings::Settings;
@@ -44,7 +45,7 @@ fn with_review<'a>(
     to: Option<Place>,
     cx: &'a mut TestAppContext,
 ) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
-    let commands = vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to }];
+    let commands = vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to, shown: false }];
     let (mut fake, shell, cx) = at_work_with(Settings { commands, ..Settings::default() }, cx, |fake| {
         fake.log_in();
         fake.wrote(&[]);
@@ -283,4 +284,116 @@ fn a_command_is_made_changed_and_removed(cx: &mut TestAppContext) {
     assert_eq!(fake.kept().commands.len(), 2);
     shell.update_in(cx, |s, window, cx| s.forget_command(&name, window, cx));
     assert!(kept.0.is_file() && fake.kept().commands.len() == 1);
+}
+
+/// The names that the service was told, each time.
+fn told_names(fake: &Fake) -> Vec<Vec<String>> {
+    let names = |r: &Request| if let Request::TalkCommands { names } = r { Some(names.clone()) } else { None };
+    fake.asked.iter().filter_map(names).collect()
+}
+
+fn shown_of(shell: &Entity<Shell>, name: &str, cx: &VisualTestContext) -> bool {
+    shell.read_with(cx, |s, _| s.settings.commands.iter().find(|c| c.name == name).unwrap().shown)
+}
+
+/// `conversation-5` N-1, AC-6: one from before stays hidden until a press shows it, and a new one
+/// is shown unless its owner says no.
+#[gpui::test]
+fn the_name_of_a_command_is_shown_or_hidden(cx: &mut TestAppContext) {
+    let skill = Skill::new("shown");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    assert_eq!(told_names(&fake), [[""; 0]], "that none is shown is told as well");
+    shell.update_in(cx, |s, window, cx| s.open_command(None, window, cx));
+    fake.run(cx);
+    assert!(seen(cx, "words Hidden from your teammates"));
+    assert!(press_switch(cx, "Teammates see /review"));
+    fake.run(cx);
+    assert!(shown_of(&shell, "review", cx) && fake.kept().commands[0].shown);
+    assert!(!seen(cx, "words Hidden from your teammates"));
+    assert_eq!(told_names(&fake).last().unwrap(), &["review"]);
+
+    for (name, press) in [("deploy", false), ("own", true)] {
+        shell.update_in(cx, |s, _, cx| {
+            let form = s.team_panel().unwrap().commands.as_ref().unwrap();
+            let (typed, file) = (form.name.clone(), form.skill.clone());
+            typed.update(cx, |f, cx| f.set(name, cx));
+            file.update(cx, |f, cx| f.set(&skill.0.display().to_string(), cx));
+        });
+        assert!(!press || press_switch(cx, "Teammates see its name"));
+        assert!(click(cx, "Save"));
+        fake.run(cx);
+        assert_eq!(shown_of(&shell, name, cx), !press, "{name}");
+    }
+    assert_eq!(told_names(&fake).last().unwrap(), &["deploy", "review"]);
+    // Changed in the list while it is open in the form: the form does not take it back.
+    shell.update_in(cx, |s, window, cx| s.open_command(Some("deploy"), window, cx));
+    fake.run(cx);
+    assert!(press_switch(cx, "Teammates see /deploy"));
+    assert!(click(cx, "Save"));
+    fake.run(cx);
+    assert!(!shown_of(&shell, "deploy", cx));
+    shell.update_in(cx, |s, window, cx| s.forget_command("review", window, cx));
+    fake.run(cx);
+    assert_eq!(told_names(&fake).last().unwrap(), &[""; 0], "removed, so it leaves their lists (N-5)");
+}
+
+fn press_switch(cx: &mut VisualTestContext, name: &str) -> bool {
+    let place = cx.debug_bounds(format!("switch {name}").leak());
+    place.map(|place| cx.simulate_click(place.center(), Modifiers::default())).is_some()
+}
+
+/// The service is told once, and anew when it started again or another person logged in.
+#[gpui::test]
+fn the_service_is_told_the_names_when_it_may_not_know_them(cx: &mut TestAppContext) {
+    let skill = Skill::new("told");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));
+    fake.run(cx);
+    fake.asked.clear();
+    let looked = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        fake.show(cx);
+        fake.run(cx);
+        let told = told_names(fake).len();
+        fake.asked.clear();
+        told
+    };
+    assert_eq!(looked(&mut fake, cx), 0, "it knows them");
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    assert_eq!(looked(&mut fake, cx), 1, "it started again");
+    fake.look.account.as_mut().unwrap().account_id = "acc_7".into();
+    assert_eq!(looked(&mut fake, cx), 1, "another person");
+    let account = fake.look.account.take();
+    assert_eq!(looked(&mut fake, cx), 0, "nobody");
+    fake.look.account = account;
+    assert_eq!(looked(&mut fake, cx), 1, "logged in again");
+    // One that does not know the request is not asked, and one that refuses is not asked again and again.
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.look.contract = 14;
+    assert_eq!(looked(&mut fake, cx), 0, "a service from before");
+    fake.look.contract = 15;
+    fake.refuse = Some("invalid_command_name");
+    assert_eq!(looked(&mut fake, cx), 1);
+    assert_eq!(looked(&mut fake, cx), 0, "refused");
+    let said = told(&shell, cx).pop().unwrap();
+    assert!(said.starts_with("Your teammates may not see the names of your commands as you set them. "), "{said}");
+}
+
+/// Teammates see 50 names at most: it is said instead of leaving one out.
+#[gpui::test]
+fn the_fifty_first_name_is_not_shown(cx: &mut TestAppContext) {
+    let skill = Skill::new("most");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    shell.update(cx, |s, _| {
+        let make = |n| TeamCommand { name: format!("c{n:02}"), skill: skill.0.clone(), to: None, shown: true };
+        s.settings.commands.extend((0..50).map(make));
+    });
+    shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));
+    fake.run(cx);
+    assert!(!shown_of(&shell, "review", cx));
+    assert!(seen(cx, "words Teammates can see 50 names at most. Hide another command first."));
+    shell.update_in(cx, |s, window, cx| s.show_command("c00", false, window, cx));
+    shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));
+    fake.run(cx);
+    assert!(shown_of(&shell, "review", cx));
+    assert_eq!(told_names(&fake).last().unwrap().len(), 50);
 }

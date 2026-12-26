@@ -140,7 +140,7 @@ fn an_address_opens_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (at, cell) = shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).place());
     let position = at + point(cell.width * 3., cell.height * 0.5);
-    let modifiers = Modifiers::control();
+    let modifiers = opens();
     for click_count in [1, 2] {
         let button = MouseButton::Left;
         cx.simulate_event(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });

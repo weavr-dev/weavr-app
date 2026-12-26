@@ -981,7 +981,8 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
 fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
-    let command = |name: &str, to| TeamCommand { name: name.into(), skill: "C:/skills/how-we-review.md".into(), to };
+    let command =
+        |name: &str, to| TeamCommand { name: name.into(), skill: "C:/skills/how-we-review.md".into(), to, shown: false };
     let there = Target { project, name: "a-terminal-with-a-long-name".into() };
     shell.update(cx, |s, _| {
         s.settings.commands = vec![command("review", None), command("ask-the-one-who-knows-the-ledger", Some(there))];
@@ -990,6 +991,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     let long = format!("@can {long}https://example.com/{} /review", "pull/".repeat(14));
     fake.wrote(&[("elif", true, "Good morning"), ("elif", true, &long), ("elif", false, "/ask-the-one-who-knows-the-ledger?")]);
     fake.stage(&[(1, "idle")]);
+    fake.shows(&[("elif", &["review", "ask-the-one-who-knows-the-ledger"]), ("deniz", &["review"])]);
     fake.show(cx);
     fake.run(cx);
     room.look("card, a message calls a command", cx);
@@ -1012,10 +1014,13 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         cx.simulate_input(typed);
         above(room, place, "offered", cx);
     }
-    let commands = shell.update(cx, |s, _| std::mem::take(&mut s.settings.commands));
+    fake.shows(&[]);
+    fake.show(cx);
     cx.simulate_input(" /");
     above(room, "team, no commands to call", "offered", cx);
-    shell.update(cx, |s, _| s.settings.commands = commands);
+    fake.look.talk.as_mut().unwrap().commands = None;
+    fake.show(cx);
+    above(room, "team, an older service", "offered", cx);
     assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));
     above(room, "team, all emojis", "picker", cx);
     press(cx, "escape");
