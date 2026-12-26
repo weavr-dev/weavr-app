@@ -205,6 +205,7 @@ pub struct Shell {
     /// Counts the windows over the terminals: which one a click or a reply belongs to.
     pub opened: u64,
     pub updates: Updates,
+    pub count: super::count::Count,
     pub restarting: super::restarting::Restarting,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
@@ -258,6 +259,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("start_failed", "refused.start"),
     ("folder_missing", "refused.folder"),
     ("program_missing", "refused.program"),
+    ("count_other_question", "count.other_question"),
+    ("count_not_saved", "count.not_saved"),
     ("update_not_a_release", "updates.not_a_release"),
     ("update_managed", "updates.managed"),
     ("update_busy", "updates.busy"),
@@ -371,6 +374,7 @@ impl Shell {
         .detach();
         Self::follow_team_shares(window, cx);
         Self::follow_updates(window, cx);
+        Self::follow_the_count(window, cx);
         cx.observe_window_activation(window, Self::on_activation).detach();
         // Coming back from the taskbar is not always told as an activation.
         cx.observe_window_visibility(window, |this, _, window, cx| this.on_activation(window, cx)).detach();
@@ -473,6 +477,7 @@ impl Shell {
             empty_moved: Cell::new(false),
             opened: 0,
             updates: Updates::default(),
+            count: Default::default(),
             restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
@@ -526,6 +531,8 @@ impl Shell {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
                 if back {
+                    self.tell_the_count_anew();
+                    self.look_at_the_count(window, cx);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
                     self.others_go_on_next();
@@ -1236,6 +1243,7 @@ impl Shell {
         if !in_front(window) {
             return self.forget_enter();
         }
+        self.touch();
         for id in self.shown_terminals() {
             cx.dismiss_system_notification(&id).detach();
         }
@@ -1244,6 +1252,7 @@ impl Shell {
         self.refresh(window);
         if matches!(self.service, Service::Up) {
             self.look_at_layout(window, cx);
+            self.look_at_the_count(window, cx);
         }
     }
 
@@ -1658,13 +1667,19 @@ impl Shell {
 
     /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
+        self.has_other_band() || self.open.is_some() && self.has_count_band()
+    }
+
+    /// One that the question about the daily count waits behind.
+    pub fn has_other_band(&self) -> bool {
         let up = || self.has_differ_band() || self.has_new_app() || self.offers() || self.untaught().is_some();
         self.open.is_some() && (matches!(self.service, Service::Down(..)) || up())
     }
 
     /// The height of the line over the terminals; 0 while there is none.
     pub fn band_height(&self, window: &Window) -> f32 {
-        match (self.has_band(), self.is_tight(window)) {
+        match (self.has_other_band(), self.is_tight(window)) {
+            (false, _) if self.has_band() => self.count_height(window),
             (false, _) => 0.,
             (true, false) => BAND_HEIGHT,
             (true, true) => TALL_BAND_HEIGHT,

@@ -2251,3 +2251,30 @@ fn ac_3_a_mod_from_an_address_is_not_in_the_gallery_until_a_list_says_so(cx: &mu
     assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
     assert_eq!(noted(&shell, cx), (None, 0), "it is another mod now");
 }
+
+/// `count-1` M-3: what the service is told is how it is now, after each change once.
+#[gpui::test]
+fn the_service_hears_which_mods_of_the_gallery_are_on(cx: &mut TestAppContext) {
+    let home = Home::new("count-told");
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| fake.count = Some(weavr_client::CountView::default()));
+    let github = home.publish("weavr-dev/mod-notes", "notes", json!({}), "1;");
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| (s.mods.nearby, s.count.app) = (Some(github), Some("1.0.22".into())));
+    let told = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(3));
+        fake.run(cx);
+        let mods = |r: &Request| if let Request::CountApp { mods, .. } = r { Some(mods.clone()) } else { None };
+        fake.asked.iter().filter_map(mods).collect::<Vec<_>>()
+    };
+    let (none, notes) = (Vec::new(), vec!["weavr-dev/mod-notes".to_owned()]);
+    assert_eq!(told(&mut fake, cx), [none.clone()]);
+    install(&shell, "weavr-dev/mod-notes", 'a', cx);
+    assert!(click_seen(cx, "Turn on"));
+    assert_eq!(told(&mut fake, cx), [none.clone(), notes.clone()]);
+    shell.update_in(cx, |s, window, cx| s.turn_mod("notes", false, window, cx));
+    shell.update_in(cx, |s, window, cx| s.turn_mod("notes", true, window, cx));
+    assert!(click_seen(cx, "Turn on"));
+    assert_eq!(told(&mut fake, cx).len(), 2, "off and on again at once is no news");
+    shell.update_in(cx, |s, window, cx| s.turn_mod("notes", false, window, cx));
+    assert_eq!(told(&mut fake, cx), [none.clone(), notes, none]);
+}

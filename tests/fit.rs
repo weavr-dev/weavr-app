@@ -40,8 +40,8 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
-    AccountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView,
-    UpdateView, WentOn,
+    AccountView, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request,
+    SessionView, UpdateView, WentOn,
 };
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
@@ -240,6 +240,8 @@ fn every_text_has_the_room_it_needs() {
             look_after_a_restart(&mut room, size(px(width), px(height)), &mut cx);
             room.behind.clear();
             look_at_teaching(&mut room, size(px(width), px(height)), &mut cx);
+            room.behind.clear();
+            look_at_count(&mut room, size(px(width), px(height)), &mut cx);
             look_at_shut(&mut room, &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
@@ -273,6 +275,72 @@ fn look_at_teaching(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut T
             if found.is_none_or(|b| b.top() < bottom) {
                 room.tell(state, &format!("{part} is not below the tabs: {found:?}, {bottom:?}"));
             }
+        }
+    }
+}
+
+/// The question about the daily count, and its part of the settings (`count-1` AC-7): the question
+/// is whole wherever it is asked, and the buttons are below it.
+fn look_at_count(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let (scale, place) = (room.scale, "the daily count");
+    let line = r#"{"format":1,"of":"mod","mod":"somebody-with-a-long-name/a-repository-with-a-very-long-name"}"#;
+    let open = CountView {
+        off_because: Some("not_answered".into()),
+        question: weavr_client::COUNT_QUESTION,
+        messages: vec![line.into()],
+        ..CountView::default()
+    };
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| fake.count = Some(open));
+    cx.simulate_resize(window_size);
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    let texts = Texts::new(room.lang);
+    let question = format!("words {} {}", texts.get("count.question"), texts.get("count.change"));
+    let buttons = ["count.what", "count.answer_yes", "count.answer_no"].map(|key| format!("button {}", texts.get(key)));
+    let find = |what: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(what.to_owned().leak())
+    };
+    let wait = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            fake.run(cx);
+        }
+    };
+    wait(&mut fake, cx);
+    let fits = find(&question, cx);
+    if fits.is_none() {
+        // It is asked in a larger window, which becomes as small afterwards.
+        cx.simulate_resize(size(px(1600.), px(1200.)));
+        wait(&mut fake, cx);
+        cx.simulate_resize(window_size);
+    }
+    room.look(place, cx);
+    let main = find("tab 0", cx).unwrap().bottom();
+    let half = main + (window_size.height - main) * 0.5;
+    for button in &buttons {
+        match find(button, cx) {
+            Some(b) if b.top() > main && b.bottom() < half + px(1.) => {
+                if fits.is_some_and(|text| text.bottom() > b.top() || b.top() - text.bottom() > px(30. * scale)) {
+                    room.tell(place, &format!("{button} is not right below the question: {b:?}, {fits:?}"));
+                }
+            }
+            found => room.tell(place, &format!("{button} has {found:?}, the band {main:?} to {half:?}")),
+        }
+    }
+    shell.update_in(cx, |s, window, cx| s.show_what_is_sent(window, cx));
+    fake.run(cx);
+    room.look("what is sent", cx);
+    let over = find("over", cx).unwrap();
+    for (on, why) in [(true, None), (false, Some("said_no")), (false, Some("environment")), (false, Some("later"))] {
+        let view = fake.count.as_mut().unwrap();
+        (view.on, view.off_because) = (on, why.map(str::to_owned));
+        view.last_day = on.then(|| "2026-12-25".into());
+        shell.update_in(cx, |s, window, cx| s.load_count(window, cx));
+        fake.run(cx);
+        room.look(&format!("the count: {why:?}"), cx);
+        let shown = find(&format!("words {line}"), cx);
+        if shown.is_none_or(|b| b.right() > over.right() || b.size.width <= px(100.)) {
+            room.tell(place, &format!("the line has {shown:?} in {over:?}"));
         }
     }
 }
