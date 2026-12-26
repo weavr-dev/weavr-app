@@ -1176,6 +1176,17 @@ fn look_at_a_readme(room: &mut Room, shell: &Entity<Shell>, home: &std::path::Pa
             found => room.tell("a README", &format!("{selector:.60}: {found:?} in {frame:?}, below {below:?}")),
         }
     }
+    // None of them comes: its words can be read in its room, however flat or narrow it is.
+    for n in 0..3 {
+        let box_ = cx.debug_bounds(format!("picture {n}").leak()).unwrap();
+        let words = cx.debug_bounds(format!("words A picture {n} {unbroken}").leak()).unwrap().intersect(&box_);
+        if words.size.width < px(60.) * room.scale || words.size.height < px(14.) * room.scale {
+            room.tell("a README", &format!("the words of picture {n} have {words:?} in {box_:?}"));
+        }
+        if n == 0 && (box_.size.width / box_.size.height - 4.).abs() > 0.1 {
+            room.tell("a README", &format!("a picture of 4 to 1 has {box_:?}"));
+        }
+    }
     for n in 0..4 {
         for sign in ["h", "a"] {
             let selector: &'static str = format!("words {sign}{n} longwordinacell").leak();

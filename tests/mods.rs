@@ -1822,7 +1822,8 @@ fn its_pictures_are_on_its_page_and_nowhere_else(cx: &mut TestAppContext) {
     assert!(!seen(cx, "The list") && seen(cx, "Broken"), "words stand in for one that is not good");
     let (first, second) = (cx.debug_bounds("picture 0").unwrap(), cx.debug_bounds("picture 1").unwrap());
     assert_eq!(first.size, second.size, "its room does not depend on whether it came");
-    assert_eq!(first.size.width / first.size.height, 1.6);
+    let words = cx.debug_bounds("words Broken").unwrap().intersect(&second);
+    assert!(words.size.width >= px(30.) && words.size.height >= px(14.), "also in a small one they can be read: {words:?}");
     let said = told(cx);
     assert!(said.contains("The list") && said.contains("Broken"), "{said}");
     all_or_less(cx);

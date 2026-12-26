@@ -21,6 +21,9 @@ use crate::mods::outside;
 
 /// No picture is higher.
 const HIGHEST: f32 = 460.;
+/// The least room of one, and how flat it can be: words have to stand there if it does not come.
+const LEAST: (f32, f32) = (140., 26.);
+const FLATTEST: f32 = 6.;
 /// A table with more columns is a list: each cell with what stands above it.
 const COLUMNS: usize = 4;
 
@@ -143,7 +146,7 @@ impl Shell {
         .detach();
     }
 
-    pub fn show_all_of_readme(&mut self, all: bool, cx: &mut Context<Self>) {
+    fn show_all_of_readme(&mut self, all: bool, cx: &mut Context<Self>) {
         if !self.steady("readme") {
             return;
         }
@@ -326,13 +329,23 @@ impl Shell {
         let opened = self.mods.opened.as_ref()?;
         let State::Here(readme) = &opened.state else { return None };
         let size = readme.pictures.get(at)?;
-        let ratio = size.width as f32 / size.height as f32;
+        let (wide, high) = (size.width as f32, size.height as f32);
+        let less = (HIGHEST / high).min(1.);
+        let its = (wide * less, high * less);
+        let (wide, high) = (its.0.max(LEAST.0), its.1.max(LEAST.1));
         let words = if alt.trim().is_empty() { t(cx, "mods.readme_picture") } else { SharedString::from(alt.to_owned()) };
         let come = opened.pictures.get(at);
         let inside = match come {
-            Some(Some(picture)) => Some(img(picture.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element()),
+            Some(Some(picture)) => Some(
+                img(picture.clone())
+                    .size_full()
+                    .max_w(u(its.0))
+                    .max_h(u(its.1))
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+            ),
             Some(None) => {
-                let words = small(cx).p(u(8.)).max_h_full().overflow_hidden().child(wrap(words.clone()));
+                let words = small(cx).px(u(6.)).py(u(4.)).max_h_full().overflow_hidden().child(wrap(words.clone()));
                 Some(words.into_any_element())
             }
             None => None,
@@ -344,8 +357,8 @@ impl Shell {
             .role(Role::Image)
             .aria_label(words)
             .w(relative(1.))
-            .max_w(u((size.width as f32).min(HIGHEST * ratio)))
-            .aspect_ratio(ratio)
+            .max_w(u(wide))
+            .aspect_ratio((wide / high).min(FLATTEST))
             .overflow_hidden()
             .when(waits, |d| d.rounded(u(4.)).border_1().border_color(c(theme(cx).line)).bg(c(theme(cx).raised)))
             .children(inside);
