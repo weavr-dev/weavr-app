@@ -1,17 +1,20 @@
 //! Settings: every change is seen at once and kept. Team and remote access live here too.
+use std::rc::Rc;
+
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, svg};
 use weavr_app_model::keymap::{Command, Side, TABLE};
 use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::{Look, Settings};
 use weavr_app_model::text::Lang;
-use weavr_client::{LinkState, PairState, RemoteBrowser, Request, Response};
+use weavr_client::{LinkState, PairPicture, PairState, RemoteBrowser, Request, Response};
 
 use super::column::ago;
 use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
+use super::pair_picture::{draw_pair_picture, fits_in};
 use super::parts::{Kind, button, cut, icon_button, read, small, wrap};
 use super::shell::{Shell, now_ms};
-use super::stops::{Stops, stop};
+use super::stops::{Stops, into_sight_if, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
 use crate::program::{BUILD, notices_file};
 
@@ -206,29 +209,33 @@ impl Shell {
         if remote.browsers.is_empty() {
             page = page.child(note(t(cx, "remote.no_browser"), cx));
         }
-        let pair = button("pair", t(cx, "remote.pair"), Kind::Plain, cx).on_click(cx.listener(|this, _, window, cx| {
-            this.ask(Request::RemotePair, window, cx, |this, reply, _, cx| {
-                if let Response::RemoteCode { code, offer, .. } = reply {
-                    this.code = Some((code.0, offer));
-                    cx.notify();
-                }
-            });
-        }));
+        let pair = button("pair", t(cx, "remote.pair"), Kind::Plain, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.new_browser_code(window, cx)));
         // Before the code (`remote-1` §8, question 1).
         page = page.child(note(t(cx, "remote.allows"), cx)).child(note(t(cx, "remote.page"), cx));
         page = page.child(div().mt(u(12.)).flex().child(pair));
-        page.children(self.code_shown().map(|code| {
+        page.children(self.code_shown().map(|(code, picture)| {
             // Nothing in a window of the app can be selected.
             let copy = self.copy_button("copy-browser-code", "team.copy_code", code.clone(), cx);
             let shown = div().font(mono_font(true, false, cx)).text_size(u(20.)).line_height(u(28.)).child(wrap(code.clone()));
             let shown = read(shown, code.into());
-            div()
-                .mt(u(12.))
-                .p(u(14.))
-                .bg(c(theme(cx).screen))
-                .rounded(u(5.))
+            let scroll = cx.global::<Stops>().scroll.clone();
+            let picture = picture.filter(|picture| fits_in(picture, scroll.bounds().size));
+            let sight = into_sight_if(self.code_arrived.clone(), scroll);
+            let says = t(cx, "remote.camera");
+            let words = div()
+                .flex_1()
+                .min_w(u(230.))
                 .child(div().flex().flex_wrap().items_center().gap(u(14.)).child(shown).child(copy))
                 .child(note(t(cx, "remote.code_what"), cx))
+                .children(picture.is_some().then(|| note(says.clone(), cx)));
+            let beside = div().mt(u(12.)).p(u(14.)).bg(c(theme(cx).screen)).rounded(u(5.));
+            let beside = beside.relative().flex().flex_wrap().items_center().gap(u(14.)).child(words);
+            // Of a box that is higher than the window, the picture is what has to be seen whole.
+            match picture {
+                Some(picture) => beside.child(draw_pair_picture(picture, says).child(sight)),
+                None => beside.child(sight),
+            }
         }))
     }
 
@@ -253,13 +260,24 @@ impl Shell {
         div().py(u(8.)).flex().items_center().gap(u(12.)).border_b_1().border_color(c(t_.line)).child(words).child(forget)
     }
 
-    /// The code for a new browser, while it can still be used.
-    fn code_shown(&self) -> Option<String> {
-        let (code, offer) = self.code.as_ref()?;
+    pub fn new_browser_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Request::RemotePair, window, cx, |this, reply, _, cx| {
+            if let Response::RemoteCode { code, offer, .. } = reply {
+                let picture = this.look.account.as_ref().and_then(|account| PairPicture::new(account, &code));
+                this.code = Some((code.0, offer, picture.map(Rc::new)));
+                this.code_arrived.set(true);
+                cx.notify();
+            }
+        });
+    }
+
+    /// The code for a new browser and its picture, while it can still be used.
+    fn code_shown(&self) -> Option<(String, Option<Rc<PairPicture>>)> {
+        let (code, offer, picture) = self.code.as_ref()?;
         let remote = self.look.remote.as_ref().filter(|r| r.on)?;
         // The status of a moment ago is still about the code before.
         let good = remote.offer < *offer || (remote.offer == *offer && matches!(remote.pairing, PairState::Waiting { .. }));
-        good.then(|| code.clone())
+        good.then(|| (code.clone(), picture.clone()))
     }
 
     fn draw_about(&self, cx: &mut Context<Self>) -> Div {
