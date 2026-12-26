@@ -69,6 +69,16 @@ impl Held {
         Held { rail, below: rail.top(up) + rail.thumb() - at, stands: up, up, came: 0 }
     }
 
+    /// The rail it goes along.
+    pub fn rail(&self) -> Rail {
+        self.rail
+    }
+
+    /// Whether it goes with the newest rows: then its rail is always the one of now.
+    pub fn follows(&self) -> bool {
+        self.up == 0
+    }
+
     /// The upper end of the thumb, and its height.
     pub fn thumb(&self) -> (f32, f32) {
         (self.rail.top(self.stands), self.rail.thumb())

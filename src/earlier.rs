@@ -141,11 +141,11 @@ impl Rows<'_> {
         input.map_or(0, |row| (row - self.top).saturating_sub(1 + UNSETTLED))
     }
 
-    /// The words of `row` behind the sign, also those that a narrower window cuts off.
-    fn words(&mut self, row: usize) -> String {
+    /// The words of `row` from this column on, also those that a narrower window cuts off.
+    fn words(&mut self, row: usize, from: u16) -> String {
         let at = self.bring(row);
         let mut text = String::new();
-        for cell in (1..).map_while(|col| self.screen.cell(at, col)) {
+        for cell in (from..).map_while(|col| self.screen.cell(at, col)) {
             match cell.contents() {
                 "" if cell.is_wide_continuation() => {}
                 "" => text.push(' '),
@@ -159,14 +159,15 @@ impl Rows<'_> {
     /// there twice.
     fn prompt(&mut self, first: usize) -> Option<Prompt> {
         let paint = self.paint(first);
-        let mut text = self.words(first);
+        let mut text = self.words(first, 1);
         let mut end = first + 1;
         for row in first + 1..self.end() {
             if text.chars().count() >= LENGTH || self.paint(row) != paint {
                 break;
             }
-            let more = self.words(row);
-            if self.has_sign(row) {
+            let begins = self.has_sign(row);
+            let more = self.words(row, u16::from(begins));
+            if begins {
                 // A window made narrower or wider leaves the row at its upper edge there twice,
                 // broken at another place. Prompts that follow each other have a row between them.
                 let same = text.starts_with(&more) || more.starts_with(&text);
@@ -208,6 +209,12 @@ impl Earlier {
     /// The oldest first.
     pub fn prompts(&self) -> &[Prompt] {
         &self.prompts
+    }
+
+    /// Nothing that was found counts any more. The next reading is not sooner because of that.
+    pub fn again(&mut self) {
+        let read = self.read.map(|(_, at)| (usize::MAX, at));
+        *self = Earlier { read, ..Earlier::default() };
     }
 
     /// When the terminal is to be read again, `None` while its text is the one that was read.
@@ -401,6 +408,14 @@ mod tests {
         assert_eq!(found[0].text, "First ❯ in the middle ışık 👍🏽");
         assert_eq!(found[1].text.chars().count(), LENGTH);
         assert!(found[1].text.starts_with("word word "));
+    }
+
+    /// One that the terminal broke, not the agent, goes on at the left edge.
+    #[test]
+    fn no_letter_is_lost_where_the_terminal_breaks_a_row() {
+        let screen = screen(20, 12, 100);
+        screen.feed(b"\x1b[48;5;237m\xe2\x9d\xaf look at the table of refunds\x1b[K\x1b[m\r\n");
+        assert_eq!(texts(&found(&screen, CLAUDE, 5)), ["look at the table of refunds"]);
     }
 
     #[test]

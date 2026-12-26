@@ -11,6 +11,7 @@ pub mod keymap;
 pub mod launch;
 pub mod live_code;
 pub mod mac;
+pub mod marks;
 pub mod mods;
 pub mod names;
 pub mod panes;

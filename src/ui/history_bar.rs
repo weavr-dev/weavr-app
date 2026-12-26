@@ -18,6 +18,8 @@ const WIDE: (Pixels, Pixels) = (px(8.), px(1.));
 pub struct Bar {
     pointed: bool,
     held: Option<Held>,
+    /// The oldest row of the rail it is held on, counted from the first the terminal ever had.
+    oldest: usize,
 }
 
 impl TerminalView {
@@ -33,6 +35,13 @@ impl TerminalView {
         there.then(|| Rail { high: self.bounds.size.height.into(), page: self.grid.1.into(), above })
     }
 
+    /// The rail as it is drawn, and its oldest row, counted from the first the terminal ever had.
+    pub fn drawn_rail(&self) -> Option<(Rail, usize)> {
+        let parser = self.screen();
+        let rail = self.rail_of(parser.screen())?;
+        Some(self.bar.held.map_or((rail, self.screen.gone()), |held| (held.rail(), self.bar.oldest)))
+    }
+
     /// The thumb as it is drawn.
     pub fn thumb(&self) -> Option<Bounds<Pixels>> {
         let rail = self.rail()?;
@@ -43,7 +52,7 @@ impl TerminalView {
     }
 
     /// Where a press is for the bar.
-    fn place_of_bar(&self) -> Bounds<Pixels> {
+    pub fn place_of_bar(&self) -> Bounds<Pixels> {
         let from = point(self.bounds.right(), self.bounds.top() - PADDING);
         Bounds::new(from, size(PADDING, self.bounds.size.height + 2. * PADDING))
     }
@@ -58,8 +67,9 @@ impl TerminalView {
         let Some((rail, thumb)) = self.rail().zip(self.thumb()) else { return };
         if (thumb.top()..thumb.bottom()).contains(&ev.position.y) {
             self.bar.held = Some(Held::new(rail, self.scrolled(), self.height_at(ev.position.y)));
+            self.bar.oldest = self.screen.gone();
             cx.notify();
-        } else {
+        } else if self.mark_at(ev.position).is_none() {
             self.read_back(ev.position.y < thumb.top(), cx);
         }
     }
@@ -67,6 +77,9 @@ impl TerminalView {
     /// The thumb is let go when the history is gone, or something else moved the view.
     fn look_at_hand(&mut self, screen: &vt100::Screen) {
         let (rail, up) = (self.rail_of(screen), screen.scrollback());
+        if self.bar.held.is_some_and(|held| held.follows()) {
+            self.bar.oldest = self.screen.gone();
+        }
         self.bar.held = self.bar.held.take().zip(rail).and_then(|(mut held, rail)| held.sees(rail, up).then_some(held));
     }
 
@@ -144,7 +157,7 @@ fn paint(view: &Entity<TerminalView>, window: &mut Window, cx: &mut gpui::App) {
     window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
             ends.update(cx, |this, cx| {
-                this.bar = Bar { pointed: this.place_of_bar().contains(&ev.position), held: None };
+                this.bar = Bar { pointed: this.place_of_bar().contains(&ev.position), ..Bar::default() };
                 cx.notify();
             });
         }

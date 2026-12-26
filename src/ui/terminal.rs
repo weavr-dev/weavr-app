@@ -15,6 +15,7 @@ use weavr_app_model::theme::Theme;
 
 use super::history_bar::Bar;
 use super::keys::{self, Press};
+use super::marks::Marks;
 use super::mouse::{self, Act};
 use super::parts::said;
 use super::pasting::{self, Paste};
@@ -53,8 +54,8 @@ pub struct TerminalView {
     pub name: SharedString,
     /// Keys are not passed on: the service is not there.
     pub frozen: bool,
-    /// An agent is in it: Shift+Enter begins a new line of the message to it.
-    pub agent: bool,
+    /// The agent in it, by the name people read: Shift+Enter begins a new line of the message to it.
+    pub agent: Option<SharedString>,
     pub screen: Arc<Screen>,
     send: UnboundedSender<Send>,
     /// Columns and rows that fit.
@@ -70,6 +71,8 @@ pub struct TerminalView {
     wheel: f32,
     /// What the mouse does with the bar at the right.
     pub bar: Bar,
+    /// The last prompts to the agent, whose marks stand there.
+    pub marks: Marks,
     /// When somebody typed here last.
     typed: Option<Instant>,
     pub find: Option<Find>,
@@ -169,7 +172,7 @@ impl TerminalView {
             focus,
             name,
             frozen: false,
-            agent: false,
+            agent: None,
             screen,
             send,
             // Not known before the first layout; `fit` then tells it.
@@ -182,6 +185,7 @@ impl TerminalView {
             marked: String::new(),
             wheel: 0.,
             bar: Bar::default(),
+            marks: Marks::default(),
             typed: None,
             find: None,
             looking: false,
@@ -428,7 +432,7 @@ impl TerminalView {
             self.read_back(up, cx);
             return cx.stop_propagation();
         }
-        if self.agent && keys::is_new_line(ev) {
+        if self.agent.is_some() && keys::is_new_line(ev) {
             self.input(keys::NEW_LINE.to_vec(), cx);
             return cx.stop_propagation();
         }
@@ -596,7 +600,10 @@ impl TerminalView {
     }
 
     /// Tells the terminal its new size when what fits has changed.
-    fn fit(&mut self, bounds: Bounds<Pixels>, cell: Size<Pixels>) {
+    fn fit(&mut self, bounds: Bounds<Pixels>, cell: Size<Pixels>, cx: &mut Context<Self>) {
+        if self.bounds.size != bounds.size {
+            self.place_marks_again(cx);
+        }
         self.bounds = bounds;
         self.cell = cell;
         let cols = (bounds.size.width / cell.width).floor().clamp(2., 1000.) as u16;
@@ -604,6 +611,7 @@ impl TerminalView {
         if self.grid != (cols, rows) {
             self.grid = (cols, rows);
             self.selection = None;
+            self.marks.laid_out_anew();
             if self.end().is_none() {
                 self.screen.parser().set_size(cells(rows), cells(cols));
                 let _ = self.send.send(Send::Resize(cols, rows));
@@ -808,7 +816,7 @@ impl Render for TerminalView {
                         let id = text.resolve_font(&mono_font(false, false, cx));
                         let width = text.ch_advance(id, font_size).unwrap_or(px(8.));
                         let height = (font_size * 1.46).round();
-                        before.update(cx, |t, _| t.fit(bounds, size(width, height)));
+                        before.update(cx, |t, cx| t.fit(bounds, size(width, height), cx));
                     },
                     move |bounds, (), window, cx| {
                         let focus = during.read(cx).focus.clone();
@@ -819,7 +827,10 @@ impl Render for TerminalView {
                 .size_full(),
             )
             .when_some(rows, |d, rows| d.a11y_synthetic_children(move |tree| rows.build(tree)));
-        div().relative().size_full().child(terminal).children(self.draw_bar(window, cx)).children(told)
+        self.look_for_prompts(window, cx);
+        let bar = self.draw_bar(window, cx);
+        let (marks, card) = self.draw_marks(window, cx);
+        div().relative().size_full().child(terminal).children(bar).children(marks).children(card).children(told)
     }
 }
 

@@ -1186,8 +1186,8 @@ impl Shell {
     /// In which terminals an agent is, for what their keys mean.
     fn tell_views(&self, cx: &mut Context<Self>) {
         for (id, (view, _)) in &self.views {
-            let agent = self.watch.agent(id).is_some();
-            view.update(cx, |view, _| view.agent = agent);
+            let agent = self.watch.agent(id);
+            view.update(cx, |view, _| view.set_agent(agent));
         }
     }
 
@@ -1843,6 +1843,12 @@ impl Shell {
                 }
             }
             Command::Find => self.open_find(id, window, cx),
+            Command::EarlierPrompt | Command::LaterPrompt => {
+                if let Some((view, _)) = self.views.get(id) {
+                    view.update(cx, |view, cx| view.step_prompt(command == Command::EarlierPrompt, cx));
+                }
+                self.focus_terminal(window, cx);
+            }
             Command::Copy | Command::Paste => {
                 if let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) {
                     view.update(cx, |v, cx| {
