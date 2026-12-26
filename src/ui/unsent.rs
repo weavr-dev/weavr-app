@@ -25,15 +25,20 @@ pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let new = file.with_extension("new");
     file.parent().map(std::fs::create_dir_all).transpose()?;
     let replace = || std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file));
-    let mut done = replace();
-    for wait in [5, 10, 20, 40, 60] {
+    patiently(&[5, 10, 20, 40, 60], replace).inspect_err(|_| drop(std::fs::remove_file(&new)))
+}
+
+/// Tries again after each of these milliseconds while another program holds what is needed.
+pub fn patiently(waits: &[u64], mut act: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut done = act();
+    for wait in waits {
         if !matches!(&done, Err(e) if held_by_another(e)) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(wait));
-        done = replace();
+        std::thread::sleep(Duration::from_millis(*wait));
+        done = act();
     }
-    done.inspect_err(|_| drop(std::fs::remove_file(&new)))
+    done
 }
 
 /// Access denied, or a sharing violation.

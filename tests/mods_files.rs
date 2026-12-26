@@ -2,6 +2,7 @@
 //! trace.
 #![allow(clippy::unwrap_used, clippy::panic)]
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::json;
 use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
@@ -104,6 +105,44 @@ fn a_newer_one_takes_the_place_of_the_old_one_whole() {
     let after = &store.found::<Manifest>()[0];
     assert_eq!(names(&after.folder), ["main.js", "mod.json"]);
     assert_ne!(before, after.stamp);
+}
+
+/// On Windows a folder cannot be renamed while a program has one of its files open, and a virus
+/// scanner has that for a moment after the file was written.
+#[test]
+fn a_file_that_is_held_for_a_moment_does_not_keep_a_newer_one_out() {
+    let place = Place::new("held");
+    place.a_mod("board", "agent-board");
+    place.bring("board").unwrap();
+    let noted = place.noted("agent-board", "board");
+    place.write("board/main.js", "newer");
+    let file = place.home().join("mods/agent-board/main.js");
+    let held = std::fs::File::open(&file).unwrap();
+    let scanner = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(held);
+    });
+    let done = place.bring_as("board", None, &noted);
+    scanner.join().unwrap();
+    assert_eq!(done, Ok(Brought::Mod("agent-board".into())));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "newer");
+}
+
+/// Somebody has the file open in a program of their own: that is said, and the old one stays whole.
+#[cfg(windows)]
+#[test]
+fn a_file_that_stays_held_leaves_the_old_one_as_it_was() {
+    let place = Place::new("kept-open");
+    place.a_mod("board", "agent-board");
+    place.bring("board").unwrap();
+    let noted = place.noted("agent-board", "board");
+    place.write("board/main.js", "newer");
+    let file = place.home().join("mods/agent-board/main.js");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let _held = std::fs::File::open(&file).unwrap();
+    assert!(matches!(place.bring_as("board", None, &noted), Err(Trouble::NotSaved(_))));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    assert_eq!(names(&place.home().join("mods/agent-board")), ["main.js", "mod.json"]);
 }
 
 /// U-4, U-5 (AC-8).
