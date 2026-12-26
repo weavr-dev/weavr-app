@@ -12,8 +12,8 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, ShownCommands, StageView, TalkList,
-    TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    Account, AccountView, CONTRACT, GoingOnView, LinkState, RelayError, RemoteStatus, Request, Response, SessionView,
+    ShownCommands, StageView, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
@@ -64,6 +64,8 @@ pub struct Fake {
     typed: HashMap<String, Vec<u8>>,
     /// What it says to somebody who waits for a login, one after the other; then that it still waits.
     pub logins: Vec<Response>,
+    /// The accounts that are kept beside the active one; `None`: it is from before them.
+    pub kept: Option<Vec<AccountView>>,
     /// What the relay says to everything about teams, instead of an answer.
     pub relay: Option<RelayError>,
     /// What teammates share with Can.
@@ -110,6 +112,12 @@ pub fn account(login: &str, account_id: &str) -> Account {
         device_name: text("desk"),
         team: None,
     }
+}
+
+/// An account that is on this computer and not the active one.
+pub fn kept(login: &str) -> AccountView {
+    let (id, server) = (format!("here_{login}"), "https://weavr.example".to_owned());
+    AccountView { id, login: login.into(), server, active: false, login_needed: false }
 }
 
 pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
@@ -283,7 +291,29 @@ impl Fake {
             },
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
-            Request::Logout => Response::LoggedOut { relay: None },
+            Request::Logout => {
+                self.look.account = None;
+                Response::LoggedOut { relay: None }
+            }
+            Request::Accounts | Request::AccountUse { .. } | Request::AccountAdd { .. } | Request::AccountRemove { .. }
+                if self.kept.is_none() =>
+            {
+                Response::Error { code: "unsupported_request".into() }
+            }
+            Request::Accounts => Response::Accounts { accounts: self.accounts() },
+            Request::AccountUse { .. } | Request::AccountAdd { .. } if self.refuse.is_some() => {
+                Response::Error { code: self.refuse.unwrap().into() }
+            }
+            Request::AccountUse { account, end_live } => self.switch(account, *end_live),
+            Request::AccountAdd { .. } => Response::LoginStarted {
+                login: "log_2".into(),
+                user_code: "EF34-GH56".into(),
+                verification_uri: "https://github.com/login/device".into(),
+            },
+            Request::AccountRemove { account } => {
+                self.kept.as_mut().unwrap().retain(|a| a.id != *account);
+                Response::LoggedOut { relay: self.relay.clone() }
+            }
             Request::LoginStart { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::LoginStart { .. } => Response::LoginStarted {
                 login: "log_1".into(),
@@ -294,6 +324,30 @@ impl Fake {
             Request::LoginWait { .. } => self.logins.remove(0),
             _ => Response::Saved,
         }
+    }
+
+    /// The active account first, then those that are kept.
+    pub fn accounts(&self) -> Vec<AccountView> {
+        let active = self.look.account.iter().map(|a| AccountView { active: true, ..kept(&a.login) });
+        active.chain(self.kept.iter().flatten().cloned()).collect()
+    }
+
+    fn switch(&mut self, to: &str, end_live: bool) -> Response {
+        let refused = |code: &str| Response::Error { code: code.into() };
+        let Some(at) = self.kept.iter().flatten().position(|a| a.id == to) else { return refused("account_not_found") };
+        if self.kept.as_ref().unwrap()[at].login_needed {
+            return refused("login_needed");
+        }
+        let is_live = |r: &RemoteStatus| !r.connected.is_empty() || !r.shared.is_empty();
+        if !end_live && self.look.remote.as_ref().is_some_and(is_live) {
+            return refused("live_now");
+        }
+        let goes = self.kept.as_mut().unwrap().remove(at);
+        let stays = self.look.account.take().map(|a| kept(&a.login));
+        self.kept.as_mut().unwrap().extend(stays);
+        self.log_in_as(&goes.login, &format!("acc_{}", goes.login));
+        self.look.remote = self.look.remote.take().map(|_| RemoteStatus::default());
+        Response::LoggedIn { account: Box::new(self.look.account.clone().unwrap()), same: false, relay: None }
     }
 
     /// What stopped with the service in a project and can go on for sure, except those put away.
@@ -575,6 +629,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         sizes: Vec::new(),
         typed: HashMap::new(),
         logins: Vec::new(),
+        kept: Some(Vec::new()),
         relay: None,
         shared: json!([]),
         sent: Vec::new(),

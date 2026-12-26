@@ -7,10 +7,10 @@ use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Wi
 use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
-use weavr_client::{LinkState, Request, Response};
+use weavr_client::{AccountView, LinkState, Request, Response};
 
+use super::accounts_view::Accounts;
 use super::column::ago;
-use super::dialogs::{body, buttons};
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, icon, small, wrap};
 use super::settings_view::note;
@@ -24,8 +24,10 @@ const SERVER: &str = "https://app.weavr.dev";
 pub struct Login {
     pub code: String,
     pub address: String,
-    /// Who stays logged in until another account is confirmed.
+    /// Who stays active until another account is confirmed.
     stays: Option<String>,
+    /// The accounts that were here before it.
+    before: Vec<AccountView>,
 }
 
 /// What is known of the account's teams. It is what the server said at `seen_ms`.
@@ -33,6 +35,7 @@ pub struct Login {
 pub struct Desk {
     server: Option<String>,
     pub login: Option<Login>,
+    pub accounts: Accounts,
     /// The number of the login that is waited for; the wait for any other ends.
     waits: u64,
     teams: Vec<Team>,
@@ -88,7 +91,7 @@ impl Desk {
         let teams = self.teams.iter().map(|team| &team.id).collect::<Vec<_>>();
         let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
         let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same);
-        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?}", self.active, self.members)
+        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {}", self.active, self.members, self.accounts.as_drawn())
     }
 
     /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).
@@ -136,7 +139,9 @@ impl Shell {
     /// has had for long is no news.
     pub fn forget_account(&mut self) {
         let desk = std::mem::take(&mut self.desk);
-        self.desk = Desk { server: desk.server, login: desk.login, waits: desk.waits, ..Desk::default() };
+        let mut accounts = desk.accounts;
+        accounts.now_active(self.look.account.as_ref());
+        self.desk = Desk { server: desk.server, login: desk.login, accounts, waits: desk.waits, ..Desk::default() };
         self.talks.forget_account();
         self.heard = false;
     }
@@ -245,7 +250,7 @@ impl Shell {
         self.desk.seen_ms = Some(now_ms());
     }
 
-    fn team_trouble(&mut self, code: &str, cx: &mut Context<Self>) {
+    pub fn team_trouble(&mut self, code: &str, cx: &mut Context<Self>) {
         self.desk.loading = false;
         self.desk.trouble = Some(refusal(code, cx));
     }
@@ -253,32 +258,30 @@ impl Shell {
     // ---- logging in and out ----
 
     fn log_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_login(self.desk.server(), None, window, cx);
+        let (server, name) = (self.desk.server(), computer());
+        let request = Request::LoginStart { server, name, dev: None, replace_removed: true, change: false };
+        self.start_login(request, window, cx);
     }
 
-    /// The account that is here stays until the other one is confirmed (`identity-2`).
-    fn change_user(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(account) = &self.look.account else { return };
-        self.start_login(account.server.clone(), Some(account.login.clone()), window, cx);
+    /// The account that is active is kept, and stays active until the other one is confirmed.
+    pub fn add_account(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_login(Request::AccountAdd { server, name: computer(), dev: None }, window, cx);
     }
 
-    /// `stays`: whose place the other account takes.
-    fn start_login(&mut self, server: String, stays: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into());
-        let change = stays.is_some();
-        let request = Request::LoginStart { server, name, dev: None, replace_removed: true, change };
+    fn start_login(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        let stays = self.look.account.as_ref().filter(|_| self.logged_in()).map(|a| printable(&a.login));
+        let before = self.accounts_here();
         (self.desk.trouble, self.desk.same) = (None, false);
         self.desk.waits += 1;
         let number = self.desk.waits;
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
             Ok(Response::LoginStarted { login, user_code, verification_uri }) if this.desk.waits == number => {
-                this.desk.login = Some(Login { code: printable(&user_code), address: printable(&verification_uri), stays });
+                let (code, address) = (printable(&user_code), printable(&verification_uri));
+                this.desk.login = Some(Login { code, address, stays, before });
                 this.open_address(cx);
                 this.wait_for_login(login, number, 1000, window, cx);
             }
             Ok(_) => {}
-            // One from before this knows no change, and did nothing.
-            Err(code) if change && code == "already_logged_in" => this.team_trouble("unsupported_request", cx),
             Err(code) => this.team_trouble(&code, cx),
         });
     }
@@ -312,17 +315,13 @@ impl Shell {
                             if same {
                                 return this.same_again(&account.login, cx);
                             }
-                            let login = printable(&account.login);
-                            this.look.account = Some(*account);
-                            this.look.link = Some(LinkState::Connecting);
-                            this.forget_account();
-                            if changed {
-                                let key = if relay.is_none() { "team.changed" } else { "team.changed_only_here" };
-                                this.say(tf(cx, key, &[("login", &login)]), None, relay.is_some(), cx);
-                            }
-                            this.load_team(window, cx);
+                            this.now_is(*account, relay, changed, window, cx);
                         }
                         Ok(_) => this.desk.login = None,
+                        Err(code) if code == "live_now" => {
+                            let before = this.desk.login.take().map(|login| login.before).unwrap_or_default();
+                            this.kept_only(before, window, cx);
+                        }
                         Err(code) => {
                             this.desk.login = None;
                             this.team_trouble(&code, cx);
@@ -354,9 +353,11 @@ impl Shell {
             return;
         }
         self.open_settings_page(Page::Team, window, cx);
-        self.ask(Request::Logout, window, cx, |this, reply, _, cx| {
-            this.desk = Desk { server: this.desk.server.take(), waits: this.desk.waits + 1, ..Desk::default() };
+        self.ask(Request::Logout, window, cx, |this, reply, window, cx| {
             this.look.account = None;
+            this.forget_account();
+            this.stop_waiting(cx);
+            this.load_accounts(window, cx);
             let told = !matches!(reply, Response::LoggedOut { relay: Some(_) });
             let key = if told { "team.logged_out" } else { "team.logged_out_only_here" };
             this.say(t(cx, key), None, !told, cx);
@@ -366,29 +367,15 @@ impl Shell {
     pub fn draw_log_out(&self, cx: &mut Context<Self>) -> Div {
         let yes = button("log-out-yes", t(cx, "team.log_out"), Kind::Danger, cx)
             .on_click(cx.listener(|this, _, window, cx| this.log_out(window, cx)));
-        self.draw_sure(t(cx, "team.log_out_title"), t(cx, "team.log_out_what"), yes, cx)
+        self.draw_sure(t(cx, "team.log_out_title"), self.log_out_words(cx), yes, cx)
     }
 
-    /// What ends and what stays when the user changes: the paragraphs of the window before it.
-    pub fn change_words(&self, cx: &gpui::App) -> Vec<SharedString> {
-        let login = self.look.account.as_ref().map(|a| printable(&a.login)).unwrap_or_default();
-        let keys = ["team.change_about", "team.change_ends", "team.change_stays"];
-        keys.map(|key| tf(cx, key, &[("login", &login)])).to_vec()
-    }
-
-    pub fn draw_change_user(&self, cx: &mut Context<Self>) -> Div {
-        let go_on =
-            button("change-user-yes", t(cx, "team.change_go_on"), Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
-                if this.steady("sure") {
-                    this.open_settings_page(Page::Team, window, cx);
-                    this.change_user(window, cx);
-                }
-            }));
-        let words = self.change_words(cx).into_iter().map(|text| wrap(text).line_height(u(19.)));
-        body(440.)
-            .child(self.draw_title(t(cx, "team.change_title"), cx))
-            .child(div().flex().flex_col().gap(u(10.)).children(words))
-            .child(buttons().child(go_on).child(self.draw_cancel(cx)))
+    pub fn log_out_words(&self, cx: &gpui::App) -> SharedString {
+        let what = t(cx, "team.log_out_what");
+        match self.accounts_here().len() {
+            0 | 1 => what,
+            _ => format!("{what} {}", t(cx, "accounts.others_stay")).into(),
+        }
     }
 
     // ---- the page ----
@@ -400,7 +387,7 @@ impl Shell {
         }))
     }
 
-    fn act_button(
+    pub fn act_button(
         &self,
         id: impl Into<gpui::ElementId>,
         label: &str,
@@ -436,11 +423,15 @@ impl Shell {
             return page
                 .child(note(t(cx, lost.unwrap_or("team.about")), cx))
                 .child(div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(log_in).child(other))
-                .child(small(cx).mt(u(10.)).child(format!("{}: {server}", t(cx, "team.server"))));
+                .child(small(cx).mt(u(10.)).child(format!("{}: {server}", t(cx, "team.server"))))
+                .child(self.draw_accounts(cx).mt(u(14.)));
         };
         let who = [("login", account.login.as_str()), ("device", account.device_name.as_str())];
         let same = self.desk.same.then(|| {
-            let again = self.act_button("change-again", "team.change_again", Kind::Main, cx, Self::change_user);
+            let server = account.server.clone();
+            let again = self.act_button("change-again", "team.change_again", Kind::Main, cx, move |this, window, cx| {
+                this.add_account(server.clone(), window, cx);
+            });
             let text = tf(cx, "team.same_again", &[("login", &printable(&account.login))]);
             let row = div().mb(u(8.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).flex().items_center().gap(u(12.));
             row.child(wrap(text).flex_1().min_w_0().line_height(u(18.))).child(again)
@@ -449,7 +440,7 @@ impl Shell {
         if let Some(LinkState::Disconnected { .. }) = self.look.link {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
-        page = page.child(self.draw_team_itself(cx));
+        page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx));
         let theirs: Vec<_> = self.their_shares().iter().map(|s| self.draw_theirs(s, cx)).collect();
         let held = self.draw_held(self.shares.all(), cx);
         let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));
@@ -463,15 +454,14 @@ impl Shell {
             Some(ms) => tf(cx, "team.seen", &[("when", &ago(ms, now_ms(), cx))]),
             None => SharedString::default(),
         };
-        let reload = self.act_button("reload", "team.reload", Kind::Plain, cx, Self::load_team);
-        let change = self.act_button("change-user", "team.change_user", Kind::Plain, cx, |this, window, cx| {
-            this.open_overlay(Overlay::ChangeUser, window, cx);
+        let reload = self.act_button("reload", "team.reload", Kind::Plain, cx, |this, window, cx| {
+            this.load_page(Page::Team, window, cx);
         });
         let log_out = self.act_button("log-out", "team.log_out", Kind::Plain, cx, |this, window, cx| {
             this.open_overlay(Overlay::LogOut, window, cx);
         });
         let foot = div().mt(u(18.)).flex().flex_wrap().items_center().gap(u(8.)).child(small(cx).flex_1().child(seen));
-        page.child(foot.child(reload).child(change).child(log_out))
+        page.child(foot.child(reload).child(log_out))
     }
 
     fn draw_login(&self, login: &Login, cx: &mut Context<Self>) -> Div {
@@ -563,6 +553,11 @@ impl Shell {
         let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
         row.child(icon("terminal", 14., c(t_.muted))).child(words).children(ask)
     }
+}
+
+/// What this computer is called in an account.
+fn computer() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into())
 }
 
 fn heading(key: &str, cx: &gpui::App) -> Div {

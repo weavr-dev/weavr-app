@@ -37,7 +37,7 @@ use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
 use super::moving::{Grip, Order, Thing};
-use super::overlay::{Dialog, Overlay};
+use super::overlay::{Dialog, Overlay, Page};
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
@@ -247,6 +247,10 @@ const REFUSALS: &[(&str, &str)] = &[
     ("refused_from_session", "refused.not_a_person"),
     ("not_logged_in", "refused.not_logged_in"),
     ("credential_missing", "refused.credential"),
+    ("credential_unreadable", "refused.credential_unreadable"),
+    ("account_not_found", "refused.account_gone"),
+    ("too_many_accounts", "refused.too_many_accounts"),
+    ("switch_failed", "refused.switch_failed"),
     ("open_workspace_failed", "refused.open"),
     ("start_failed", "refused.start"),
     ("folder_missing", "refused.folder"),
@@ -581,6 +585,9 @@ impl Shell {
         self.look = look;
         if self.whose() != whose {
             self.forget_account();
+            if matches!(self.overlay, Some(Overlay::Settings(Page::Team))) {
+                self.load_page(Page::Team, window, cx);
+            }
         }
         self.keep_order();
         self.learn(self.look.sessions.clone());

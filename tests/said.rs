@@ -297,6 +297,21 @@ fn a_window_says_what_it_asks(cx: &mut TestAppContext) {
     assert!(said.node("preview").is_some_and(|words| words.len() > 40), "{}", said.all());
 }
 
+/// `identity-3` AC-16: the same word in each row says to whom it leads, and the state is a word.
+#[gpui::test]
+fn ac_16_the_accounts_are_told_apart(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.log_in_as("elif", "acc_elif");
+    fake.kept = Some(vec![kept("deniz"), weavr_client::AccountView { login_needed: true, ..kept("can") }]);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    let names = ["use-account here_deniz", "use-account here_can", "remove-account here_can"].map(|id| said.node(id));
+    let words = ["Switch to @deniz", "Log in as @can again", "Remove @can from this computer…"];
+    assert_eq!(names, words.map(|w| Some(w.to_owned())), "{}", said.all());
+}
+
 #[gpui::test]
 fn the_pages_of_the_settings_can_be_read(cx: &mut TestAppContext) {
     let (_, shell, cx) = at_work(cx);
