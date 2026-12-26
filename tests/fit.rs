@@ -15,6 +15,7 @@ use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
 use weavr_app::mods::bring::{InTheWay, Wish};
+use weavr_app::shares::Shares;
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
@@ -23,7 +24,9 @@ use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
+use weavr_app_model::calls::Start;
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
 use weavr_app_model::parts::Part as Shown;
@@ -33,7 +36,7 @@ use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
-use weavr_app_model::unseen::Deed;
+use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
     AccountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView,
     UpdateView, WentOn,
@@ -956,7 +959,8 @@ fn did(of: &str, n: i64) -> Deed {
     let text =
         "Run the tests of the orders service and read target/reports/orders-service/integration/2026-12-26T10-15-00/summary.txt";
     let (terminal, name) = (id(1), "a-terminal-with-a-long-name".into());
-    Deed { of: of.into(), at_ms: n * 86_400_000, terminal, name, text: text.into(), seen: n % 2 == 0 }
+    let kind = if n % 3 == 0 { Did::Start } else { Did::Line };
+    Deed { of: of.into(), kind, at_ms: n * 86_400_000, terminal, name, text: text.into(), seen: n % 2 == 0 }
 }
 
 fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
@@ -1022,7 +1026,24 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     }
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a line for an agent", cx);
-    assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
+    let lang = room.lang;
+    let yes =
+        |key: &str, cx: &mut VisualTestContext| cx.debug_bounds(format!("button {}", Texts::new(lang).get(key)).leak()).is_some();
+    assert!(yes("mods.line_yes", cx));
+    shell.update_in(cx, |s, _, cx| {
+        s.mods.lines.clear();
+        let all = json!({"id": "grt_1", "scope": {"kind": "device"}, "team": "A team with a long name", "capabilities": ["ask"],
+            "unlimited": true});
+        s.shares = Shares::new(&[serde_json::from_value(all).unwrap()], 0);
+        s.mods.tools = vec![Tool { id: "claude-code".into(), name: "Claude Code".into(), program: "claude".into() }];
+        let task =
+            "Read target/reports/orders-service/integration/2026-12-26T10-15-00/summary.txt and say what failed. ".repeat(12);
+        let ask = Start { agent: "claude-code".into(), workspace: API.into(), name: None, task };
+        s.take_start("to-do", (0, 0), ask, cx).unwrap();
+        cx.notify();
+    });
+    room.look("an agent that is to start", cx);
+    assert!(yes("mods.start_yes", cx));
 }
 
 /// What strangers write: long, in one piece, empty, in other scripts, or as if the page said it.
@@ -1045,7 +1066,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
             "kind": if n % 3 == 2 { "design" } else { "mod" }, "id": format!("mod-{n}"), "name": name, "about": about.repeat(if n < 2 { 400 } else { 1 }),
             "version": if n == 0 { "1234567890.1234567890.12345678" } else { "1.2" }, "stars": if n == 0 { u64::MAX } else { 7 },
             "updated": "2026-12-20", "license": "GPL-2.0-or-later WITH Classpath-exception-2.0", "checked": n == 3,
-            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
+            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "act": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
             "from": format!("{owner}/{repository}@{}", "a".repeat(40)),
         })
     };

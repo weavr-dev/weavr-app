@@ -64,7 +64,7 @@ fn the_design_of_the_guide_can_be_read_whole() {
 #[test]
 fn the_guide_names_every_icon_command_and_permission() {
     let commands = COMMANDS.iter().map(|(name, _)| *name);
-    let permissions = ["\"terminals\"", "\"folders\"", "\"notify\"", "\"send\"", "\"net\"", "\"run\""];
+    let permissions = ["\"terminals\"", "\"folders\"", "\"notify\"", "\"send\"", "\"act\"", "\"net\"", "\"run\""];
     let names = ICONS.iter().copied().chain(commands).map(|name| format!("`{name}`")).chain(permissions.map(str::to_owned));
     let missing: Vec<_> = names.filter(|name| !GUIDE.contains(name.as_str())).collect();
     assert!(missing.is_empty(), "{missing:?}");

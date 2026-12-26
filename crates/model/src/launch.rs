@@ -30,6 +30,23 @@ fn tool(provider: Provider, found: &Path) -> Choice {
     Choice { id: provider.id().to_owned(), label: Some(provider.name()), program: Some(program), args, name: Some(name) }
 }
 
+/// An agent that a mod can start (`mods-3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tool {
+    pub id: String,
+    /// The tool's own name, and that of its program.
+    pub name: String,
+    pub program: String,
+}
+
+/// Those that a new terminal offers and that the service starts with a task. `starting`: what it
+/// says about that.
+pub fn tools(find: impl Fn(Provider) -> Option<PathBuf>, starting: &[String]) -> Vec<Tool> {
+    let there = Provider::ALL.into_iter().filter(|provider| starting.iter().any(|id| id == provider.id()));
+    let one = |p: Provider| Tool { id: p.id().to_owned(), name: p.name().to_owned(), program: p.program().to_owned() };
+    there.filter(|provider| find(*provider).is_some()).map(one).collect()
+}
+
 /// What can be started, the shell first, and the names of the tools that are not installed;
 /// `find` knows the file of one that is. The order is always the same, so that the numbers can
 /// be learned.

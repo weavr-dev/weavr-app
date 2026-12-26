@@ -22,6 +22,7 @@ pub mod mods;
 pub mod mods_choice;
 pub mod mods_panel;
 pub mod mods_pictures;
+pub mod mods_start;
 pub mod mods_unseen;
 pub mod mods_view;
 pub mod mouse;

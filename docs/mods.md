@@ -73,6 +73,7 @@ Whoever turns your mod on reads each of these in words first. Ask only for what 
 | `"folders": true` | Where the workspaces are on this computer |
 | `"notify": true` | Notices, always under the name of the mod |
 | `"send": true` | A line for an agent. The owner sees every line first, until they choose otherwise for your mod |
+| `"act": true` | Starting an agent in a new terminal, with a task. The owner sees every task first, until they choose otherwise for your mod |
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS only |
 | `"run": ["gh"]` | Starting these programs. They can do everything the person can, and the window says so |
 
@@ -88,6 +89,8 @@ A script is JavaScript in a sandbox of its own: there are no files, no network, 
 | `weavr.terminals()` | A list of `{id, name, workspace, agent, about, state, since, started, shared, current, folder}`. `state` is `waiting`, `working`, `background`, `done` or `quiet`; `agent` is `null` where none runs; `since` and `started` are times in milliseconds; `folder` needs its permission |
 | `weavr.workspace()` | The open one, `{name, folder}`, or `null` |
 | `weavr.workspaces()` | All of them, `{name, folder}`; needs `folders` |
+| `weavr.agents()` | The agents that can be started, `{id, name}`: those that are installed here and take a task. Needs `act`. Empty for a moment after the start of your mod |
+| `weavr.may` | `{start, lines}`, each `"no"` without the permission, `"asks"` if the owner sees each one first, or `"unseen"` |
 | `weavr.settings()` | The settings of your mod |
 | `weavr.language`, `weavr.theme` | `"en"` or `"tr"`; the colours, and `dark` |
 | `weavr.on(what, do)` | `what` is `terminals`, `settings` or `command` (`do` gets the id of the command). Returns a function that ends it |
@@ -109,20 +112,23 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.show()` shows your panel; `weavr.hide()` hides it | a press for `show` |
 | `weavr.notify(title, body)`. One within three seconds of the last one fails | `notify` |
 | `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes. See below | `send` |
+| `weavr.start({agent, workspace, name, task})` starts an agent in a new terminal and gives `{id, name}`. The owner sees the task first. See below | `act` |
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
 | `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
 
 "A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. A mod cannot take the window from somebody who is typing.
 
-**Lines for agents.** In the settings of your mod its owner can let its lines go without seeing each one first. Your mod cannot ask for that or turn it on. Also then:
+**Lines for agents, and new agents.** In the settings of your mod its owner can let its lines go, or its agents start, without seeing each one first. These are two switches, and both are off when a mod is turned on. Your mod cannot ask for them or turn them on; `weavr.may` says how they stand. Also then:
 
-- A line into a terminal that is shared live with a teammate is shown first, and so is one where Weavr cannot tell.
+- A line into a terminal that is shared live with a teammate is shown first, and so is a task for a workspace that is shared with somebody. The same holds where Weavr cannot tell.
 - A line waits while the agent works, waits for its owner, or has a question of a teammate, and while its owner types there. A yes of the owner does not change that.
-- At most twenty lines an hour go unseen, from all mods together. The next one fails with a reason. Starting or installing a mod again changes nothing about it.
-- The owner is told which mod wrote where, and the page of the mod lists its last hundred lines with their first two hundred characters.
+- At most twenty lines go and six agents start unseen in an hour, from all mods together. At most three agents that mods started are open at the same time, seen first or not; one that is finished counts until its terminal is closed. Beyond that a call fails with a reason. Starting or installing a mod again changes nothing about it.
+- The owner is told which mod wrote where or started what, and the page of the mod lists its last hundred of them with the first two hundred characters.
 - One switch on the page for mods lets all of them ask again.
 
-**Words of strangers.** Text from the network can be written by anybody. Do not put it into a line for an agent: an agent may take it for a task. Say what happened, in your own words, as [`pull-requests`](../gallery/mods/pull-requests) and [`github`](../gallery/mods/github) do.
+**Starting an agent.** `agent` is an `id` from `weavr.agents()`. `workspace` is one that Weavr lists: its folder, or its name if only one has it. `task` has 1 to 4000 characters and becomes one line. `name` is for the terminal and can be left out; one that is taken gets a number. No option and no model can be given, and the agent asks its owner for permissions as always. The terminal opens behind what is in front and says in its description which mod started it. You do not hear what the agent answers.
+
+**Words of strangers.** Text from the network can be written by anybody. Do not put it into a line or a task for an agent: an agent may take it for an order. What may go in: the words of the owner, such as a text they wrote in your settings, and values with a plain form that you check, such as a number. What may not: a title, a comment, a description, or a name that somebody else chose, such as that of a branch. Say what happened in your own words, as [`pull-requests`](../gallery/mods/pull-requests) and [`github`](../gallery/mods/github) do.
 
 **Programs that start others.** A program you start in a workspace may start more of them. `git` runs what a repository names in its own settings, and a repository can come from anybody. If you only want to look, switch that off, as [`changes`](../gallery/mods/changes/git.js) does.
 
@@ -225,7 +231,7 @@ Without the gallery it works too: at the end of **Installed** one writes `accoun
 | One panel | 3000 parts, and each part of a ring and each bar is one |
 | `ui.choice`, `ui.ring`, `ui.bars` | 200 choices, 12 parts, 60 bars; more are an error, so that no picture leaves something out unseen |
 | A request | 20 seconds; a program 30 seconds; 2 MB of answer |
-| Lines for agents | 8 that wait at once; 20 an hour without being seen first, from all mods together |
+| Lines and new agents | 8 that wait at once. Without being seen first 20 lines and 6 agents an hour, and 3 agents open, from all mods together |
 | A folder | 400 files, 20 MB |
 
 A mod that breaks one of these is stopped and says why. The terminals and the other mods notice nothing.
