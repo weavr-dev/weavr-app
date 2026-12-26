@@ -3,16 +3,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
+use std::time::{Duration, Instant};
+
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::*;
 use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
+use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::settings::Settings;
-use weavr_client::{Request, SessionView};
-use weavr_types::{Continues, SessionState};
+use weavr_app_model::share::{Form, May};
+use weavr_app_model::tree::Row;
+use weavr_client::{PairCode, PairState, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView};
+use weavr_types::{Child, Continues, Kind, SessionState, Work};
 
 /// What a screen reader knows of the window now.
 struct Said(Value);
@@ -72,6 +78,171 @@ fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
     assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
     assert!(said.has(&["tests", "ended"]), "{}", said.all());
     assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+/// AC-4, AC-9: what live means is told when it is chosen, and the code is found once it is there.
+#[gpui::test]
+fn ac_4_a_live_sharing_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
+    fake.run(cx);
+    shell.update(cx, |s, _| {
+        let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
+        *form = Form::new(form.places.clone(), true);
+        form.settle(Some("team_1"), &["deniz".into()]);
+        form.choose_may(May::Type);
+    });
+    let said = Said::now(&shell, cx);
+    let told = |words: &[&str]| {
+        let all = |n: &Value| words.iter().all(|w| Said::label(n).contains(w));
+        said.nodes().any(|n| n["aria"]["role"] == "Status" && all(n))
+    };
+    assert!(said.has(&["watch only"]) && said.has(&["watch and type"]), "{}", said.all());
+    assert!(told(&["Live: @deniz sees everything", "They can do everything you can do in this terminal"]), "{}", said.all());
+    let grant = json!({"id": "grt_1", "grantee": "deniz", "session_alias": "api", "expires_at": "2027-01-01T10:15:00Z"});
+    shell.update_in(cx, |s, window, cx| {
+        let ends = Instant::now() + Duration::from_secs(290);
+        s.live_code = Some(LiveCode::new(&grant, PairCode("7K3M-Q2XV-9TBD-H4NE".into()), ends));
+        s.open_overlay(Overlay::LiveCode, window, cx);
+    });
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["The code for @deniz", "type this code:"]), "{}", said.all());
+    assert!(said.has(&["7K3M-Q2XV-9TBD-H4NE"]) && said.has(&["Copy the code"]), "{}", said.all());
+}
+
+/// R-7, R-16: who comes to a terminal, and that one is shared, is said wherever the keyboard is; and
+/// a button that ends it says which one.
+#[gpui::test]
+fn r_7_a_teammate_at_a_terminal_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.look.remote = Some(RemoteStatus::default());
+    fake.show(cx);
+    let watching = RemoteWatching {
+        grant_id: "grt_1".into(),
+        login: "deniz".into(),
+        session_id: id(1),
+        alias: "api".into(),
+        types: true,
+        since_ms: 1,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+    };
+    let shared = RemoteShared {
+        grant_id: "grt_2".into(),
+        login: "elif".into(),
+        session_id: id(2),
+        alias: "tests".into(),
+        types: false,
+        since_ms: 1,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+        code: PairState::Waiting { expires_in_secs: 290 },
+        used_at_ms: None,
+        visits: 0,
+        here: false,
+        last_here_ms: None,
+        typed: false,
+        on_sign: false,
+        ended: false,
+    };
+    let shared = vec![shared];
+    fake.look.remote = Some(RemoteStatus { watching: vec![watching], shared, ..RemoteStatus::default() });
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    let told = |words: &str| said.nodes().any(|n| n["aria"]["role"] == "Status" && Said::label(n).starts_with(words));
+    assert!(told("@deniz can type in api"), "{}", said.all());
+    assert!(told("Shared live from this computer: @elif may watch tests"), "{}", said.all());
+    assert!(said.has(&["End sharing: tests (@elif)"]), "{}", said.all());
+    assert_eq!(said.node("guests-sign").as_deref(), Some("@deniz can type in api"));
+    let sign = cx.debug_bounds("guests sign").unwrap().center();
+    cx.simulate_click(sign, Default::default());
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Connected to your terminals", "@deniz can type in api"]), "{}", said.all());
+    assert!(said.has(&["End sharing: api (@deniz)"]), "{}", said.all());
+}
+
+/// The icon is never the only thing that says it.
+#[gpui::test]
+fn background_work_says_its_kind(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let of = |kind, name: &str| Child::new(kind, Some(name.into()));
+    let all = vec![of(Kind::Shell, "cargo test"), of(Kind::Subagent, "Find the tables"), of(Kind::Task, "Something else")];
+    fake.look.agents.as_mut().unwrap()[0].background = Some(all);
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    for words in [
+        "cargo test, command, runs in the background",
+        "Find the tables, sub-agent of Agent, runs in the background",
+        "Something else, runs in the background",
+    ] {
+        assert!(said.has(&[words]), "{words}: {}", said.all());
+    }
+}
+
+/// It changes every few seconds: it is read after the words of the row, which stay the same, and
+/// nothing says it by itself.
+#[gpui::test]
+fn what_a_sub_agent_does_now_is_read_and_not_called_out(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    let work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    fake.works.insert("a1".into(), work);
+    let label = "Find the tables, sub-agent of Agent, runs in the background";
+    let mut look = |doing: &str, cx: &mut VisualTestContext| {
+        let child = Child { doing: Some(doing.into()), ..child.clone() };
+        fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+        fake.show(cx);
+        let said = Said::now(&shell, cx);
+        let row = said.nodes().find(|n| n["aria"]["label"] == label).unwrap_or_else(|| panic!("{}", said.all()));
+        assert_eq!(row["aria"]["description"], doing);
+        let called_out = |n: &&Value| n["aria"]["role"] == "Status";
+        assert!(!said.nodes().filter(called_out).any(|n| Said::label(n).contains(doing)), "{}", said.all());
+        said
+    };
+    look("Read: orders.sql", cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    let said = look("Run the tests", cx);
+    assert!(said.nodes().any(|n| n["aria"]["label"] == "Run the tests"), "in the window: {}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+}
+
+#[gpui::test]
+fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.stage(&[(1, "idle")]);
+    let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
+    let (about, rows) = (Some("Which tables hold refunds?".into()), vec!["Read orders.sql".into()]);
+    let mut work = Work { kind: Kind::Subagent, name: None, about, rows, running: true };
+    fake.works.insert("a1".into(), work.clone());
+    fake.show(cx);
+    let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
+    let Some(Row::Child(row)) = row else { panic!("no row") };
+    shell.update_in(cx, |s, window, cx| s.look_into(row, window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["Find the tables", "sub-agent of Agent", "started by api"]), "{}", said.all());
+    assert!(said.has(&["Which tables hold refunds?"]) && said.has(&["Read orders.sql"]), "{}", said.all());
+    assert_eq!(said.node("work-state").as_deref(), Some("running"));
+    work.running = false;
+    fake.works.insert("a1".into(), work);
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert_eq!(Said::now(&shell, cx).node("work-state").as_deref(), Some("ended"));
+}
+
+/// The button in its row can be found and pressed without a pointer.
+#[gpui::test]
+fn one_that_failed_says_so_and_can_be_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    assert!(!Said::now(&shell, cx).has(&["Close tests"]));
+    (fake.look.sessions[1].state, fake.look.sessions[1].exit_code) = (SessionState::Exited, Some(3));
+    fake.show(cx);
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["tests, failed, code 3 · just now"]), "{}", said.all());
+    assert!(said.has(&["Close tests"]) && !said.has(&["Close api"]), "{}", said.all());
 }
 
 #[gpui::test]
@@ -371,4 +542,69 @@ fn empty_rows_below_the_text_are_left_out(cx: &mut TestAppContext) {
     cx.executor().advance_clock(std::time::Duration::from_millis(400));
     let said = Said::now(&shell, cx);
     assert_eq!(said.nodes().filter(|n| n["aria"]["role"] == "TextRun").count(), 3 + 1);
+}
+
+/// AC-11 of `conversation-5`: what comes up while somebody writes is said while the keyboard stays
+/// in the field, and so are the buttons and who wrote what.
+#[gpui::test]
+fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", true, "Good morning"), ("elif", true, "Anybody here?")]);
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    let said = Said::now(&shell, cx);
+    for words in ["Name somebody (@)", "Team commands (/)", "Emojis", "Whom you write to"] {
+        assert!(said.has(&[words]), "{words}: {}", said.all());
+    }
+    assert!(said.has(&["@elif, ", ": Anybody here?"]), "also one without a head of its own: {}", said.all());
+    cx.simulate_input("@");
+    let said = Said::now(&shell, cx);
+    assert_eq!(said.node("chosen").as_deref(), Some("@deniz"), "{}", said.all());
+    assert!(said.has(&["People of the team"]) && said.has(&["@elif"]));
+    press(cx, "down");
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("@elif"));
+    press(cx, "escape");
+    assert_eq!(Said::now(&shell, cx).node("chosen"), None);
+    cx.simulate_input(" /");
+    let none = "You have no command yet. With one, such as /review, a teammate asks your agent for something.";
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some(none));
+    click(cx, "Emojis");
+    let said = Said::now(&shell, cx);
+    assert_eq!(said.node("chosen").as_deref(), Some("grinning"));
+    assert!(said.has(&["Search emojis"]));
+    press(cx, "right");
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("big smile"));
+}
+
+/// AC-11: a message further up is reached and answered without a mouse.
+#[gpui::test]
+fn older_messages_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        let texts: Vec<String> = (0..60).map(|n| format!("message number {n}")).collect();
+        let all: Vec<(&str, bool, &str)> = texts.iter().map(|text| ("elif", true, text.as_str())).collect();
+        fake.wrote(&all);
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("words message number 59").unwrap().top()
+    };
+    let last = top(cx);
+    press(cx, "pageup");
+    assert!(top(cx) > last, "one reads what was written before");
+    press(cx, "pagedown");
+    assert_eq!(top(cx), last);
+    // Back from the field stands the newest message.
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    let chosen = shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Team(panel)) => panel.chosen.clone(),
+        _ => None,
+    });
+    assert_eq!(chosen.as_deref(), Some("msg_59"));
 }

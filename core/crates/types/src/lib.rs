@@ -17,12 +17,17 @@
 //! # Ok::<(), weavr_types::IdError>(())
 //! ```
 
+// `--all-features` switches it on too, so a program that is built to be released cannot have it.
+#[cfg(all(feature = "share-terminal", not(debug_assertions)))]
+compile_error!("share-terminal is for trying it out: no release may hold it (remote-2, D-2)");
+
 mod agent;
 mod alias;
 mod capability;
 mod description;
 mod env;
 mod feature;
+mod finished;
 mod id;
 mod layout;
 mod provider;
@@ -38,6 +43,7 @@ pub use capability::{
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
 pub use feature::{Feature, Support};
+pub use finished::{Finished, HELPER_STAYS, Leaving};
 pub use id::{IdError, SessionId};
 pub use layout::{
     Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab,

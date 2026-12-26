@@ -2,34 +2,50 @@
 //! no label is cut and every button can be reached, also with larger text in Windows.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[path = "support/gallery.rs"]
+mod gallery;
 mod support;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{Bounds, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
-use serde_json::json;
+use gpui::{Bounds, Entity, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
+use serde_json::{Value, json};
 use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
+use weavr_app::mods::ours::{OURS, Ours};
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
+use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::mods::Manifest;
+use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::share::{Form, May};
+use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
-use weavr_client::{RemoteBrowser, RemoteConnected, RemoteStatus, Request, SessionView, UpdateView, WentOn};
-use weavr_types::{Continues, PaneId, SessionState, Stage};
+use weavr_app_model::tree::Background;
+use weavr_client::{
+    PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView,
+    WentOn,
+};
+use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
+
+/// The size of small words beside that of the others.
+const SMALL: f32 = 12. / 13.;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 8] =
-    [Page::Look, Page::Terminals, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+const PAGES: [Page; 9] =
+    [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 19] = [
+const WINDOWS: [(&str, Open); 20] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
@@ -80,6 +96,13 @@ const WINDOWS: [(&str, Open); 19] = [
         s.take_offer(offer, window, cx)
     }),
     ("questions", |s, window, cx| s.open_questions(Some("req_1".into()), window, cx)),
+    ("background work", |s, window, cx| {
+        let child =
+            Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into())) };
+        let of = Background { terminal: id(1), agent: Some("Claude Code".into()), depth: 0, child };
+        let work = Work { kind: Kind::Subagent, name: None, about: Some("Which tables?".into()), rows: vec![], running: true };
+        s.open_overlay(Overlay::Work(Looked::new(of, &work)), window, cx)
+    }),
 ];
 
 struct Room {
@@ -117,7 +140,9 @@ impl Room {
                 if b.right() > inside.right() + px(0.5) || b.size.width <= px(0.) {
                     self.tell(place, &format!("{how} {key} leaves it by {:?}", b.right() - inside.right()));
                 }
-                let needs = self.width(&text, cx);
+                // Small words stand in a lower line and are a little narrower than what is measured.
+                let small = b.size.height <= px(16.) * self.scale;
+                let needs = self.width(&text, cx) * if small { SMALL } else { 1. };
                 if how == "cut" && needs > b.size.width + px(1.) {
                     self.tell(place, &format!("{key} is cut: {needs:?} in {:?}", b.size.width));
                 }
@@ -139,6 +164,24 @@ impl Room {
     fn width(&self, text: &str, cx: &mut VisualTestContext) -> Pixels {
         let run = gpui::TextRun { len: text.len(), font: ui_font(Default::default()), ..Default::default() };
         cx.update(|window, _| window.text_system().shape_line(text.to_owned().into(), px(13. * self.scale), &[run], None).width)
+    }
+
+    /// What a mod shows: nothing of it leaves its panel at the side, and what may be cut short keeps
+    /// enough to be known by.
+    fn inside(&mut self, place: &str, part: &Shown, panel: Bounds<Pixels>, cx: &mut VisualTestContext) {
+        let (how, text, least) = match part {
+            Shown::Group(group) => return group.of.iter().for_each(|part| self.inside(place, part, panel, cx)),
+            Shown::Text(text) => (if text.cut { "cut" } else { "words" }, &text.text, 40.),
+            Shown::Badge(text) => ("cut", &text.text, 40.),
+            Shown::Button(button) => ("button", &button.text, 40.),
+            _ => return,
+        };
+        // Small words are a little narrower than those that are measured here.
+        let least = px(least * self.scale).min(self.width(text, cx) * 0.8);
+        match cx.debug_bounds(format!("{how} {text}").leak()) {
+            Some(b) if b.left() >= panel.left() && b.right() <= panel.right() + px(0.5) && b.size.width >= least => {}
+            found => self.tell(place, &format!("`{text}` needs {least:?}, has {found:?} in {panel:?}")),
+        }
     }
 
     fn tell(&mut self, place: &str, what: &str) {
@@ -261,6 +304,82 @@ fn the_narrowest_column_has_room_for_its_words() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// What an agent started stands below it, further to the right: background work, and terminals that
+/// ended. What became of them can be read, and of what a sub-agent does only what has room is shown.
+#[test]
+fn the_rows_below_an_agent_have_room_for_their_words() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale) in [(Lang::En, 1.), (Lang::En, 1.5), (Lang::Tr, 1.), (Lang::Tr, 1.5)] {
+        for column in [Some(1), None, Some(480)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_below_an_agent(&mut room, column, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("column {column:?}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_below_an_agent(room: &mut Room, column: Option<u16>, cx: &mut TestAppContext) {
+    let (lang, scale, place) = (room.lang, room.scale, "below an agent");
+    let ends = [(4, "checker", Some(3)), (5, "importer", None)];
+    let (mut fake, shell, cx) = at_work_as(lang, cx, |fake| {
+        for (n, name, code) in ends {
+            let layout = &mut fake.layouts[0].1;
+            let pane = layout.new_tab(name);
+            layout.assign(pane, SessionId::parse(&id(n)).unwrap());
+            fake.ended.push(SessionView {
+                state: SessionState::Exited,
+                exit_code: code,
+                started_by: Some(id(1)),
+                ended_at_ms: Some(now_ms() - 250_000),
+                ..session(n, name, API)
+            });
+        }
+    });
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    cx.simulate_accessibility_activation();
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    shell.update(cx, |s, _| s.settings.column_width = column);
+    fake.stage(&[(1, "working")]);
+    let agent = |title: &str, doing: &str| Child { doing: Some(doing.into()), ..Child::new(Kind::Subagent, Some(title.into())) };
+    let (short, long) = ("Refunds", "Find every table that has refunds in it, and who writes to them");
+    let doing = ["Read: orders.sql", "Run every test of the refunds and of the orders, one after the other"];
+    let work = vec![agent(short, doing[0]), agent(long, doing[1]), Child::new(Kind::Task, None)];
+    fake.look.agents.as_mut().unwrap()[0].background = Some(work);
+    fake.show(cx);
+    room.look(place, cx);
+
+    let texts = Texts::new(lang);
+    let since = texts.with("tree.minutes", &[("n", "4")]);
+    for (n, became) in [(4, texts.with("tree.failed", &[("code", "3")])), (5, texts.get("tree.ended").to_owned())] {
+        // For how long can be cut off where a person made the column that narrow.
+        let words = format!("{became} · {since}");
+        let least = if column == Some(1) { &became } else { &words };
+        let needs = room.width(least, cx) * SMALL;
+        let row = cx.debug_bounds(format!("row {}", id(n)).leak()).unwrap();
+        match cx.debug_bounds(format!("cut {words}").leak()) {
+            Some(b) if b.size.width + px(1.) >= needs && b.right() <= row.right() => {}
+            found => room.tell(place, &format!("`{least}` needs {needs:?}, has {found:?}")),
+        }
+    }
+    for (title, doing) in [short, long].into_iter().zip(doing) {
+        let find = |what: &str, cx: &mut VisualTestContext| cx.debug_bounds(format!("{what} {title}").leak()).unwrap();
+        let (row, name) = (find("work", cx), find("cut", cx));
+        let now = cx.debug_bounds(format!("cut {doing}").leak()).unwrap();
+        let shown = now.top() < name.bottom();
+        let has_room = now.left() > name.right() && now.right() <= row.right() && now.size.width >= px(39.) * scale;
+        if name.right() > row.right() || row.size.height != px(22.) * scale || (shown && !has_room) {
+            room.tell(place, &format!("{title}: {name:?}, {now:?} in {row:?}"));
+        }
+        if title == short && (!shown || name.size.width + px(1.) < room.width(title, cx) * SMALL) {
+            room.tell(place, &format!("not all of a short title, or not what it does: {name:?}, {now:?}"));
+        }
+    }
+}
+
 /// The window that says why there is no other: its size is fixed, so all of it is seen at once.
 fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
     let folder = std::path::PathBuf::from("C:/Users/Elif Yildirim/AppData/Local/weavr/weavr/data".replace('/', "\\"));
@@ -320,6 +439,11 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         problem: None,
         app: Some("1.0.4+ddddddd".into()),
     };
+    // The window of background work says what the list has of it, too.
+    let doing = "Run every test of the refunds and of the orders, one after the other";
+    let child = Child { id: Some("a1".into()), doing: Some(doing.into()), ..Child::new(Kind::Subagent, Some("Refunds".into())) };
+    fake.stage(&[(1, "idle")]);
+    fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child, Child::new(Kind::Task, None)]);
     fake.show(cx);
     shell.update(cx, |s, cx| {
         s.start_again = Some(std::rc::Rc::new(|| false));
@@ -379,6 +503,14 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         shell.update_in(cx, open);
         fake.run(cx);
         room.look(name, cx);
+        if name == "background work" {
+            let (now, over) = (cx.debug_bounds(format!("now {doing}").leak()).unwrap(), cx.debug_bounds("over").unwrap());
+            let state = format!("words {}", Texts::new(room.lang).get("work.running"));
+            let state = cx.debug_bounds(state.leak()).unwrap();
+            if now.left() < state.right() || now.right() > over.right() || now.bottom() > state.bottom() + px(0.5) {
+                room.tell(name, &format!("what it does now: {now:?} beside {state:?} in {over:?}"));
+            }
+        }
     }
     // Opened in the farthest corner: a menu comes back into the window by itself.
     let corner = point(px(5000.), px(5000.));
@@ -415,6 +547,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]}]);
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
+    look_at_team(room, &mut fake, &shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     room.look("nobody can answer it", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
@@ -477,8 +610,8 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {
             form.choose(weavr_app_model::share::Who::Everyone);
-            form.place = form.places.len() - 1;
-            form.length = weavr_app_model::share::LENGTHS.len() - 1;
+            form.choose_place(form.places.len() - 1);
+            form.choose_length(weavr_app_model::share::LENGTHS.len() - 1);
             form.approval = 3;
         }
         cx.notify();
@@ -491,6 +624,33 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.notify();
     });
     room.look("share with nobody", cx);
+    // Live, as a build can that is not a release (`remote-2`): the longest warning there is, and why
+    // it cannot be shared yet.
+    for may in [May::Watch, May::Type] {
+        shell.update(cx, |s, cx| {
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                *form = Form::new(form.places.clone(), true);
+            }
+            s.settle_share();
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                form.choose_may(may);
+                assert_eq!(form.may(), may);
+                form.unread = true;
+            }
+            cx.notify();
+        });
+        room.look(&format!("share, {may:?}"), cx);
+    }
+    let grant = json!({"id": "grt_1", "grantee": "a-colleague-with-a-long-name", "session_alias": "payments-and-refunds",
+        "expires_at": "2027-01-01T10:15:00Z"});
+    for secs in [290, 0] {
+        shell.update_in(cx, |s, window, cx| {
+            let ends = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            s.live_code = Some(LiveCode::new(&grant, PairCode("7K3M-Q2XV-9TBD-H4NE".into()), ends));
+            s.open_overlay(Overlay::LiveCode, window, cx);
+        });
+        room.look(&format!("the code, {secs} s left"), cx);
+    }
     assert!(fake.count(|r| matches!(r, Request::Grant { .. })) == 0);
     shell.update_in(cx, |s, window, cx| {
         s.close_overlay(window, cx);
@@ -521,6 +681,152 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
     assert!(!seen(cx), "it can be read again without moving the keyboard");
     press(cx, "pagedown");
     assert!(seen(cx));
+}
+
+/// AC-6, WR-UI-10: the sign of a teammate says who and what they may do in every window, and pushes
+/// nothing out of it. Its menu and the note that a terminal is shared are read there to their end.
+#[test]
+fn ac_6_the_sign_of_a_teammate_has_its_room() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, width, height) in
+            [(1., 1440., 900.), (1., 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.), (1.25, 640., 420.), (1.5, 640., 420.)]
+        {
+            // The last one alone has a name that no title bar has room for.
+            for (tabs, people, own) in [(1, &[0][..], false), (8, &[0], true), (8, &[0, 1, 2], true), (1, &[2], true)] {
+                let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+                let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+                look_at_guests(&mut room, size(px(width), px(height)), (tabs, people, own), &mut cx);
+                let place = format!("{width}, {tabs} tabs, people {people:?}, own {own}:");
+                problems.extend(room.problems.into_iter().map(|p| format!("{place} {p}")));
+                cx.quit();
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+fn look_at_guests(
+    room: &mut Room,
+    window_size: gpui::Size<Pixels>,
+    (tabs, people, own): (usize, &[usize], bool),
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(window_size);
+    cx.simulate_accessibility_activation();
+    let scale = room.scale;
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        for _ in 1..tabs {
+            s.open.as_mut().unwrap().layout.new_tab("a tab");
+        }
+    });
+    let one = |n: usize| RemoteWatching {
+        grant_id: format!("grt_{n}"),
+        login: ["deniz", "elif", "a-colleague-with-a-long-name"][n].into(),
+        session_id: id(1),
+        alias: ["api", "cart", "payments-and-refunds-of-the-shop"][n].into(),
+        types: n != 1,
+        since_ms: now_ms() - 95 * 60_000,
+        expires_at: weavr_types::iso8601_utc(now_ms() + 600_000),
+    };
+    let label = "Samsung Internet · Android".to_owned();
+    let browser = RemoteConnected { browser_id: "b1".into(), label, since_ms: now_ms() };
+    let status = RemoteStatus {
+        on: own,
+        connected: own.then_some(browser).into_iter().collect(),
+        watching: people.iter().map(|n| one(*n)).collect(),
+        ..RemoteStatus::default()
+    };
+    fake.look.remote = Some(RemoteStatus::default());
+    fake.show(cx);
+    fake.look.remote = Some(status.clone());
+    fake.show(cx);
+    let bounds = |selector: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(selector.to_owned().leak()).unwrap_or_else(|| panic!("no {selector}"))
+    };
+    let sign = bounds("guests sign", cx);
+    for control in ["minimise", "maximise", "close-window"] {
+        room.whole("the sign", format!("control {control}"), "", cx);
+    }
+    if sign.right() > bounds("control minimise", cx).left() || sign.left() < px(0.) {
+        room.tell("the sign", &format!("{sign:?}"));
+    }
+    // The terminal's name may be cut short, never who it is and what they may do.
+    let says = Texts::new(room.lang).get("guests.types").replace("{login}", "@deniz").replace("{terminal}", "api");
+    let least = says.split("api").next().unwrap().trim().to_owned();
+    let words = cx.update(|window, _| {
+        let run = gpui::TextRun { len: least.len(), font: ui_font(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+        window.text_system().shape_line(least.into(), px(13. * scale), &[run], None).width
+    });
+    if cx.debug_bounds(format!("cut {says}").leak()).is_some_and(|b| b.size.width < words) {
+        room.tell("the sign", &format!("needs {words:?}, has {:?}", cx.debug_bounds(format!("cut {says}").leak())));
+    }
+    // Its menu: whole at the sides, and what is longer than the window is scrolled to.
+    cx.simulate_click(sign.center(), Default::default());
+    let menu = bounds("guests menu", cx);
+    if menu.left() < px(0.) || menu.right() > window_size.width || menu.bottom() > window_size.height {
+        room.tell("the menu", &format!("{menu:?}"));
+    }
+    room.look("the menu of the sign", cx);
+    for n in people {
+        let end = bounds(&format!("end grt_{n}"), cx);
+        if end.left() < menu.left() || end.right() > menu.right() {
+            room.tell("the menu", &format!("{end:?} in {menu:?}"));
+        }
+    }
+    // Every button in it comes into sight when the keyboard comes to it.
+    for _ in people {
+        press(cx, "tab");
+        cx.run_until_parked();
+        shell.update(cx, |_, cx| cx.notify());
+    }
+    let last = *people.last().unwrap();
+    let foot = bounds(&format!("end grt_{last}"), cx);
+    if foot.top() < menu.top() || foot.bottom() > menu.bottom() {
+        room.tell("the last button of the menu", &format!("{foot:?} in {menu:?}"));
+    }
+    press(cx, "escape");
+    // The note, also beside a question of a teammate.
+    let begun = |n: usize| {
+        let w = one(n);
+        let code = weavr_client::PairState::Waiting { expires_in_secs: 290 };
+        RemoteShared {
+            grant_id: format!("begun {n}"),
+            login: w.login,
+            session_id: w.session_id,
+            alias: w.alias,
+            types: w.types,
+            since_ms: w.since_ms,
+            expires_at: w.expires_at,
+            code,
+            used_at_ms: None,
+            visits: 0,
+            here: false,
+            last_here_ms: None,
+            typed: false,
+            on_sign: false,
+            ended: false,
+        }
+    };
+    fake.look.remote = Some(RemoteStatus { shared: vec![begun(last)], ..status });
+    fake.show(cx);
+    for asks in [false, true] {
+        if asks {
+            fake.log_in();
+            fake.question(|q| q["question"] = json!("Which table holds refunds, and may I add a column to it? ".repeat(3)));
+            fake.show(cx);
+        }
+        room.look("the note that a terminal is shared", cx);
+        let (note, end) = (bounds("begun", cx), bounds("end begun", cx));
+        let sees = note.left() >= px(0.) && note.right() <= window_size.width && note.bottom() <= window_size.height;
+        if !sees || !note.contains(&end.origin) || end.bottom() > note.bottom() {
+            room.tell("the note", &format!("{note:?} {end:?}"));
+        }
+    }
 }
 
 /// The tab in front says its name however many there are, and nothing pushes the window's own
@@ -576,4 +882,294 @@ fn the_tab_in_front_keeps_its_name() {
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The page for mods with everything on it, the window that asks, a panel on every side, and the
+/// line for an agent. The mods are those of the app.
+#[test]
+fn mods_and_their_windows_have_the_room_they_need() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, width, height) in [(1., 1440., 900.), (1.25, 1000., 700.), (1., 640., 420.), (1.5, 640., 420.)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            let home = std::env::temp_dir().join(format!("weavr-fit-mods-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            look_at_mods(&mut room, size(px(width), px(height)), &home, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
+            cx.quit();
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// It is a mod, and works without a program of this computer.
+fn starts_nothing(one: &Ours) -> bool {
+    Manifest::read(one.manifest()).is_ok_and(|manifest| manifest.permissions.run.is_empty())
+}
+
+fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(window_size);
+    cx.simulate_accessibility_activation();
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.open_mods(home, window, cx);
+    });
+    fake.stage(&[(1, "waiting"), (2, "working")]);
+    fake.show(cx);
+    room.look("terminals", cx);
+    let page = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    };
+    page(cx);
+    room.look("nothing brought in", cx);
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(None));
+    room.look("no gallery", cx);
+    let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(Some(list)));
+    room.look("the gallery", cx);
+    for one in OURS {
+        shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
+        cx.run_until_parked();
+        if !one.is_design {
+            room.look(&format!("may {} be turned on", one.id), cx);
+            // Not one that would ask GitHub or git.
+            if starts_nothing(one) {
+                shell.update_in(cx, |s, _, cx| s.permit_mod(one.id, cx));
+            }
+        }
+        page(cx);
+        shell.update_in(cx, |s, _, cx| s.choose_mod(Some(one.id), cx));
+        room.look(&format!("the settings of {}", one.id), cx);
+    }
+    let run = OURS.iter().filter(|one| starts_nothing(one)).count();
+    let seen = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count());
+    let begun = std::time::Instant::now();
+    while begun.elapsed().as_secs() < 10 && seen(cx) < run {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        fake.run(cx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(seen(cx), run);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("panels", cx);
+    let agent = id(2);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_overlay(Overlay::RemoveMod("to-do".into()), window, cx);
+        s.mods.ask_for_a_test("to-do", &agent, "Run the tests of the orders service and tell me which of them fail");
+    });
+    room.look("remove", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("a line for an agent", cx);
+    assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
+}
+
+/// The panel for the team: the rooms, a message with a command and its actions, the commands.
+fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
+    let command = |name: &str, to| TeamCommand { name: name.into(), skill: "C:/skills/how-we-review.md".into(), to };
+    let there = Target { project, name: "a-terminal-with-a-long-name".into() };
+    shell.update(cx, |s, _| {
+        s.settings.commands = vec![command("review", None), command("ask-the-one-who-knows-the-ledger", Some(there))];
+    });
+    let long = "could you look at my three pull requests in the ledger, please? ".repeat(4);
+    let long = format!("@can {long}https://example.com/{} /review", "pull/".repeat(14));
+    fake.wrote(&[("elif", true, "Good morning"), ("elif", true, &long), ("elif", false, "/ask-the-one-who-knows-the-ledger?")]);
+    fake.stage(&[(1, "idle")]);
+    fake.show(cx);
+    fake.run(cx);
+    room.look("card, a message calls a command", cx);
+    for id in ["team_1", "acc_elif", "acc_deniz"] {
+        shell.update_in(cx, |s, window, cx| s.open_team(Some(id.into()), window, cx));
+        fake.run(cx);
+        room.look(&format!("team, room {id}"), cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    // The field is within reach also in a low window, and what comes up over it stands in the panel.
+    let above = |room: &mut Room, place: &str, what: &'static str, cx: &mut VisualTestContext| {
+        room.look(place, cx);
+        let over = cx.debug_bounds("over").unwrap();
+        match cx.debug_bounds(what) {
+            Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.top() >= over.top() => {}
+            found => room.tell(place, &format!("{what} is at {found:?} in {over:?}")),
+        }
+    };
+    for (typed, place) in [("@", "team, people to name"), (" /", "team, commands to call"), (" :he", "team, emojis by name")] {
+        cx.simulate_input(typed);
+        above(room, place, "offered", cx);
+    }
+    let commands = shell.update(cx, |s, _| std::mem::take(&mut s.settings.commands));
+    cx.simulate_input(" /");
+    above(room, "team, no commands to call", "offered", cx);
+    shell.update(cx, |s, _| s.settings.commands = commands);
+    assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));
+    above(room, "team, all emojis", "picker", cx);
+    press(cx, "escape");
+    cx.simulate_input(" a message that is longer than the field in which somebody writes it, so it has several rows");
+    (0..6).for_each(|_| cx.simulate_keystrokes("shift-enter"));
+    above(room, "team, six rows", format!("field {}", Texts::new(room.lang).get("talk.label")).leak(), cx);
+    shell.update(cx, |s, cx| {
+        let panel = s.team_panel().unwrap();
+        (panel.chosen, panel.all_terminals) = (Some("msg_1".into()), true);
+        cx.notify();
+    });
+    fake.run(cx);
+    room.look("team, a message and its actions", cx);
+    shell.update_in(cx, |s, window, cx| s.open_command(Some("review"), window, cx));
+    shell.update_in(cx, |s, window, cx| s.save_command(window, cx));
+    room.look("team commands", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    fake.look.talk = None;
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    room.look("team, an older service", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+}
+
+/// What a mod of the gallery shows at its fullest: a part, not the mod itself, so that nothing asks
+/// GitHub or git.
+fn fullest(id: &str, lang: Lang) -> Option<Shown> {
+    let tr = lang == Lang::Tr;
+    let word = |en: &'static str, of_tr: &'static str| if tr { of_tr } else { en };
+    let yes = |_: &str, _: &Value| Ok(Value::Null);
+    let new = |settings, store| gallery::Trial::new(id, gallery::world(word("en", "tr")), settings, store);
+    let nothing = || json!({});
+    Some(match id {
+        "github" => {
+            let answer = |_: &str, about: &Value| Ok(gallery::gh(about));
+            let trial = new(json!({"news": true}), nothing());
+            trial.until(word("Unread notifications", "Okunmamış bildirimler"), answer);
+            trial.press(word("Give it to an agent: example/shop #13", "Bir ajana ver: example/shop #13"));
+            trial.until(word("Which agent?", "Hangi ajan?"), answer);
+            trial.view()
+        }
+        "changes" => {
+            let answer = |_: &str, about: &Value| Ok(gallery::git(about));
+            let trial = new(nothing(), nothing());
+            trial.until_all(&[word("1 without git", "1 git'siz"), "shop"], answer);
+            trial.press(word("What it is: shop", "Neler olduğu: shop"));
+            trial.until("Cargo.lock", answer);
+            trial.view()
+        }
+        "snippets" => {
+            let trial = new(nothing(), nothing());
+            trial.until("api", yes);
+            trial.press(word("To api", "Kime: api"));
+            trial.until("cart-and-checkout-pages", yes);
+            trial.view()
+        }
+        "day" => {
+            let one = |name: &str, agent: &str, worked: u64| json!({"name": name, "workspace": "shop", "agent": agent, "worked": worked, "waited": 41_000_000, "times": 23, "finished": 18});
+            let agents = [one("cart-and-checkout-pages", "Claude Code", 39_000_000), one("api", "OpenCode", 500)];
+            let day = json!({"since": 0, "agents": {"a": agents[0], "b": agents[1]}});
+            let trial = new(nothing(), json!({"2020-01-01": day, "2020-01-02": day, "2020-01-03": day}));
+            trial.until(word("Today", "Bugün"), yes);
+            trial.press(word("The day before", "Önceki gün"));
+            trial.until(word("2020-01-03", "03.01.2020"), yes);
+            trial.press(word("The day before", "Önceki gün"));
+            trial.until(word("2020-01-02", "02.01.2020"), yes);
+            trial.view()
+        }
+        _ => return None,
+    })
+}
+
+/// In its own width and in the least one, in both languages and with larger text.
+#[test]
+fn panels_of_the_gallery_keep_their_words_inside() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for one in OURS {
+            let Some(view) = fullest(one.id, lang) else { continue };
+            for (scale, width) in [(1., 300), (1., 160), (1.5, 200)] {
+                let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+                let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+                let home = std::env::temp_dir().join(format!("weavr-fit-gallery-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&home);
+                show_panel(&mut room, one, width, 1440., &view, &home, &mut cx);
+                problems.append(&mut room.problems);
+                cx.quit();
+                let _ = std::fs::remove_dir_all(&home);
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// Beside open terminals there is little room below them: the calm words are cut short, and the
+/// numbers, the button and the time stay whole on their one line.
+#[test]
+fn the_status_line_stays_one_line() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let one = OURS.iter().find(|one| one.id == "status-line").unwrap();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        let word = |en: &'static str, tr: &'static str| if lang == Lang::Tr { tr } else { en };
+        let calm = word("Nobody waits for you.", "Seni bekleyen yok.");
+        for (agents, last) in [(false, calm), (true, word("Next", "Sıradaki"))] {
+            let mut world = gallery::world(word("en", "tr"));
+            if agents {
+                world["terminals"][0]["state"] = "waiting".into();
+            } else {
+                world["terminals"] = json!([]);
+            }
+            let trial = gallery::Trial::new(one.id, world, json!({}), json!({}));
+            trial.until(last, |_, _| Ok(Value::Null));
+            let view = trial.view();
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale: 1., problems: Vec::new(), behind: HashMap::new() };
+            let home = std::env::temp_dir().join(format!("weavr-fit-line-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            let cx = show_panel(&mut room, one, 48, 480., &view, &home, &mut cx);
+            let mut words = Vec::new();
+            gallery::words_of(&view, &mut words);
+            for text in words.iter().filter(|text| *text != last) {
+                let there = cx.debug_bounds(format!("words {text}").leak()).unwrap();
+                assert!(there.size.height < px(30.), "{lang:?}: `{text}` takes {:?}", there.size);
+            }
+            cx.quit();
+            let _ = std::fs::remove_dir_all(&home);
+            problems.append(&mut room.problems);
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn show_panel<'a>(
+    room: &mut Room,
+    one: &Ours,
+    size_of_it: u16,
+    window: f32,
+    view: &Shown,
+    home: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> &'a mut VisualTestContext {
+    let (mut fake, shell, cx) = at_work_in(room.lang, cx);
+    cx.simulate_resize(size(px(window), px(900.)));
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(room.scale, window, cx);
+        s.open_mods(home, window, cx);
+        s.bring_ours(one, window, cx);
+        s.close_overlay(window, cx);
+        let kept = s.mods.decided.mods.entry(one.id.into()).or_default();
+        (kept.on, kept.size) = (true, Some(size_of_it));
+        s.mods.all.iter_mut().for_each(|m| m.view = Some(view.clone()));
+    });
+    fake.run(cx);
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let mut panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
+    if panel.size.height < px(100.) {
+        // The two buttons of a low panel stand beside what it shows, and cover what is too long.
+        let hide = cx.debug_bounds(format!("hide {}", one.id).leak()).unwrap();
+        panel.size.width = hide.left() - hide.size.width - px(4.) - panel.left();
+    }
+    room.inside(&format!("{} {size_of_it}", one.id), view, panel, cx);
+    cx
 }

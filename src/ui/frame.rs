@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
@@ -25,7 +26,8 @@ use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
 use super::stops::{Stops, into_sight};
-use super::style::{TITLE_FONT, c, t, tf, theme, u, ui_font};
+use super::style::{Style, TITLE_FONT, c, t, tf, theme, u, ui_font};
+use super::work_view::FROM_TOP;
 use crate::link::{End, Trouble};
 
 /// How wide the questions are, at the right side of the window.
@@ -36,8 +38,11 @@ const HEADER: f32 = 32.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
 const DRAG: f32 = 24.;
-/// The button for a new terminal.
+/// The button for a new terminal, and the one that shows the column.
 const NEW: f32 = 38.;
+const SHOW: f32 = 46.;
+/// Tabs in less than this say nothing.
+const LEAST_ROOM: f32 = 60.;
 /// The sign of a connected browser: its icon, what is between its parts, the inside of its button
 /// on both sides, and the most a browser's name gets.
 const MARKER_ICON: f32 = 14.;
@@ -62,11 +67,16 @@ impl Render for Shell {
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
+        self.tell_mods(cx);
         let main = self.draw_main(window, cx);
+        let left = self.dock(window).1;
+        let main = div().absolute().left(u(left.x)).top(u(left.y)).w(u(left.width)).h(u(left.height)).child(main);
+        let panels = self.draw_docked(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        let visits = self.draw_visits(window, cx);
         let carried = self.draw_carried(window, cx);
         div()
             .id("window")
@@ -113,11 +123,12 @@ impl Render for Shell {
                     .flex_col()
                     .child(bar)
                     .children(band)
-                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main)),
+                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main).children(panels)),
             )
             .children(over)
             .children(messages)
             .children(overlay)
+            .children(visits)
             .children(carried)
     }
 }
@@ -155,8 +166,11 @@ impl Shell {
 
     fn draw_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let marker = self.browser_marker(window, cx);
-        let Bar { bars, tabs } = self.bar_parts(marker.as_ref(), window);
+        // While a teammate is there their sign says it all: its menu has the own browser too.
+        let guests = self.sign_in_bar(window, cx);
+        let marker = if guests.is_none() { self.browser_marker(window, cx) } else { None };
+        let signs = guests.as_ref().map(|sign| sign.width).or(marker.as_ref().map(|marker| marker.width));
+        let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
         let narrow = !self.column_beside(window);
         let show = narrow.then(|| {
@@ -208,30 +222,52 @@ impl Shell {
                     .children(show)
                     .children(new)
                     .children(weave)
-                    .children(self.draw_tabs(tabs, window, cx))
+                    .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
                     .child(div().flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
+            .children(guests.map(|sign| self.draw_sign(sign, cx)))
             .child(control("minimise", "win-min", WindowControlArea::Min, "window.minimise", cx))
             .child(control("maximise", maximise, WindowControlArea::Max, "window.maximise", cx))
             .child(control("close-window", "win-close", WindowControlArea::Close, "window.close", cx))
     }
 
-    /// What fits into the title bar. The name of the tab in front and the window's own buttons
-    /// always do; the weave and the words give way first.
-    fn bar_parts(&self, marker: Option<&Marker>, window: &Window) -> Bar {
-        let mut room = self.main_width(window) - 3. * CONTROL - DRAG - marker.map_or(0., |m| m.width);
-        room -= if self.open.is_some() { NEW } else { 0. };
+    /// What fits into the title bar. The window's own buttons always do, and the name of the tab in
+    /// front unless a teammate is there; the weave and the words give way first.
+    fn bar_parts(&self, signs: f32, window: &Window) -> Bar {
+        let room = self.bar_room(window) - signs;
         let beside = self.column_beside(window);
-        // Several tabs are several on the screen too.
-        let tabs = match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
+        let bars = if beside { 0. } else { ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor() };
+        let tabs = room - bars * BAR;
+        // Only for the sign of a teammate do they give way altogether.
+        Bar { bars: bars as usize, tabs: if self.guests().is_empty() { tabs.max(LEAST_ROOM) } else { tabs } }
+    }
+
+    /// What the title bar has for tabs, the weave and signs.
+    fn bar_room(&self, window: &Window) -> f32 {
+        let new = if self.open.is_some() { NEW } else { 0. };
+        let show = if self.column_beside(window) { 0. } else { SHOW };
+        self.main_width(window) - self.beside_controls() - DRAG - new - show
+    }
+
+    /// Several tabs are several on the screen too.
+    fn room_for_tabs(&self) -> f32 {
+        match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
             0 | 1 => TAB,
             2 => 2. * LEAST_TAB,
             _ => 2.5 * LEAST_TAB,
-        };
-        let bars = if beside { 0. } else { ((room - 56. - tabs) / BAR).clamp(0., BARS as f32).floor() };
-        room -= if beside { 0. } else { 46. };
-        Bar { bars: bars as usize, tabs: (room - bars * BAR).max(60.) }
+        }
+    }
+
+    /// The window's own buttons, at its right end.
+    pub fn beside_controls(&self) -> f32 {
+        3. * CONTROL
+    }
+
+    /// The sign of the teammates who are there.
+    pub fn sign_in_bar(&self, window: &Window, cx: &gpui::App) -> Option<super::guests::Sign> {
+        let room = self.bar_room(window);
+        self.sign_of_guests(room - self.room_for_tabs(), room, window, cx)
     }
 
     /// While a browser is connected, that is always on the screen and one action ends it.
@@ -425,7 +461,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t_ = theme(cx);
-        let place = at(rect);
+        let place = at(rect).inset(px(self.gap() / 2.));
         // The id keeps apart what has the same name in two panes.
         let frame = div()
             .id(("pane", pane.0 as usize))
@@ -436,6 +472,7 @@ impl Shell {
             .h(place.size.height)
             .flex()
             .flex_col()
+            .rounded(u(cx.global::<Style>().radius))
             .bg(c(t_.screen));
         let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
         let (Some(id), Some(view)) = (id, view) else {
@@ -594,6 +631,7 @@ impl Shell {
             .gap(u(8.))
             // As the tab in front, which goes on in it.
             .bg(c(t_.screen))
+            .rounded_t(u(cx.global::<Style>().radius))
             .border_color(c(edge))
             .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
             .text_color(c(if focused { t_.text } else { t_.muted }))
@@ -687,8 +725,13 @@ impl Shell {
     // ---- over the terminals ----
 
     fn draw_messages(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let card = if self.over_the_terminals().is_some() { None } else { self.draw_card(cx) };
-        if card.is_none() && self.messages.is_empty() {
+        let free = self.over_the_terminals().is_none();
+        let card = if free { self.draw_card(cx) } else { None };
+        // A question of a teammate comes first.
+        let line = if free && card.is_none() { self.draw_line_card(cx) } else { None };
+        let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
+        let begun = self.draw_begun(window, cx);
+        if card.is_none() && line.is_none() && called.is_none() && begun.is_none() && self.messages.is_empty() {
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -699,14 +742,18 @@ impl Shell {
         let beside = Self::width(window) - QUESTIONS;
         let out = match self.over_the_terminals() {
             None => div().right(u(12.)).top(u(top)),
-            Some(Overlay::Questions(_)) if beside >= MESSAGE + 24. => div().right(u(QUESTIONS + 12.)).bottom(u(12.)),
-            Some(Overlay::Questions(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
+            Some(Overlay::Questions(_) | Overlay::Team(_)) if beside >= MESSAGE + 24. => {
+                div().right(u(QUESTIONS + 12.)).bottom(u(12.))
+            }
+            Some(Overlay::Questions(_) | Overlay::Team(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
             Some(_) => div().right(u(12.)).bottom(u(12.)),
         }
         .absolute();
+        let room = Self::height(window) - top - 12.;
         let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        // Beside a question the note keeps its button; the question scrolls.
+        out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
-            let room = Self::height(window) - top - 12.;
             let q = self.waiting_question();
             let words = q.map(|q| format!("{} {}", title_of(q, cx), q.text)).unwrap_or_default();
             let facts = q.map(|q| self.facts_said(q, cx)).unwrap_or_default();
@@ -716,10 +763,20 @@ impl Shell {
                 .overflow_y_scroll()
                 .track_scroll(&cx.global::<Stops>().scroll)
         }));
+        out = out.children(line.map(|line| {
+            let words = self.asked_line().map(|line| line.line.clone()).unwrap_or_default();
+            telling(over(line, cx), words).max_w(u(Self::width(window) - 24.))
+        }));
+        out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
+        // Over a window in the middle it stands at the other side: the buttons there are at the right.
+        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let (left, begun) = if middle { (begun, None) } else { (None, begun) };
+        out = out.children(begun);
         for message in &self.messages {
             out = out.child(self.draw_message(message, window, cx));
         }
-        Some(out)
+        let left = left.map(|note| div().absolute().left(u(12.)).bottom(u(12.)).child(note));
+        Some(div().absolute().inset_0().child(out).children(left))
     }
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -764,7 +821,7 @@ impl Shell {
                 let d = d.role(Role::Button).aria_label(m.text.clone());
                 d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss(id, cx);
-                    if !this.open_if_question(&about, window, cx) {
+                    if !this.open_if_question(&about, window, cx) && !this.open_if_message(&about, window, cx) {
                         this.choose(&about, window, cx);
                     }
                 }))
@@ -784,12 +841,23 @@ impl Shell {
             Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
+            Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
+            Overlay::RemoveMod(id) => {
+                (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
+            }
+            Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
+            Overlay::Team(_) => title("talk.title"),
             Overlay::Settings(_) => title("cmd.settings"),
+            Overlay::Work(looked) => self.work_words(looked, cx),
             Overlay::Share(form) => {
                 let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
                 (tf(cx, "share.title", &[("name", &name)]), SharedString::default())
+            }
+            Overlay::LiveCode => {
+                let named = |code: &LiveCode| (tf(cx, "code.title", &[("login", &code.login)]), self.code_saved(code, cx));
+                self.live_code.as_ref().map(named).unwrap_or_default()
             }
         }
     }
@@ -815,11 +883,16 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
+            Overlay::LiveCode => high(40., named(over(self.draw_code(cx), cx))),
             Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
+            Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
+            Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
+            Overlay::Mod(id) => high(40., named(over(self.draw_mod_window(id, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
+            Overlay::Work(looked) => high(FROM_TOP, named(over(self.draw_work(looked, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Settings(page) => {
                 let settings = named(over(self.draw_settings(*page, window, cx), cx));
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)
@@ -836,9 +909,14 @@ impl Shell {
                     .role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
-            Overlay::Questions(panel) => {
+            Overlay::Questions(_) | Overlay::Team(_) => {
                 scrim = false;
-                let panel = named(over(self.draw_questions(panel, cx), cx)).size_full().rounded(u(0.));
+                let panel = match overlay {
+                    Overlay::Team(panel) => self.draw_team_panel(panel, window, cx),
+                    Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
+                    _ => div().into_any_element(),
+                };
+                let panel = named(over(panel, cx)).size_full().rounded(u(0.));
                 div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)
             }
         };
@@ -851,7 +929,12 @@ impl Shell {
                 // The title bar stays reachable: the marker of a connected browser is there.
                 .when(scrim, |d| d.top(u(TITLE_HEIGHT)).occlude().child(shade))
                 .child(inner.track_focus(&self.over))
-                .on_click(cx.listener(|this, _, window, cx| this.press_beside(window, cx))),
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                    // The second of a double click was meant for what opened it.
+                    if ev.click_count() < 2 {
+                        this.press_beside(window, cx);
+                    }
+                })),
         )
     }
 }

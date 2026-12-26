@@ -96,7 +96,7 @@ fn a_workspace_is_shared_from_its_own_menu(cx: &mut TestAppContext) {
     cx.simulate_click(at, Modifiers::default());
     fake.run(cx);
     let places = shell.read_with(cx, |s, _| match &s.overlay {
-        Some(Overlay::Share(form)) => (form.places.clone(), form.place),
+        Some(Overlay::Share(form)) => (form.places.clone(), form.place()),
         _ => panic!("it is not the window for sharing"),
     });
     assert_eq!(places, (vec![What::Project { folder, name }, What::Computer], 0));
@@ -137,7 +137,7 @@ fn one_that_ended_offers_what_its_buttons_do(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_program_that_failed_is_told_from_one_that_ended(cx: &mut TestAppContext) {
     let (_, _, cx) = ended(cx, Some(3), false);
-    assert!(there(cx, "cut ended, code 3"));
+    assert!(there(cx, "cut failed, code 3"));
 }
 
 #[gpui::test]

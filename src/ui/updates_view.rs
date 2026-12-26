@@ -183,7 +183,21 @@ impl Shell {
         if self.look.older {
             page = page.child(note(t(cx, "updates.older"), cx));
         }
-        page.child(self.draw_step(&known, by_others, cx))
+        page.child(self.draw_step(&known, by_others, cx)).children(self.draw_again(cx))
+    }
+
+    /// The same restart for another reason than a new version. With one that waits, it is the next
+    /// step already.
+    fn draw_again(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.updates.doing.is_some() || self.is_restarting() || self.next_step() == Some(Step::Restart) {
+            return None;
+        }
+        let again = button("again", t(cx, "restart.again"), Kind::Plain, cx).on_click(cx.listener(|this, _, window, cx| {
+            if this.steady("step") {
+                this.restart(window, cx);
+            }
+        }));
+        Some(setting("restart.service", "restart.service_what", again, cx).mt(u(12.)).border_b_0().border_t_1())
     }
 
     /// How things are, and the button for what comes next.

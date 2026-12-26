@@ -8,7 +8,7 @@ use gpui::{Context, SharedString, Window};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
 use weavr_client::{GoingOnView, Request, Response, SessionView};
-use weavr_types::{PaneId, SessionId, Stage, Tab};
+use weavr_types::{Layout, PaneId, SessionId, Stage, Tab};
 
 use super::going_on::{GOES_ON, STARTS_AGAIN};
 use super::keyboard::{Held, Offer};
@@ -130,6 +130,47 @@ impl Shell {
 
     pub fn close_pane_at(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         self.close(spot, Part::Pane, window, cx);
+    }
+
+    /// The button in the row of one that ended. Its pane goes, and with it a tab that has no other;
+    /// also in a workspace that is not open.
+    pub fn close_ended(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder_of_ended(id).filter(|_| self.spot_of(id).is_none()) else {
+            return self.close_pane_of(id, window, cx);
+        };
+        // Whether its conversation can go on is known only from the list of its workspace.
+        let known = self.known.get(id).is_some_and(|s| s.continues.is_some());
+        if known || self.look.contract < STARTS_AGAIN {
+            return self.close_ended_elsewhere(id, window, cx);
+        }
+        let (id, before) = (id.to_owned(), (self.typed(), self.opened));
+        self.learn_ended_in(folder, window, cx, move |this, window, cx| {
+            // The person went there, or types or is at something else: no question opens over that.
+            let asks = this.goes_on(&id).is_some();
+            if this.spot_of(&id).is_none() && (!asks || before == (this.typed(), this.opened)) {
+                this.close_ended_elsewhere(&id, window, cx);
+            }
+        });
+    }
+
+    fn close_ended_elsewhere(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let place = |(project, layout): (&String, &Layout)| Some((project.clone(), panes::tab_of(layout, id)?.1));
+        let Some((project, pane)) = self.other_layouts().find_map(place) else { return };
+        let spot = Spot { project, panes: vec![pane] };
+        if self.goes_on(id).is_none() {
+            return self.close_elsewhere(&spot, window, cx);
+        }
+        let (names, lines) = (self.names_of(&[id.to_owned()]), vec![t(cx, "close.what")]);
+        let leaving = Leaving { spot, part: Part::Pane, names, lines, running: Vec::new() };
+        self.open_overlay(Overlay::Close(Box::new(leaving)), window, cx);
+    }
+
+    /// One that ended, in a workspace that is not open.
+    fn close_elsewhere(&mut self, spot: &Spot, window: &mut Window, cx: &mut Context<Self>) {
+        let at = |pane| panes::terminal_at(self.layout_of(&spot.project)?, pane);
+        let Some(id) = spot.pane().and_then(at).filter(|id| self.has_ended(id)) else { return };
+        self.remember_closed(&spot.project, &id);
+        self.take_from_others(&id, window, cx);
     }
 
     pub fn close_tab_of(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,6 +309,9 @@ impl Shell {
             return;
         }
         let inside = self.inside(spot, part);
+        for id in inside.iter().filter(|id| self.has_ended(id)).cloned().collect::<Vec<_>>() {
+            self.remember_closed(&spot.project, &id);
+        }
         let running = Some(self.names_of(&self.running_in(spot, part))).filter(|names| !names.is_empty());
         self.take_away(spot, part);
         let view = inside.into_iter().next().filter(|_| part == Part::Pane);
@@ -277,6 +321,9 @@ impl Shell {
     /// Ends all of it after the question; only what that was about.
     pub fn end_and_close(&mut self, leaving: &Leaving, window: &mut Window, cx: &mut Context<Self>) {
         let Leaving { spot, part, running, .. } = leaving;
+        if running.is_empty() && self.open.as_ref().is_none_or(|open| open.key != spot.project) {
+            return self.close_elsewhere(spot, window, cx);
+        }
         if self.running_in(spot, *part) != *running {
             return self.close(spot.clone(), *part, window, cx);
         }

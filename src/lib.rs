@@ -1,11 +1,13 @@
 //! Weavr's desktop app. `link` speaks with the local service, `ui` draws; what can be decided
 //! without either is in `weavr-app-model`.
+pub mod clock;
 pub mod door;
 pub mod find;
 pub mod folders;
 pub mod last_screen;
 pub mod link;
 pub mod links;
+pub mod mods;
 pub mod program;
 pub mod shares;
 pub mod skill;

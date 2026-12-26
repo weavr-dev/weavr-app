@@ -17,6 +17,7 @@ use crate::program::{BUILD, notices_file};
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
+    (Page::Mods, "settings.mods"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Team, "settings.team"),
@@ -90,6 +91,7 @@ impl Shell {
         let body = match page {
             Page::Look => self.draw_look(cx),
             Page::Terminals => self.draw_terminals(cx),
+            Page::Mods => self.draw_mods(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
             Page::Team => self.draw_team(cx),
@@ -213,7 +215,7 @@ impl Shell {
         }));
         page = page.child(div().mt(u(12.)).flex().child(pair));
         page.children(self.code_shown().map(|code| {
-            let code = div().font(mono_font(true, false)).text_size(u(20.)).line_height(u(28.)).child(code);
+            let code = div().font(mono_font(true, false, cx)).text_size(u(20.)).line_height(u(28.)).child(code);
             div()
                 .mt(u(12.))
                 .p(u(14.))
@@ -287,9 +289,15 @@ impl Shell {
 }
 
 pub fn setting(label: &str, hint: &str, control: impl IntoElement, cx: &gpui::App) -> Div {
+    let hint = if hint.is_empty() { SharedString::default() } else { t(cx, hint) };
+    setting_said(t(cx, label), hint, control, cx)
+}
+
+/// The same with words that are not in the catalog.
+pub fn setting_said(label: SharedString, hint: SharedString, control: impl IntoElement, cx: &gpui::App) -> Div {
     // With large text in a small window the control goes below its words.
-    let words = div().flex_1().min_w(u(130.)).child(wrap(t(cx, label)).line_height(u(18.)));
-    let words = if hint.is_empty() { words } else { words.child(small(cx).child(read(wrap(t(cx, hint)), t(cx, hint)))) };
+    let words = div().flex_1().min_w(u(130.)).child(wrap(label).line_height(u(18.)));
+    let words = if hint.is_empty() { words } else { words.child(small(cx).child(read(wrap(hint.clone()), hint))) };
     div()
         .py(u(10.))
         .border_b_1()
@@ -306,11 +314,11 @@ pub fn note(text: SharedString, cx: &gpui::App) -> Stateful<Div> {
     read(wrap(text.clone()), text).py(u(8.)).line_height(u(18.)).text_color(c(theme(cx).muted))
 }
 
-pub fn switch(id: &'static str, on: bool, name: SharedString, cx: &gpui::App) -> Stateful<Div> {
-    let t_ = theme(cx);
+pub fn switch(id: impl Into<gpui::ElementId>, on: bool, name: SharedString, cx: &gpui::App) -> Stateful<Div> {
+    let (t_, id) = (theme(cx), id.into());
     let picture = svg().path(if on { "switch-on" } else { "switch-off" }).w(u(34.)).h(u(18.));
     let switch = div()
-        .id(id)
+        .id(id.clone())
         .debug_selector(|| format!("switch {name}"))
         .role(Role::Switch)
         .aria_label(name)
@@ -327,5 +335,5 @@ pub fn switch(id: &'static str, on: bool, name: SharedString, cx: &gpui::App) ->
         .cursor_pointer()
         .child(small(cx).flex_none().child(wrap(t(cx, if on { "switch.on" } else { "switch.off" }))))
         .child(picture.text_color(c(if on { t_.accent } else { t_.border })));
-    stop(switch, id.into(), cx)
+    stop(switch, id, cx)
 }

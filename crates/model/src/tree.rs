@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use weavr_types::workspace_key;
+use weavr_types::{Child, workspace_key};
 
 use crate::team::Theirs;
 use crate::watch::Mark;
@@ -39,8 +39,8 @@ pub struct Terminal {
     pub agent_name: Option<String>,
     pub mark: Option<Mark>,
     pub since: Option<i64>,
-    /// What its agent still runs, by name where that is known.
-    pub children: Vec<Option<String>>,
+    /// What its agent still runs.
+    pub children: Vec<Child>,
     /// Teammates may reach it now.
     pub shared: bool,
     /// The number of its tab, from 0, in the open project.
@@ -84,11 +84,23 @@ pub struct Ended {
     pub tab: Option<usize>,
     pub place: Option<usize>,
     pub started_ms: i64,
+    /// When it ended, as the service wrote it down; `None`: it does not say.
+    pub ended_ms: Option<i64>,
     /// It ended with the service, not by itself.
     pub left: bool,
     /// With what code its program ended, if that is known.
     pub code: Option<i32>,
     pub pinned_from: Option<String>,
+}
+
+/// One piece of what an agent runs in the background.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Background {
+    /// Where that agent is, which one it is, and how far that terminal stands to the right.
+    pub terminal: String,
+    pub agent: Option<String>,
+    pub depth: usize,
+    pub child: Child,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,10 +114,7 @@ pub enum Row {
     },
     Terminal(Terminal),
     Ended(Ended),
-    Child {
-        terminal: String,
-        name: Option<String>,
-    },
+    Child(Background),
     /// The heading over what teammates share.
     TeamShares {
         count: usize,
@@ -123,7 +132,9 @@ impl Row {
             Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => id.clone(),
             Row::TeamShares { .. } => "team shares".to_owned(),
             Row::Theirs(share) => format!("theirs {}", share.id),
-            Row::Child { terminal, name } => format!("{terminal} {}", name.as_deref().unwrap_or_default()),
+            Row::Child(Background { terminal, child, .. }) => {
+                format!("{terminal} {}", child.id.as_ref().or(child.name.as_ref()).map_or("", String::as_str))
+            }
         }
     }
 }
@@ -175,7 +186,7 @@ pub fn rows(
                 }
                 One::Runs(t) => {
                     out.push(Row::Terminal(Terminal { depth, ..t.clone() }));
-                    out.extend(children(t));
+                    out.extend(children(t, depth));
                 }
                 One::Ended(t) if !folded => out.push(Row::Ended(Ended { depth, ..t.clone() })),
                 One::Ended(_) => {}
@@ -244,7 +255,7 @@ fn pinned_rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], pi
     for id in pinned {
         if let Some(t) = terminals.iter().find(|t| t.id == *id) {
             out.push(Row::Terminal(Terminal { pinned_from: name_of(&t.project), ..t.clone() }));
-            out.extend(children(t));
+            out.extend(children(t, 0));
         } else if let Some(t) = ended.iter().find(|t| t.id == *id) {
             out.push(Row::Ended(Ended { pinned_from: name_of(&t.project), ..t.clone() }));
         }
@@ -255,8 +266,9 @@ fn pinned_rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], pi
     out
 }
 
-fn children(t: &Terminal) -> impl Iterator<Item = Row> {
-    t.children.iter().map(|name| Row::Child { terminal: t.id.clone(), name: name.clone() })
+fn children(t: &Terminal, depth: usize) -> impl Iterator<Item = Row> {
+    let row = move |child: &Child| Background { terminal: t.id.clone(), agent: t.agent.clone(), depth, child: child.clone() };
+    t.children.iter().map(row).map(Row::Child)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

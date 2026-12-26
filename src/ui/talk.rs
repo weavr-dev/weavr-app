@@ -1,0 +1,474 @@
+//! Messages between people of a team: what is known of them, sending, and giving one to an
+//! agent (`conversation-4`). The service keeps the messages; nothing goes to an agent before
+//! its owner presses.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui::{Context, Entity, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
+use weavr_app_model::settings::Settings;
+use weavr_app_model::talk::{
+    Given, LONGEST, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
+};
+use weavr_client::Request;
+
+use super::field::{Field, FieldEvent};
+use super::overlay::Overlay;
+use super::shell::{Shell, in_front};
+use super::style::{t, tf};
+use super::unsent::write_whole;
+use super::writing::Writing;
+
+/// The panel at the right.
+#[derive(Default)]
+pub struct TeamPanel {
+    /// The room that is open; `None`: the list of them.
+    pub room: Option<String>,
+    /// The message whose actions are shown, and whether all terminals are among them.
+    pub chosen: Option<String>,
+    pub all_terminals: bool,
+    /// The team commands, instead of the messages.
+    pub commands: Option<CommandForm>,
+    pub writing: Writing,
+}
+
+/// A command that is made or changed.
+pub struct CommandForm {
+    /// The one that is changed.
+    pub old: Option<String>,
+    pub name: Entity<Field>,
+    pub skill: Entity<Field>,
+    pub to: Option<Place>,
+    pub wrong: Option<SharedString>,
+}
+
+#[derive(Default)]
+pub struct Talks {
+    pub messages: Vec<Message>,
+    revision: Option<u64>,
+    /// What was begun in each room.
+    pub begun: HashMap<String, Entity<Field>>,
+    pub given: Given,
+    pub scroll: ScrollHandle,
+    pub rooms_scroll: ScrollHandle,
+    /// The people of other teams than the one that is worked with, by team.
+    pub people: HashMap<String, Vec<Person>>,
+}
+
+/// The file of what was given to agents, beside that of the settings.
+pub fn given_file(settings: &Path) -> PathBuf {
+    let name = settings.file_stem().unwrap_or_default().to_string_lossy();
+    settings.with_file_name(format!("{name}-given.json"))
+}
+
+impl Talks {
+    pub fn beside(settings: &Path) -> Talks {
+        let given = std::fs::read_to_string(given_file(settings));
+        Talks { given: given.map(|text| Given::read(&text)).unwrap_or_default(), ..Talks::default() }
+    }
+}
+
+/// Whether messages can be sent now, and if not, the text that says why.
+pub enum Carried {
+    Yes,
+    No(&'static str),
+}
+
+impl Shell {
+    /// Where the instructions are kept that were written here.
+    pub fn skills_folder(&self) -> Option<PathBuf> {
+        self.settings_file.parent().map(|folder| folder.join("team-commands"))
+    }
+
+    fn save_given(&self) {
+        let _ = write_whole(&given_file(&self.settings_file), &self.talks.given.write());
+    }
+
+    pub fn me(&self) -> Option<(&str, &str)> {
+        self.look.account.as_ref().map(|a| (a.account_id.as_str(), a.login.as_str()))
+    }
+
+    pub fn rooms(&self) -> Vec<Room> {
+        let Some((me, _)) = self.me() else { return Vec::new() };
+        let active = self.desk.team().map(|t| t.id.as_str()).unwrap_or_default();
+        rooms(self.desk.teams(), active, self.desk.people(), me, &self.talks.messages)
+    }
+
+    pub fn unread_messages(&self) -> usize {
+        self.talks.messages.iter().filter(|m| m.unread).count()
+    }
+
+    pub fn carried(&self) -> Carried {
+        match (&self.look.talk, &self.look.link) {
+            (None, _) => Carried::No("talk.older_service"),
+            (Some(talk), _) if talk.carried == Some(false) => Carried::No("talk.older_server"),
+            (_, Some(weavr_client::LinkState::Connected { .. })) => Carried::Yes,
+            _ => Carried::No("talk.not_linked"),
+        }
+    }
+
+    // ---- what comes in ----
+
+    pub fn on_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(talk) = self.look.talk.as_ref().filter(|_| self.logged_in()) else {
+            (self.talks.messages, self.talks.revision) = (Vec::new(), None);
+            self.talks.people.clear();
+            return;
+        };
+        if self.talks.revision == Some(talk.revision) {
+            return;
+        }
+        let new = messages(talk.messages.as_deref().unwrap_or_default());
+        let first = self.talks.revision.replace(talk.revision).is_none();
+        if first {
+            // Their rooms have names only then.
+            self.load_team(window, cx);
+        }
+        let before = std::mem::replace(&mut self.talks.messages, new);
+        let news = |m: &&Message| m.unread && !before.iter().any(|b| b.id == m.id);
+        let news: Vec<Message> = self.talks.messages.iter().filter(news).cloned().collect();
+        self.read_room(window, cx);
+        // What came before the window did is only marked.
+        for m in news.into_iter().filter(|_| !first) {
+            if in_front(window) && self.open_room() == Some(m.room.as_str()) {
+                self.talks.scroll.scroll_to_bottom();
+                continue;
+            }
+            self.tell_message(&m, window, cx);
+        }
+        if first || self.talks.messages.last().is_some_and(|m| m.mine) {
+            self.talks.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// Who, never what (WR-UI-09).
+    fn tell_message(&mut self, m: &Message, window: &mut Window, cx: &mut Context<Self>) {
+        let team = self.desk.teams().iter().find(|t| t.id == m.team).map(|t| t.name.clone()).unwrap_or_default();
+        let key = if m.to_all() { "told.wrote_team" } else { "told.wrote" };
+        let text = tf(cx, key, &[("who", &m.login), ("team", &team)]);
+        if in_front(window) {
+            // The card says it already.
+            if self.settings.messages && self.called_card().is_none_or(|(called, _)| called.id != m.id) {
+                self.say(text, Some(m.id.clone()), false, cx);
+            }
+        } else if self.settings.tell_questions {
+            self.notify_windows(&m.id, text, window, cx);
+        }
+    }
+
+    pub fn open_room(&self) -> Option<&str> {
+        match &self.overlay {
+            Some(Overlay::Team(panel)) if panel.commands.is_none() => panel.room.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// What is in front of a person is read.
+    pub fn read_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(room) = self.open_room().map(str::to_owned).filter(|_| in_front(window)) else { return };
+        let unread = self.talks.messages.iter_mut().filter(|m| m.room == room && m.unread);
+        if unread.map(|m| m.unread = false).count() > 0 {
+            self.try_ask(Request::TalkRead { room }, window, cx, |_, _, _, _| {});
+        }
+    }
+
+    // ---- the panel ----
+
+    pub fn open_team(&mut self, room: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.logged_in() {
+            return self.open_settings_page(super::overlay::Page::Team, window, cx);
+        }
+        let unread = || self.talks.messages.iter().rev().find(|m| m.unread).map(|m| m.room.clone());
+        let room = room.or_else(unread).or_else(|| self.desk.team().map(|t| t.id.clone()));
+        self.load_team(window, cx);
+        self.show_room(room, window, cx);
+    }
+
+    /// From a notification or a message to where it stands.
+    pub fn open_if_message(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let room = self.talks.messages.iter().find(|m| m.id == id).map(|m| m.room.clone());
+        let is = room.is_some();
+        if is {
+            self.open_team(room, window, cx);
+        }
+        is
+    }
+
+    pub fn show_room(&mut self, room: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_overlay(Overlay::Team(TeamPanel { room: room.clone(), ..TeamPanel::default() }), window, cx);
+        self.talks.scroll.scroll_to_bottom();
+        self.read_room(window, cx);
+        if let Some(team) = self.rooms().into_iter().find(|r| Some(&r.id) == room.as_ref()).map(|r| r.team) {
+            self.know_people_of(&team, window, cx);
+        }
+        if let Some(room) = room.filter(|_| matches!(self.carried(), Carried::Yes)) {
+            let field = self.message_field(&room, cx);
+            window.focus(&field.read(cx).focus.clone(), cx);
+        }
+    }
+
+    pub fn team_panel(&mut self) -> Option<&mut TeamPanel> {
+        match &mut self.overlay {
+            Some(Overlay::Team(panel)) => Some(panel),
+            _ => None,
+        }
+    }
+
+    pub fn message_field(&mut self, room: &str, cx: &mut Context<Self>) -> Entity<Field> {
+        if let Some(field) = self.talks.begun.get(room) {
+            return field.clone();
+        }
+        let begun = self.unsent.messages.get(room).cloned().unwrap_or_default();
+        let field = cx.new(|cx| Field::of_rows(t(cx, "talk.label"), t(cx, "talk.hint"), &begun, cx));
+        self.hear_unsent(&field, cx);
+        cx.subscribe(&field, |this, field, _: &FieldEvent, cx| this.on_written(&field, cx)).detach();
+        self.talks.begun.insert(room.to_owned(), field.clone());
+        field
+    }
+
+    pub fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_room().map(str::to_owned) else { return };
+        let Some(room) = self.rooms().into_iter().find(|r| r.id == id) else { return };
+        let Some(field) = self.talks.begun.get(&id).cloned() else { return };
+        let text = field.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if text.len() > LONGEST {
+            return self.say(t(cx, "refused.message_long"), None, true, cx);
+        }
+        // Enter again does not send it twice, and a refusal brings it back.
+        field.update(cx, |field, cx| field.set("", cx));
+        let request = Request::TalkSend { team: room.team, to: (!room.to_all).then_some(room.id), text: text.clone() };
+        self.try_ask(request, window, cx, move |this, reply, _, cx| {
+            if let Err(code) = reply {
+                if field.read(cx).text().is_empty() {
+                    field.update(cx, |field, cx| field.set(&text, cx));
+                }
+                this.say_refusal(&code, cx);
+            }
+        });
+    }
+
+    /// Enter, while the keyboard is in one of the panel's fields. With Shift it begins a row, which
+    /// is the field's to do, and a key that stays down sends nothing.
+    pub fn team_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Overlay::Team(panel)) = &self.overlay else { return false };
+        if ev.keystroke.key != "enter" || ev.keystroke.modifiers.shift {
+            return false;
+        }
+        if ev.is_held {
+            return true;
+        }
+        if let Some(form) = &panel.commands {
+            let fields = [&form.name, &form.skill];
+            let typed = fields.iter().any(|field| field.read(cx).focus.is_focused(window));
+            if typed {
+                self.save_command(window, cx);
+            }
+            return typed;
+        }
+        let Some(field) = self.writes_in(window, cx) else { return false };
+        // What an input method is still making is not written yet.
+        if !field.read(cx).is_marked() {
+            self.send_message(window, cx);
+        }
+        true
+    }
+
+    // ---- to an agent ----
+
+    /// The command a message calls here, unless it was given away or put aside.
+    pub fn called_by(&self, m: &Message) -> Option<&TeamCommand> {
+        let (_, me) = self.me()?;
+        let done = self.talks.given.terminal(&m.id).is_some() || self.talks.given.is_aside(&m.id) || self.waits_for_agent(&m.id);
+        called(m, me, &self.settings.commands).filter(|_| !done)
+    }
+
+    /// The newest unread message with a command, for the card over the terminals.
+    pub fn called_card(&self) -> Option<(&Message, &TeamCommand)> {
+        let unread = self.talks.messages.iter().rev().filter(|m| m.unread);
+        unread.filter_map(|m| Some((m, self.called_by(m)?))).next()
+    }
+
+    /// The terminal in front, if an agent is open in it.
+    pub fn agent_in_front(&self) -> Option<String> {
+        self.current().filter(|id| self.has_agent(id))
+    }
+
+    fn has_agent(&self, id: &str) -> bool {
+        self.terminal(id).is_some_and(|t| t.agent.is_some())
+    }
+
+    /// Terminals with an agent, the one in front first.
+    pub fn with_agents(&self) -> Vec<String> {
+        let front = self.agent_in_front();
+        let mut all: Vec<String> = self.terminals.iter().filter(|t| t.agent.is_some()).map(|t| t.id.clone()).collect();
+        all.sort_by_key(|id| Some(id) != front.as_ref());
+        all
+    }
+
+    pub fn place_of(&self, id: &str) -> Option<Place> {
+        self.terminal(id).map(|t| Place { project: t.project.clone(), name: t.name.clone() })
+    }
+
+    /// Where a command goes now, or the text that says why nowhere.
+    pub fn target_of(&self, command: &TeamCommand) -> Result<String, &'static str> {
+        let Some(to) = &command.to else { return self.agent_in_front().ok_or("talk.none_in_front") };
+        let there = self.terminals.iter().find(|t| t.project == to.project && t.name == to.name);
+        let there = there.ok_or("talk.not_open")?;
+        there.agent.as_ref().map(|_| there.id.clone()).ok_or("talk.no_agent_there")
+    }
+
+    /// The one line an agent gets: Weavr's words, and the message only between quotation marks.
+    pub fn line_of(&self, m: &Message, command: Option<&TeamCommand>, cx: &gpui::App) -> SharedString {
+        let text = quoted(&m.text);
+        let who = quoted(&m.login);
+        match command {
+            Some(command) => {
+                let file = command.skill.display().to_string();
+                tf(cx, "talk.line_skill", &[("who", &who), ("command", &command.name), ("file", &file), ("text", &text)])
+            }
+            None => tf(cx, "talk.line", &[("who", &who), ("text", &text)]),
+        }
+    }
+
+    pub fn waits_for_agent(&self, message: &str) -> bool {
+        self.mods.lines.iter().any(|line| line.message.as_deref() == Some(message))
+    }
+
+    /// The person gave this message to the agent in `terminal`.
+    pub fn give_message(&mut self, id: &str, terminal: &str, with_command: bool, cx: &mut Context<Self>) {
+        let Some(m) = self.talks.messages.iter().find(|m| m.id == id).cloned() else { return };
+        if self.waits_for_agent(id) || !self.has_agent(terminal) {
+            return;
+        }
+        let command = self.called_by(&m).filter(|_| with_command).cloned();
+        if let Some(command) = &command
+            && !command.skill.is_file()
+        {
+            return self.say(tf(cx, "talk.no_file", &[("command", &command.name)]), None, true, cx);
+        }
+        let line = self.line_of(&m, command.as_ref(), cx).to_string();
+        self.mods.give(id, terminal, line);
+        if let Some(panel) = self.team_panel() {
+            (panel.chosen, panel.all_terminals) = (None, false);
+        }
+        self.type_lines(cx);
+        cx.notify();
+    }
+
+    pub fn take_message_back(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.mods.lines.retain(|line| line.message.as_deref() != Some(id));
+        cx.notify();
+    }
+
+    pub fn put_message_aside(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.talks.given.put_aside(id);
+        self.save_given();
+        cx.notify();
+    }
+
+    /// What came of a message that was given to an agent.
+    pub fn on_given(&mut self, id: &str, terminal: &str, went: bool, cx: &mut Context<Self>) {
+        let name = self.full_name(terminal).unwrap_or_default();
+        if went {
+            self.talks.given.went(id, &name);
+            self.save_given();
+            self.say(tf(cx, "talk.went", &[("terminal", &name)]), Some(terminal.to_owned()), false, cx);
+        } else {
+            self.say(tf(cx, "talk.went_not", &[("terminal", &name)]), Some(id.to_owned()), true, cx);
+        }
+    }
+
+    // ---- the commands ----
+
+    pub fn open_command(&mut self, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let old = name.and_then(|name| self.settings.commands.iter().find(|c| c.name == name)).cloned();
+        let (typed, file) = old.as_ref().map(|c| (c.name.clone(), c.skill.display().to_string())).unwrap_or_default();
+        let name = cx.new(|cx| Field::new(t(cx, "talk.command_name"), "review".into(), &typed, false, cx));
+        let skill = cx.new(|cx| Field::new(t(cx, "talk.command_file"), t(cx, "talk.command_file_hint"), &file, false, cx));
+        let focus = name.read(cx).focus.clone();
+        let form =
+            CommandForm { old: old.as_ref().map(|c| c.name.clone()), name, skill, to: old.and_then(|c| c.to), wrong: None };
+        let room = self.team_panel().and_then(|panel| panel.room.clone());
+        let panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
+        self.open_overlay(Overlay::Team(panel), window, cx);
+        window.focus(&focus, cx);
+    }
+
+    pub fn save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.skills_folder();
+        let Some(Overlay::Team(TeamPanel { commands: Some(form), .. })) = &self.overlay else { return };
+        let (old, to) = (form.old.clone(), form.to.clone());
+        let file = form.skill.read(cx).text().trim().trim_matches('"').to_owned();
+        let name = command_name(form.name.read(cx).text());
+        let taken = |name: &String| {
+            let same = |c: &&TeamCommand| c.name.eq_ignore_ascii_case(name) && Some(&c.name) != old.as_ref();
+            self.settings.commands.iter().any(|c| same(&c))
+        };
+        let made = match (name, file.is_empty()) {
+            (None, _) => Err("talk.wrong_name"),
+            (Some(name), _) if taken(&name) => Err("talk.name_taken"),
+            (Some(name), true) => write_template(folder, &name, cx).map(|file| (name, file, true)),
+            (Some(name), false) => {
+                let file = PathBuf::from(file);
+                let there = file.is_absolute() && file.is_file() && is_text(&file);
+                if there { Ok((name, file, false)) } else { Err("talk.wrong_file") }
+            }
+        };
+        let (name, skill, new) = match made {
+            Ok(made) => made,
+            Err(why) => {
+                let why = t(cx, why);
+                if let Some(TeamPanel { commands: Some(form), .. }) = self.team_panel() {
+                    form.wrong = Some(why);
+                }
+                return cx.notify();
+            }
+        };
+        let command = TeamCommand { name, skill: skill.clone(), to };
+        self.change_commands(window, cx, |s| {
+            s.commands.retain(|c| Some(&c.name) != old.as_ref());
+            s.commands.push(command);
+            s.commands.sort_by_key(|c| c.name.to_lowercase());
+        });
+        if new {
+            self.open_skill(&skill, cx);
+        }
+        self.open_command(None, window, cx);
+    }
+
+    fn change_commands(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        self.set(window, cx, change);
+    }
+
+    pub fn forget_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Its file may be used elsewhere, and may be work: it stays.
+        self.change_commands(window, cx, |s| s.commands.retain(|c| c.name != name));
+        self.open_command(None, window, cx);
+    }
+
+    /// Opens the instructions in the program that this computer uses for such files.
+    pub fn open_skill(&mut self, file: &Path, cx: &mut Context<Self>) {
+        self.say(tf(cx, "talk.file_is", &[("file", &file.display().to_string())]), None, false, cx);
+        cx.open_with_system(file);
+    }
+}
+
+/// Only such a file is opened with the program of this computer: another kind could start.
+fn is_text(file: &Path) -> bool {
+    let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase());
+    ending.is_some_and(|e| matches!(e.as_str(), "md" | "txt"))
+}
+
+/// A file to begin with. One that is there already is somebody's work and is used as it is.
+fn write_template(folder: Option<PathBuf>, name: &str, cx: &gpui::App) -> Result<PathBuf, &'static str> {
+    let folder = folder.ok_or("talk.not_written")?;
+    let file = weavr_app_model::talk::skill_file(&folder, name);
+    if !file.is_file() {
+        let text = tf(cx, "talk.template", &[("command", name)]);
+        write_whole(&file, &text).map_err(|_| "talk.not_written")?;
+    }
+    Ok(file)
+}

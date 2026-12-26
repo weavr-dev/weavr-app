@@ -1,5 +1,6 @@
 //! A made-up service behind a window, for the tests of the window.
 #![allow(dead_code)]
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
@@ -10,10 +11,10 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn,
-    WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, TalkList, TalkState,
+    TalkView, UpdateView, WentOn, WorkspaceView,
 };
-use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
+use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
 pub struct Leftover(PathBuf);
@@ -22,6 +23,7 @@ impl Drop for Leftover {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
         let _ = std::fs::remove_file(weavr_app::ui::unsent::file_beside(&self.0));
+        let _ = std::fs::remove_file(weavr_app::ui::talk::given_file(&self.0));
     }
 }
 
@@ -59,6 +61,8 @@ pub struct Fake {
     pub sent: Vec<serde_json::Value>,
     /// What it knows of newer versions.
     pub newer: UpdateView,
+    /// The background work it can tell about, by its id.
+    pub works: HashMap<String, Work>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -102,6 +106,7 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         left: false,
         started_by: None,
         home: None,
+        ended_at_ms: None,
     }
 }
 
@@ -195,13 +200,15 @@ impl Fake {
                 },
             },
             Request::TeamMembers { .. } => {
-                let member = |login: &str, role: &str| json!({"login": login, "role": role});
+                let account = |login: &str| if login == "Can" { "acc_1".to_owned() } else { format!("acc_{login}") };
+                let member = |login: &str, role: &str| json!({"login": login, "role": role, "account_id": account(login)});
                 let others = self.members.iter().map(|login| member(login, "member"));
                 Response::Json { value: std::iter::once(member("Can", "owner")).chain(others).collect() }
             }
             Request::TeamInvite { .. } => {
                 Response::TeamInvited { invite: json!({}), link: "https://weavr.example/join/abc".into() }
             }
+            Request::TalkSend { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
             Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::Conversation { request_id } => {
@@ -225,6 +232,10 @@ impl Fake {
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
                 Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::Work { id } => match self.works.get(id) {
+                Some(work) => Response::Work { work: work.clone() },
+                None => Response::NotFound,
+            },
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
@@ -294,6 +305,25 @@ impl Fake {
             device_name: text("desk"),
             team: None,
         });
+    }
+
+    /// What teammates wrote and Can has not read, the oldest first: the writer, whether to all, the text.
+    pub fn wrote(&mut self, messages: &[(&str, bool, &str)]) {
+        let one = |(n, (login, to_all, text)): (usize, &(&str, bool, &str))| TalkView {
+            id: format!("msg_{n}"),
+            team: "team_1".into(),
+            room: if *to_all { "team_1".into() } else { format!("acc_{login}") },
+            login: (*login).into(),
+            mine: false,
+            text: (*text).into(),
+            at_ms: now_ms() - 60_000,
+            unread: true,
+            state: TalkState::Sent,
+            waits_for: Vec::new(),
+        };
+        let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
+        let messages = Some(messages.iter().enumerate().map(one).collect());
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages });
     }
 
     /// Answers until nothing is asked any more.
@@ -449,6 +479,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         shared: json!([]),
         sent: Vec::new(),
         newer: UpdateView::default(),
+        works: HashMap::new(),
     };
     (fake, shell, cx)
 }

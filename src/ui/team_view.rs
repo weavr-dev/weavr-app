@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
 use weavr_client::{LinkState, Request, Response};
@@ -34,6 +35,8 @@ pub struct Desk {
     teams: Vec<Team>,
     active: Option<String>,
     members: Vec<(String, &'static str)>,
+    /// The same people, as messages know them.
+    people: Vec<Person>,
     /// The team they are in.
     members_of: Option<String>,
     /// What teammates share with this person; `None` until it was asked.
@@ -60,6 +63,19 @@ impl Desk {
     pub fn team(&self) -> Option<&Team> {
         let active = self.teams.iter().find(|t| Some(&t.id) == self.active.as_ref());
         active.or_else(|| self.teams.first().filter(|_| self.teams.len() == 1))
+    }
+
+    pub fn teams(&self) -> &[Team] {
+        &self.teams
+    }
+
+    /// The team whose people are known.
+    pub fn members_of(&self) -> Option<&str> {
+        self.members_of.as_deref()
+    }
+
+    pub fn people(&self) -> &[Person] {
+        &self.people
     }
 
     /// What gives the buttons of the page their places.
@@ -121,7 +137,10 @@ impl Shell {
             };
             this.try_ask(Request::TeamMembers { team: team.clone() }, window, cx, |this, reply, window, cx| {
                 match reply {
-                    Ok(Response::Json { value }) => this.on_members(team, members(&value), cx),
+                    Ok(Response::Json { value }) => {
+                        this.desk.people = people(&value);
+                        this.on_members(team, members(&value), cx);
+                    }
                     Ok(_) => {}
                     Err(code) => return this.team_trouble(&code, cx),
                 }
@@ -140,7 +159,7 @@ impl Shell {
 
     /// Who is in the team, while somebody looks at it or a link waits to be used.
     pub fn look_at_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team)));
+        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team) | Overlay::Team(_)));
         let wanted = self.logged_in() && (looks || self.desk.invite.is_some()) && !self.desk.loading;
         let Some(team) = self.desk.team().map(|t| t.id.clone()).filter(|_| wanted) else { return };
         if std::mem::replace(&mut self.desk.asking_members, true) {
@@ -156,6 +175,7 @@ impl Shell {
                 if let Ok(Ok(Response::Json { value })) = reply
                     && same
                 {
+                    this.desk.people = people(&value);
                     this.on_members(team, members(&value), cx);
                     this.desk.seen_ms = Some(now_ms());
                 }
@@ -357,7 +377,7 @@ impl Shell {
 
     fn draw_login(&self, login: &Login, cx: &mut Context<Self>) -> Div {
         let what = tf(cx, "team.code_what", &[("address", &login.address)]);
-        let code = div().font(mono_font(true, false)).text_size(u(26.)).line_height(u(36.)).child(login.code.clone());
+        let code = div().font(mono_font(true, false, cx)).text_size(u(26.)).line_height(u(36.)).child(login.code.clone());
         let open = self.act_button("open-page", "team.open_page", Kind::Main, cx, |this, _, cx| this.open_address(cx));
         let copy = self.copy_button("copy-code", "team.copy_code", login.code.clone(), cx);
         let stop = self.act_button("stop", "team.stop", Kind::Plain, cx, |this, _, cx| this.stop_waiting(cx));

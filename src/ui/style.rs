@@ -29,13 +29,17 @@ pub struct Style {
     pub text_size: u8,
     /// Windows' text size, 1 as drawn.
     pub scale: f32,
+    /// The font of terminals and the panes' corners, as the chosen design says.
+    pub font: SharedString,
+    pub radius: f32,
 }
 
 impl Global for Style {}
 
 impl Style {
     pub fn new(dark: bool, lang: Lang, text_size: u8) -> Style {
-        Style { theme: if dark { theme::DARK } else { theme::LIGHT }, texts: Rc::new(Texts::new(lang)), text_size, scale: 1. }
+        let theme = if dark { theme::DARK } else { theme::LIGHT };
+        Style { theme, texts: Rc::new(Texts::new(lang)), text_size, scale: 1., font: MONO.into(), radius: 0. }
     }
 }
 
@@ -72,13 +76,13 @@ pub fn ui_font(weight: FontWeight) -> Font {
     }
 }
 
-pub fn mono_font(bold: bool, italic: bool) -> Font {
+pub fn mono_font(bold: bool, italic: bool, cx: &App) -> Font {
     Font {
-        family: MONO.into(),
+        family: cx.global::<Style>().font.clone(),
         // Joined signs would break the grid.
         features: FontFeatures::disable_ligatures(),
         // Named before the system's own choice, which draws a check mark as a colour picture.
-        fallbacks: Some(FontFallbacks::from_fonts(vec![MONO_FALLBACK.into(), "Segoe UI Symbol".into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![MONO.into(), MONO_FALLBACK.into(), "Segoe UI Symbol".into()])),
         weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
         style: if italic { FontStyle::Italic } else { FontStyle::Normal },
     }
@@ -94,6 +98,7 @@ icons!(
     "sign-waiting",
     "sign-working",
     "sign-done",
+    "sign-failed",
     "sign-quiet",
     "sign-background",
     "bar-waiting",
@@ -129,7 +134,16 @@ icons!(
     "mark-b",
     "switch-on",
     "switch-off",
+    "at",
+    "slash",
+    "smile",
 );
+
+/// The icon a mod names, if it may use it.
+pub fn known_icon(name: &str) -> Option<&'static str> {
+    let may = weavr_app_model::parts::ICONS.contains(&name);
+    ICONS.iter().map(|(known, _)| *known).find(|known| may && *known == name)
+}
 
 /// The icons, which are part of the program.
 pub struct Assets;
