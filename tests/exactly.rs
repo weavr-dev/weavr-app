@@ -44,7 +44,7 @@ fn sharing(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestCont
     let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
     shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);
-    read_it();
+    read_it(cx);
     (fake, shell, cx)
 }
 
@@ -67,7 +67,7 @@ fn who_leaves_the_team_is_not_replaced_by_another(cx: &mut TestAppContext) {
     assert_eq!(granted(&fake), [] as [Option<String>; 0]);
     // Also when deniz is there again: a person chooses.
     members_are(&mut fake, &["elif", "deniz"], &shell, cx);
-    read_it();
+    read_it(cx);
     click(cx, "Share");
     fake.run(cx);
     assert_eq!(granted(&fake), [] as [Option<String>; 0]);
@@ -82,7 +82,7 @@ fn who_leaves_the_team_is_not_replaced_by_another(cx: &mut TestAppContext) {
 fn who_is_shown_stays_when_others_join(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = sharing(cx);
     members_are(&mut fake, &["arda", "elif", "deniz"], &shell, cx);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Share"));
     fake.run(cx);
     assert_eq!(granted(&fake), [Some("elif".into())]);
@@ -106,7 +106,7 @@ fn a_terminal_that_ended_is_not_shared(cx: &mut TestAppContext) {
     fake.look.sessions.remove(0);
     fake.show(cx);
     assert!(there(cx, "words This terminal has ended."));
-    read_it();
+    read_it(cx);
     click(cx, "Share");
     fake.run(cx);
     assert_eq!(granted(&fake), [] as [Option<String>; 0]);
@@ -123,7 +123,7 @@ fn asked(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContex
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     (fake, shell, cx)
 }
 
@@ -147,7 +147,7 @@ fn a_click_meant_for_yes_does_not_send_the_answer(cx: &mut TestAppContext) {
     assert!(click(cx, "Send the answer"), "it is there, and too new");
     fake.run(cx);
     assert_eq!(released(&fake), 0);
-    read_it();
+    read_it(cx);
     click_at(cx, yes);
     fake.run(cx);
     assert_eq!(released(&fake), 0, "nothing that sends is where Yes was, however late the click");
@@ -156,10 +156,21 @@ fn a_click_meant_for_yes_does_not_send_the_answer(cx: &mut TestAppContext) {
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
     assert_eq!(released(&fake), 0);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
     assert_eq!(released(&fake), 1);
+}
+
+/// The guard keeps the app's clock: a computer that is slow to click does not make a click right.
+#[gpui::test]
+fn a_slow_computer_does_not_make_the_answer_read(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = asked(cx);
+    draft(&mut fake, "In refunds.", cx);
+    std::thread::sleep(std::time::Duration::from_millis(550));
+    assert!(click(cx, "Send the answer"));
+    fake.run(cx);
+    assert_eq!(released(&fake), 0);
 }
 
 #[gpui::test]
@@ -171,7 +182,7 @@ fn nor_does_enter(cx: &mut TestAppContext) {
     }
     draft(&mut fake, "In refunds.", cx);
     press(cx, "enter");
-    read_it();
+    read_it(cx);
     press(cx, "enter");
     fake.run(cx);
     assert_eq!(released(&fake), 0);
@@ -185,7 +196,7 @@ fn the_card_waits_again_when_its_question_changes(cx: &mut TestAppContext) {
     fake.question(|_| {});
     fake.show(cx);
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     fake.question(|q| q["question"] = json!("May I delete the table?"));
     fake.show(cx);
     assert!(click(cx, "Yes"));
@@ -202,14 +213,14 @@ fn a_click_to_cut_browsers_off_does_not_let_them_in(cx: &mut TestAppContext) {
     });
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     fake.look.remote = Some(weavr_client::RemoteStatus::default());
     fake.show(cx);
     let at = place(cx, "switch Reach this computer from your own browser");
     click_at(cx, at);
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::RemoteSet { on: true })), 0);
-    read_it();
+    read_it(cx);
     click_at(cx, at);
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::RemoteSet { on: true })), 1);
@@ -223,7 +234,7 @@ fn a_question_before_an_end_is_not_answered_by_a_double_click(cx: &mut TestAppCo
     assert!(click(cx, "End the program"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "End the program"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 1);
@@ -251,7 +262,7 @@ fn three_shares(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, Point<Pixels>,
     // The last one drawn is found by its words; the rows are of one height.
     let (last, first) = (place(cx, "cut @arda · api"), place(cx, "cut @elif · api"));
     let at = place(cx, "button End it") - gpui::point(gpui::px(0.), last.y - first.y);
-    read_it();
+    read_it(cx);
     (fake, shell, at, cx)
 }
 
@@ -290,7 +301,7 @@ fn a_double_click_ends_one_share(cx: &mut TestAppContext) {
     click_at(cx, at);
     fake.run(cx);
     assert_eq!(revoked(&fake), ["grt_1"], "the next one has just come to this place");
-    read_it();
+    read_it(cx);
     click_at(cx, at);
     fake.run(cx);
     assert_eq!(revoked(&fake), ["grt_1", "grt_2"]);
@@ -315,7 +326,7 @@ fn a_list_that_changes_under_the_button_ends_nothing(cx: &mut TestAppContext) {
     let (mut fake, _, at, cx) = three_shares(cx);
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     first_is_gone(&mut fake, cx);
-    read_it();
+    read_it(cx);
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     fake.run(cx);
     assert_eq!(revoked(&fake), [] as [&str; 0]);
@@ -337,7 +348,7 @@ fn a_browser_is_forgotten_once_and_no_other_one(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
     let (last, first) = (place(cx, "cut browser 2"), place(cx, "cut browser 1"));
     let at = place(cx, "button Remove") - gpui::point(gpui::px(0.), last.y - first.y);
-    read_it();
+    read_it(cx);
     click_at(cx, at);
     click_at(cx, at);
     fake.look.remote.as_mut().unwrap().browsers.remove(0);
@@ -444,7 +455,7 @@ fn a_second_enter_does_not_send_what_was_begun(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(fake.count(asked), 0);
     // Nor does one that is held down, however long.
-    read_it();
+    read_it(cx);
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
     cx.simulate_event(gpui::KeyDownEvent { keystroke, is_held: true, prefer_character_input: false });
     fake.run(cx);

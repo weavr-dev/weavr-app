@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use gpui::BackgroundExecutor;
 use weavr_client::RemoteStatus;
 
 use super::overlay::{Overlay, Page};
@@ -11,8 +12,17 @@ use super::shell::Shell;
 pub const NOT_YET: Duration = Duration::from_millis(500);
 
 /// What a person sees in the places where a click cannot be taken back, and since when.
-#[derive(Default)]
-pub struct Shown(HashMap<&'static str, (String, Instant)>);
+pub struct Shown {
+    places: HashMap<&'static str, (String, Instant)>,
+    /// The app's clock, which a test sets forward itself.
+    clock: BackgroundExecutor,
+}
+
+impl Shown {
+    pub fn new(clock: BackgroundExecutor) -> Shown {
+        Shown { places: HashMap::new(), clock }
+    }
+}
 
 impl Shell {
     /// Everything in such a place that did not change by the person's own hand.
@@ -92,18 +102,19 @@ impl Shell {
 
     /// With every frame: what is in it is what a person can have seen.
     pub fn note_what_is_shown(&mut self) {
-        let now = self.shown_now();
-        self.shown.0.retain(|place, _| now.contains_key(place));
+        let (now, at) = (self.shown_now(), self.shown.clock.now());
+        self.shown.places.retain(|place, _| now.contains_key(place));
         for (place, what) in now {
-            if self.shown.0.get(place).is_none_or(|(before, _)| *before != what) {
-                self.shown.0.insert(place, (what, Instant::now()));
+            if self.shown.places.get(place).is_none_or(|(before, _)| *before != what) {
+                self.shown.places.insert(place, (what, at));
             }
         }
     }
 
     /// Whether a click in this place was meant for what is there.
     pub fn steady(&self, place: &str) -> bool {
-        let shown = self.shown.0.get(place);
-        shown.is_some_and(|(what, since)| since.elapsed() >= NOT_YET && self.shown_now().get(place) == Some(what))
+        let long_enough = |since| self.shown.clock.now().saturating_duration_since(since) >= NOT_YET;
+        let shown = self.shown.places.get(place);
+        shown.is_some_and(|(what, since)| long_enough(*since) && self.shown_now().get(place) == Some(what))
     }
 }

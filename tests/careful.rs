@@ -77,7 +77,7 @@ fn without_an_answer_it_can_be_tried_again_too(cx: &mut TestAppContext) {
     fake.question(|_| {});
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Yes"));
     silent(&mut fake, |r| matches!(r, Request::InboxAccept { .. }), cx);
     assert!(click(cx, "Yes"));
@@ -230,7 +230,7 @@ fn a_question_is_answered_once(cx: &mut TestAppContext) {
     fake.question(|_| {});
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
-    read_it();
+    read_it(cx);
     double(cx, "Yes");
     fake.run(cx);
     // The list the service sends next may be from before.

@@ -455,13 +455,13 @@ pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
 /// A click by somebody who has seen what is there now.
 pub fn click_seen(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     click(cx, label)
 }
 
 /// Longer than the time in which the buttons of a new question do nothing.
-pub fn read_it() {
-    std::thread::sleep(std::time::Duration::from_millis(550));
+pub fn read_it(cx: &TestAppContext) {
+    cx.executor().advance_clock(std::time::Duration::from_millis(550));
 }
 
 /// Made-up folders, written as this system writes them: the name of a project is read from its path.
