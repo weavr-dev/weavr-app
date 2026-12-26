@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "changes",
+  "name": {"en": "Left behind", "tr": "Ortada kalanlar"},
+  "about": {
+    "en": "What is not committed or not pushed yet, in every workspace, and which terminal is there. Asks git and only reads.",
+    "tr": "Her çalışma alanında henüz commit edilmeyen ya da gönderilmeyen ne var, orada hangi terminal çalışıyor. git'e sorar, yalnızca okur."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 320},
+  "commands": [{"id": "look", "title": {"en": "Look at every workspace now", "tr": "Bütün çalışma alanlarına şimdi bak"}}],
+  "permissions": {"terminals": true, "folders": true, "run": ["git"]}
+}

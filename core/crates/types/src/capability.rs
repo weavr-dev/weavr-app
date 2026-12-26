@@ -45,12 +45,21 @@ impl Capability {
     }
 
     /// Open in this release (B4): discover, status and ask. The others are catalogued and
-    /// refused with `capability_unavailable` until their step (§3.2 rule 4).
+    /// refused with `capability_unavailable` until their step (§3.2 rule 4). `view` and `control`
+    /// are closed in every release (`remote-2` D-2): a build with `share-to-watch` opens the first,
+    /// one with `share-to-type` both.
     pub fn is_open(self) -> bool {
-        matches!(
-            self,
-            Capability::Discover | Capability::Status | Capability::Ask
-        )
+        match self {
+            Capability::Discover | Capability::Status | Capability::Ask => true,
+            Capability::Task => false,
+            Capability::View => cfg!(feature = "share-to-watch"),
+            Capability::Control => cfg!(feature = "share-to-type"),
+        }
+    }
+
+    /// Whether it opens a live terminal, where nothing is approved piece by piece (WR-SEC-08).
+    pub fn is_live(self) -> bool {
+        matches!(self, Capability::View | Capability::Control)
     }
 
     /// The longest grant with an end the catalog allows (§5, `policy-2` P-2).

@@ -65,7 +65,7 @@ const MISSING: &str = "Claude Code does not have the Weavr skill.";
 fn it_is_offered_and_installed_with_one_click(cx: &mut TestAppContext) {
     let (mut fake, shell, weavr, cx) = with("missing", "Claude Code", true, cx);
     assert!(there(cx, MISSING));
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Install"));
     fake.run(cx);
     assert_eq!(weavr.asked(), ["skill --json", "skill install", "skill --json"]);
@@ -95,14 +95,14 @@ fn the_line_covers_neither_the_tabs_nor_the_terminals(cx: &mut TestAppContext) {
 fn one_of_another_version_is_brought_up_to_date(cx: &mut TestAppContext) {
     let (_fake, _, _, cx) = with("outdated", "Claude Code", true, cx);
     assert!(there(cx, "Claude Code has an older Weavr skill."));
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Update"));
 }
 
 #[gpui::test]
 fn what_could_not_be_written_is_said(cx: &mut TestAppContext) {
     let (_fake, shell, _, cx) = with("missing", "Claude Code", false, cx);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Install"));
     cx.run_until_parked();
     shell.read_with(cx, |s, _| assert!(s.messages[0].failure));
@@ -132,7 +132,7 @@ fn not_now_is_for_this_window_and_never_is_kept(cx: &mut TestAppContext) {
     assert!(!there(cx, MISSING));
     assert_eq!(weavr.asked().len(), 1);
     let (fake, _, _, cx) = with("missing", "Claude Code", true, cx);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Don't ask again"));
     assert!(!there(cx, MISSING) && !fake.kept().offer_skill);
 }

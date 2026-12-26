@@ -1,5 +1,6 @@
 //! A made-up service behind a window, for the tests of the window.
 #![allow(dead_code)]
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
@@ -10,10 +11,10 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, UpdateView, WentOn,
-    WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, ShownCommands, StageView, TalkList,
+    TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
-use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, workspace_key};
+use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
 /// The file the app keeps its settings in, gone with the test.
 pub struct Leftover(PathBuf);
@@ -22,6 +23,7 @@ impl Drop for Leftover {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
         let _ = std::fs::remove_file(weavr_app::ui::unsent::file_beside(&self.0));
+        let _ = std::fs::remove_file(weavr_app::ui::talk::given_file(&self.0));
     }
 }
 
@@ -51,6 +53,8 @@ pub struct Fake {
     /// Who is in the team beside Can, who owns it.
     pub members: Vec<&'static str>,
     pub attached: Vec<Attach>,
+    /// What it says to somebody who waits for a login, one after the other; then that it still waits.
+    pub logins: Vec<Response>,
     /// What the relay says to everything about teams, instead of an answer.
     pub relay: Option<RelayError>,
     /// What teammates share with Can.
@@ -59,6 +63,8 @@ pub struct Fake {
     pub sent: Vec<serde_json::Value>,
     /// What it knows of newer versions.
     pub newer: UpdateView,
+    /// The background work it can tell about, by its id.
+    pub works: HashMap<String, Work>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -85,6 +91,18 @@ pub fn id(n: u8) -> String {
     format!("ses_{n:032x}")
 }
 
+pub fn account(login: &str, account_id: &str) -> Account {
+    let text = |s: &str| s.to_owned();
+    Account {
+        server: text("https://weavr.example"),
+        account_id: text(account_id),
+        login: text(login),
+        device_id: format!("dev_of_{account_id}"),
+        device_name: text("desk"),
+        team: None,
+    }
+}
+
 pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
     SessionView {
         id: id(n),
@@ -102,6 +120,7 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         left: false,
         started_by: None,
         home: None,
+        ended_at_ms: None,
     }
 }
 
@@ -195,12 +214,16 @@ impl Fake {
                 },
             },
             Request::TeamMembers { .. } => {
-                let member = |login: &str, role: &str| json!({"login": login, "role": role});
+                let account = |login: &str| if login == "Can" { "acc_1".to_owned() } else { format!("acc_{login}") };
+                let member = |login: &str, role: &str| json!({"login": login, "role": role, "account_id": account(login)});
                 let others = self.members.iter().map(|login| member(login, "member"));
                 Response::Json { value: std::iter::once(member("Can", "owner")).chain(others).collect() }
             }
             Request::TeamInvite { .. } => {
                 Response::TeamInvited { invite: json!({}), link: "https://weavr.example/join/abc".into() }
+            }
+            Request::TalkSend { .. } | Request::TalkCommands { .. } if self.refuse.is_some() => {
+                Response::Error { code: self.refuse.unwrap().into() }
             }
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
             Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
@@ -225,9 +248,21 @@ impl Fake {
             Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => {
                 Response::Update(Box::new(UpdateView { available: None, app_available: None, ..self.newer.clone() }))
             }
+            Request::Work { id } => match self.works.get(id) {
+                Some(work) => Response::Work { work: work.clone() },
+                None => Response::NotFound,
+            },
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },
+            Request::LoginStart { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::LoginStart { .. } => Response::LoginStarted {
+                login: "log_1".into(),
+                user_code: "AB12-CD34".into(),
+                verification_uri: "https://github.com/login/device".into(),
+            },
+            Request::LoginWait { .. } if self.logins.is_empty() => Response::LoginWaiting { again_in_ms: 5000 },
+            Request::LoginWait { .. } => self.logins.remove(0),
             _ => Response::Saved,
         }
     }
@@ -284,16 +319,43 @@ impl Fake {
     }
 
     pub fn log_in(&mut self) {
-        let text = |s: &str| s.to_owned();
+        self.log_in_as("can", "acc_1");
+    }
+
+    pub fn log_in_as(&mut self, login: &str, account_id: &str) {
         self.look.link = Some(LinkState::Connected { since_ms: 1 });
-        self.look.account = Some(Account {
-            server: text("https://weavr.example"),
-            account_id: text("acc_1"),
-            login: text("can"),
-            device_id: text("dev_1"),
-            device_name: text("desk"),
-            team: None,
-        });
+        self.look.account = Some(account(login, account_id));
+    }
+
+    /// What teammates wrote and Can has not read, the oldest first: the writer, whether to all, the text.
+    pub fn wrote(&mut self, messages: &[(&str, bool, &str)]) {
+        let one = |(n, (login, to_all, text)): (usize, &(&str, bool, &str))| TalkView {
+            id: format!("msg_{n}"),
+            team: "team_1".into(),
+            room: if *to_all { "team_1".into() } else { format!("acc_{login}") },
+            login: (*login).into(),
+            mine: false,
+            text: (*text).into(),
+            at_ms: now_ms() - 60_000,
+            unread: true,
+            state: TalkState::Sent,
+            waits_for: Vec::new(),
+        };
+        let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
+        let messages = Some(messages.iter().enumerate().map(one).collect());
+        let commands = self.look.talk.take().and_then(|t| t.commands);
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands });
+    }
+
+    /// The commands that teammates show, by the login of their owner.
+    pub fn shows(&mut self, commands: &[(&str, &[&str])]) {
+        let of = |&(login, names): &(&str, &[&str])| ShownCommands {
+            account: format!("acc_{login}"),
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let talk = self.look.talk.as_mut().unwrap();
+        talk.revision += 1;
+        talk.commands = Some(commands.iter().map(of).collect());
     }
 
     /// Answers until nothing is asked any more.
@@ -376,6 +438,11 @@ pub fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
 }
 
+/// What is held to open a web address: Ctrl, and Cmd on a Mac.
+pub fn opens() -> Modifiers {
+    if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() }
+}
+
 /// Clicks a button by its words; `false` if there is none.
 pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.run_until_parked();
@@ -388,13 +455,13 @@ pub fn click(cx: &mut VisualTestContext, label: &str) -> bool {
 /// A click by somebody who has seen what is there now.
 pub fn click_seen(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     click(cx, label)
 }
 
 /// Longer than the time in which the buttons of a new question do nothing.
-pub fn read_it() {
-    std::thread::sleep(std::time::Duration::from_millis(550));
+pub fn read_it(cx: &TestAppContext) {
+    cx.executor().advance_clock(std::time::Duration::from_millis(550));
 }
 
 /// Made-up folders, written as this system writes them: the name of a project is read from its path.
@@ -445,10 +512,12 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         asked: Vec::new(),
         members: vec!["elif", "deniz"],
         attached: Vec::new(),
+        logins: Vec::new(),
         relay: None,
         shared: json!([]),
         sent: Vec::new(),
         newer: UpdateView::default(),
+        works: HashMap::new(),
     };
     (fake, shell, cx)
 }

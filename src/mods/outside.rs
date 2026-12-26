@@ -1,0 +1,245 @@
+//! Requests and programs of a mod, once it is decided that it may. All of it waits, so it belongs
+//! on another thread than the window's.
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+use weavr_app_model::calls::{Exec, Fetch};
+
+const REQUEST: Duration = Duration::from_secs(20);
+const PROGRAM: Duration = Duration::from_secs(30);
+/// The most a mod gets back.
+const MOST: usize = 2 << 20;
+
+pub struct Done {
+    pub code: Option<i32>,
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
+    /// It was ended because it took too long or said too much.
+    pub cut: bool,
+}
+
+/// A program that comes with Windows, from there and not from a folder in `PATH`.
+pub fn of_windows(name: &str) -> PathBuf {
+    match std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
+        Some(root) => Path::new(&root).join("System32").join(format!("{name}.exe")),
+        None => name.into(),
+    }
+}
+
+/// Runs a program to its end, but no longer than `time` and with no more output than `most`.
+pub fn run(mut command: Command, input: Vec<u8>, time: Duration, most: usize) -> std::io::Result<Done> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // One that does not read its input must not hold us.
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
+    let full = Arc::new(AtomicBool::new(false));
+    let hear = |pipe: Option<Box<dyn Read + Send>>| {
+        let full = full.clone();
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(most as u64 + 1).read_to_end(&mut heard);
+            }
+            if heard.len() > most {
+                heard.truncate(most);
+                full.store(true, Ordering::Relaxed);
+            }
+            tell.send(heard)
+        });
+        told
+    };
+    let out = hear(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let err = hear(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let until = Instant::now() + time;
+    let mut cut = false;
+    let code = loop {
+        if let Some(status) = child.try_wait()? {
+            break status.code();
+        }
+        if Instant::now() > until || full.load(Ordering::Relaxed) {
+            cut = true;
+            let _ = child.kill();
+            break child.wait()?.code();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    // Something it started may still hold the pipes.
+    let last = |told: std::sync::mpsc::Receiver<Vec<u8>>| told.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    Ok(Done { code, out: last(out), err: last(err), cut: cut || full.load(Ordering::Relaxed) })
+}
+
+/// One line of a file of options for `curl`, where the value cannot end early.
+fn option(name: &str, value: &str) -> String {
+    let mut line = format!("{name} = \"");
+    for c in value.chars() {
+        match c {
+            '"' | '\\' => line.extend(['\\', c]),
+            '\n' => line.push_str("\\n"),
+            '\r' => line.push_str("\\r"),
+            '\t' => line.push_str("\\t"),
+            c => line.push(c),
+        }
+    }
+    line + "\"\n"
+}
+
+/// The options come through a pipe: what another program could read in a command line may be
+/// private.
+fn options(ask: &Fetch) -> String {
+    let mut all = String::from("silent\nshow-error\ngloboff\ninclude\nsuppress-connect-headers\nproto = \"=https\"\n");
+    all.push_str(&option("max-time", &REQUEST.as_secs().to_string()));
+    all.push_str(&option("url", &ask.address));
+    all.push_str(&option("request", &ask.method));
+    // Else a long body waits for a yes that is not always sent.
+    all.push_str("header = \"Expect:\"\n");
+    if !ask.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent")) {
+        all.push_str("user-agent = \"weavr-mod\"\n");
+    }
+    for (name, value) in &ask.headers {
+        all.push_str(&option("header", &format!("{name}: {value}")));
+    }
+    if let Some(body) = &ask.body {
+        // Not `data`: there a body that begins with `@` would name a file.
+        all.push_str(&option("data-raw", body));
+        if !ask.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+            all.push_str("header = \"Content-Type: application/json\"\n");
+        }
+    }
+    all
+}
+
+/// The last head of an answer and what comes after it.
+fn answer(mut said: &[u8]) -> Option<Value> {
+    loop {
+        let end = said.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&said[..end]).into_owned();
+        said = &said[end + 4..];
+        let mut lines = head.split("\r\n");
+        let status: u16 = lines.next()?.split(' ').nth(1)?.parse().ok()?;
+        // "100 Continue" comes before the answer itself.
+        if status < 200 && !said.is_empty() {
+            continue;
+        }
+        let headers: Map<String, Value> = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().into()))
+            .collect();
+        return Some(json!({"status": status, "headers": headers, "text": String::from_utf8_lossy(said)}));
+    }
+}
+
+/// Asks a server. Another address it names is not followed: whether the mod may go there is
+/// decided anew when it asks for it.
+pub fn fetch(ask: &Fetch) -> Result<Value, String> {
+    let mut command = Command::new(of_windows("curl"));
+    command.args(["--disable", "--config", "-"]);
+    let time = REQUEST + Duration::from_secs(2);
+    let done = run(command, options(ask).into_bytes(), time, MOST).map_err(|e| e.to_string())?;
+    if done.cut {
+        return Err("it took too long, or the answer is too large".to_owned());
+    }
+    match answer(&done.out).filter(|_| done.code == Some(0)) {
+        Some(answer) => Ok(answer),
+        None => {
+            let why = String::from_utf8_lossy(&done.err);
+            Err(why.lines().next().unwrap_or("no answer").to_owned())
+        }
+    }
+}
+
+/// Starts a program in `folder` and waits for it.
+pub fn exec(ask: &Exec, folder: &Path) -> Result<Value, String> {
+    let mut command = Command::new(&ask.program);
+    command.args(&ask.args).current_dir(folder);
+    // `weavr` in it answers like in a terminal: nobody has pressed anything there.
+    command.env(weavr_types::SESSION_MARKER_ENV, "1");
+    let input = ask.input.clone().unwrap_or_default().into_bytes();
+    let done = run(command, input, PROGRAM, MOST).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("the program `{}` was not found", ask.program),
+        _ => e.to_string(),
+    })?;
+    if done.cut {
+        return Err(format!("`{}` took too long, or said too much", ask.program));
+    }
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Ok(json!({"code": done.code, "out": text(&done.out), "err": text(&done.err)}))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn ask(body: Option<&str>) -> Fetch {
+        Fetch {
+            address: "https://api.example.com/x".into(),
+            method: "POST".into(),
+            headers: vec![("X-One".into(), "a \"b\" \\".into())],
+            body: body.map(str::to_owned),
+        }
+    }
+
+    /// Whatever a mod writes stays inside its value.
+    #[test]
+    fn nothing_in_a_request_becomes_an_option() {
+        let all = options(&ask(Some("@C:/x\"\noutput = \"y")));
+        assert!(all.contains("data-raw = \"@C:/x\\\"\\noutput = \\\"y\"\n"), "{all}");
+        assert!(all.contains(r#"header = "X-One: a \"b\" \\""#), "{all}");
+        assert!(!all.lines().any(|line| line.starts_with("output") || line.starts_with("location")), "{all}");
+    }
+
+    #[test]
+    fn an_answer_has_a_status_headers_and_a_text() {
+        let said = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/2 201 \r\nContent-Type: text/plain\r\nX: a: b\r\n\r\nline\r\n\r\nmore";
+        let answer = answer(said).unwrap();
+        assert_eq!(
+            answer,
+            json!({"status": 201, "headers": {"content-type": "text/plain", "x": "a: b"}, "text": "line\r\n\r\nmore"})
+        );
+        assert_eq!(super::answer(b"nothing"), None);
+        assert_eq!(super::answer(b"HTTP/2 204 \r\n\r\n").unwrap()["status"], 204);
+    }
+
+    #[test]
+    fn a_program_is_heard_and_cut_off() {
+        let cmd = |line: &str| {
+            let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+            command.args([if cfg!(windows) { "/c" } else { "-c" }, line]);
+            command
+        };
+        let done = run(cmd("echo hi"), Vec::new(), Duration::from_secs(20), 1000).unwrap();
+        assert_eq!((done.code, String::from_utf8(done.out).unwrap().trim(), done.cut), (Some(0), "hi", false));
+        let begun = Instant::now();
+        let endless = if cfg!(windows) { "for /l %i in () do @echo x" } else { "while true; do echo x; done" };
+        assert!(run(cmd(endless), Vec::new(), Duration::from_secs(20), 1000).unwrap().cut);
+        assert!(begun.elapsed() < Duration::from_secs(15));
+        let slow = if cfg!(windows) { "ping -n 20 127.0.0.1 >nul" } else { "sleep 20" };
+        assert!(run(cmd(slow), Vec::new(), Duration::from_millis(300), 1000).unwrap().cut);
+        assert!(begun.elapsed() < Duration::from_secs(18));
+    }
+
+    /// A program of a mod is not taken for the person.
+    #[test]
+    fn a_program_knows_that_nobody_pressed_anything() {
+        let (program, args) = if cfg!(windows) { ("cmd", "/c echo %WEAVR_IN_SESSION%") } else { ("sh", "-c echo") };
+        let args = args.splitn(2, ' ').map(str::to_owned).collect();
+        let ask = Exec { program: program.into(), args, input: None, folder: None };
+        let said = exec(&ask, &std::env::temp_dir()).unwrap();
+        assert!(!cfg!(windows) || said["out"].as_str().unwrap().trim() == "1", "{said}");
+        let gone = Exec { program: "weavr-no-such-program".into(), args: Vec::new(), input: None, folder: None };
+        assert!(exec(&gone, &std::env::temp_dir()).unwrap_err().contains("not found"));
+    }
+}

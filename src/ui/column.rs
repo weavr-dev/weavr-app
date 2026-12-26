@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::places::USUAL_COLUMN;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
@@ -15,8 +16,9 @@ use weavr_client::LinkState;
 use weavr_types::workspace_key;
 
 use super::agents::badge;
+use super::mac;
 use super::moving::{Grip, Thing};
-use super::overlay::{About, Page};
+use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::style::{c, t, tf, theme, u};
@@ -61,7 +63,10 @@ impl Shell {
 
     /// The row the keys are on: rows come and go while they rest there.
     pub fn tree_place(&self, rows: &[Row]) -> usize {
-        let same = self.tree_on.as_ref().and_then(|on| rows.iter().position(|row| row.id() == *on));
+        let is_on = |row: &Row| self.tree_on.as_ref() == Some(&row.id());
+        // Work without a name can look like the piece beside it: then the place says which one.
+        let there = rows.get(self.tree_at).is_some_and(is_on);
+        let same = if there { None } else { rows.iter().position(is_on) };
         same.unwrap_or(self.tree_at).min(rows.len().saturating_sub(1))
     }
 
@@ -100,10 +105,10 @@ impl Shell {
             .border_r_1()
             .border_color(c(t_.line))
             .child(
-                div()
+                mac::moves_window(div())
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
-                    .pl(u(14.))
+                    .pl(u(bar_left(MAC, window.is_fullscreen(), 14.)))
                     .pr(u(10.))
                     .flex()
                     .items_center()
@@ -120,7 +125,8 @@ impl Shell {
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
                     .child(
-                        icon_button("hide-column", "column", t(cx, "cmd.toggle_column"), cx)
+                        mac::keeps_press(icon_button("hide-column", "column", t(cx, "cmd.toggle_column"), cx))
+                            .debug_selector(|| "hide column".into())
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
                     ),
             )
@@ -261,7 +267,7 @@ impl Shell {
             .collect();
         div().h(u(22.)).flex_none().flex().items_end().gap(u(4.)).children(bars.into_iter().map(|(id, name, mark)| {
             let word = mark.map(|m| t(cx, m.text())).unwrap_or_default();
-            div()
+            mac::keeps_press(div())
                 .id(SharedString::from(format!("bar-{id}")))
                 .debug_selector(|| format!("bar {id}"))
                 .role(Role::Button)
@@ -383,23 +389,10 @@ impl Shell {
                     .into_any_element()
             }
             Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, cx).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(ended, chosen, cx).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, window, cx).into_any_element(),
             Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).into_any_element(),
             Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).into_any_element(),
-            Row::Child { terminal, name } => small(cx)
-                .id((id, index))
-                .role(Role::TreeItem)
-                .aria_label(name.as_ref().map_or_else(|| t(cx, "tree.child"), |n| format!("{n}, {}", t(cx, "tree.child")).into()))
-                .when(chosen, |d| d.aria_active_descendant())
-                .h(u(22.))
-                .pl(u(66.))
-                .pr(u(8.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .child(cut(name.map_or_else(|| t(cx, "tree.child"), SharedString::from)))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(&terminal, window, cx)))
-                .into_any_element(),
+            Row::Child(work) => self.draw_work_row((id, index), work, chosen, cx).into_any_element(),
         }
     }
 
@@ -470,20 +463,47 @@ impl Shell {
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
-    fn draw_ended_row(&self, ended: Ended, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_ended_row(&self, ended: Ended, chosen: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&ended.id);
         let failed = ended.code.filter(|code| *code != 0 && !ended.left);
-        let word = match failed {
-            Some(code) => tf(cx, "tree.ended_code", &[("code", &code.to_string())]),
-            None => t(cx, if ended.left { "tree.left" } else { "tree.ended" }),
+        let (word, became, colour) = match failed {
+            Some(code) => (tf(cx, "tree.failed", &[("code", &code.to_string())]), "failed", t_.danger),
+            None if ended.left => (t(cx, "tree.left"), "left", t_.muted),
+            None if ended.code == Some(0) => (t(cx, "tree.done"), "done", t_.muted),
+            None => (t(cx, "tree.ended"), "ended", t_.muted),
         };
+        let sign = match became {
+            "failed" => "sign-failed",
+            "done" => "sign-done",
+            _ => "sign-quiet",
+        };
+        let since = self.ended_at(&ended, cx).filter(|_| !ended.left);
+        let word = since.map_or(word.clone(), |since| format!("{word} · {}", ago(since, now_ms(), cx)).into());
         let place = place_beside(ended.pinned_from.as_ref(), ended.runs_in.as_deref());
         let starter = self.starter_words(ended.starter.as_deref(), ended.depth, cx);
         let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone(), starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
         let (id, menu_for, ended_for) = (ended.id.clone(), ended.id.clone(), ended.id.clone());
+        let (pointed, under) = (self.helpers.pointed.as_ref() == Some(&id), id.clone());
+        // As in a tab: a screen reader finds it in every row. It lies over the end of the words.
+        let close = (pointed || window.is_a11y_active()).then(|| {
+            let (label, to_close) = (tf(cx, "tree.close", &[("name", &ended.name)]), id.clone());
+            let close = icon_button("close-ended", "close", label, cx)
+                .size(u(18.))
+                .debug_selector(|| format!("close row {id}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    // The second click of two is on the row that came to this place.
+                    if ev.click_count() != 2 {
+                        this.close_ended(&to_close, window, cx);
+                    }
+                }));
+            let over = div().absolute().right(u(4.)).top_0().bottom_0().pl(u(4.)).flex().items_center();
+            over.bg(c(if here { t_.chosen } else { t_.select })).child(close).when(!pointed, |d| d.opacity(0.))
+        });
         tree_row(ended.id, here, chosen, cx)
             .debug_selector(|| format!("row {id}"))
             .aria_label(said)
@@ -491,7 +511,7 @@ impl Shell {
             .pl(below(ended.depth))
             .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
-            .child(icon("sign-quiet", 14., c(t_.muted)))
+            .child(icon(sign, 14., c(colour)).debug_selector(|| format!("sign {id} {became}")))
             .child(badge(&id, None, cx))
             .child(
                 div()
@@ -506,6 +526,15 @@ impl Shell {
                     ),
             )
             .children(place.map(|place| beside(place, here, cx)))
+            .children(close)
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.helpers.pointed = Some(under.clone());
+                } else if this.helpers.pointed.as_ref() == Some(&under) {
+                    this.helpers.pointed = None;
+                }
+                cx.notify();
+            }))
             .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
             .on_mouse_down(
                 MouseButton::Right,
@@ -581,9 +610,10 @@ impl Shell {
                 )
             })
             .child(
-                self.foot_row("team", "people", t(cx, team), cx)
+                self.foot_row("team", "people", self.team_label(t(cx, team), cx), cx)
+                    .when(self.unread_messages() > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
                     .when(trouble, |d| d.text_color(c(t_.warning)))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Page::Team, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_team(None, window, cx))),
             )
             .child(
                 self.foot_row("settings", "settings", t(cx, "cmd.settings"), cx)
@@ -637,10 +667,10 @@ impl Shell {
             ("enter", Some(Row::Pinned)) => {}
             ("enter", Some(Row::TeamShares { .. })) => self.fold(GROUP, window, cx),
             ("enter", Some(Row::Theirs(share))) => self.choose_team_share(&share.id.clone(), window, cx),
-            (
-                "enter",
-                Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) | Row::Child { terminal: id, .. }),
-            ) => self.choose(&id.clone(), window, cx),
+            ("enter", Some(Row::Child(work))) => self.look_into(work.clone(), window, cx),
+            ("enter", Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }))) => {
+                self.choose(&id.clone(), window, cx)
+            }
             ("escape", _) => {
                 self.column_over = false;
                 self.focus_terminal(window, cx);
@@ -700,7 +730,7 @@ impl Shell {
 }
 
 /// Where the row of a terminal begins with so many starters above it.
-fn below(depth: usize) -> Rems {
+pub fn below(depth: usize) -> Rems {
     u(20. + BELOW * depth.min(DEEPEST) as f32)
 }
 

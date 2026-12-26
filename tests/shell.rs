@@ -59,7 +59,7 @@ fn ending_a_program_asks_and_enter_does_not_end_it(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-shift-x shift-tab");
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     press(cx, "enter");
     fake.run(cx);
     assert!(fake.asked.iter().any(|r| matches!(r, Request::Terminate { target } if *target == id(1))));
@@ -237,7 +237,7 @@ fn a_question_is_accepted_from_its_card_and_never_by_a_key_for_the_terminal(cx: 
     fake.run(cx);
     assert_eq!(fake.typed(1), "y\r", "the keyboard stays in the terminal");
     assert_eq!(accepts(&fake), 0);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Yes"));
     fake.run(cx);
     assert_eq!(accepts(&fake), 1);
@@ -255,7 +255,7 @@ fn a_click_meant_for_what_was_there_before_accepts_nothing(cx: &mut TestAppConte
     fake.question(|_| {});
     fake.show(cx);
     // The question changed under the card: its half second starts again.
-    read_it();
+    read_it(cx);
     fake.question(|q| q["request_id"] = json!("req_2"));
     fake.show(cx);
     assert!(click(cx, "Yes"));
@@ -289,7 +289,7 @@ fn an_answer_is_read_before_it_is_sent(cx: &mut TestAppContext) {
     assert!(!click(cx, "Send the answer"), "not from the small card");
     assert!(click(cx, "Read it"));
     fake.run(cx);
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::InboxRelease { text: None, .. })), 1);
@@ -305,7 +305,7 @@ fn sharing_starts_narrow_and_asks_for_exactly_what_the_window_says(cx: &mut Test
     shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Share(_)))));
     assert_eq!(fake.count(|r| matches!(r, Request::Grant { .. })), 0, "opening it shares nothing");
     cx.run_until_parked();
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Share"));
     fake.run(cx);
     let grant = fake.asked.iter().find(|r| matches!(r, Request::Grant { .. })).unwrap();
@@ -338,7 +338,7 @@ fn the_step_that_was_chosen_is_the_one_that_is_asked_for(cx: &mut TestAppContext
         let place = cx.debug_bounds(format!("choice {words}").leak()).unwrap_or_else(|| panic!("{words}"));
         cx.simulate_click(place.center(), gpui::Modifiers::default());
         cx.run_until_parked();
-        read_it();
+        read_it(cx);
         assert!(click(cx, "Share"), "{words}");
         fake.run(cx);
         let last = fake.asked.iter().rev().find(|r| matches!(r, Request::Grant { .. }));
@@ -798,7 +798,7 @@ fn where_no_agent_can_answer_its_owner_writes_the_answer(cx: &mut TestAppContext
     assert!(!click(cx, "Yes"));
     assert!(click(cx, "Write the answer"));
     fake.run(cx);
-    read_it();
+    read_it(cx);
     let sent = |fake: &Fake| fake.count(|r| matches!(r, Request::InboxRelease { text: Some(t), .. } if t == "In refunds."));
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
@@ -816,7 +816,7 @@ fn where_no_agent_can_answer_its_owner_writes_the_answer(cx: &mut TestAppContext
         s.close_overlay(window, cx);
         s.open_questions(Some("req_1".into()), window, cx);
     });
-    read_it();
+    read_it(cx);
     assert!(click(cx, "Send the answer"));
     fake.run(cx);
     assert_eq!(sent(&fake), 1);

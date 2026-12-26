@@ -50,10 +50,12 @@ impl Shell {
             .gap(u(12.))
             .mb(u(12.))
             .child(wrap(title).flex_1().text_size(u(16.)).line_height(u(22.)).font_weight(FontWeight::SEMIBOLD))
-            .child(
-                icon_button("close-overlay", "close", t(cx, "button.close"), cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx))),
-            )
+            .child(icon_button("close-overlay", "close", t(cx, "button.close"), cx).on_click(cx.listener(
+                |this, _, window, cx| match &this.overlay {
+                    Some(Overlay::LiveCode) => this.leave_code(window, cx),
+                    _ => this.close_overlay(window, cx),
+                },
+            )))
     }
 
     pub fn draw_new_terminal(&self, new: &NewTerminal, cx: &mut Context<Self>) -> Div {

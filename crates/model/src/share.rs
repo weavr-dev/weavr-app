@@ -13,6 +13,9 @@ pub const LENGTHS: &[(Option<i64>, &str)] = &[
     (None, "share.no_end"),
 ];
 
+/// The same for a terminal that is shared live: no longer than the catalog allows.
+pub const LIVE_LENGTHS: &[(Option<i64>, &str)] = &[(Some(900), "share.quarter"), (Some(3600), "share.hour")];
+
 /// What the owner can keep for themselves when they let somebody ask, the most first: the mode, its
 /// name in a few words and what it means.
 pub const APPROVALS: [(ApprovalMode, &str, &str); 4] = [
@@ -36,11 +39,52 @@ pub enum Who {
     Everyone,
 }
 
+/// What the other person may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum May {
+    See,
+    Ask,
+    /// Live, without and with typing (`remote-2` R-1).
+    Watch,
+    Type,
+}
+
+impl May {
+    /// The ways to share a terminal live.
+    pub const LIVE: [May; 2] = [May::Watch, May::Type];
+
+    /// Those that this build opens (`remote-2` D-2). Nothing but its copy of the core says so.
+    pub fn open() -> Vec<May> {
+        let open = |may: &May| match may {
+            May::See | May::Ask => true,
+            May::Watch => Capability::View.is_open(),
+            May::Type => Capability::Control.is_open(),
+        };
+        Self::LIVE.into_iter().filter(open).collect()
+    }
+
+    pub fn is_live(self) -> bool {
+        Self::LIVE.contains(&self)
+    }
+
+    /// Its text in the catalog, in a few words.
+    pub fn words(self) -> &'static str {
+        match self {
+            May::See => "share.may_see",
+            May::Ask => "share.may_ask",
+            May::Watch => "live.may_watch",
+            May::Type => "live.may_type",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Form {
     /// The narrowest first.
     pub places: Vec<What>,
-    pub place: usize,
+    place: usize,
+    /// The ways in which a terminal can be shared live, if any.
+    live: Vec<May>,
     /// With whom, exactly as it is shown.
     who: Option<Who>,
     /// Who was chosen is not there any more, and nobody took their place.
@@ -49,24 +93,81 @@ pub struct Form {
     pub team: Option<String>,
     /// Counts the changes that the person did not make.
     pub moved: u32,
-    pub length: usize,
-    /// They may put questions to the agent, not only see what it does.
-    pub asks: bool,
+    length: usize,
+    /// The same for a live terminal, whose lengths are others.
+    live_length: usize,
+    may: May,
     /// What the owner approves then: an index of [`APPROVALS`].
     pub approval: usize,
     /// The service is asked; a second click does nothing.
     pub busy: bool,
+    /// They wanted to share it before all of the warning had been on the screen.
+    pub unread: bool,
 }
 
 impl Form {
-    pub fn new(places: Vec<What>) -> Form {
+    /// `live`: what [`May::open`] says, except in tests.
+    pub fn new(places: Vec<What>, live: Vec<May>) -> Form {
         let (who, team, gone) = (None, None, false);
-        Form { places, place: 0, who, gone, team, moved: 0, length: 0, asks: true, approval: 1, busy: false }
+        let (place, length, live_length, moved) = (0, 0, 0, 0);
+        let (may, approval, busy, unread) = (May::Ask, 1, false, false);
+        Form { places, place, live, who, gone, team, moved, length, live_length, may, approval, busy, unread }
     }
 
     pub fn choose(&mut self, who: Who) {
         self.who = Some(who);
         self.gone = false;
+        self.fall_back();
+    }
+
+    /// The place with this number.
+    pub fn choose_place(&mut self, place: usize) {
+        self.place = place;
+        self.fall_back();
+    }
+
+    pub fn place(&self) -> usize {
+        self.place
+    }
+
+    pub fn choose_may(&mut self, may: May) {
+        if !self.may.is_live() {
+            self.live_length = 0;
+        }
+        self.may = may;
+        self.fall_back();
+    }
+
+    pub fn may(&self) -> May {
+        self.may
+    }
+
+    /// Live does not go along to something or somebody else: what is left is the least.
+    fn fall_back(&mut self) {
+        if !self.choices().contains(&self.may) {
+            self.may = May::See;
+        }
+    }
+
+    /// What can be chosen for them. Live is one terminal for one person (`remote-2` R-1).
+    pub fn choices(&self) -> Vec<May> {
+        let one = matches!((self.what(), &self.who), (Some(What::Terminal { .. }), Some(Who::One(_))));
+        let live = self.live.iter().filter(|_| one).copied();
+        [May::Ask, May::See].into_iter().chain(live).collect()
+    }
+
+    /// The length with this number among those that are offered.
+    pub fn choose_length(&mut self, length: usize) {
+        if self.may.is_live() {
+            self.live_length = length;
+        } else {
+            self.length = length;
+        }
+    }
+
+    /// The offered lengths, and which one is chosen.
+    pub fn lengths(&self) -> (&'static [(Option<i64>, &'static str)], usize) {
+        if self.may.is_live() { (LIVE_LENGTHS, self.live_length) } else { (LENGTHS, self.length) }
     }
 
     pub fn who(&self) -> Option<&Who> {
@@ -89,6 +190,7 @@ impl Form {
         if self.who.is_none() && !self.gone {
             self.who = teammates.first().cloned().map(Who::One);
         }
+        self.fall_back();
         if before != (self.who.clone(), self.gone) {
             self.moved += 1;
         }
@@ -99,26 +201,42 @@ impl Form {
     }
 
     pub fn seconds(&self) -> Option<i64> {
-        LENGTHS.get(self.length).and_then(|(seconds, _)| *seconds)
+        let (offered, at) = self.lengths();
+        offered.get(at).and_then(|(seconds, _)| *seconds)
     }
 
     pub fn capabilities(&self) -> Vec<Capability> {
-        let asks = self.asks.then_some(Capability::Ask);
-        [Capability::Discover, Capability::Status].into_iter().chain(asks).collect()
+        let bundle = match self.may {
+            May::See => return vec![Capability::Discover, Capability::Status],
+            May::Ask => "ask",
+            May::Watch => "view",
+            May::Type => "control",
+        };
+        weavr_types::bundle(bundle).unwrap_or_default()
+    }
+
+    /// They may put questions to the agent.
+    pub fn asks(&self) -> bool {
+        self.may == May::Ask
     }
 
     pub fn mode(&self) -> ApprovalMode {
         // Who may not ask gives nothing to approve.
-        if self.asks { APPROVALS[self.approval].0 } else { ApprovalMode::Manual }
+        if self.asks() { APPROVALS[self.approval].0 } else { ApprovalMode::Manual }
     }
 
     /// At which step the owner is asked, in a sentence; `None` where nobody may ask.
     pub fn approval_means(&self) -> Option<&'static str> {
-        self.asks.then(|| APPROVALS[self.approval].2)
+        self.asks().then(|| APPROVALS[self.approval].2)
     }
 
     /// What a wide choice means, as texts of the catalog.
     pub fn means(&self) -> Vec<&'static str> {
+        match self.may {
+            May::Watch => return vec!["share.warns_seen", "share.warns_watch"],
+            May::Type => return vec!["share.warns_seen", "share.warns_type"],
+            May::See | May::Ask => {}
+        }
         let place = match self.what() {
             Some(What::Project { .. }) => Some("share.means_project"),
             Some(What::Computer) => Some("share.means_computer"),
@@ -129,5 +247,37 @@ impl Form {
         let unseen = matches!(self.mode(), ApprovalMode::AutoIntake | ApprovalMode::Auto);
         let unseen = unseen.then(|| self.approval_means()).flatten();
         [place, everyone, unseen].into_iter().flatten().collect()
+    }
+}
+
+/// How much of the words about a choice was on the screen. A terminal is shared live only after
+/// all of them were (`remote-2` AC-4).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Read {
+    words: String,
+    high: f32,
+    /// So much from the top on, with nothing left out.
+    upto: f32,
+}
+
+impl Read {
+    /// `words` are drawn `high`, and the part `from`..`to` of that is on the screen, except where
+    /// one of `covers` lies over it.
+    pub fn saw(&mut self, words: &str, high: f32, (from, to): (f32, f32), covers: &[(f32, f32)]) {
+        if self.words != words || self.high != high {
+            *self = Read { words: words.to_owned(), high, upto: 0. };
+        }
+        // Lengths on a screen are not whole numbers.
+        if from <= self.upto + 0.5 {
+            // Free up to the first cover that ends below what was read before.
+            let below = covers.iter().filter(|(_, end)| *end > self.upto + 0.5);
+            let free = below.map(|(begin, _)| *begin).fold(to, f32::min);
+            self.upto = self.upto.max(free);
+        }
+    }
+
+    /// Whether all of exactly these words was there.
+    pub fn whole(&self, words: &str) -> bool {
+        !words.is_empty() && self.words == words && self.upto + 0.5 >= self.high
     }
 }

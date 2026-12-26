@@ -3,12 +3,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 use support::*;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
 use weavr_types::{SessionId, workspace_key};
@@ -440,7 +445,7 @@ fn the_button_for_a_new_terminal_stays_left_of_the_tabs(cx: &mut TestAppContext)
     // Without the column it is beside the button that shows it, and before the bars of the weave.
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
     let button = bounds(cx, "new tab");
-    assert!(button.left() < px(48.), "{button:?}");
+    assert!(button.left() < px(36. + bar_left(MAC, false, 12.)), "{button:?}");
     fake.look.sessions.push(session(7, "four", API));
     fake.show(cx);
     assert_eq!(bounds(cx, "new tab"), button);
@@ -470,6 +475,35 @@ fn the_ribbon_of_a_tab_says_that_an_agent_works_or_asks(cx: &mut TestAppContext)
     fake.stage(&[(1, "working"), (2, "waiting")]);
     fake.show(cx);
     assert_eq!(ribbons(cx), ["ribbon 0 waits"]);
+}
+
+/// The one that waits stands still, and so do all for somebody who wants that.
+#[gpui::test]
+fn the_ribbon_moves_only_while_an_agent_works(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    let moving = |cx: &mut VisualTestContext| (0..4).filter(|i| there(cx, &format!("ribbon {i} moves"))).collect::<Vec<_>>();
+    fake.stage(&[(1, "working"), (4, "tool"), (5, "waiting")]);
+    fake.show(cx);
+    assert_eq!(moving(cx), [0, 1]);
+    assert!(there(cx, "ribbon 0 works") && there(cx, "ribbon 2 waits"));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    shell.update(cx, |_, cx| cx.notify());
+    assert!(moving(cx).is_empty() && there(cx, "ribbon 0 works"));
+}
+
+/// Agents work for hours: their ribbons may not have the terminals drawn again and again.
+#[gpui::test]
+fn a_ribbon_that_moves_draws_nothing_again(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four_tabs(cx);
+    fake.stage(&[(1, "working"), (4, "working"), (5, "working")]);
+    fake.show(cx);
+    assert!(there(cx, "ribbon 0 moves"));
+    let drawn = Rc::new(Cell::new(0));
+    let count = drawn.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!((drawn.get(), cx.update(|window, cx| window.simulate_next_frame(cx))), (0, 0));
 }
 
 /// Whichever pane has the focus decides, as it does for the name.
@@ -526,7 +560,9 @@ fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     assert!(there(cx, "cut Chrome") && there(cx, "button Disconnect"));
     let sign = bounds(cx, "browser marker");
     assert!(sign.size.width < px(210.), "{sign:?}");
-    assert!(sign.right() <= bounds(cx, "control minimise").left());
+    // macOS draws its own buttons, at the left.
+    assert_eq!(there(cx, "control minimise"), !MAC);
+    assert!(MAC || sign.right() <= bounds(cx, "control minimise").left());
     fake.look.remote = status(vec![one(1, "Chrome · Windows"), one(2, "Safari · iPhone")]);
     fake.show(cx);
     assert!(there(cx, "cut Chrome +1"));

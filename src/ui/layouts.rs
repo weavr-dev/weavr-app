@@ -7,6 +7,7 @@ use weavr_app_model::panes;
 use weavr_client::{Request, Response, SessionView, WentOn};
 use weavr_types::{Layout, workspace_key};
 
+use super::elsewhere::UNSEEN;
 use super::shell::Shell;
 use super::style::t;
 
@@ -243,6 +244,24 @@ impl Shell {
         self.try_ask(self::open(path, None), window, cx, |this, reply, window, cx| match workspace(reply) {
             Ok(found) => {
                 this.learn(found.sessions);
+                then(this, window, cx);
+            }
+            Err(code) => this.say_refusal(&code, cx),
+        });
+    }
+
+    /// The same for a project that is not open.
+    pub fn learn_ended_in(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
+        let ask = if self.look.contract >= UNSEEN { unseen(path, None) } else { self::open(path, None) };
+        self.try_ask(ask, window, cx, |this, reply, window, cx| match reply {
+            Ok(reply) => {
+                this.learn_other(reply, window, cx);
                 then(this, window, cx);
             }
             Err(code) => this.say_refusal(&code, cx),

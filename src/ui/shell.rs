@@ -1,5 +1,5 @@
 //! The window: what is open, what the service said last, and every command.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,18 +13,21 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
 use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
+use weavr_app_model::live_code::LiveCode;
+use weavr_app_model::mac::MAC;
 use weavr_app_model::names;
 use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
+use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Kind, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Direction, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
@@ -120,7 +123,7 @@ pub struct Shell {
     /// Shown here, and the service was told: its next words may still be older.
     reading: HashSet<String>,
     /// The service has listed this person's questions since it is there.
-    heard: bool,
+    pub heard: bool,
     /// Questions put aside, with the time of their last change.
     pub later: HashMap<String, i64>,
     pub desk: Desk,
@@ -216,6 +219,16 @@ pub struct Shell {
     /// The header that was pressed last.
     pub pressed: Option<PaneId>,
     pub keyboard: Keyboard,
+    pub mods: super::mods::Mods,
+    pub talks: super::talk::Talks,
+    /// Teammates at terminals of this computer.
+    pub visits: super::guests::Visits,
+    /// How much of what a share means was on the screen.
+    pub read: Rc<RefCell<Read>>,
+    /// The notes that may lie over them, as they are laid out for the frame that is being drawn.
+    pub covers: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+    /// The code of the terminal that this window shared live last, until its window is closed.
+    pub live_code: Option<LiveCode>,
 }
 
 pub fn now_ms() -> i64 {
@@ -252,6 +265,16 @@ const REFUSALS: &[(&str, &str)] = &[
     ("login_expired", "refused.login_expired"),
     ("login_refused", "refused.login_denied"),
     ("earlier_grant_kept", "refused.earlier_kept"),
+    ("empty_message", "refused.message_empty"),
+    ("message_too_long", "refused.message_long"),
+    ("server_too_old", "refused.server_old"),
+    ("shared_to_type", "refused.shared_to_type"),
+    ("share_failed", "refused.share_failed"),
+    ("typing_ended_only", "refused.typing_ended_only"),
+    ("live_too_long", "refused.live_too_long"),
+    // Before the shorter one: the first that fits counts.
+    ("share_ended_here_only", "refused.sharing_over_only"),
+    ("share_ended_here", "refused.sharing_over"),
     ("not_waiting", "refused.question_over"),
     ("no_draft", "refused.question_over"),
     ("gone", "refused.question_over"),
@@ -314,6 +337,7 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
+        let talks = super::talk::Talks::beside(&settings_file);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {
@@ -345,10 +369,20 @@ impl Shell {
             });
             true
         });
+        // Cmd+Q and the Dock close no window first.
+        if MAC {
+            let keep = |this: &mut Shell, cx: &mut Context<Shell>| {
+                this.save_settings(cx);
+                this.save_unsent(cx);
+                std::future::ready(())
+            };
+            cx.on_app_quit(keep).detach();
+        }
         cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)).detach();
         cx.observe_window_bounds(window, |this, window, cx| this.keep_place(window, cx)).detach();
         // What had the keyboard went away, a card with its button for example.
         cx.on_focus_lost(window, |this, window, cx| match this.overlay {
+            _ if this.keep_keyboard_in_visits(window, cx) => {}
             Some(_) if this.over_the_terminals().is_some() => window.focus(&this.panel.clone(), cx),
             // The name that was being changed went away.
             Some(_) => this.close_overlay(window, cx),
@@ -370,7 +404,7 @@ impl Shell {
             service: Service::Starting,
             look: Look::default(),
             watch: Watch::remembering(unseen),
-            shown: Shown::default(),
+            shown: Shown::new(cx.background_executor().clone()),
             done: HashSet::new(),
             questions: Vec::new(),
             written: HashMap::new(),
@@ -436,6 +470,12 @@ impl Shell {
             ending: HashSet::new(),
             pressed: None,
             keyboard: Keyboard::default(),
+            mods: Default::default(),
+            talks,
+            visits: Default::default(),
+            read: Default::default(),
+            covers: Default::default(),
+            live_code: None,
         }
     }
 
@@ -454,6 +494,7 @@ impl Shell {
                 self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
                 self.leave_the_others(cx);
+                self.talks.told = None;
                 if again {
                     self.on_down_while_restarting(window, cx);
                 }
@@ -463,6 +504,8 @@ impl Shell {
                 self.service = Service::Up;
                 let older = look.older && !std::mem::replace(&mut self.told_older, look.older);
                 self.on_look(*look, window, cx);
+                self.keep_pace(window);
+                self.link.took();
                 if older {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
@@ -478,6 +521,7 @@ impl Shell {
                 }
             }
         }
+        self.leave_empty_visits(window, cx);
         // A hidden window draws no frames.
         self.watch_finished(window, cx);
         notify_if_seen(window, cx);
@@ -525,7 +569,11 @@ impl Shell {
     }
 
     fn on_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        let whose = self.whose();
         self.look = look;
+        if self.whose() != whose {
+            self.forget_account();
+        }
         self.keep_order();
         self.learn(self.look.sessions.clone());
         let samples = self.look.agents.iter().flatten().map(sample).collect();
@@ -544,12 +592,17 @@ impl Shell {
             self.done = done;
             self.save_settings(cx);
         }
+        self.on_visits(window, cx);
         self.on_questions(window, cx);
         self.on_answers(window, cx);
+        self.on_talk(window, cx);
+        self.tell_names(window, cx);
         // Later ones come with the time.
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);
         }
+        self.type_lines(cx);
+        self.tell_mods(cx);
         self.place_unseen(window, cx);
         self.place_started_soon(window, cx);
         self.look_for_skill(cx);
@@ -598,7 +651,7 @@ impl Shell {
                 agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
-                children: self.watch.children(&s.id).iter().filter(own).map(child_name).collect(),
+                children: self.watch.children(&s.id).iter().filter(own).cloned().collect(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
@@ -706,7 +759,7 @@ impl Shell {
         }
     }
 
-    fn notify_windows(&self, tag: &str, title: SharedString, window: &Window, cx: &mut Context<Self>) {
+    pub fn notify_windows(&self, tag: &str, title: SharedString, window: &Window, cx: &mut Context<Self>) {
         window.request_attention();
         cx.show_system_notification(SystemNotification {
             tag: tag.to_owned().into(),
@@ -719,7 +772,12 @@ impl Shell {
     /// A Windows notification was clicked.
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
-        if !self.open_if_question(tag, window, cx) {
+        self.close_visits(window, cx);
+        // What a mod told is about nothing that could be opened.
+        if tag.starts_with("mod:") {
+            return;
+        }
+        if !self.open_if_question(tag, window, cx) && !self.open_if_message(tag, window, cx) {
             self.go_to(tag, window, cx);
         }
     }
@@ -867,6 +925,11 @@ impl Shell {
         self.messages.retain(|m| about.is_none() || m.about != about);
         let time = if failure { FAILURE_SHOWN } else { MESSAGE_SHOWN };
         self.show_message(Message { id: 0, text, about, offer: None, failure }, time, cx);
+    }
+
+    /// Something to read for so long, about nothing that a click could go to.
+    pub fn say_for(&mut self, text: SharedString, time: Duration, cx: &mut Context<Self>) {
+        self.show_message(Message { id: 0, text, about: None, offer: None, failure: false }, time, cx);
     }
 
     /// A message that does something when it is clicked.
@@ -1235,6 +1298,9 @@ impl Shell {
     }
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.go_to_begun(window, cx) {
+            return;
+        }
         let candidate = |t: &Terminal| {
             let waiting = t.mark == Some(Mark::Waiting);
             (waiting || t.mark == Some(Mark::Done)).then(|| Candidate { id: t.id.clone(), waiting, since: t.since })
@@ -1448,7 +1514,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
+    pub fn grow_text(&mut self, by: i8, cx: &mut Context<Self>) {
         self.settings.grow_text(by);
         cx.global_mut::<Style>().text_size = self.settings.text_size;
         self.save_settings(cx);
@@ -1457,7 +1523,13 @@ impl Shell {
 
     pub fn restyle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scale = cx.global::<Style>().scale;
-        cx.set_global(Style { scale, ..style_for(&self.settings, window.appearance()) });
+        let mut style = Style { scale, ..style_for(&self.settings, window.appearance()) };
+        if let Some(design) = self.mods.design() {
+            style.theme = if style.theme.dark { design.dark } else { design.light };
+            style.font = design.font.clone().map_or(style.font, Into::into);
+            style.radius = design.panes.radius;
+        }
+        cx.set_global(style);
         cx.refresh_windows();
     }
 
@@ -1542,12 +1614,11 @@ impl Shell {
         }
     }
 
-    /// The panes' area, in pixels of the window's right part.
+    /// The panes' area, in pixels from their own corner: panels of mods take off some of it.
     pub fn panes_area(&self, window: &Window) -> Rect {
-        let width = self.main_width(window);
-        let top = TITLE_HEIGHT + self.band_height(window);
+        let left = self.dock(window).1;
         let whole = |v: f32| (v * Self::scale(window)).clamp(1., 60_000.) as u16;
-        Rect { x: 0, y: 0, width: whole(width), height: whole(Self::height(window) - top) }
+        Rect { x: 0, y: 0, width: whole(left.width), height: whole(left.height) }
     }
 
     /// The panes on the screen and where they are.
@@ -1560,10 +1631,17 @@ impl Shell {
         }
     }
 
+    /// Between two panes, in pixels, as the chosen design says.
+    pub fn gap(&self) -> f32 {
+        self.mods.design().map_or(0., |design| design.panes.gap)
+    }
+
     pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Grip::Border(handle)) = &self.drag else { return };
-        let left = if self.column_beside(window) { self.column_width(window) * Self::scale(window) } else { 0. };
-        let top = f32::from(window.viewport_size().height) - f32::from(self.panes_area(window).height);
+        let room = self.dock(window).1;
+        let column = if self.column_beside(window) { self.column_width(window) } else { 0. };
+        let left = (column + room.x) * Self::scale(window);
+        let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
         let whole = |v: f32| v.clamp(0., 60_000.) as u16;
         let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
         if let Some(open) = &mut self.open {
@@ -1582,7 +1660,8 @@ impl Shell {
             _ if command == Command::TakeBack => self.can_take_back(),
             // A single one has its own button.
             _ if command == Command::CloseEndedTabs => self.ended_tabs().len() > 1,
-            Needs::Nothing => command != Command::CutBrowsers || self.remote().is_some_and(|r| r.on),
+            Needs::Nothing if command == Command::CutBrowsers => self.may_cut(),
+            Needs::Nothing => true,
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
@@ -1598,9 +1677,14 @@ impl Shell {
     }
 
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        // One gesture, whatever is open and whoever is there.
+        if command == Command::CutBrowsers {
+            return self.cut_everybody(window, cx);
+        }
         if !self.possible(command) {
             return;
         }
+        self.close_visits(window, cx);
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }
@@ -1669,7 +1753,7 @@ impl Shell {
             }
             Command::OpenProject => self.open_project_field(window, cx),
             Command::Questions => self.open_questions(None, window, cx),
-            Command::CutBrowsers => self.cut_browsers(window, cx),
+            Command::Team => self.open_team(None, window, cx),
             Command::Settings => self.open_settings(window, cx),
             Command::LargerText => self.grow_text(1, cx),
             Command::SmallerText => self.grow_text(-1, cx),
@@ -1808,11 +1892,6 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
 
 pub fn shell_choice() -> Choice {
     Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), name: None }
-}
-
-fn child_name(child: &weavr_types::Child) -> Option<String> {
-    let sign = if child.kind == Kind::Shell { "$ " } else { "" };
-    child.name.as_ref().map(|n| format!("{sign}{n}"))
 }
 
 fn sample(agent: &StageView) -> Sample {

@@ -1,0 +1,17 @@
+[package]
+name = "weavr-app-mods"
+description = "Runs the script of a mod in an engine that has nothing but what the app hands it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# QuickJS (MIT), ADR-0019. Without the features that reach files, the network or the system.
+rquickjs = { version = "0.15", default-features = false, features = ["std", "loader"] }
+serde_json.workspace = true
+weavr-app-model = { path = "../model" }
+
+[lints]
+workspace = true

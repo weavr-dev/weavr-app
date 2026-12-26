@@ -137,3 +137,25 @@ pub fn time_to_go_by(over: f32) -> f32 {
     // The rest at both ends is part of it.
     (over / 45.).max(1.) / 0.6
 }
+
+/// A piece of the ribbon of a tab, in the lengths of its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    pub from: f32,
+    pub width: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ribbon {
+    pub pieces: [Piece; 2],
+    /// Moved this far, with one more of each piece as far before it, it looks the same again.
+    pub period: f32,
+}
+
+/// The ribbon of a tab in which something works, in a place this wide. There is a gap after the
+/// second piece too: wherever it has moved to, it is not in one part.
+pub fn ribbon(wide: f32, gap: f32) -> Ribbon {
+    let first = Piece { from: 0., width: (wide * 0.58).round() };
+    let from = first.width + gap;
+    Ribbon { pieces: [first, Piece { from, width: (wide - from).max(1.) }], period: wide + gap }
+}

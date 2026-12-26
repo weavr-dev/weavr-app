@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "snippets",
+  "name": {"en": "Sentences", "tr": "Hazır cümleler"},
+  "about": {
+    "en": "Sentences you give agents again and again. One press gives one to the agent you chose, or to the one in front.",
+    "tr": "Ajanlara tekrar tekrar verdiğin cümleler. Tek tıkla seçtiğin ajana ya da öndekine verilir."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 300},
+  "permissions": {"terminals": true, "send": true}
+}

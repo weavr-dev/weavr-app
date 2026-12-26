@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "to-do",
+  "name": {"en": "To do", "tr": "Yapılacaklar"},
+  "about": {
+    "en": "A list for each workspace. One press gives an item to the agent in front.",
+    "tr": "Her çalışma alanı için bir liste. Tek tıkla bir madde öndeki ajana verilir."
+  },
+  "version": "1.0.0",
+  "author": "Weavr",
+  "home": "https://weavr.dev",
+  "panel": {"side": "right", "size": 300},
+  "permissions": {"terminals": true, "send": true}
+}
