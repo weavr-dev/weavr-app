@@ -96,7 +96,7 @@ fn a_workspace_is_shared_from_its_own_menu(cx: &mut TestAppContext) {
     cx.simulate_click(at, Modifiers::default());
     fake.run(cx);
     let places = shell.read_with(cx, |s, _| match &s.overlay {
-        Some(Overlay::Share(form)) => (form.places.clone(), form.place),
+        Some(Overlay::Share(form)) => (form.places.clone(), form.place()),
         _ => panic!("it is not the window for sharing"),
     });
     assert_eq!(places, (vec![What::Project { folder, name }, What::Computer], 0));

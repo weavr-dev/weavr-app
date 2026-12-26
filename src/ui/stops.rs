@@ -83,6 +83,11 @@ pub fn bring(scroll: &ScrollHandle, at: Bounds<Pixels>, room: Pixels, window: &W
     };
     let y = (scroll.offset().y + by).max(-scroll.max_offset().y).min(px(0.));
     scroll.set_offset(point(px(0.), y));
+    draw_again(window, cx);
+}
+
+/// For what is only known once the window was drawn.
+pub fn draw_again(window: &Window, cx: &App) {
     let window = window.window_handle();
     cx.spawn(async move |cx| window.update(cx, |_, window, _| window.refresh())).detach();
 }

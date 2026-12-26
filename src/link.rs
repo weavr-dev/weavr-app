@@ -30,7 +30,7 @@ pub const RETRY_EVERY: Duration = Duration::from_secs(4);
 /// After so long without an answer nobody knows whether what the window shows still holds.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
 /// From this contract on the service says which teammate is there, so that a window can show it.
-const SAYS_WHO: u32 = 12;
+pub const SAYS_WHO: u32 = 12;
 
 /// What the app shows, as one look found it.
 #[derive(Debug, Clone, Default, PartialEq)]

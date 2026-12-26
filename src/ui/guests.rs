@@ -28,7 +28,7 @@ const NOTE: f32 = 460.;
 
 #[derive(Default)]
 pub struct Visits {
-    sharings: Sharings,
+    pub sharings: Sharings,
     menu: Option<Menu>,
 }
 
@@ -68,7 +68,7 @@ pub struct Sign {
     pub width: f32,
 }
 
-fn until(end: &str, cx: &gpui::App) -> SharedString {
+pub fn until(end: &str, cx: &gpui::App) -> SharedString {
     let time = from_iso(end).map_or_else(|| printable(end), time_of_day);
     tf(cx, "guests.until", &[("time", &time)])
 }
@@ -91,15 +91,17 @@ fn lasted(ms: i64, cx: &gpui::App) -> SharedString {
     }
 }
 
+/// How long ago it was, in minutes.
+pub fn ago(at: i64, cx: &gpui::App) -> SharedString {
+    match (now_ms() - at).max(0) / 60_000 {
+        0 => t(cx, "live.ago_moment"),
+        n => tf(cx, "live.ago_minutes", &[("count", &n.to_string())]),
+    }
+}
+
 /// What came of a sharing so far: whether and when its code was used, and what was done since.
 fn came_of(one: &RemoteShared, cx: &gpui::App) -> String {
-    let since = |key, at: i64| {
-        let ago = match (now_ms() - at).max(0) / 60_000 {
-            0 => t(cx, "live.ago_moment"),
-            n => tf(cx, "live.ago_minutes", &[("count", &n.to_string())]),
-        };
-        tf(cx, key, &[("ago", &ago)])
-    };
+    let since = |key, at: i64| tf(cx, key, &[("ago", &ago(at, cx))]);
     let code = match (one.used_at_ms, &one.code) {
         (Some(at), _) => since("live.used", at),
         (None, PairState::UsedUp) => t(cx, "live.mistyped"),
@@ -141,6 +143,7 @@ impl Shell {
     /// With every word of the service: who came, what began, and what may go on.
     pub fn on_visits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(status) = &self.look.remote else { return };
+        self.live_code.iter_mut().for_each(|code| code.look(status));
         let news = self.visits.sharings.look(status);
         if !news.came.is_empty() || !news.begun.is_empty() {
             // A warning: it comes with the notifications turned off too.

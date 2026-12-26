@@ -1,5 +1,5 @@
 //! The window: what is open, what the service said last, and every command.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,12 +13,14 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
 use weavr_app_model::keymap::{Command, Needs, Side, TABLE};
 use weavr_app_model::launch::Choice;
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::names;
 use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
 use weavr_app_model::settings::{Look as Colours, Settings};
+use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
@@ -220,6 +222,10 @@ pub struct Shell {
     pub talks: super::talk::Talks,
     /// Teammates at terminals of this computer.
     pub visits: super::guests::Visits,
+    /// How much of what a share means was on the screen.
+    pub read: Rc<RefCell<Read>>,
+    /// The code of the terminal that this window shared live last, until its window is closed.
+    pub live_code: Option<LiveCode>,
 }
 
 pub fn now_ms() -> i64 {
@@ -260,6 +266,9 @@ const REFUSALS: &[(&str, &str)] = &[
     ("message_too_long", "refused.message_long"),
     ("server_too_old", "refused.server_old"),
     ("shared_to_type", "refused.shared_to_type"),
+    ("share_failed", "refused.share_failed"),
+    ("typing_ended_only", "refused.typing_ended_only"),
+    ("live_too_long", "refused.live_too_long"),
     // Before the shorter one: the first that fits counts.
     ("share_ended_here_only", "refused.sharing_over_only"),
     ("share_ended_here", "refused.sharing_over"),
@@ -452,6 +461,8 @@ impl Shell {
             mods: Default::default(),
             talks,
             visits: Default::default(),
+            read: Default::default(),
+            live_code: None,
         }
     }
 
