@@ -1,6 +1,9 @@
 # What main's build made and tested becomes a release on GitHub, as it is. weavr.dev looks for a new
 # one every hour and gives it to people, so a merged pull request needs no hand after it.
 #
+# Before it comes out, GitHub attests which files it holds and that this workflow released them. If
+# that fails, there is no release.
+#
 # A build gives way when main has gone on: the next one holds its changes, too. So two builds with
 # the same number never both become a release. One that changed nothing in the program or its
 # installer makes none.
@@ -35,6 +38,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      "id-token": write
+      "attestations": write
     env:
       GH_REPO: ${{ github.repository }}
       COMMIT: ${{ github.event.workflow_run.head_sha }}
@@ -84,6 +89,14 @@ jobs:
           python3 packaging/version.py last "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Here, where the files are that go out: build.yml also runs for pull requests, and those must
+      # not get an attestation.
+      - name: Attest where the files come from
+        if: steps.decide.outputs.release == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/*
+
       - name: Release
         if: steps.decide.outputs.release == 'true'
         env:
@@ -95,7 +108,7 @@ jobs:
 
           Install: \`powershell -c "irm https://weavr.dev/app.ps1 | iex"\`. An app that is installed renews itself.
 
-          It is not signed yet, so Windows may ask before it opens the app for the first time.
+          Whether a file comes from here: \`gh attestation verify <file> --repo $GH_REPO\`, with the [GitHub CLI](https://cli.github.com). That is not a Windows signature. The app is not signed yet, so Windows may ask before it opens the app for the first time.
           EOF
           cd out
           gh release create "app-$VERSION" "weavr-app-$VERSION-windows-x86_64.zip" \
