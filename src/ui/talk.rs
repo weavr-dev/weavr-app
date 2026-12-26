@@ -69,6 +69,12 @@ pub fn given_file(settings: &Path) -> PathBuf {
 }
 
 impl Talks {
+    /// What somebody else reads: nothing of it is for another account.
+    pub fn forget_account(&mut self) {
+        (self.messages, self.revision) = (Vec::new(), None);
+        self.people.clear();
+    }
+
     pub fn beside(settings: &Path) -> Talks {
         let given = std::fs::read_to_string(given_file(settings));
         Talks { given: given.map(|text| Given::read(&text)).unwrap_or_default(), ..Talks::default() }
@@ -118,9 +124,7 @@ impl Shell {
 
     pub fn on_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(talk) = self.look.talk.as_ref().filter(|_| self.logged_in()) else {
-            (self.talks.messages, self.talks.revision) = (Vec::new(), None);
-            self.talks.people.clear();
-            return;
+            return self.talks.forget_account();
         };
         if self.talks.revision == Some(talk.revision) {
             return;

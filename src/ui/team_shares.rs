@@ -64,6 +64,7 @@ impl Shell {
         if std::mem::replace(&mut self.desk.asking_theirs, true) {
             return;
         }
+        let whose = self.whose();
         let reply = self.link.ask(Request::TeamSessions);
         cx.spawn_in(window, async move |this, cx| {
             let reply = reply.await;
@@ -71,6 +72,7 @@ impl Shell {
                 this.desk.asking_theirs = false;
                 if let Ok(Ok(Response::Json { value })) = reply
                     && this.logged_in()
+                    && this.whose() == whose
                 {
                     this.on_team_shares(theirs(&value), window, cx);
                 }

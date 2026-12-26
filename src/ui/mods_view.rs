@@ -1,22 +1,22 @@
-//! The page of the settings for mods and designs, and the window that says what a mod may do.
+//! The page of the settings for mods and designs: what is on this computer, and the window that says
+//! what a mod may do. The public list is in `gallery_view`.
 use std::collections::HashMap;
 
 use gpui::{Context, Div, Entity, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use serde_json::Value;
 use weavr_app_model::design::Design;
-use weavr_app_model::mods::{Care, Kind as Sort, Manifest, Permissions, Side, Wrong};
+use weavr_app_model::mods::{Care, Kind as Sort, Manifest, Permissions, Side, Source, Wrong};
 use weavr_app_model::text::Lang;
 
 use super::dialogs::{body, buttons, segments};
 use super::field::{Field, FieldEvent};
 use super::mods::Mod;
 use super::mods::Replacing;
-use super::parts::{Kind, button, icon, small, wrap};
+use super::parts::{Kind, button, icon, read, said, small, wrap};
 use super::settings_view::{note, setting_said, switch};
 use super::shell::Shell;
 use super::style::{Style, c, mono_font, t, tf, theme, u};
 use crate::mods::bring::{InTheWay, Wish};
-use crate::mods::ours::{self, OURS, Ours};
 use crate::mods::store::Found;
 
 /// The guide for whoever writes one.
@@ -28,7 +28,7 @@ pub struct Chosen {
     fields: HashMap<String, Entity<Field>>,
 }
 
-fn lang(cx: &gpui::App) -> Lang {
+pub fn lang(cx: &gpui::App) -> Lang {
     cx.global::<Style>().texts.lang
 }
 
@@ -36,7 +36,7 @@ fn heading(text: SharedString) -> Div {
     div().mt(u(18.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(text))
 }
 
-fn field_box(field: &Entity<Field>, cx: &gpui::App) -> Div {
+pub fn field_box(field: &Entity<Field>, cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     let place = div().h(u(30.)).min_w(u(160.)).px(u(10.)).flex().items_center().bg(c(t_.screen));
     place.border_1().border_color(c(t_.border)).rounded(u(5.)).child(field.clone())
@@ -46,14 +46,25 @@ impl Shell {
     pub fn load_mods(&mut self, cx: &mut Context<Self>) {
         self.mods.outcome = None;
         if self.mods.from.is_none() {
-            let field = cx.new(|cx| Field::new(t(cx, "mods.from"), t(cx, "mods.from_hint"), "", false, cx));
-            self.mods.from = Some(field);
+            let from = cx.new(|cx| Field::new(t(cx, "mods.from"), t(cx, "mods.from_hint"), "", false, cx));
+            let search = cx.new(|cx| Field::new(t(cx, "mods.search"), t(cx, "mods.search_hint"), "", false, cx));
+            cx.subscribe(&search, |_, _, _: &FieldEvent, cx| cx.notify()).detach();
+            (self.mods.from, self.mods.search) = (Some(from), Some(search));
+        }
+        // They may have been made in the other language.
+        for (field, name, hint) in
+            [(&self.mods.from, "mods.from", "mods.from_hint"), (&self.mods.search, "mods.search", "mods.search_hint")]
+        {
+            let words = (t(cx, name), t(cx, hint));
+            field.iter().for_each(|field| field.update(cx, |field, _| (field.name, field.hint) = words.clone()));
         }
     }
 
     /// Opens the settings of one mod on the page, or closes them.
     pub fn choose_mod(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         self.mods.chosen = None;
+        self.mods.browsing = false;
+        self.mods.pages.clear();
         let Some(manifest) = id.and_then(|id| self.mods.get(id)?.manifest()).cloned() else {
             self.mods.chosen = id.map(|id| Chosen { id: id.to_owned(), fields: HashMap::new() });
             return cx.notify();
@@ -86,23 +97,38 @@ impl Shell {
     }
 
     pub fn draw_mods(&self, cx: &mut Context<Self>) -> Div {
+        if let Some(entry) = self.mods.pages.last() {
+            return self.draw_entry(entry, cx);
+        }
+        let views = [(true, "mods.browse"), (false, "mods.installed")];
+        let views = views.map(|(v, key)| (t(cx, key), self.mods.browsing == v, v)).to_vec();
+        let views = segments("mods view", views, cx, |this, v, _, cx| this.show_gallery(v, cx));
+        let what = t(cx, if self.mods.browsing { "mods.gallery_what" } else { "mods.what" });
+        let page = if self.mods.browsing { self.draw_browse(cx) } else { self.draw_installed(cx) };
+        div().child(div().pt(u(6.)).flex().child(views)).child(note(what, cx)).child(page)
+    }
+
+    fn draw_installed(&self, cx: &mut Context<Self>) -> Div {
         let guide =
             button("mods guide", t(cx, "mods.guide"), Kind::Plain, cx).on_click(cx.listener(|_, _, _, cx| cx.open_url(GUIDE)));
         let folder = button("mods folder", t(cx, "mods.open_folder"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, _, cx| this.open_mods_folder(cx)));
         div()
-            .child(note(t(cx, "mods.what"), cx))
-            .children(self.draw_bring(cx))
-            .child(heading(t(cx, "mods.designs")))
-            .children(self.draw_designs(cx))
-            .child(heading(t(cx, "mods.yours")))
+            .child(heading(t(cx, "mods.mods")))
             .children(self.draw_yours(cx))
-            .children(self.draw_ours(cx))
-            .child(heading(t(cx, "mods.gallery")))
-            .children(self.draw_gallery(cx))
+            .child(heading(t(cx, "mods.themes")))
+            .children(self.draw_designs(cx))
             .child(heading(t(cx, "mods.write")))
             .child(note(t(cx, "mods.write_what"), cx))
-            .child(div().flex().flex_wrap().gap(u(8.)).child(guide).child(folder))
+            .child(div().mb(u(12.)).flex().flex_wrap().gap(u(8.)).child(guide).child(folder))
+            .children(self.draw_bring(cx))
+    }
+
+    /// What came of bringing something in.
+    pub fn draw_outcome(&self, cx: &gpui::App) -> Option<Stateful<Div>> {
+        let (words, wrong) = self.mods.outcome.clone()?;
+        let tint = if wrong { theme(cx).danger } else { theme(cx).text };
+        Some(said(div().id("mods outcome"), words.clone()).mt(u(6.)).text_color(c(tint)).child(wrap(words)))
     }
 
     fn open_mods_folder(&mut self, cx: &mut Context<Self>) {
@@ -116,15 +142,12 @@ impl Shell {
     fn draw_bring(&self, cx: &mut Context<Self>) -> Option<Div> {
         let field = self.mods.from.as_ref()?;
         let waits = self.mods.bringing;
-        let label = t(cx, if waits { "mods.bringing" } else { "mods.bring" });
+        let label = t(cx, if waits { "mods.bringing" } else { "mods.install" });
         let bring = button("bring", label, Kind::Plain, cx).when(waits, |d| d.opacity(0.5));
         let bring = bring.on_click(cx.listener(|this, _, window, cx| this.bring_typed(window, cx)));
         let row = div().flex().flex_wrap().items_center().gap(u(8.)).child(field_box(field, cx).flex_1()).child(bring);
-        let outcome = self.mods.outcome.clone().map(|(words, wrong)| {
-            let tint = if wrong { theme(cx).danger } else { theme(cx).text };
-            super::parts::said(div().id("mods outcome"), words.clone()).mt(u(6.)).text_color(c(tint)).child(wrap(words))
-        });
-        Some(div().child(row).child(small(cx).mt(u(4.)).child(wrap(t(cx, "mods.from_what")))).children(outcome))
+        let what = small(cx).mt(u(4.)).child(wrap(t(cx, "mods.from_what")));
+        Some(div().child(row).child(what).children(self.draw_outcome(cx)))
     }
 
     // ---- designs ----
@@ -134,24 +157,25 @@ impl Shell {
         let weavr = Design::default();
         let mut out = vec![self.draw_design("weavr", Ok(&weavr), None, chosen.is_none(), cx)];
         for Found { id, what, .. } in &self.mods.designs {
-            out.push(self.draw_design(id, what.as_ref(), Some(id), chosen.as_ref() == Some(id), cx));
-        }
-        for one in OURS.iter().filter(|one| one.is_design && self.mods.designs.iter().all(|d| d.id != one.id)) {
-            if let Ok(design) = Design::read(one.manifest()) {
-                out.push(self.draw_our_design(one, &design, cx));
-            }
+            let is_chosen = chosen.as_ref() == Some(id);
+            out.push(self.draw_design(id, what.as_ref(), Some(id), is_chosen, cx));
+            // Only for the one in use: what it is to look like needs them.
+            let missing = what.as_ref().ok().filter(|_| is_chosen).and_then(|design| self.draw_missing(design, cx));
+            out.extend(missing);
         }
         out
     }
 
-    fn words_of_design(&self, design: &Design, cx: &gpui::App) -> Div {
+    fn words_of_design(&self, id: &str, design: &Design, cx: &gpui::App) -> Div {
         let lang = lang(cx);
         let about = Some(design.about.get(lang)).filter(|about| !about.is_empty()).map(str::to_owned);
         let about = if design.id == "weavr" { Some(t(cx, "mods.usual_design").to_string()) } else { about };
         let not_used = (!design.not_used.is_empty())
             .then(|| tf(cx, "mods.colours_not_used", &[("names", &design.not_used.join(", "))]))
             .map(|words| small(cx).text_color(c(theme(cx).warning)).child(wrap(words)));
-        let words = div().flex_1().min_w(u(130.)).child(wrap(design.name.get(lang).to_owned()));
+        let by = small(cx).child(wrap(self.by_line(id, &design.version, true, cx)));
+        let name = div().flex().flex_wrap().items_baseline().gap(u(8.)).child(wrap(design.name.get(lang).to_owned())).child(by);
+        let words = div().flex_1().min_w(u(130.)).child(name);
         words.children(about.map(|about| small(cx).child(wrap(about)))).children(not_used)
     }
 
@@ -165,7 +189,7 @@ impl Shell {
     ) -> Div {
         let row = row(cx);
         let row = match design {
-            Ok(design) => row.child(swatch(design, cx)).child(self.words_of_design(design, cx)),
+            Ok(design) => row.child(swatch(design, cx)).child(self.words_of_design(id, design, cx)),
             Err(wrong) => row.child(self.draw_wrong(id, wrong, cx)),
         };
         let usable = design.is_ok() && !chosen;
@@ -174,19 +198,31 @@ impl Shell {
             button(SharedString::from(format!("use {id}")), t(cx, "mods.use"), Kind::Plain, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.choose_design(of.as_deref(), window, cx)))
         });
+        let newer = remove.and_then(|id| self.draw_newer(id, true, cx));
         let used = chosen.then(|| small(cx).flex_none().child(wrap(t(cx, "mods.used"))));
         let of = remove.cloned().filter(|_| !chosen);
         let remove = of.map(|id| {
             button(SharedString::from(format!("remove design {id}")), t(cx, "mods.remove"), Kind::Plain, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.remove_design(&id, window, cx)))
         });
-        row.children(used).children(use_it).children(remove)
+        row.children(used).children(newer).children(use_it).children(remove)
     }
 
-    fn draw_our_design(&self, one: &'static Ours, design: &Design, cx: &mut Context<Self>) -> Div {
-        let take = button(SharedString::from(format!("use {}", one.id)), t(cx, "mods.use"), Kind::Plain, cx)
-            .on_click(cx.listener(move |this, _, window, cx| this.bring_ours(one, window, cx)));
-        row(cx).child(swatch(design, cx)).child(self.words_of_design(design, cx)).child(take)
+    /// Leads to the page of the entry that is newer than this copy.
+    fn draw_newer(&self, id: &str, is_design: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let entry = self.mods.newer(id, is_design)?.clone();
+        let id = SharedString::from(format!("newer {is_design} {id}"));
+        let press = cx.listener(move |this, _, window, cx| this.open_entry(&entry, window, cx));
+        Some(button(id, t(cx, "mods.newer_there"), Kind::Plain, cx).on_click(press))
+    }
+
+    /// Version and owner of a copy. An author is only what somebody wrote, and stands where that is
+    /// said.
+    fn by_line(&self, id: &str, version: &str, is_design: bool, cx: &gpui::App) -> String {
+        let from = self.mods.decided.came(id, is_design).0;
+        let by = from.as_ref().and_then(Source::owner).map(|owner| tf(cx, "mods.by_owner", &[("owner", owner)]).to_string());
+        let version = Some(version.to_owned()).filter(|version| !version.is_empty());
+        [version, by].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
     // ---- mods ----
@@ -225,8 +261,7 @@ impl Shell {
             }
         };
         let name = manifest.name.get(lang).to_owned();
-        let by = [manifest.version.as_str(), manifest.author.as_str()];
-        let by = by.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+        let by = self.by_line(&id, &manifest.version, false, cx);
         let state = if kept.on && !self.mods.new_wishes(&id).is_empty() {
             Some((t(cx, "mods.asks_more"), theme(cx).warning))
         } else if m.stopped.is_some() {
@@ -248,7 +283,8 @@ impl Shell {
             switch(SharedString::from(format!("turn {id}")), on, name.into(), cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_mod(&id, !on, window, cx)))
         };
-        div().child(row(cx).child(words).child(more).child(turn)).children(open.then(|| self.draw_ways(m, cx)))
+        let newer = self.draw_newer(m.id(), false, cx);
+        div().child(row(cx).child(words).children(newer).child(more).child(turn)).children(open.then(|| self.draw_ways(m, cx)))
     }
 
     /// Everything about one mod: what it may do, its own settings, and what can be done with it.
@@ -315,9 +351,9 @@ impl Shell {
             let lines = small(cx).mt(u(8.)).p(u(8.)).rounded(u(4.)).bg(c(t_.screen)).font(mono_font(false, false, cx));
             lines.children(m.said.iter().rev().take(12).rev().map(|line| wrap(line.clone())))
         });
-        let from = (!kept.from.is_empty()).then(|| {
-            let from = if kept.from == ours::FROM { t(cx, "mods.with_weavr") } else { kept.from.clone().into() };
-            small(cx).mt(u(8.)).child(wrap(tf(cx, "mods.came_from", &[("place", &from)])))
+        let from = self.mods.decided.came(&id, false).0.map(|from| {
+            let from = tf(cx, "mods.came_from", &[("place", &from.short())]);
+            small(cx).mt(u(8.)).child(wrap(from))
         });
         let again = m.stopped.is_some().then(|| {
             let id = id.clone();
@@ -333,60 +369,9 @@ impl Shell {
         out.children(trouble).children(said).children(from).child(ways)
     }
 
-    fn draw_ours(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let mut out = Vec::new();
-        for one in OURS.iter().filter(|one| !one.is_design && self.mods.get(one.id).is_none()) {
-            let Ok(manifest) = Manifest::read(one.manifest()) else { continue };
-            let lang = lang(cx);
-            let words = div().flex_1().min_w(u(130.)).child(wrap(manifest.name.get(lang).to_owned()));
-            let words = words.child(small(cx).child(wrap(manifest.about.get(lang).to_owned())));
-            let add = button(SharedString::from(format!("add {}", one.id)), t(cx, "mods.add"), Kind::Plain, cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.bring_ours(one, window, cx)));
-            out.push(row(cx).child(words).child(add));
-        }
-        if !out.is_empty() {
-            out.insert(0, heading(t(cx, "mods.ours")));
-        }
-        out
-    }
-
-    /// The public list, once somebody asked for it.
-    fn draw_gallery(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let looking = self.mods.looking;
-        let label = t(cx, if looking { "mods.gallery_looking" } else { "mods.gallery_look" });
-        let look = button("mods gallery", label, Kind::Plain, cx).when(looking, |d| d.opacity(0.5));
-        let look = look.on_click(cx.listener(|this, _, _, cx| this.look_in_gallery(cx)));
-        let mut out = vec![div().child(note(t(cx, "mods.gallery_what"), cx)).child(div().flex().child(look))];
-        let entries = match &self.mods.gallery {
-            None => return out,
-            Some(None) => {
-                out.push(div().mt(u(6.)).text_color(c(theme(cx).danger)).child(wrap(t(cx, "mods.gallery_gone"))));
-                return out;
-            }
-            Some(Some(entries)) => entries,
-        };
-        let lang = lang(cx);
-        for (at, entry) in entries.iter().enumerate() {
-            let from = entry.from.words();
-            let sort = t(cx, if entry.is_design { "mods.is_design" } else { "mods.is_mod" });
-            let words = div().flex_1().min_w(u(130.)).child(wrap(entry.name.get(lang).to_owned()));
-            let words = words.child(small(cx).child(wrap(entry.about.get(lang).to_owned())));
-            let words = words.child(small(cx).child(wrap(format!("{sort} · {from}"))));
-            let wish = Wish { source: entry.from.clone(), is_design: Some(entry.is_design), sure: false };
-            let bring = button(SharedString::from(format!("gallery {at}")), t(cx, "mods.bring"), Kind::Plain, cx)
-                .when(self.mods.bringing, |d| d.opacity(0.5))
-                .on_click(cx.listener(move |this, _, window, cx| this.bring_in(wish.clone(), window, cx)));
-            out.push(row(cx).child(words).child(bring));
-        }
-        if entries.is_empty() {
-            out.push(div().child(note(t(cx, "mods.gallery_empty"), cx)));
-        }
-        out
-    }
-
     // ---- what a mod may do ----
 
-    fn draw_wishes(&self, wishes: &Permissions, cx: &gpui::App) -> Div {
+    pub fn draw_wishes(&self, wishes: &Permissions, cx: &gpui::App) -> Div {
         let t_ = theme(cx);
         let mut list = div().flex().flex_col().gap(u(6.)).py(u(6.));
         for (key, care, names) in wishes.asked() {
@@ -395,13 +380,14 @@ impl Shell {
                 Care::Careful => ("sign-waiting", t_.warning),
                 Care::Strong => ("sign-waiting", t_.danger),
             };
-            let words = wrap(tf(cx, key, &[("names", &names)])).flex_1();
+            let words = tf(cx, key, &[("names", &names)]);
+            let words = read(wrap(words.clone()), words).flex_1();
             let words = words.when(care == Care::Strong, |d| d.font_weight(FontWeight::SEMIBOLD));
             let sign = div().flex_none().pt(u(2.)).child(icon(picture, 14., c(tint)));
             list = list.child(div().flex().items_start().gap(u(8.)).line_height(u(18.)).child(sign).child(words));
         }
         if wishes.is_empty() {
-            list = list.child(wrap(t(cx, "mods.may_nothing")));
+            list = list.child(read(wrap(t(cx, "mods.may_nothing")), t(cx, "mods.may_nothing")));
         }
         list
     }
@@ -414,13 +400,14 @@ impl Shell {
         let more = kept.on && !kept.agreed.is_empty();
         let wishes = if more { self.mods.new_wishes(id) } else { manifest.permissions.clone() };
         let title = tf(cx, if more { "mods.permit_more" } else { "mods.permit" }, &[("name", &name)]);
-        let from = match kept.from.as_str() {
-            "" => m.found.folder.display().to_string(),
-            ours::FROM => t(cx, "mods.with_weavr").to_string(),
-            from => from.to_owned(),
+        let from = self.mods.decided.came(id, false).0;
+        // Whose repository it is, is known. Else there is only what the mod says itself.
+        let author = match from.as_ref().and_then(Source::owner) {
+            Some(owner) => Some(tf(cx, "mods.by_owner", &[("owner", owner)])),
+            None if manifest.author.is_empty() => None,
+            None => Some(tf(cx, "mods.by", &[("author", &manifest.author)])),
         };
-        let author = Some(manifest.author.clone()).filter(|author| !author.is_empty());
-        let author = author.map(|author| tf(cx, "mods.by", &[("author", &author)]));
+        let from = from.map_or_else(|| m.found.folder.display().to_string(), |from| from.short());
         let origin = small(cx).children(author.map(wrap)).child(wrap(tf(cx, "mods.came_from", &[("place", &from)])));
         let list = div().my(u(10.)).px(u(12.)).py(u(4.)).rounded(u(5.)).bg(c(theme(cx).screen));
         let not = small(cx).child(wrap(t(cx, "mods.may_not")));
@@ -455,11 +442,7 @@ impl Shell {
 
     /// The title and the reason of the question before a copy is replaced.
     pub fn words_of_replacing(&self, asked: &Replacing, cx: &gpui::App) -> (SharedString, SharedString) {
-        let design = self.mods.designs.iter().find(|d| d.id == asked.id).and_then(|d| d.what.as_ref().ok());
-        let name = match design.filter(|_| asked.is_design) {
-            Some(design) => design.name.get(lang(cx)).to_owned(),
-            None => self.name_of_mod(&asked.id, cx),
-        };
+        let name = if asked.is_design { self.name_of_design(&asked.id, cx) } else { self.name_of_mod(&asked.id, cx) };
         let what = match &asked.why {
             InTheWay::Changed => t(cx, "mods.replace_changed"),
             InTheWay::NotNoted => t(cx, "mods.replace_not_noted"),

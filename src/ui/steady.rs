@@ -31,6 +31,7 @@ impl Shell {
                 | Overlay::Restart(_)
                 | Overlay::Forget { .. }
                 | Overlay::LogOut
+                | Overlay::ChangeUser
                 | Overlay::RemoveMod(_)
                 | Overlay::Replace(_),
             ) => {
@@ -45,6 +46,11 @@ impl Shell {
             }
             Some(Overlay::Dialog(_)) => {
                 now.insert("dialog", window.to_string());
+            }
+            // The button takes the place of a card, and then of the button before it.
+            Some(Overlay::Settings(Page::Mods)) => {
+                let open = self.mods.pages.last();
+                now.extend(open.map(|entry| ("entry", format!("{window} {} {:?}", entry.from.words(), self.mods.next(entry)))));
             }
             // Whatever is above a button of the page moves it.
             Some(Overlay::Settings(Page::Team)) => {

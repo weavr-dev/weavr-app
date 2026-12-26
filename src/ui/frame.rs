@@ -861,6 +861,7 @@ impl Shell {
             Overlay::Close(leaving) => (tf(cx, "close.title", &[("name", &leaving.names)]), leaving.lines.join(" ").into()),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::LogOut => (t(cx, "team.log_out_title"), t(cx, "team.log_out_what")),
+            Overlay::ChangeUser => (t(cx, "team.change_title"), self.change_words(cx).join(" ").into()),
             Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
             Overlay::RemoveMod(id) => {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
@@ -909,6 +910,7 @@ impl Shell {
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
+            Overlay::ChangeUser => high(40., named(over(self.draw_change_user(cx), cx))),
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
             Overlay::Replace(asked) => high(40., named(over(self.draw_replacing(asked, cx), cx))),

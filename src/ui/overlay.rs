@@ -177,6 +177,8 @@ pub enum Overlay {
         name: String,
     },
     LogOut,
+    /// What ends when the user changes, before anything does.
+    ChangeUser,
     /// A title and lines with nothing to decide.
     Read(SharedString, Vec<SharedString>),
     Settings(Page),
@@ -215,7 +217,7 @@ impl Shell {
     pub fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let of_team = match &self.overlay {
             Some(Overlay::Dialog(dialog)) => dialog.goes_to_team(),
-            Some(Overlay::LogOut) => true,
+            Some(Overlay::LogOut | Overlay::ChangeUser) => true,
             _ => false,
         };
         if of_team {
@@ -691,7 +693,8 @@ impl Shell {
     fn overlay_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
-            if !self.close_offered(window, cx) {
+            let in_entry = matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.leave_entry(window, cx);
+            if !in_entry && !self.close_offered(window, cx) {
                 self.leave_overlay(window, cx);
             }
             return true;
