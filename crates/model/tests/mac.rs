@@ -1,5 +1,5 @@
 use weavr_app_model::keymap::{Command, MAC_TABLE, MacCommand, Side, TABLE, mac_command};
-use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, in_a_line, option_types};
+use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, beside_strip, in_a_line, option_types};
 
 #[test]
 fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
@@ -7,6 +7,14 @@ fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
     assert!(bar_left(true, false, 14.) > LIGHTS_LEFT + 3. * LIGHT + 2. * 9.);
     assert_eq!(bar_left(true, true, 14.), 14.);
     assert_eq!([bar_left(false, false, 14.), bar_left(false, true, 12.)], [14., 12.]);
+}
+
+/// The buttons are wider than a strip: the bar beside it begins after them.
+#[test]
+fn nothing_lies_under_the_buttons_beside_a_strip() {
+    assert_eq!(beside_strip(true, false, 46.) + 46., bar_left(true, false, 0.));
+    assert_eq!(beside_strip(true, false, 112.), 0.);
+    assert_eq!([beside_strip(true, true, 46.), beside_strip(false, false, 46.)], [0., 0.]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! What a terminal is called on the screen.
 use std::collections::HashMap;
 
-use weavr_app_model::names::of_agents;
+use weavr_app_model::names::{of_agents, two_letters};
 use weavr_app_model::tree::Terminal;
 use weavr_types::default_name;
 
@@ -49,4 +49,12 @@ fn one_that_ended_keeps_its_name_and_nobody_else_gets_it() {
     let ended = HashMap::from([("a".to_owned(), "codex".to_owned())]);
     let names = of_agents(&ended, &[terminal("b", default_name().as_str(), Some("Codex"))], &ended);
     assert_eq!((names["a"].as_str(), names["b"].as_str()), ("codex", "codex-2"));
+}
+
+#[test]
+fn two_letters_stand_for_a_name() {
+    for (name, letters) in [("shop-api", "SA"), ("docs", "DO"), ("Çok uzun bir ad", "ÇU"), ("x", "X"), ("a.b", "AB"), ("…", "…")]
+    {
+        assert_eq!(two_letters(name), letters, "{name}");
+    }
 }

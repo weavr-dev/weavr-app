@@ -1,6 +1,7 @@
 //! How wide and how high the parts of the window are, and where a thing that is carried lands.
 //! Lengths are as drawn, before the text size of Windows.
 use crate::keymap::Side;
+use crate::settings::Strip;
 
 /// No tab is wider or, while there is room, narrower.
 pub const TAB: f32 = 176.;
@@ -98,6 +99,15 @@ pub fn column_width(kept: Option<u16>, window: f32, over: bool) -> f32 {
     let rest = if over { LEAST_BESIDE } else { LEAST_MAIN };
     let most = (window - rest).clamp(LEAST_COLUMN, MOST_COLUMN);
     kept.map_or(usual, |kept| f32::from(kept).clamp(LEAST_COLUMN, most))
+}
+
+/// What the column takes from the window while it is small.
+pub fn strip_width(strip: Strip) -> f32 {
+    match strip {
+        Strip::Icons => 46.,
+        Strip::Names => 112.,
+        Strip::Hidden => 0.,
+    }
 }
 
 /// The height of the team's part, when it shares `room` with the list of terminals.

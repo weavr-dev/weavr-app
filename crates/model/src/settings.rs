@@ -20,14 +20,27 @@ pub enum Look {
     Light,
 }
 
+/// What is left of the column while it is small.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Strip {
+    #[default]
+    Icons,
+    Names,
+    /// Nothing.
+    Hidden,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Settings {
     pub look: Look,
     /// `None`: as Windows.
     pub language: Option<Lang>,
     pub text_size: u8,
-    /// Whether the left column is shown.
+    /// Whether the left column is open, with room of its own.
     pub column: bool,
+    /// What it is otherwise.
+    pub strip: Strip,
     /// How wide it is and how high the team's part of it, where a person chose that (`places`).
     pub column_width: Option<u16>,
     pub shares_height: Option<u16>,
@@ -72,6 +85,7 @@ impl Default for Settings {
             language: None,
             text_size: 13,
             column: true,
+            strip: Strip::Icons,
             column_width: None,
             shares_height: None,
             f1: true,
@@ -110,6 +124,11 @@ impl Settings {
         take(&mut from, "language", &mut s.language);
         take(&mut from, "text_size", &mut s.text_size);
         take(&mut from, "column", &mut s.column);
+        // Before there were strips a column that was not open was hidden.
+        if !s.column && !from.contains_key("strip") {
+            s.strip = Strip::Hidden;
+        }
+        take(&mut from, "strip", &mut s.strip);
         take(&mut from, "column_width", &mut s.column_width);
         take(&mut from, "shares_height", &mut s.shares_height);
         take(&mut from, "f1", &mut s.f1);
