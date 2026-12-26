@@ -130,6 +130,7 @@ impl Shell {
             .child(self.draw_weave(bars, cx).mx(u(SIDE)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
             .child(self.draw_lists(None, window, cx))
+            .children(self.draw_mods_part(None, window, cx))
             .child(line(cx))
             .child(self.draw_foot(None, cx))
             .child(self.draw_edge(cx))

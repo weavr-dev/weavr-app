@@ -21,6 +21,7 @@ pub mod left_behind;
 pub mod mac;
 pub mod mods;
 pub mod mods_choice;
+pub mod mods_list;
 pub mod mods_panel;
 pub mod mods_pictures;
 pub mod mods_start;

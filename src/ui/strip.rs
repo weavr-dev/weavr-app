@@ -107,6 +107,7 @@ impl Shell {
             .child(self.draw_little_find(strip, cx))
             .child(self.draw_waiting(cx))
             .child(self.draw_lists(Some(strip), window, cx))
+            .children(self.draw_mods_part(Some(strip), window, cx))
             .child(line(cx))
             .child(self.draw_foot(Some(strip), cx))
     }

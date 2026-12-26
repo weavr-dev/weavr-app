@@ -134,6 +134,19 @@ fn a_small_column_leaves_more_to_the_terminals_than_an_open_one() {
 }
 
 #[test]
+fn the_mods_leave_the_lists_what_they_need() {
+    assert_eq!((mods_rows(0, 600.), mods_height(0)), (0, 0.));
+    assert_eq!((mods_rows(3, 600.), mods_height(3)), (3, 119.));
+    assert_eq!(mods_rows(40, 900.), 5);
+    for high in 0..900 {
+        let rows = mods_rows(4, high as f32);
+        let left = high as f32 - mods_height(rows);
+        assert!(rows == 0 || left >= LEAST_TREE + LEAST_SHARES, "{rows} in {high}");
+    }
+    assert_eq!(mods_rows(4, 200.), 0);
+}
+
+#[test]
 fn team_shares_never_push_the_terminals_out() {
     assert_eq!(shares_height(None, 600.), 160.);
     // In a low window a smaller part of it.

@@ -26,6 +26,24 @@ pub const LEAST_BESIDE: f32 = 80.;
 pub const LEAST_SHARES: f32 = 78.;
 pub const LEAST_TREE: f32 = 110.;
 
+/// The heading of the part with the mods, and each of its rows.
+pub const MODS_HEAD: f32 = 24.;
+pub const MODS_ROW: f32 = 28.;
+/// More than these are scrolled.
+const MOST_MODS: usize = 5;
+
+/// How many mods are seen at once in a column that has `room` for them and its lists. In a low
+/// window there are none: the terminals and what teammates share come first.
+pub fn mods_rows(count: usize, room: f32) -> usize {
+    let fit = ((room - LEAST_TREE - LEAST_SHARES - mods_height(1)) / MODS_ROW).floor() + 1.;
+    count.min(MOST_MODS).min(fit.max(0.) as usize)
+}
+
+/// Of their part, with the line above it and what is around the rows.
+pub fn mods_height(rows: usize) -> f32 {
+    if rows == 0 { 0. } else { 1. + 4. + MODS_HEAD + rows as f32 * MODS_ROW + 6. }
+}
+
 /// The width of each of `count` tabs: the same for all. When they are too many for `room`, the
 /// row is scrolled.
 pub fn tab_width(room: f32, count: usize) -> f32 {
