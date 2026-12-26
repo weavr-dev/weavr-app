@@ -3,17 +3,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
+use std::time::{Duration, Instant};
+
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::*;
 use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell};
 use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::share::{Form, May};
 use weavr_app_model::tree::Row;
-use weavr_client::{PairState, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView};
+use weavr_client::{PairCode, PairState, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView};
 use weavr_types::{Child, Continues, Kind, SessionState, Work};
 
 /// What a screen reader knows of the window now.
@@ -74,6 +78,36 @@ fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
     assert!(said.has(&["api", "Agent", "waiting for you"]), "{}", said.all());
     assert!(said.has(&["tests", "ended"]), "{}", said.all());
     assert!(said.has(&["shop-web", "1"]), "{}", said.all());
+}
+
+/// AC-4, AC-9: what live means is told when it is chosen, and the code is found once it is there.
+#[gpui::test]
+fn ac_4_a_live_sharing_is_said(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
+    shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
+    fake.run(cx);
+    shell.update(cx, |s, _| {
+        let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
+        *form = Form::new(form.places.clone(), true);
+        form.settle(Some("team_1"), &["deniz".into()]);
+        form.choose_may(May::Type);
+    });
+    let said = Said::now(&shell, cx);
+    let told = |words: &[&str]| {
+        let all = |n: &Value| words.iter().all(|w| Said::label(n).contains(w));
+        said.nodes().any(|n| n["aria"]["role"] == "Status" && all(n))
+    };
+    assert!(said.has(&["watch only"]) && said.has(&["watch and type"]), "{}", said.all());
+    assert!(told(&["Live: @deniz sees everything", "They can do everything you can do in this terminal"]), "{}", said.all());
+    let grant = json!({"id": "grt_1", "grantee": "deniz", "session_alias": "api", "expires_at": "2027-01-01T10:15:00Z"});
+    shell.update_in(cx, |s, window, cx| {
+        let ends = Instant::now() + Duration::from_secs(290);
+        s.live_code = Some(LiveCode::new(&grant, PairCode("7K3M-Q2XV-9TBD-H4NE".into()), ends));
+        s.open_overlay(Overlay::LiveCode, window, cx);
+    });
+    let said = Said::now(&shell, cx);
+    assert!(said.has(&["The code for @deniz", "type this code:"]), "{}", said.all());
+    assert!(said.has(&["7K3M-Q2XV-9TBD-H4NE"]) && said.has(&["Copy the code"]), "{}", said.all());
 }
 
 /// R-7, R-16: who comes to a terminal, and that one is shared, is said wherever the keyboard is; and

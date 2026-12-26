@@ -164,6 +164,8 @@ pub enum Overlay {
     /// The people of the team and what they write.
     Team(super::talk::TeamPanel),
     Share(Form),
+    /// The code of a terminal that was just shared live.
+    LiveCode,
     /// A tab or pane in which something goes on, or could go on.
     Close(Box<Leaving>),
     /// What goes on before Weavr starts again.
@@ -215,6 +217,8 @@ impl Shell {
         };
         if of_team {
             self.open_settings_page(Page::Team, window, cx);
+        } else if matches!(self.overlay, Some(Overlay::LiveCode)) {
+            self.leave_code(window, cx);
         } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
             self.open_settings_page(Page::Updates, window, cx);
         } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_))) {
@@ -832,6 +836,8 @@ impl Shell {
             Some(Overlay::Dialog(Dialog { about: About::Ask(_), field, .. })) if !field.read(cx).text().trim().is_empty() => {
                 window.focus(&field.read(cx).focus.clone(), cx);
             }
+            // The code is nowhere else.
+            Some(Overlay::LiveCode) => window.focus(&self.panel.clone(), cx),
             _ => self.close_overlay(window, cx),
         }
     }

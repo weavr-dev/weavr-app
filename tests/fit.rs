@@ -22,15 +22,18 @@ use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Manifest;
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
+use weavr_app_model::share::{Form, May};
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_client::{
-    RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView, WentOn,
+    PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView,
+    WentOn,
 };
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
@@ -607,8 +610,8 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     shell.update(cx, |s, cx| {
         if let Some(Overlay::Share(form)) = &mut s.overlay {
             form.choose(weavr_app_model::share::Who::Everyone);
-            form.place = form.places.len() - 1;
-            form.length = weavr_app_model::share::LENGTHS.len() - 1;
+            form.choose_place(form.places.len() - 1);
+            form.choose_length(weavr_app_model::share::LENGTHS.len() - 1);
             form.approval = 3;
         }
         cx.notify();
@@ -621,6 +624,33 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         cx.notify();
     });
     room.look("share with nobody", cx);
+    // Live, as a build can that is not a release (`remote-2`): the longest warning there is, and why
+    // it cannot be shared yet.
+    for may in [May::Watch, May::Type] {
+        shell.update(cx, |s, cx| {
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                *form = Form::new(form.places.clone(), true);
+            }
+            s.settle_share();
+            if let Some(Overlay::Share(form)) = &mut s.overlay {
+                form.choose_may(may);
+                assert_eq!(form.may(), may);
+                form.unread = true;
+            }
+            cx.notify();
+        });
+        room.look(&format!("share, {may:?}"), cx);
+    }
+    let grant = json!({"id": "grt_1", "grantee": "a-colleague-with-a-long-name", "session_alias": "payments-and-refunds",
+        "expires_at": "2027-01-01T10:15:00Z"});
+    for secs in [290, 0] {
+        shell.update_in(cx, |s, window, cx| {
+            let ends = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            s.live_code = Some(LiveCode::new(&grant, PairCode("7K3M-Q2XV-9TBD-H4NE".into()), ends));
+            s.open_overlay(Overlay::LiveCode, window, cx);
+        });
+        room.look(&format!("the code, {secs} s left"), cx);
+    }
     assert!(fake.count(|r| matches!(r, Request::Grant { .. })) == 0);
     shell.update_in(cx, |s, window, cx| {
         s.close_overlay(window, cx);

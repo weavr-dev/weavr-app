@@ -35,6 +35,9 @@ impl Shell {
             ) => {
                 now.insert("sure", window.to_string());
             }
+            Some(Overlay::LiveCode) => {
+                now.insert("code", window.to_string());
+            }
             // Its manifest may change while the window is read.
             Some(Overlay::Permit(id)) => {
                 now.insert("sure", format!("{window} {:?}", self.mods.get(id).map(|m| m.found.stamp)));

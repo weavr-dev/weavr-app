@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB};
@@ -854,6 +855,10 @@ impl Shell {
                 let name = form.places.first().map(|what| what_words(what, cx)).unwrap_or_default();
                 (tf(cx, "share.title", &[("name", &name)]), SharedString::default())
             }
+            Overlay::LiveCode => {
+                let named = |code: &LiveCode| (tf(cx, "code.title", &[("login", &code.login)]), self.code_saved(code, cx));
+                self.live_code.as_ref().map(named).unwrap_or_default()
+            }
         }
     }
 
@@ -878,6 +883,7 @@ impl Shell {
             Overlay::Dialog(dialog) => high(40., named(over(self.draw_dialog(dialog, cx), cx))),
             Overlay::End { id, name } => high(40., named(over(self.draw_end(id, name, cx), cx))),
             Overlay::Share(form) => high(24., named(over(self.draw_share(form, cx), cx)).track_focus(&self.panel)),
+            Overlay::LiveCode => high(40., named(over(self.draw_code(cx), cx))),
             Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
