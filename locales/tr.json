@@ -371,7 +371,7 @@
   "refused.relay_unauthorized": "Sunucu bu bilgisayarı artık tanımıyor. Ekip sayfasından yeniden giriş yap.",
   "refused.relay_unreachable": "Sunucu yanıt vermedi. Bağlantını denetleyip yeniden dene.",
   "refused.role": "Ekipteki rolün buna izin vermiyor. Sahip ve yöneticiler davet edebilir.",
-  "refused.server_old": "Sunucu bunu henüz bilmiyor, hiçbir şey değişmedi. Güncellemesi için sunucuyu yönetene söyle.",
+  "refused.server_old": "Sunucu bunu henüz bilmiyor, hiçbir şey değişmedi. Daha sonra yeniden dene.",
   "refused.share_failed": "Hiçbir şey paylaşılmadı. Terminal bu arada bitmiş ya da daha fazlasına izin veren önceki bir paylaşım geri alınamamış olabilir. Ekip sayfasında nelerin paylaşıldığına bak ve yeniden dene.",
   "refused.shared_to_type": "Bu terminale bir ekip arkadaşın yazabiliyor ya da yazdı, veya Weavr burayı öyle bir terminalden ayırt edemiyor. Bu yüzden buradan diğer terminallerine ulaşılamaz ve başka ajanlara soru sorulamaz. Başka bir terminal kullan: Weavr içinde yeni bir tane ya da dışında sıradan bir terminal.",
   "refused.sharing_over": "Paylaşım bitti: artık o terminali kimse görmüyor ve ona kimse yazamıyor. Sunucuya haber verilemedi; süresi dolana kadar listede görünebilir.",
