@@ -417,6 +417,7 @@
   "refused.unverified": "İzin sunucuyla doğrulanamadı. Soru beklemeyi sürdürüyor; yeniden dene.",
   "remote.allows": "İçeri aldığın bir tarayıcıyı kullanan kişi bu bilgisayarda senin yapabildiğin her şeyi yapabilir: bütün terminalleri ve ajanlarının arka planda çalıştırdıklarını görür, terminallere yazar ve istediği programı çalıştırır. Artık kullanmadığın tarayıcıyı burada kaldır; 90 gün kullanılmayan kendiliğinden unutulur.",
   "remote.browsers": "Tarayıcıların",
+  "remote.camera": "Telefonda: kamerayı bu resme tut. Kod dolu gelir.",
   "remote.code_what": "Birkaç dakika içinde app.weavr.dev adresinde yaz. Tek bir tarayıcıyı, bir kez içeri alır.",
   "remote.connected_now": "şu an bağlı",
   "remote.cut_off": "Kes",

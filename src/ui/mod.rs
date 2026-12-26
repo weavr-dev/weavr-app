@@ -28,6 +28,7 @@ pub mod mods_view;
 pub mod mouse;
 pub mod moving;
 pub mod overlay;
+pub mod pair_picture;
 pub mod palette;
 pub mod parts;
 pub mod pasting;

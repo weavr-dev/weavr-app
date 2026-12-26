@@ -5,7 +5,7 @@ mod support;
 
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, TestAppContext,
-    VisualTestContext,
+    VisualTestContext, px, size,
 };
 use serde_json::json;
 use support::*;
@@ -382,6 +382,73 @@ fn the_code_for_a_browser_can_be_copied_while_it_works(cx: &mut TestAppContext) 
     fake.look.remote = Some(status(1, PairState::Expired));
     fake.show(cx);
     assert!(!there(cx, "button Copy the code"), "it does not work any more");
+}
+
+/// Text of this size, drawn until nothing moves any more.
+fn in_size(text: f32, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(text, window, cx));
+    for _ in 0..3 {
+        shell.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+}
+
+/// AC-6 and AC-7 of `remote-4`: it goes with the code, and nothing of it is outside a small window.
+#[gpui::test]
+fn the_picture_for_a_phone_is_there_while_its_code_works(cx: &mut TestAppContext) {
+    let status = |pairing| weavr_client::RemoteStatus { on: true, offer: 1, pairing, ..Default::default() };
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.look.remote = Some(weavr_client::RemoteStatus { on: true, ..Default::default() });
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    read_it(cx);
+    assert!(!there(cx, "picture of the code"), "there is no code yet");
+    shell.update_in(cx, |s, window, cx| s.new_browser_code(window, cx));
+    let mut asked = fake.hold(|r| matches!(r, Request::RemotePair), cx);
+    let code = weavr_client::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+    asked.remove(0).answer(Response::RemoteCode { code, offer: 1, expires_in_secs: 300 }, cx);
+    fake.look.remote = Some(status(PairState::Waiting { expires_in_secs: 290 }));
+    fake.show(cx);
+    assert!(there(cx, "picture of the code"));
+    // Nobody has to look for it further down, also not in the smallest window with the largest text.
+    for (width, height, text) in [(1100., 900., 1.), (900., 600., 1.3), (900., 900., 2.25), (640., 420., 1.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        in_size(text, &shell, cx);
+        // As if it came now, in a window of this size.
+        shell.read_with(cx, |s, _| s.code_arrived.set(true));
+        in_size(text, &shell, cx);
+        let picture = cx.debug_bounds("picture of the code").unwrap();
+        let seen = cx.update(|_, cx| cx.global::<weavr_app::ui::stops::Stops>().scroll.bounds());
+        assert_eq!(picture.size.width, picture.size.height);
+        assert!(
+            seen.contains(&picture.origin) && seen.contains(&picture.bottom_right()),
+            "{width} {text}: {picture:?} in {seen:?}"
+        );
+    }
+    // There is no room for all of it here. The code is shown all the same.
+    in_size(2.25, &shell, cx);
+    assert!(!there(cx, "picture of the code") && there(cx, "button Copy the code"));
+    in_size(1., &shell, cx);
+    assert!(there(cx, "picture of the code"));
+    fake.look.remote = Some(status(PairState::Expired));
+    fake.show(cx);
+    assert!(!there(cx, "picture of the code"), "it does not work any more");
+}
+
+/// Each module is drawn once and at its place.
+#[test]
+fn the_picture_is_drawn_as_it_was_made() {
+    let account = support::account("can", "acc_1");
+    let code = weavr_client::PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+    let made = weavr_client::PairPicture::new(&account, &code).unwrap();
+    let mut drawn = vec![0; made.width() * made.width()];
+    for (y, from, to) in weavr_app::ui::pair_picture::dark_pieces(&made) {
+        drawn[y * made.width() + from..y * made.width() + to].iter_mut().for_each(|n| *n += 1);
+    }
+    for (at, n) in drawn.iter().enumerate() {
+        assert_eq!(*n, usize::from(made.is_dark(at % made.width(), at / made.width())), "{at}");
+    }
 }
 
 /// The row under the button is another one when it is let go.
