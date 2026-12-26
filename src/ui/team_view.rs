@@ -156,7 +156,7 @@ impl Shell {
             return;
         }
         self.desk.loading = true;
-        (self.desk.trouble, self.desk.same) = (None, false);
+        self.desk.trouble = None;
         self.ask_as_now(Request::Teams, window, cx, |this, reply, window, cx| {
             match reply {
                 Ok(Response::Teams { teams: list, active }) => {

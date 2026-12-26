@@ -205,6 +205,9 @@ fn the_same_account_again_is_said_and_can_be_tried_again(cx: &mut TestAppContext
     fake.logins.push(logged_in("elif", true, None));
     a_moment_later(&mut fake, cx);
     assert_eq!(told(&shell, cx), [same]);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+    fake.run(cx);
+    assert!(there(cx, "button Try again"), "it is still offered");
 }
 
 /// A service from before `identity-2` refuses it and has done nothing.
