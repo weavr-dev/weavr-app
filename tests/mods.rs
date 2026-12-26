@@ -2267,7 +2267,7 @@ fn the_service_hears_which_mods_of_the_gallery_are_on(cx: &mut TestAppContext) {
         fake.asked.iter().filter_map(mods).collect::<Vec<_>>()
     };
     let (none, notes) = (Vec::new(), vec!["weavr-dev/mod-notes".to_owned()]);
-    assert_eq!(told(&mut fake, cx), [none.clone()]);
+    assert_eq!(told(&mut fake, cx), std::slice::from_ref(&none));
     install(&shell, "weavr-dev/mod-notes", 'a', cx);
     assert!(click_seen(cx, "Turn on"));
     assert_eq!(told(&mut fake, cx), [none.clone(), notes.clone()]);
