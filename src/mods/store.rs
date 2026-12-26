@@ -1,5 +1,5 @@
 //! The folders of mods and designs, and what the app remembers about them.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,10 @@ const LARGEST_SCRIPTS: u64 = 4 << 20;
 /// For an author who named the folder in another way.
 const NAME: &str = "the name of the folder has to be the id: 2 to 40 lower-case letters, digits and -";
 
+/// The service takes no more names at once, and no longer name of an account on GitHub.
+const MOST_COUNTED: usize = 50;
+const LONGEST_OWNER: usize = 39;
+
 /// What a person decided about a mod.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +47,8 @@ pub struct Kept {
     pub side: Option<Side>,
     pub size: Option<u16>,
     pub settings: Map<String, Value>,
+    /// Whether the public gallery had it when that was last seen here. `None`: nobody looked.
+    pub listed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -77,6 +83,19 @@ impl Decided {
             _ => return (None, None),
         };
         (gallery::origin(from, id, is_design), print)
+    }
+
+    /// The mods of the gallery that are on, as the daily count names them (`count-1` M-4).
+    /// `is_there`: whether the folder of the mod with this id is there and was read.
+    pub fn counted(&self, is_there: impl Fn(&str) -> bool) -> Vec<String> {
+        let on = self.mods.iter().filter(|(id, kept)| kept.on && is_there(id));
+        let name = |(id, kept): (&String, &Kept)| {
+            let Some(Source::GitHub { owner, repository, .. }) = self.came(id, false).0 else { return None };
+            let (owner, repository) = (owner.to_ascii_lowercase(), repository.to_ascii_lowercase());
+            let listed = kept.listed.unwrap_or(owner == "weavr-dev" && repository.starts_with("mod-"));
+            (listed && owner.len() <= LONGEST_OWNER).then(|| format!("{owner}/{repository}"))
+        };
+        on.filter_map(name).collect::<BTreeSet<_>>().into_iter().take(MOST_COUNTED).collect()
     }
 }
 

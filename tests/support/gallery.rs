@@ -26,7 +26,8 @@ pub struct One {
 impl One {
     /// As if somebody wrote the path of its folder on the page.
     pub fn wish(&self) -> Wish {
-        Wish { source: Source::Folder(self.folder.display().to_string()), is_design: Some(self.is_design), sure: false }
+        let source = Source::Folder(self.folder.display().to_string());
+        Wish { source, is_design: Some(self.is_design), sure: false, listed: false }
     }
 
     /// It is a mod, and works without a program of this computer.

@@ -46,7 +46,7 @@ impl Place {
     }
 
     fn bring_as(&self, folder: &str, is_design: Option<bool>, here: &Decided) -> Result<Brought, Trouble> {
-        bring(&Wish { source: self.from(folder), is_design, sure: false }, &self.home(), here, None)
+        bring(&Wish { source: self.from(folder), is_design, sure: false, listed: false }, &self.home(), here, None)
     }
 
     /// What the app notes about the mod that is here now.
@@ -176,7 +176,7 @@ fn a_copy_that_is_not_known_to_be_as_it_came_is_not_replaced() {
     std::fs::write(&file, "mine").unwrap();
     assert_eq!(refused("board", &noted), Some(InTheWay::Changed));
     // Somebody said yes.
-    let sure = Wish { source: place.from("theirs"), is_design: None, sure: true };
+    let sure = Wish { source: place.from("theirs"), is_design: None, sure: true, listed: false };
     assert_eq!(bring(&sure, &place.home(), &noted, None), Ok(Brought::Mod("agent-board".into())));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
 }

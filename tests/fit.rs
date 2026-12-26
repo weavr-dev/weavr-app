@@ -1058,7 +1058,7 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     let place = "somebody-with-a-long-name/a-repository-with-a-long-name/and-a-folder";
     let source = Source::read(place).unwrap();
     for why in [InTheWay::Changed, InTheWay::NotNoted, InTheWay::Other(String::new()), InTheWay::Other(place.into())] {
-        let wish = Wish { source: source.clone(), is_design: None, sure: false };
+        let wish = Wish { source: source.clone(), is_design: None, sure: false, listed: false };
         let asked = Replacing { wish, id: "to-do".into(), is_design: false, why };
         shell.update_in(cx, |s, window, cx| s.open_overlay(Overlay::Replace(Box::new(asked)), window, cx));
         room.look("replace", cx);

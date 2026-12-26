@@ -578,8 +578,12 @@ impl Shell {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 (this.mods.looking, this.mods.unreached) = (false, answer.is_none());
+                let came = answer.is_some();
                 // An earlier one is better than none (B-3).
                 this.mods.gallery = answer.or(this.mods.gallery.take());
+                if came && this.mods.note_listed() {
+                    this.keep_decisions(cx);
+                }
                 cx.notify();
             });
         })
@@ -591,7 +595,7 @@ impl Shell {
     pub fn bring_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.mods.from.as_ref().map(|field| field.read(cx).text().to_owned()).unwrap_or_default();
         match Source::read(&typed) {
-            Some(source) => self.bring_in(Wish { source, is_design: None, sure: false }, window, cx),
+            Some(source) => self.bring_in(Wish { source, is_design: None, sure: false, listed: false }, window, cx),
             None => {
                 self.mods.outcome = Some((t(cx, "mods.no_address"), true));
                 cx.notify();
@@ -615,22 +619,26 @@ impl Shell {
                 if let Err(Trouble::InTheWay(id, is_design, why)) = done {
                     return this.open_overlay(Overlay::Replace(Box::new(Replacing { wish, id, is_design, why })), window, cx);
                 }
-                this.on_brought(done, &wish.source.words(), window, cx);
+                this.on_brought(done, &wish, window, cx);
             });
         })
         .detach();
     }
 
-    fn on_brought(&mut self, done: Result<Brought, Trouble>, from: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_brought(&mut self, done: Result<Brought, Trouble>, wish: &Wish, window: &mut Window, cx: &mut Context<Self>) {
+        let from = &wish.source.words();
         let mut is_new = false;
         let (key, about) = match &done {
             Ok(Brought::Mod(id)) => {
                 is_new = self.mods.get(id).is_none() | self.came_from(id, from);
+                if wish.listed {
+                    self.kept_mut(id).listed = Some(true);
+                }
                 ("mods.brought", id.clone())
             }
             Ok(Brought::Design(id, mods)) => {
                 let print = self.mods.store.as_ref().and_then(|store| print(&store.folder::<Design>().join(id)));
-                self.mods.decided.designs.insert(id.clone(), Came { from: from.to_owned(), print });
+                self.mods.decided.designs.insert(id.clone(), Came { from: from.clone(), print });
                 for id in mods {
                     self.came_from(id, from);
                 }

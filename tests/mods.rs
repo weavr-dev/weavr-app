@@ -1333,7 +1333,7 @@ fn a_design_changes_the_window_at_once_and_back(cx: &mut TestAppContext) {
 /// Installs what is at `place` on the made-up GitHub, at the commit that is called this.
 fn install(shell: &Entity<Shell>, place: &str, commit: char, cx: &mut VisualTestContext) {
     let source = Source::read(&format!("{place}@{}", commit.to_string().repeat(40))).unwrap();
-    let wish = Wish { source, is_design: Some(false), sure: false };
+    let wish = Wish { source, is_design: Some(false), sure: false, listed: false };
     shell.update_in(cx, |s, window, cx| s.bring_in(wish, window, cx));
     cx.run_until_parked();
 }
@@ -2195,4 +2195,59 @@ fn ac_8_a_look_stays_while_its_field_is_typed_in(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(place(cx, "panel list").is_none());
     assert!(!cx.update(|window, cx| field.read(cx).focus.is_focused(window)));
+}
+
+/// `count-1` M-4: what the app noted about a mod and the gallery, and whether it would be named.
+fn noted(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Option<bool>, usize) {
+    cx.run_until_parked();
+    shell.read_with(cx, |s, _| (s.mods.kept("notes").listed, s.mods.decided.counted(|_| true).len()))
+}
+
+/// AC-3: from the gallery, taken off the list later, and a list that does not come.
+#[gpui::test]
+fn ac_3_a_mod_chosen_in_the_gallery_is_noted_and_the_next_list_corrects_it(cx: &mut TestAppContext) {
+    let home = Home::new("count-listed");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    home.publish("elif/notes", "notes", json!({}), "1;");
+    open(&shell, &home.0, cx);
+    let there = [listed("mod", "elif/notes", "notes", 'a', json!({}))];
+    browse(&shell, &home, &there, cx);
+    assert!(click_on(cx, &card("elif/notes", 'a')) && click_seen(cx, "Install"));
+    cx.run_until_parked();
+    assert_eq!(noted(&shell, cx), (Some(true), 0), "it is not on yet");
+    assert!(click_seen(cx, "Turn on"));
+    assert_eq!(noted(&shell, cx), (Some(true), 1));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.0.join("mods.json")).unwrap()).unwrap();
+    assert_eq!(written["mods"]["notes"]["listed"], json!(true));
+
+    // Another mod of the same repository is not this one.
+    browse(&shell, &home, &[listed("mod", "elif/notes", "clock", 'a', json!({}))], cx);
+    assert_eq!(noted(&shell, cx), (Some(false), 0));
+    browse(&shell, &home, &there, cx);
+    assert_eq!(noted(&shell, cx), (Some(true), 1));
+    std::fs::write(home.0.join("github/gallery.json"), "<html>").unwrap();
+    shell.update(cx, |s, cx| s.look_in_gallery(cx));
+    assert_eq!(noted(&shell, cx), (Some(true), 1), "no list came: nothing is known better");
+    browse(&shell, &home, &[listed("design", "elif/notes", "notes", 'a', json!({}))], cx);
+    assert_eq!(noted(&shell, cx), (Some(false), 0), "a theme is not the mod");
+}
+
+/// AC-3: an address says nothing about the gallery, and a mod from elsewhere starts anew.
+#[gpui::test]
+fn ac_3_a_mod_from_an_address_is_not_in_the_gallery_until_a_list_says_so(cx: &mut TestAppContext) {
+    let home = Home::new("count-typed");
+    let (_, shell, cx) = at_work(cx);
+    home.publish("elif/notes", "notes", json!({}), "1;");
+    let github = home.publish("deniz/notes", "notes", json!({}), "2;");
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    install(&shell, "elif/notes", 'a', cx);
+    assert!(click_seen(cx, "Turn on"));
+    assert_eq!(noted(&shell, cx), (None, 0));
+    browse(&shell, &home, &[listed("mod", "elif/notes", "notes", 'a', json!({}))], cx);
+    assert_eq!(noted(&shell, cx), (Some(true), 1));
+    install(&shell, "deniz/notes", 'a', cx);
+    assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+    assert_eq!(noted(&shell, cx), (None, 0), "it is another mod now");
 }
