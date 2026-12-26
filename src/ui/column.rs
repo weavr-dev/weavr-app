@@ -10,6 +10,7 @@ use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::places::USUAL_COLUMN;
+use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
@@ -21,6 +22,7 @@ use super::moving::{Grip, Thing};
 use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
+use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
 
@@ -77,24 +79,10 @@ impl Shell {
 
     pub fn draw_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let rows = self.tree_rows();
-        let empty = rows.is_empty();
-        let place = self.tree_place(&rows);
-        let here = self.current();
-        if self.row_in_sight.replace(here.clone()) != here
-            && let Some(at) = here.and_then(|here| rows.iter().position(|row| row.id() == here))
-        {
-            self.tree_scroll.scroll_to_item(at);
-        }
         let width = self.column_width(window);
         let bars = ((width - 2. * SIDE + 4.) / BAR).max(1.) as usize;
-        let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
-        let folded = matches!(rows.get(own), Some(Row::TeamShares { folded: true, .. }));
-        let mut list: Vec<_> =
-            rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
-        let mut team = list.split_off(own).into_iter();
-        let team = team.next().map(|heading| self.draw_team_part(heading, team.collect(), folded, window, cx));
         div()
+            .debug_selector(|| "column".into())
             .relative()
             .w(u(width))
             .h_full()
@@ -125,49 +113,78 @@ impl Shell {
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
                     .child(
-                        mac::keeps_press(icon_button("hide-column", "column", t(cx, "cmd.toggle_column"), cx))
+                        mac::keeps_press(icon_button("hide-column", "column", t(cx, "column.shrink"), cx))
                             .debug_selector(|| "hide column".into())
+                            .tooltip(tip(t(cx, "column.shrink")))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
                     ),
             )
             .child(self.draw_find(width, cx))
             .child(self.draw_weave(bars, cx).mx(u(SIDE)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
+            .child(self.draw_lists(None, window, cx))
+            .child(line(cx))
+            .child(self.draw_foot(None, cx))
+            .child(self.draw_edge(cx))
+    }
+
+    /// The rows. A strip has the same ones at the same heights, and scrolls with them: nothing moves
+    /// up or down when it widens.
+    pub fn draw_lists(&self, strip: Option<Strip>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        let rows = self.tree_rows();
+        let empty = rows.is_empty();
+        let place = self.tree_place(&rows);
+        let here = self.current();
+        if self.row_in_sight.replace(here.clone()) != here
+            && let Some(at) = here.and_then(|here| rows.iter().position(|row| row.id() == here))
+        {
+            self.tree_scroll.scroll_to_item(at);
+        }
+        let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
+        let folded = matches!(rows.get(own), Some(Row::TeamShares { folded: true, .. }));
+        let mut list: Vec<_> =
+            rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, strip, window, cx)).collect();
+        let mut team = list.split_off(own).into_iter();
+        let team = team.next().map(|heading| self.draw_team_part(heading, team.collect(), folded, strip, window, cx));
+        let label = t(cx, "cmd.open_project");
+        let open = match strip {
+            None => self.foot_row("open-project", "plus", label, cx),
+            Some(_) => self.little_button("open-project", "plus", label, "".into(), 0, Strip::Icons, cx).h(u(FOOT_ROW)),
+        };
+        // It takes as many lines as it does in the column.
+        let words = self.column_width(window) - 12.;
+        let nothing = small(cx).px(u(8.)).py(u(4.)).child(wrap(t(cx, "tree.empty")));
+        let nothing = nothing.when(strip.is_some(), |d| d.w(u(words)).opacity(0.));
+        div()
+            .id("tree")
+            .role(Role::Tree)
+            .aria_label(t(cx, "tree.name"))
+            .track_focus(&self.tree_focus)
+            // Keys bring it the keyboard; a press on its empty part takes it from no terminal.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(
                 div()
-                    .id("tree")
-                    .role(Role::Tree)
-                    .aria_label(t(cx, "tree.name"))
-                    .track_focus(&self.tree_focus)
-                    // Keys bring it the keyboard; a press on its empty part takes it from no terminal.
-                    .on_any_mouse_down(|_, window, _| window.prevent_default())
+                    .id("workspaces")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.tree_scroll)
+                    .px(u(if strip.is_some() { strip::SIDE } else { 6. }))
+                    .pb(u(6.))
+                    .children(list)
+                    .when(empty, |d| d.child(nothing))
                     .child(
-                        div()
-                            .id("workspaces")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.tree_scroll)
-                            .px(u(6.))
-                            .pb(u(6.))
-                            .children(list)
-                            .when(empty, |d| d.child(small(cx).px(u(8.)).py(u(4.)).child(wrap(t(cx, "tree.empty")))))
-                            .child(
-                                self.foot_row("open-project", "plus", t(cx, "cmd.open_project"), cx)
-                                    .mt(u(6.))
-                                    .text_color(c(t_.muted))
-                                    .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
-                            ),
-                    )
-                    .children(team),
+                        open.mt(u(6.))
+                            .text_color(c(t_.muted))
+                            .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
+                    ),
             )
-            .child(line(cx))
-            .child(self.draw_foot(cx))
-            .child(self.draw_edge(cx))
+            .children(team)
     }
 
     /// The right edge: pulled to make the column wider, twice pressed to have it as at first.
@@ -201,6 +218,7 @@ impl Shell {
         heading: AnyElement,
         rows: Vec<AnyElement>,
         folded: bool,
+        strip: Option<Strip>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -228,8 +246,12 @@ impl Shell {
                 }),
             );
         let list = div().id("shares").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.team_scroll).children(rows);
-        let part = div().relative().flex_none().px(u(6.)).pt(u(4.)).flex().flex_col().border_t_1().border_color(c(t_.line));
-        part.when(!folded, |d| d.h(u(self.shares_height(window)))).child(heading).when(!folded, |d| d.child(list).child(edge))
+        let part = div().relative().flex_none().pt(u(4.)).flex().flex_col().border_t_1().border_color(c(t_.line));
+        part.px(u(if strip.is_some() { strip::SIDE } else { 6. }))
+            .when(!folded, |d| d.h(u(self.shares_height(window))))
+            .child(heading)
+            .when(!folded, |d| d.child(list))
+            .when(!folded && strip.is_none(), |d| d.child(edge))
     }
 
     fn draw_find(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -317,13 +339,21 @@ impl Shell {
             .when(quiet, |d| d.child(wrap(t(cx, "tree.quiet"))))
     }
 
-    fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_row(
+        &self,
+        index: usize,
+        row: Row,
+        chosen: bool,
+        strip: Option<Strip>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t_ = theme(cx);
         let chosen = chosen && self.tree_focus.is_focused(window);
         // Not the place in the list: rows come and go.
         let id = SharedString::from(row.id());
         match row {
-            Row::Pinned => self.draw_pins_heading(chosen, cx).into_any_element(),
+            Row::Pinned => self.draw_pins_heading(chosen, strip, cx).into_any_element(),
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
@@ -331,16 +361,15 @@ impl Shell {
                 let clicked = thing.clone();
                 let stored = self.look.workspaces.iter().any(|w| workspace_key(&w.path) == project.key);
                 let is_this = |about: &About| matches!(about, About::RenameProject(path) if workspace_key(path) == project.key);
-                let name = self.draw_in_place(is_this, cx).unwrap_or_else(|| {
-                    let weight = if open { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
-                    cut(project.name.clone()).flex_1().text_color(c(if open { t_.text } else { t_.muted })).font_weight(weight)
-                });
-                div()
+                let colour = c(if open { t_.text } else { t_.muted });
+                let said = format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())]));
+                let row = div()
                     .id(id.clone())
                     .role(Role::TreeItem)
                     .aria_selected(open)
                     .relative()
-                    .aria_label(format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())])))
+                    .debug_selector(|| format!("workspace {}", project.name))
+                    .aria_label(said.clone())
                     .aria_expanded(!folded)
                     .when(chosen, |d| d.aria_active_descendant())
                     .mt(u(6.))
@@ -357,17 +386,6 @@ impl Shell {
                     .when(self.is_carried(&thing), |d| d.opacity(0.4))
                     .hover(|d| d.bg(c(t_.select)))
                     .when(open, |d| d.bg(c(t_.raised)).child(mark(cx)))
-                    .child(
-                        div()
-                            .id(format!("fold {id}"))
-                            .child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.fold(&key, window, cx);
-                            })),
-                    )
-                    .child(name)
-                    .when(running > 0, |d| d.child(small(cx).flex_none().child(running.to_string())))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if this.is_second_click(&clicked, ev) {
                             return this.rename_project_here(path.clone(), window, cx);
@@ -385,18 +403,32 @@ impl Shell {
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             this.open_menu(this.project_menu(&menu_path), ev.position, window, cx);
                         }),
-                    )
-                    .into_any_element()
+                    );
+                if let Some(strip) = strip {
+                    let picture = letters(&project.name).into_any_element();
+                    return little_heading(row.text_color(colour), strip, picture, project.name.into(), said).into_any_element();
+                }
+                let name = self.draw_in_place(is_this, cx).unwrap_or_else(|| {
+                    let weight = if open { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
+                    cut(project.name.clone()).flex_1().text_color(colour).font_weight(weight)
+                });
+                let arrow = icon(if folded { "right" } else { "down" }, 12., c(t_.muted));
+                let arrow = div().id(format!("fold {id}")).child(arrow).on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.fold(&key, window, cx);
+                }));
+                let running = (running > 0).then(|| small(cx).flex_none().child(running.to_string()));
+                row.child(arrow).child(name).children(running).into_any_element()
             }
-            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, cx).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(ended, chosen, window, cx).into_any_element(),
-            Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).into_any_element(),
-            Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).into_any_element(),
-            Row::Child(work) => self.draw_work_row((id, index), work, chosen, cx).into_any_element(),
+            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, strip, cx).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, strip, window, cx).into_any_element(),
+            Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, strip, cx).into_any_element(),
+            Row::Theirs(share) => self.draw_team_share(&share, chosen, strip, cx).into_any_element(),
+            Row::Child(work) => self.draw_work_row((id, index), work, chosen, strip, cx).into_any_element(),
         }
     }
 
-    fn draw_terminal_row(&self, terminal: Terminal, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_terminal_row(&self, terminal: Terminal, chosen: bool, strip: Option<Strip>, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&terminal.id);
         let open = self.open.as_ref().is_some_and(|o| o.key == terminal.project);
@@ -420,12 +452,32 @@ impl Shell {
         let starter = self.starter_words(terminal.starter.as_deref(), terminal.depth, cx).map(String::from);
         let said = [Some(name.clone()), state, agent.clone(), shared, tab, starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        tree_row(terminal.id.clone(), here, chosen, cx)
+        let row = tree_row(terminal.id.clone(), here, chosen, cx)
             .debug_selector(|| format!("row {}", terminal.id))
             .when(self.goes_along(&thing, &terminal.project, terminal.pinned_from.is_some()), |d| d.opacity(0.4))
-            .aria_label(said)
+            .aria_label(said.clone())
             .h(u(if agent.is_some() { 42. } else { 28. }))
-            .pl(below(terminal.depth))
+            .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)));
+        let other = eye.map(|eye| self.draw_eye(&terminal.id, &eye, cx).into_any_element());
+        if let Some(strip) = strip {
+            // Among icons a quiet one has nothing in its corner.
+            let state = (strip == Strip::Names || terminal.mark.is_some()).then(|| {
+                let word = terminal.mark.map_or("quiet", Mark::text);
+                sign(terminal.mark, CORNER, cx).debug_selector(|| format!("state {} {word}", terminal.id)).into_any_element()
+            });
+            let picture = badge(&terminal.id, agent.as_deref(), cx).into_any_element();
+            let (depth, waits) = (terminal.depth, terminal.mark == Some(Mark::Waiting));
+            let back = c(if here { t_.chosen } else { t_.base });
+            return little_row(row, strip, Little { picture, state, other, name: name.into(), said, depth, waits, back }, cx);
+        }
+        row.pl(below(terminal.depth))
             .child(sign(terminal.mark, 14., cx))
             .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(
@@ -450,20 +502,19 @@ impl Shell {
                         )
                     }),
             )
-            .children(eye.map(|eye| self.draw_eye(&terminal.id, &eye, cx)))
+            .children(other)
             .children(place.map(|place| beside(place, here, cx)))
-            .on_mouse_down(MouseButton::Left, self.takes_row(terminal.id.clone(), thing, taken_name, cx))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
-    fn draw_ended_row(&self, ended: Ended, chosen: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_ended_row(
+        &self,
+        ended: Ended,
+        chosen: bool,
+        strip: Option<Strip>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&ended.id);
         let failed = ended.code.filter(|code| *code != 0 && !ended.left);
@@ -485,7 +536,7 @@ impl Shell {
         let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone(), starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
-        let (id, menu_for, ended_for) = (ended.id.clone(), ended.id.clone(), ended.id.clone());
+        let (id, menu_for, ended_for, chosen_id) = (ended.id.clone(), ended.id.clone(), ended.id.clone(), ended.id.clone());
         let (pointed, under) = (self.helpers.pointed.as_ref() == Some(&id), id.clone());
         // As in a tab: a screen reader finds it in every row. It lies over the end of the words.
         let close = (pointed || window.is_a11y_active()).then(|| {
@@ -504,14 +555,29 @@ impl Shell {
             let over = div().absolute().right(u(4.)).top_0().bottom_0().pl(u(4.)).flex().items_center();
             over.bg(c(if here { t_.chosen } else { t_.select })).child(close).when(!pointed, |d| d.opacity(0.))
         });
-        tree_row(ended.id, here, chosen, cx)
+        let row = tree_row(ended.id, here, chosen, cx)
             .debug_selector(|| format!("row {id}"))
-            .aria_label(said)
+            .aria_label(said.clone())
             .h(u(42.))
-            .pl(below(ended.depth))
             .text_color(c(if here { t_.text } else { t_.muted }))
             .when(self.goes_along(&thing, &ended.project, ended.pinned_from.is_some()), |d| d.opacity(0.4))
-            .child(icon(sign, 14., c(colour)).debug_selector(|| format!("sign {id} {became}")))
+            .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(&chosen_id, window, cx)));
+        let sign = |size: f32| icon(sign, size, c(colour)).debug_selector(|| format!("sign {id} {became}"));
+        if let Some(strip) = strip {
+            let (picture, state) = (badge(&id, None, cx).into_any_element(), Some(sign(CORNER).into_any_element()));
+            let back = c(if here { t_.chosen } else { t_.base });
+            let (name, depth) = (ended.name.into(), ended.depth);
+            return little_row(row, strip, Little { picture, state, other: None, name, said, depth, waits: false, back }, cx);
+        }
+        row.pl(below(ended.depth))
+            .child(sign(14.))
             .child(badge(&id, None, cx))
             .child(
                 div()
@@ -535,14 +601,6 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            .on_mouse_down(MouseButton::Left, self.takes_row(ended_for, thing, taken_name, cx))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_terminal_menu(&menu_for, false, ev.position, window, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
     }
 
     /// Whose helper it is, where it stands below that one.
@@ -575,7 +633,7 @@ impl Shell {
         12. + FOOT_ROW * if connected { 3. } else { 2. }
     }
 
-    fn draw_foot(&self, cx: &mut Context<Self>) -> Div {
+    pub fn draw_foot(&self, strip: Option<Strip>, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let waiting = self.questions.iter().filter(|q| q.needs_owner()).count();
         let connected = !matches!(self.look.link, None | Some(LinkState::Local));
@@ -587,9 +645,14 @@ impl Shell {
             Some(LinkState::Removed | LinkState::CredentialMissing) => "team.login_again",
         };
         let trouble = connected && !matches!(self.look.link, Some(LinkState::Connected { .. } | LinkState::Connecting));
+        let row = |id, picture, label, word: &str, count, cx: &Context<Self>| match strip {
+            None => self.foot_row(id, picture, label, cx),
+            Some(strip) => self.little_button(id, picture, label, t(cx, word), count, strip, cx).h(u(FOOT_ROW)),
+        };
         div()
             .flex_none()
-            .p(u(6.))
+            .py(u(6.))
+            .px(u(if strip.is_some() { strip::SIDE } else { 6. }))
             .when(connected, |d| {
                 // A no is not an answer to read.
                 let answered = |a: &&Asked| matches!(a.state, State::Answered { .. }) && self.unread.contains(&a.id);
@@ -603,20 +666,20 @@ impl Shell {
                     _ => tf(cx, "asked.both", &[("q", &q), ("n", &n)]),
                 };
                 d.child(
-                    self.foot_row("questions", "question", label, cx)
+                    row("questions", "question", label, "questions.title", waiting + answers, cx)
                         .when(waiting == 0 && answers > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
                         .when(waiting > 0, |d| d.text_color(c(t_.warning)).font_weight(FontWeight::SEMIBOLD))
                         .on_click(cx.listener(|this, _, window, cx| this.run(Command::Questions, window, cx))),
                 )
             })
             .child(
-                self.foot_row("team", "people", self.team_label(t(cx, team), cx), cx)
+                row("team", "people", self.team_label(t(cx, team), cx), "settings.team", self.unread_messages(), cx)
                     .when(self.unread_messages() > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
                     .when(trouble, |d| d.text_color(c(t_.warning)))
                     .on_click(cx.listener(|this, _, window, cx| this.open_team(None, window, cx))),
             )
             .child(
-                self.foot_row("settings", "settings", t(cx, "cmd.settings"), cx)
+                row("settings", "settings", t(cx, "cmd.settings"), "cmd.settings", 0, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.run(Command::Settings, window, cx))),
             )
     }

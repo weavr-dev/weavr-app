@@ -45,6 +45,7 @@ pub mod shut_view;
 pub mod spoken;
 pub mod steady;
 pub mod stops;
+pub mod strip;
 pub mod style;
 pub mod tabs;
 pub mod talk;

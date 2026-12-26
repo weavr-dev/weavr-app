@@ -135,7 +135,7 @@ impl Shell {
     /// The edge of a panel was pulled to here, in pixels of the window.
     pub fn pull_panel(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &Window) {
         let Some(docked) = self.dock(window).0.into_iter().find(|docked| docked.id == id) else { return };
-        let left = if self.column_beside(window) { self.column_width(window) } else { 0. };
+        let left = self.side_width(window);
         let top = TITLE_HEIGHT + self.band_height(window);
         let (x, y) = (f32::from(at.x) / Self::scale(window) - left, f32::from(at.y) / Self::scale(window) - top);
         let Room { x: from_x, y: from_y, width, height } = docked.room;

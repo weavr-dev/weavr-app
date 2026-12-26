@@ -20,7 +20,7 @@ use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
-use weavr_app_model::settings::{Look as Colours, Settings};
+use weavr_app_model::settings::{Look as Colours, Settings, Strip};
 use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
@@ -1617,9 +1617,28 @@ impl Shell {
         self.settings.column && !Self::narrow(window)
     }
 
+    /// What is seen of the column while it is small.
+    pub fn strip(&self, window: &Window) -> Option<Strip> {
+        let small = !self.settings.column && !Self::narrow(window) && self.settings.strip != Strip::Hidden;
+        small.then_some(self.settings.strip)
+    }
+
+    /// What the column takes from the window, open or small.
+    pub fn side_width(&self, window: &Window) -> f32 {
+        match self.column_beside(window) {
+            true => self.column_width(window),
+            false => self.strip(window).map_or(0., places::strip_width),
+        }
+    }
+
+    /// How wide the list of terminals is drawn, whatever it lies over.
+    pub fn list_width(&self, window: &Window) -> f32 {
+        self.strip(window).map_or_else(|| self.column_width(window), places::strip_width)
+    }
+
     /// Of the window without the column.
     pub fn main_width(&self, window: &Window) -> f32 {
-        Self::width(window) - if self.column_beside(window) { self.column_width(window) } else { 0. }
+        Self::width(window) - self.side_width(window)
     }
 
     pub fn is_tight(&self, window: &Window) -> bool {
@@ -1666,8 +1685,7 @@ impl Shell {
     pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Grip::Border(handle)) = &self.drag else { return };
         let room = self.dock(window).1;
-        let column = if self.column_beside(window) { self.column_width(window) } else { 0. };
-        let left = (column + room.x) * Self::scale(window);
+        let left = (self.side_width(window) + room.x) * Self::scale(window);
         let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
         let whole = |v: f32| v.clamp(0., 60_000.) as u16;
         let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));

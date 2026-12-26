@@ -32,7 +32,7 @@ use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
 use weavr_app_model::parts::Part as Shown;
-use weavr_app_model::settings::Settings;
+use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
@@ -335,6 +335,43 @@ fn the_narrowest_column_has_room_for_its_words() {
         fake.show(cx);
         room.look("logged in", cx);
         problems.append(&mut room.problems);
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// AC-10 of `arrange-1`: what is left of the words while the column is small has the room it needs.
+#[test]
+fn a_strip_has_room_for_its_words() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for lang in [Lang::En, Lang::Tr] {
+        for (scale, strip) in [1., 1.25, 1.5].into_iter().flat_map(|scale| [(scale, Strip::Icons), (scale, Strip::Names)]) {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            let settings = Settings { language: Some(lang), column: false, strip, pinned: vec![id(2)], ..Settings::default() };
+            let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            cx.simulate_accessibility_activation();
+            shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+            room.look("without an account", cx);
+            fake.log_in();
+            fake.question(|_| {});
+            fake.shared = json!([{"session_id": "ses_t", "owner": "elif", "alias": "orders", "device": "laptop",
+                "provider": "some-tool", "state": "idle", "capabilities": ["ask"]}]);
+            fake.stage(&[(1, "waiting"), (3, "working")]);
+            fake.show(cx);
+            room.look("logged in", cx);
+            let inside = cx.debug_bounds("strip").expect("no strip");
+            let names = ["cut cart", "cut orders"].into_iter().filter(|_| strip == Strip::Names);
+            for part in ["waiting 1", "workspace shop-api"].into_iter().chain(names) {
+                match cx.debug_bounds(part) {
+                    Some(b) if b.left() >= inside.left() && b.right() <= inside.right() => {}
+                    found => room.tell("in the strip", &format!("{part}: {found:?} in {inside:?}")),
+                }
+            }
+            problems.append(&mut room.problems);
+            cx.quit();
+        }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

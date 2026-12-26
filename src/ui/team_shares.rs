@@ -4,12 +4,14 @@ use std::time::Duration;
 
 use gpui::{Context, Role, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::asked::Asked;
+use weavr_app_model::settings::Strip;
 use weavr_app_model::team::{Theirs, called, theirs};
 use weavr_client::{Request, Response};
 
 use super::column::tree_row;
 use super::parts::{cut, icon, small};
 use super::shell::{Shell, in_front};
+use super::strip::{CORNER, Little, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 
 /// How often it is asked while the window can be seen; hidden, a sixth as often.
@@ -133,13 +135,22 @@ impl Shell {
         self.say(tf(cx, why, &[("target", &whose)]), None, false, cx);
     }
 
-    pub fn draw_team_group(&self, count: usize, folded: bool, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+    pub fn draw_team_group(
+        &self,
+        count: usize,
+        folded: bool,
+        chosen: bool,
+        strip: Option<Strip>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let t_ = theme(cx);
         let name = t(cx, "team.shared_with_you");
-        div()
+        let said = format!("{name}, {count}");
+        let row = div()
             .id("team-shares")
             .role(Role::TreeItem)
-            .aria_label(format!("{name}, {count}"))
+            .debug_selector(|| "team shares".into())
+            .aria_label(said.clone())
             .aria_expanded(!folded)
             .when(chosen, |d| d.aria_active_descendant())
             .flex_none()
@@ -153,14 +164,23 @@ impl Shell {
             .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
-            .child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
+            .on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx)));
+        if let Some(strip) = strip {
+            return little_heading(row, strip, icon("people", 14., c(t_.muted)).into_any_element(), name, said);
+        }
+        row.child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
             .child(cut(name).flex_1().font_weight(gpui::FontWeight::SEMIBOLD))
             .child(small(cx).flex_none().child(count.to_string()))
-            .on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx)))
     }
 
     /// Somebody else's terminal always says whose it is and where (WR-UI-02).
-    pub fn draw_team_share(&self, share: &Theirs, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+    pub fn draw_team_share(
+        &self,
+        share: &Theirs,
+        chosen: bool,
+        strip: Option<Strip>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let t_ = theme(cx);
         let whose = self.target(share);
         let (state, device) = (t(cx, share.state), &share.device);
@@ -168,11 +188,24 @@ impl Shell {
         let twice = self.name_of_theirs(share) != share.name;
         let state = SharedString::from(if twice { format!("{device} · {state}") } else { format!("{state} · {device}") });
         let id = share.id.clone();
-        tree_row(format!("theirs {id}"), false, chosen, cx)
-            .aria_label(format!("{whose}, {state}"))
+        let said = format!("{whose}, {state}");
+        let row = tree_row(format!("theirs {id}"), false, chosen, cx)
+            .debug_selector(|| format!("theirs {id}"))
+            .aria_label(said.clone())
             .h(u(42.))
-            .child(icon("people", 14., c(t_.muted)))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose_team_share(&id, window, cx)));
+        if let Some(strip) = strip {
+            // Never the eye of what is shared: this one belongs to somebody else.
+            let people = |size: f32| {
+                let people = icon("people", size, c(t_.muted));
+                people.debug_selector(|| format!("not own {}", share.id)).into_any_element()
+            };
+            let (state, other) = if strip == Strip::Names { (Some(people(CORNER)), None) } else { (None, Some(people(CORNER))) };
+            let picture = icon("terminal", 15., c(t_.muted)).into_any_element();
+            let (name, back) = (share.name.clone().into(), c(t_.base));
+            return little_row(row, strip, Little { picture, state, other, name, said, depth: 0, waits: false, back }, cx);
+        }
+        row.child(icon("people", 14., c(t_.muted)))
             .child(div().flex_1().min_w_0().child(cut(whose).line_height(u(18.))).child(small(cx).child(cut(state))))
-            .on_click(cx.listener(move |this, _, window, cx| this.choose_team_share(&id, window, cx)))
     }
 }

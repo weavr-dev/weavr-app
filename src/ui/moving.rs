@@ -283,7 +283,7 @@ impl Shell {
         let (x, y) = (f32::from(carry.at.x), f32::from(carry.at.y));
         let along = match carry.thing {
             Thing::Tab(_) if y <= (TITLE_HEIGHT + BESIDE) * scale => x,
-            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (self.column_width(window) + BESIDE) * scale => y,
+            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (self.list_width(window) + BESIDE) * scale => y,
             _ => return None,
         };
         let middles: Vec<f32> = slots.iter().map(|slot| (slot.from + slot.to) / 2.).collect();
@@ -377,8 +377,9 @@ impl Shell {
                             .h(u(TITLE_HEIGHT - 6.)),
                         _ => {
                             let among_rows = matches!(goal, Some(Goal::Pin(_))) || matches!(carry.thing, Thing::Row(..));
-                            let left = if among_rows { 26. } else { 8. };
-                            let width = self.column_width(window) - left - 8.;
+                            let small = self.list_width(window) < self.column_width(window);
+                            let left = if among_rows && !small { 26. } else { 8. };
+                            let width = self.list_width(window) - left - 8.;
                             mark.top(px(along - 1.5 * scale)).left(u(left)).h(u(3.)).w(u(width))
                         }
                     }

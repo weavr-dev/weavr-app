@@ -7,7 +7,7 @@ use support::*;
 use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::shell::{Shell, language};
 use weavr_app_model::keymap::Command;
-use weavr_app_model::settings::Settings;
+use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::What;
 use weavr_app_model::text::Lang;
 use weavr_client::SessionView;
@@ -142,7 +142,7 @@ fn a_program_that_failed_is_told_from_one_that_ended(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn with_the_column_hidden_nothing_is_found_on_the_left(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work(cx);
+    let (mut fake, shell, cx) = at_work_with(Settings { strip: Strip::Hidden, ..Settings::default() }, cx, |_| {});
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
     shell.update_in(cx, |s, window, cx| s.run(Command::ToBackground, window, cx));
     fake.run(cx);
