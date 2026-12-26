@@ -26,7 +26,7 @@ use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
-use weavr_client::{RelayError, RemoteStatus, Request, Response, SessionView, StageView};
+use weavr_client::{PairPicture, RelayError, RemoteStatus, Request, Response, SessionView, StageView};
 use weavr_types::{Direction, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
@@ -128,8 +128,10 @@ pub struct Shell {
     pub later: HashMap<String, i64>,
     pub desk: Desk,
     pub shares: Shares,
-    /// The code for a new browser, and its number.
-    pub code: Option<(String, u64)>,
+    /// The code for a new browser, its number, and the picture of both for a phone.
+    pub code: Option<(String, u64, Option<Rc<PairPicture>>)>,
+    /// It came just now and is still to be brought into sight.
+    pub code_arrived: Rc<Cell<bool>>,
     pub open: Option<Open>,
     /// Places where a program is being started, by project; without a pane it is a project that
     /// has none yet. A second click does not start a second one there.
@@ -420,6 +422,7 @@ impl Shell {
             desk: Desk::default(),
             shares: Shares::default(),
             code: None,
+            code_arrived: Rc::default(),
             open: None,
             starting: HashSet::new(),
             asked_to_start: 0,

@@ -384,6 +384,7 @@
   "refused.unverified": "The permission could not be checked with the server. The question keeps waiting; try again.",
   "remote.allows": "Whoever uses a browser that you let in can do on this computer what you can do: they see every terminal and what your agents run in the background, type into the terminals and can run any program. Remove a browser here when you no longer use it; after 90 days without use it is forgotten by itself.",
   "remote.browsers": "Your browsers",
+  "remote.camera": "On a phone: point the camera at this picture. The code is then filled in.",
   "remote.code_what": "Type it at app.weavr.dev within a few minutes. It lets one browser in, once.",
   "remote.connected_now": "connected now",
   "remote.cut_off": "Cut off",
