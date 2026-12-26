@@ -24,8 +24,8 @@ use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen};
 use super::style::{Style, t, tf, theme};
 use crate::link::{Attachment, Send};
-use crate::mods::bring::{Brought, Trouble, bring};
-use crate::mods::store::{Decided, Found, Kept, Store};
+use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
+use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
 use crate::mods::{ours, outside};
 
 /// How often the folders are looked at while the window is seen.
@@ -149,6 +149,15 @@ pub struct Line {
     pub message: Option<String>,
 }
 
+/// A copy that is here, and what is to take its place.
+#[derive(Clone)]
+pub struct Replacing {
+    pub wish: Wish,
+    pub id: String,
+    pub is_design: bool,
+    pub why: InTheWay,
+}
+
 #[derive(Default)]
 pub struct Mods {
     pub store: Option<Store>,
@@ -160,6 +169,8 @@ pub struct Mods {
     /// The field for the place something is brought in from, while its page was seen.
     pub from: Option<Entity<Field>>,
     pub bringing: bool,
+    /// For tests: a folder that is asked instead of GitHub.
+    pub nearby: Option<PathBuf>,
     /// What came of bringing something in.
     pub outcome: Option<(SharedString, bool)>,
     /// The mod whose own settings are open on the page.
@@ -442,6 +453,8 @@ impl Shell {
         if self.mods.decided.design.as_deref() == Some(id) {
             self.choose_design(None, window, cx);
         }
+        self.mods.decided.designs.remove(id);
+        self.keep_decisions(cx);
         let gone = self.mods.store.as_ref().map(|store| store.remove::<Design>(id));
         self.after_removal(gone, window, cx);
     }
@@ -547,7 +560,7 @@ impl Shell {
     pub fn bring_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.mods.from.as_ref().map(|field| field.read(cx).text().to_owned()).unwrap_or_default();
         match Source::read(&typed) {
-            Some(source) => self.bring_in(source, window, cx),
+            Some(source) => self.bring_in(Wish { source, is_design: None, sure: false }, window, cx),
             None => {
                 self.mods.outcome = Some((t(cx, "mods.no_address"), true));
                 cx.notify();
@@ -555,20 +568,23 @@ impl Shell {
         }
     }
 
-    pub fn bring_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn bring_in(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.mods.store.as_ref().map(|store| store.root().to_owned()) else { return };
         if std::mem::replace(&mut self.mods.bringing, true) {
             return;
         }
         self.mods.outcome = None;
         cx.notify();
-        let from = source.words();
-        let done = cx.background_executor().spawn(async move { bring(&source, &root) });
+        let (here, nearby, asked) = (self.mods.decided.clone(), self.mods.nearby.clone(), wish.clone());
+        let done = cx.background_executor().spawn(async move { bring(&asked, &root, &here, nearby.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.mods.bringing = false;
-                this.on_brought(done, &from, window, cx);
+                if let Err(Trouble::InTheWay(id, is_design, why)) = done {
+                    return this.open_overlay(Overlay::Replace(Box::new(Replacing { wish, id, is_design, why })), window, cx);
+                }
+                this.on_brought(done, &wish.source.words(), window, cx);
             });
         })
         .detach();
@@ -582,13 +598,18 @@ impl Shell {
     }
 
     fn on_brought(&mut self, done: Result<Brought, Trouble>, from: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut is_new = false;
         let (key, about) = match &done {
             Ok(Brought::Mod(id)) => {
-                self.came_from(id, from);
+                is_new = self.mods.get(id).is_none() | self.came_from(id, from);
                 ("mods.brought", id.clone())
             }
             Ok(Brought::Design(id, mods)) => {
-                mods.iter().for_each(|id| self.came_from(id, from));
+                let print = self.mods.store.as_ref().and_then(|store| print(&store.folder::<Design>().join(id)));
+                self.mods.decided.designs.insert(id.clone(), Came { from: from.to_owned(), print });
+                for id in mods {
+                    self.came_from(id, from);
+                }
                 let key = if mods.is_empty() { "mods.brought_design" } else { "mods.brought_with" };
                 (key, id.clone())
             }
@@ -597,20 +618,29 @@ impl Shell {
         self.mods.outcome = Some((tf(cx, key, &[("name", &about)]), done.is_err()));
         self.keep_decisions(cx);
         self.look_at_mods(window, cx);
+        // The next question is what it may do, or what it wants more than the one before.
+        let asks = |id: &str| if self.mods.kept(id).on { !self.mods.new_wishes(id).is_empty() } else { is_new };
         match done {
-            // The next question is what it may do.
-            Ok(Brought::Mod(id)) if !self.mods.kept(&id).on => self.turn_mod(&id, true, window, cx),
+            Ok(Brought::Mod(id)) if asks(&id) => self.turn_mod(&id, true, window, cx),
             Ok(Brought::Design(id, _)) => self.choose_design(Some(&id), window, cx),
             _ => {}
         }
         cx.notify();
     }
 
-    /// The same id from somewhere else is another mod: nothing that was agreed to is for it.
-    fn came_from(&mut self, id: &str, from: &str) {
+    /// Notes where a mod came from. A newer one from the same place goes on as the one before (U-3).
+    /// The same id from somewhere else is another mod: nothing that was agreed to is for it, and
+    /// this says `true`.
+    fn came_from(&mut self, id: &str, from: &str) -> bool {
+        let before = self.mods.decided.came(id, false).0;
+        let is_new = !before.zip(gallery::origin(from, id, false)).is_some_and(|(before, now)| before.is_same_place(&now));
+        let print = self.mods.store.as_ref().and_then(|store| print(&store.folder::<Manifest>().join(id)));
         let kept = self.kept_mut(id);
-        if kept.from != from {
-            *kept = Kept { from: from.to_owned(), ..Kept::default() };
+        if is_new {
+            *kept = Kept::default();
+        }
+        (kept.from, kept.print) = (from.to_owned(), print);
+        if is_new {
             if let Some(m) = self.mods.get_mut(id) {
                 m.end();
             }
@@ -618,6 +648,7 @@ impl Shell {
                 let _ = store.keep(id, &Map::new());
             }
         }
+        is_new
     }
 
     // ---- what they are told ----
@@ -1055,6 +1086,8 @@ fn trouble_words(trouble: &Trouble) -> (&'static str, String) {
         Trouble::TooLarge => ("mods.too_large", ""),
         Trouble::Unreachable => ("mods.unreachable", ""),
         Trouble::NotSaved(why) => ("mods.not_put", why.as_str()),
+        // It is asked about instead.
+        Trouble::InTheWay(id, ..) => ("mods.replace_title", id.as_str()),
     };
     (key, about.to_owned())
 }

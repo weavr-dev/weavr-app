@@ -183,6 +183,8 @@ pub enum Overlay {
     /// What this mod may do, before it is turned on.
     Permit(String),
     RemoveMod(String),
+    /// Before a copy that somebody may have changed is replaced.
+    Replace(Box<super::mods::Replacing>),
     /// The panel of a mod that has no place beside the terminals.
     Mod(String),
     /// What a piece of background work does.
@@ -222,7 +224,7 @@ impl Shell {
             self.leave_code(window, cx);
         } else if matches!(self.overlay, Some(Overlay::Restart(_))) {
             self.open_settings_page(Page::Updates, window, cx);
-        } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_))) {
+        } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_) | Overlay::Replace(_))) {
             self.open_mods_page(window, cx);
         } else {
             self.close_overlay(window, cx);

@@ -1,11 +1,11 @@
 //! Mods and designs on the disk: they come in whole, only from where they are, and go without a
 //! trace.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use weavr_app::mods::bring::{Brought, Trouble, bring};
-use weavr_app::mods::store::{Decided, Kept, Store, files_in};
+use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
+use weavr_app::mods::store::{Came, Decided, Kept, Store, files_in, print};
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::{Manifest, Source, Wrong};
 
@@ -34,8 +34,24 @@ impl Place {
         self.0.join("home")
     }
 
+    fn from(&self, folder: &str) -> Source {
+        Source::Folder(self.0.join(folder).display().to_string())
+    }
+
+    /// Nothing is known about what is here.
     fn bring(&self, folder: &str) -> Result<Brought, Trouble> {
-        bring(&Source::Folder(self.0.join(folder).display().to_string()), &self.home())
+        self.bring_as(folder, None, &Decided::default())
+    }
+
+    fn bring_as(&self, folder: &str, is_design: Option<bool>, here: &Decided) -> Result<Brought, Trouble> {
+        bring(&Wish { source: self.from(folder), is_design, sure: false }, &self.home(), here, None)
+    }
+
+    /// What the app notes about the mod that is here now.
+    fn noted(&self, id: &str, folder: &str) -> Decided {
+        let print = print(&self.home().join("mods").join(id));
+        let kept = Kept { from: self.from(folder).words(), print, ..Default::default() };
+        Decided { mods: [(id.to_owned(), kept)].into(), ..Default::default() }
     }
 }
 
@@ -83,10 +99,72 @@ fn a_newer_one_takes_the_place_of_the_old_one_whole() {
     let store = Store::new(&place.home());
     let before = store.found::<Manifest>()[0].stamp;
     std::fs::remove_file(place.0.join("board/old.js")).unwrap();
-    place.bring("board").unwrap();
+    place.bring_as("board", None, &place.noted("agent-board", "board")).unwrap();
     let after = &store.found::<Manifest>()[0];
     assert_eq!(names(&after.folder), ["main.js", "mod.json"]);
     assert_ne!(before, after.stamp);
+}
+
+/// U-4, U-5 (AC-8).
+#[test]
+fn a_copy_that_is_not_known_to_be_as_it_came_is_not_replaced() {
+    let place = Place::new("replace");
+    place.a_mod("board", "agent-board");
+    place.a_mod("theirs", "agent-board");
+    place.write("theirs/main.js", "theirs");
+    place.bring("board").unwrap();
+    let noted = place.noted("agent-board", "board");
+    let refused = |folder: &str, here: &Decided| match place.bring_as(folder, Some(false), here) {
+        Err(Trouble::InTheWay(id, false, why)) if id == "agent-board" => Some(why),
+        Ok(_) => None,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused("theirs", &noted), Some(InTheWay::Other(place.from("board").words())));
+    assert_eq!(refused("board", &Decided::default()), Some(InTheWay::Other(String::new())));
+    let mut before = noted.clone();
+    before.mods.get_mut("agent-board").unwrap().print = None;
+    assert_eq!(refused("board", &before), Some(InTheWay::NotNoted));
+    // A new file is a change as well, and a file that was written again as it was is none.
+    let file = place.home().join("mods/agent-board/main.js");
+    let text = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &text).unwrap();
+    assert_eq!(refused("board", &noted), None);
+    place.write("home/mods/agent-board/notes.txt", "mine");
+    assert_eq!(refused("board", &noted), Some(InTheWay::Changed));
+    assert!(place.home().join("mods/agent-board/notes.txt").is_file(), "it is still there");
+    std::fs::remove_file(place.home().join("mods/agent-board/notes.txt")).unwrap();
+    std::fs::write(&file, "mine").unwrap();
+    assert_eq!(refused("board", &noted), Some(InTheWay::Changed));
+    // Somebody said yes.
+    let sure = Wish { source: place.from("theirs"), is_design: None, sure: true };
+    assert_eq!(bring(&sure, &place.home(), &noted, None), Ok(Brought::Mod("agent-board".into())));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
+}
+
+/// I-1.
+#[test]
+fn what_was_offered_as_a_theme_is_brought_in_as_one() {
+    let place = Place::new("both");
+    place.a_mod("both", "notes");
+    place.write("both/design.json", &json!({"format": 1, "id": "calm", "name": "Calm"}).to_string());
+    let bring = |is_design| place.bring_as("both", is_design, &Decided::default());
+    assert_eq!(bring(Some(true)), Ok(Brought::Design("calm".into(), Vec::new())));
+    assert!(!place.home().join("mods").exists());
+    assert_eq!(bring(Some(false)), Ok(Brought::Mod("notes".into())));
+    place.a_mod("only", "other");
+    assert_eq!(place.bring_as("only", Some(true), &Decided::default()), Err(Trouble::Nothing));
+}
+
+/// U-6 (AC-10). Until version 1.0.7 nothing was noted for a design.
+#[test]
+fn the_themes_that_came_with_the_app_are_known() {
+    let mut decided = Decided::default();
+    let words = |decided: &Decided, id: &str| decided.came(id, true).0.map(|from| from.words());
+    assert_eq!(words(&decided, "paper").as_deref(), Some("weavr-dev/theme-paper"));
+    assert_eq!(words(&decided, "calm"), None);
+    assert_eq!(decided.came("paper", false), (None, None), "a mod with that id is another thing");
+    decided.designs.insert("paper".into(), Came { from: "can/paper".into(), print: Some("1".into()) });
+    assert_eq!(words(&decided, "paper").as_deref(), Some("can/paper"));
 }
 
 #[test]

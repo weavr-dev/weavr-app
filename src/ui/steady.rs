@@ -31,7 +31,8 @@ impl Shell {
                 | Overlay::Restart(_)
                 | Overlay::Forget { .. }
                 | Overlay::LogOut
-                | Overlay::RemoveMod(_),
+                | Overlay::RemoveMod(_)
+                | Overlay::Replace(_),
             ) => {
                 now.insert("sure", window.to_string());
             }
