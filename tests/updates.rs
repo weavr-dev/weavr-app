@@ -7,18 +7,20 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, WindowVisibility};
 use support::*;
 use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Shell, now_ms};
-use weavr_client::{Request, UpdateView};
+use weavr_client::{Request, Response, UpdateView};
 use weavr_types::Stage;
 
 const LOOK: &str = "Check for updates";
 const INSTALL: &str = "Download and install";
 const RESTART: &str = "Restart Weavr now";
 const AGAIN: &str = "Restart…";
+const HELD_BACK: &str = "Update not installed";
+const WHAT_TO_DO: &str = "What to do";
 
 fn page(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
@@ -252,4 +254,184 @@ fn a_version_that_waits_has_the_only_restart(cx: &mut TestAppContext) {
     installed(&mut fake, &shell, cx);
     assert_eq!(steps(cx), [RESTART]);
     assert!(cx.debug_bounds(format!("button {AGAIN}").leak()).is_none());
+}
+
+/// weavr.dev and GitHub name different files for a newer version (`update-3`). The service keeps
+/// saying so until a look ends well.
+fn differ(fake: &mut Fake) {
+    fake.newer = UpdateView { problem: Some("update_sources_differ".into()), checked_at_ms: now_ms(), ..newer(true) };
+}
+
+fn says(cx: &mut VisualTestContext, how: &str, words: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(format!("{how} {words}").leak()).is_some()
+}
+
+fn band(cx: &mut VisualTestContext) -> bool {
+    says(cx, "cut", HELD_BACK)
+}
+
+/// So long until the service was surely asked again.
+fn a_minute(fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(61));
+    fake.run(cx);
+}
+
+fn glances(fake: &Fake) -> usize {
+    fake.count(|r| matches!(r, Request::UpdateStatus { look: false }))
+}
+
+/// `update-3` AC-3: nobody has to open a page for it, and nothing else is disturbed.
+#[gpui::test]
+fn that_the_two_places_differ_is_said_by_itself(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, differ);
+    a_minute(&mut fake, cx);
+    assert!(band(cx));
+    fake.typed(1);
+    cx.simulate_input("y");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "y\r", "the keyboard stays in the terminal");
+    assert_eq!(fake.count(|r| matches!(r, Request::UpdateStatus { look: true } | Request::UpdateNow)), 0);
+
+    assert!(click_seen(cx, WHAT_TO_DO));
+    fake.run(cx);
+    shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::Settings(Page::Updates)))));
+    assert!(says(cx, "words", HELD_BACK));
+    assert!(!says(cx, "words", "Weavr is up to date."));
+    assert_eq!(steps(cx), [LOOK]);
+    assert!(click_seen(cx, "Look on GitHub"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/weavr-dev/weavr/issues"));
+
+    // It is cleared up, whoever looked.
+    fake.newer = UpdateView { checked_at_ms: now_ms(), ..newer(true) };
+    a_minute(&mut fake, cx);
+    assert!(!says(cx, "words", HELD_BACK) && says(cx, "words", "Weavr is up to date."));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    assert!(!band(cx));
+}
+
+/// The page moves when that comes or goes: a click then was meant for something else.
+#[gpui::test]
+fn a_page_that_moves_by_itself_takes_no_click(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = newer(true);
+    page(&mut fake, &shell, cx);
+    let changes = |fake: &Fake| fake.count(|r| matches!(r, Request::UpdateNow | Request::UpdateAutomatic { .. }));
+    let both = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        assert!(click(cx, LOOK));
+        let switch = cx.debug_bounds("switch Update automatically").unwrap();
+        cx.simulate_click(switch.center(), Default::default());
+        fake.run(cx);
+    };
+    differ(&mut fake);
+    a_minute(&mut fake, cx);
+    assert!(says(cx, "words", HELD_BACK));
+    both(&mut fake, cx);
+    assert_eq!(changes(&fake), 0);
+    read_it(cx);
+    both(&mut fake, cx);
+    assert!(changes(&fake) > 0);
+}
+
+/// What was installed before was confirmed, so it can still be used; it does not hide the rest.
+#[gpui::test]
+fn that_the_two_places_differ_stands_beside_a_version_that_waits(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        differ(fake);
+        fake.newer.installed = Some("1.0.2+bbbbbbb".into());
+    });
+    page(&mut fake, &shell, cx);
+    assert!(says(cx, "words", HELD_BACK) && says(cx, "words", "Version 1.0.2 is installed"));
+    assert_eq!(steps(cx), [RESTART]);
+    // Nor does the band about a new app.
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(Rc::new(|| false));
+        s.app_replaced("9.9.9+bbbbbbb".into(), cx);
+    });
+    assert!(band(cx) && steps(cx).is_empty());
+}
+
+#[gpui::test]
+fn the_line_can_be_put_aside_and_the_page_still_says_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, differ);
+    a_minute(&mut fake, cx);
+    assert!(band(cx) && click(cx, "Later"));
+    assert!(band(cx), "that click was meant for what stood there before");
+    assert!(click_seen(cx, "Later"));
+    a_minute(&mut fake, cx);
+    assert!(!band(cx));
+    page(&mut fake, &shell, cx);
+    assert!(says(cx, "words", HELD_BACK));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    // It was cleared up, and happens again.
+    fake.newer.problem = None;
+    a_minute(&mut fake, cx);
+    differ(&mut fake);
+    a_minute(&mut fake, cx);
+    assert!(band(cx));
+}
+
+/// Neither is a reason to worry: whoever opens the page reads it there.
+#[gpui::test]
+fn what_github_did_not_confirm_yet_is_said_on_the_page_only(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for (code, words) in
+        [("update_github_unreachable", "GitHub gave no answer"), ("update_not_at_github", "GitHub does not have yet")]
+    {
+        fake.newer = UpdateView { problem: Some(code.into()), checked_at_ms: now_ms(), ..newer(true) };
+        a_minute(&mut fake, cx);
+        assert!(!band(cx));
+        shell.read_with(cx, |s, cx| {
+            let said = weavr_app::ui::shell::refusal(code, cx);
+            assert!(s.messages.is_empty() && said.contains(words), "{said}");
+        });
+        page(&mut fake, &shell, cx);
+        assert!(!says(cx, "words", HELD_BACK) && !says(cx, "words", "Weavr is up to date."));
+        assert_eq!(steps(cx), [LOOK]);
+        shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    }
+}
+
+/// A service from before does not know the question, or not this answer to it. Nobody is told.
+#[gpui::test]
+fn an_older_service_is_asked_without_a_word(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    for code in ["invalid_request", "unsupported_request"] {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(61));
+        let held = fake.hold(|r| matches!(r, Request::UpdateStatus { .. }), cx);
+        assert_eq!(held.len(), 1);
+        held.into_iter().for_each(|one| one.answer(Response::Error { code: code.into() }, cx));
+        assert!(!band(cx));
+        shell.read_with(cx, |s, _| assert!(s.messages.is_empty() && s.updates.known.is_none()));
+    }
+    fake.newer = newer(true);
+    page(&mut fake, &shell, cx);
+    assert_eq!(steps(cx), [LOOK]);
+}
+
+/// It is a question to the service on this computer, and even that only while somebody can see the
+/// answer. What the person asked for themselves goes on undisturbed.
+#[gpui::test]
+fn the_service_is_asked_now_and_then(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = UpdateView { available: Some("1.0.2+bbbbbbb".into()), checked_at_ms: now_ms(), ..newer(false) };
+    page(&mut fake, &shell, cx);
+    assert!(click_seen(cx, LOOK));
+    let asked = glances(&fake);
+    a_minute(&mut fake, cx);
+    assert_eq!(glances(&fake), asked, "a look is on its way");
+    a_minute(&mut fake, cx);
+    assert_eq!((glances(&fake), steps(cx)), (asked + 1, vec![INSTALL]), "what the look found stays");
+
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    a_minute(&mut fake, cx);
+    assert_eq!(glances(&fake), asked + 1, "nobody sees a hidden window");
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    a_minute(&mut fake, cx);
+    assert_eq!(glances(&fake), asked + 1, "nor is a service that has gone");
 }

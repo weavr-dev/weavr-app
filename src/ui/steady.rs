@@ -95,9 +95,11 @@ impl Shell {
         let last = self.talks.messages.last().map(|m| &m.id);
         now.insert("message", format!("{panel} {called:?} {last:?} {:?}", self.agent_in_front()));
         now.extend(self.visits_shown().into_iter().flatten());
-        now.insert("step", format!("{:?}", self.next_step()));
+        // What stands above the buttons of that page comes and goes by itself.
+        now.insert("step", format!("{:?} {}", self.next_step(), self.updates.differ()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
-        now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
+        let band = (self.has_differ_band(), self.has_new_app(), offered, self.untaught());
+        now.insert("band", format!("{band:?}"));
         now
     }
 

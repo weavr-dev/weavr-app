@@ -253,6 +253,9 @@ const REFUSALS: &[(&str, &str)] = &[
     ("update_managed", "updates.managed"),
     ("update_busy", "updates.busy"),
     ("update_unreachable", "updates.unreachable"),
+    ("update_github_unreachable", "updates.github_unreachable"),
+    ("update_not_at_github", "updates.not_at_github"),
+    ("update_sources_differ", "updates.sources_differ"),
     ("update_list_unreadable", "updates.list_unreadable"),
     ("update_no_build", "updates.no_build"),
     ("update_checksum", "updates.checksum"),
@@ -358,6 +361,7 @@ impl Shell {
         })
         .detach();
         Self::follow_team_shares(window, cx);
+        Self::follow_updates(window, cx);
         cx.observe_window_activation(window, Self::on_activation).detach();
         // Coming back from the taskbar is not always told as an activation.
         cx.observe_window_visibility(window, |this, _, window, cx| this.on_activation(window, cx)).detach();
@@ -1603,7 +1607,7 @@ impl Shell {
 
     /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
-        let up = || self.has_new_app() || self.offers() || self.untaught().is_some();
+        let up = || self.has_differ_band() || self.has_new_app() || self.offers() || self.untaught().is_some();
         self.open.is_some() && (matches!(self.service, Service::Down(..)) || up())
     }
 

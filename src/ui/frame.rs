@@ -331,6 +331,9 @@ impl Shell {
         let t_ = theme(cx);
         self.open.as_ref()?;
         let Service::Down(trouble, since) = &self.service else {
+            if self.has_differ_band() {
+                return Some(self.draw_differ_band(window, cx));
+            }
             let new = self.has_new_app().then(|| self.draw_new_app(window, cx)).flatten();
             let go_on = || self.offers().then(|| self.draw_offer(window, cx));
             return new.or_else(go_on).or_else(|| self.draw_teaching(window, cx));

@@ -1,14 +1,25 @@
-//! New versions of Weavr: a page of the settings, and the band that says that a new app is
-//! installed. The local service looks, checks and installs, also the app itself; this only asks and shows.
+//! New versions of Weavr: a page of the settings, and the bands that say that a new app is
+//! installed, or that a new version was held back. The local service looks, checks and installs, also
+//! the app itself; this only asks and shows.
+use std::time::Duration;
+
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use weavr_client::{Request, Response, UpdateView};
 
 use super::column::ago;
+use super::overlay::Page;
 use super::parts::{Kind, button, cut, icon, small, wrap};
 use super::settings_view::{note, setting, switch};
-use super::shell::{Shell, now_ms, refusal};
+use super::shell::{Service, Shell, notify_if_seen, now_ms, refusal};
 use super::style::{c, t, tf, theme, u};
 use crate::program::BUILD;
+
+/// How often the service is asked what it knows. Nobody outside this computer is asked for that.
+const GLANCE_EVERY: Duration = Duration::from_secs(60);
+/// weavr.dev and GitHub name different files for a newer version (`update-3`).
+const DIFFER: &str = "update_sources_differ";
+/// Where it stands whether that is known.
+const ISSUES: &str = "https://github.com/weavr-dev/weavr/issues";
 
 /// What the service is doing for this page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +52,8 @@ pub struct Updates {
     pub app: Option<String>,
     /// The band was put aside; the page still says it.
     pub aside: bool,
+    /// The same for the band about a version that was held back.
+    differ_aside: bool,
 }
 
 impl Updates {
@@ -49,10 +62,36 @@ impl Updates {
         self.app.is_some() || self.installed.is_some()
     }
 
+    fn problem(&self) -> Option<&str> {
+        self.known.as_ref()?.problem.as_deref()
+    }
+
     /// This copy is renewed by whoever made it.
     fn by_others(&self) -> bool {
-        let problem = self.known.as_ref().and_then(|known| known.problem.as_deref());
-        problem.is_some_and(|problem| BY_OTHERS.contains(&problem))
+        self.problem().is_some_and(|problem| BY_OTHERS.contains(&problem))
+    }
+
+    /// The one problem that is said without being asked for. The service says when it is over.
+    pub fn differ(&self) -> bool {
+        self.problem() == Some(DIFFER)
+    }
+
+    /// `looked`: this is the answer to a look or an installation.
+    fn learn(&mut self, mut view: UpdateView, looked: bool) {
+        // Only the answer to a look names what could be installed. It counts until the service
+        // looked again or installed something.
+        if !looked
+            && let Some(old) = &self.known
+            && old.checked_at_ms == view.checked_at_ms
+            && view.installed.is_none()
+        {
+            view.available = old.available.clone();
+            view.app_available = old.app_available.clone();
+        }
+        let app = view.app.clone().filter(|app| app != BUILD);
+        self.installed = app.or(self.installed.take());
+        self.known = Some(view);
+        self.differ_aside &= self.differ();
     }
 }
 
@@ -132,6 +171,41 @@ impl Shell {
         }
     }
 
+    /// Asks now and then for as long as the window is there: the service looks for new versions by
+    /// itself, and nobody opens the page every day.
+    pub fn follow_updates(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(GLANCE_EVERY).await;
+                if this.update_in(cx, |this, window, cx| this.glance_at_updates(window, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A service that does not know the question changes nothing: the page says it to whoever asks.
+    fn glance_at_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let busy = self.updates.doing.is_some() || self.is_restarting();
+        if busy || !window.is_visible() || !matches!(self.service, Service::Up) {
+            return;
+        }
+        let reply = self.link.ask(Request::UpdateStatus { look: false });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Response::Update(view))) = reply.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let before = this.updates.known.clone();
+                    this.updates.learn(*view, false);
+                    if this.updates.known != before {
+                        notify_if_seen(window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn ask_updates(&mut self, request: Request, doing: Option<Doing>, window: &mut Window, cx: &mut Context<Self>) {
         self.updates.doing = doing;
         self.updates.trouble = None;
@@ -140,21 +214,7 @@ impl Shell {
                 this.updates.doing = None;
             }
             match reply {
-                Ok(Response::Update(mut view)) => {
-                    // Only the answer to a look names what could be installed. It counts until the
-                    // service looked again or installed something.
-                    if doing.is_none()
-                        && let Some(old) = &this.updates.known
-                        && old.checked_at_ms == view.checked_at_ms
-                        && view.installed.is_none()
-                    {
-                        view.available = old.available.clone();
-                        view.app_available = old.app_available.clone();
-                    }
-                    let app = view.app.clone().filter(|app| app != BUILD);
-                    this.updates.installed = app.or(this.updates.installed.take());
-                    this.updates.known = Some(*view);
-                }
+                Ok(Response::Update(view)) => this.updates.learn(*view, doing.is_some()),
                 Ok(_) => {}
                 Err(code) => this.updates.trouble = Some(refusal(&code, cx)),
             }
@@ -165,12 +225,12 @@ impl Shell {
     pub fn draw_updates(&self, cx: &mut Context<Self>) -> Div {
         let known = self.updates.known.clone().unwrap_or_default();
         let by_others = self.updates.by_others();
-        let mut page = div();
+        let mut page = div().children(self.updates.differ().then(|| draw_differ(cx)));
         if self.updates.known.is_some() && !by_others {
             let on = known.automatic;
             let flip =
                 switch("automatic", on, t(cx, "updates.automatic"), cx).on_click(cx.listener(move |this, _, window, cx| {
-                    if this.updates.doing.is_none() {
+                    if this.updates.doing.is_none() && this.steady("step") {
                         this.ask_updates(Request::UpdateAutomatic { on: !on }, None, window, cx);
                     }
                 }));
@@ -203,7 +263,10 @@ impl Shell {
     /// How things are, and the button for what comes next.
     fn draw_step(&self, known: &UpdateView, by_others: bool, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let wrong = self.updates.trouble.clone().or_else(|| known.problem.as_deref().map(|code| refusal(code, cx)));
+        // That one has its own place, above everything else.
+        let differ = self.updates.differ();
+        let problem = known.problem.as_deref().filter(|_| !differ);
+        let wrong = self.updates.trouble.clone().or_else(|| problem.map(|code| refusal(code, cx)));
         let with = |key: &str, build: &str| tf(cx, key, &[("build", weavr_client::number(build))]);
         let strong = |words: SharedString| wrap(words).font_weight(FontWeight::SEMIBOLD);
         let app = self.updates.app.as_ref().or(self.updates.installed.as_ref());
@@ -224,7 +287,7 @@ impl Shell {
                 }
                 (None, Some(build), _) => (strong(with("updates.available", build)), Some("updates.available_what")),
                 (None, None, Some(build)) => (strong(with("updates.app_available", build)), Some("updates.available_what")),
-                (None, None, None) if known.checked_at_ms > 0 => (wrap(t(cx, "updates.current")), None),
+                (None, None, None) if known.checked_at_ms > 0 && !differ => (wrap(t(cx, "updates.current")), None),
                 _ => (div(), None),
             },
         };
@@ -259,6 +322,34 @@ impl Shell {
         Some(again.into_any_element())
     }
 
+    pub fn has_differ_band(&self) -> bool {
+        self.updates.differ() && !self.updates.differ_aside
+    }
+
+    /// Not in the way of the work either, but before every other line.
+    pub fn draw_differ_band(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        // The line comes by itself, over what somebody was about to click.
+        let later = button("differ-later", t(cx, "questions.later"), Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
+            if this.steady("band") {
+                this.updates.differ_aside = true;
+                cx.notify();
+            }
+        }));
+        let what =
+            button("differ-what", t(cx, "updates.differ_what"), Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
+                if this.steady("band") {
+                    this.open_settings_page(Page::Updates, window, cx);
+                }
+            }));
+        let title = t(cx, "updates.differ");
+        let words = div()
+            .child(cut(title.clone()).font_weight(FontWeight::SEMIBOLD))
+            .child(cut(t(cx, "updates.differ_band")).text_color(c(t_.muted)));
+        let buttons = vec![later.into_any_element(), what.into_any_element()];
+        self.band(t_.danger, icon("sign-failed", 18., c(t_.danger)), title, words, buttons, window, cx)
+    }
+
     pub fn has_new_app(&self) -> bool {
         self.updates.app.is_some() && !self.updates.aside && self.start_again.is_some()
     }
@@ -277,6 +368,25 @@ impl Shell {
         let sign = icon("sign-done", 18., c(t_.accent));
         Some(self.band(t_.accent, sign, t(cx, "updates.band"), words, vec![later.into_any_element(), again], window, cx))
     }
+}
+
+/// What happened, what not to do now, and where to look.
+fn draw_differ(cx: &gpui::App) -> Div {
+    let danger = c(theme(cx).danger);
+    let title = wrap(t(cx, "updates.differ")).font_weight(FontWeight::SEMIBOLD);
+    let look = button("differ-look", t(cx, "updates.differ_look"), Kind::Plain, cx).on_click(|_, _, cx| cx.open_url(ISSUES));
+    let words = div().flex_1().min_w_0().child(title).child(wrap(t(cx, "updates.sources_differ")).mt(u(4.)));
+    div()
+        .mb(u(8.))
+        .p(u(12.))
+        .flex()
+        .gap(u(10.))
+        .line_height(u(18.))
+        .rounded(u(5.))
+        .border_1()
+        .border_color(danger)
+        .child(div().pt(u(1.)).child(icon("sign-failed", 14., danger)))
+        .child(words.child(div().mt(u(10.)).flex().child(look)))
 }
 
 fn version(label: &str, build: &str, cx: &gpui::App) -> Div {
