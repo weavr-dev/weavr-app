@@ -299,15 +299,16 @@ fn an_older_service_is_named_as_the_reason(cx: &mut TestAppContext) {
     shell.read_with(cx, |s, _| assert!(s.desk.trouble.as_ref().unwrap().contains("older than this app")));
 }
 
-/// Switched in a terminal while the page is open.
+/// Added and switched in a terminal while the page is open: the list is asked for again.
 #[gpui::test]
 fn a_switch_made_elsewhere_is_shown(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = two_accounts(cx);
     fake.kept = Some(vec![kept("elif")]);
-    fake.log_in_as("deniz", "acc_deniz");
+    fake.log_in_as("zeynep", "acc_zeynep");
     fake.show(cx);
     fake.run(cx);
-    assert!(there(cx, AS_DENIZ) && there(cx, "cut @elif"));
+    assert!(there(cx, "words Logged in as zeynep. This computer is called desk."));
+    assert!(there(cx, "cut @zeynep") && there(cx, "cut @elif") && !there(cx, "cut @deniz"));
     presses(&mut fake, "Switch", cx);
     assert!(there(cx, AS_ELIF));
 }

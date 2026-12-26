@@ -33,12 +33,11 @@ impl Accounts {
         format!("{rows:?} {:?}", self.at_work)
     }
 
-    /// Another one is active, or none: until the service is asked again the list says so too.
+    /// Another one is active: until the service is asked again the list says so too. Without one
+    /// the page leaves the one before out by itself.
     pub fn now_active(&mut self, account: Option<&Account>) {
-        match account {
-            Some(now) => self.all.iter_mut().for_each(|a| a.active = a.server == now.server && a.login == now.login),
-            // Whoever logs out is no longer here.
-            None => self.all.retain(|a| !a.active),
+        if let Some(now) = account {
+            self.all.iter_mut().for_each(|a| a.active = a.server == now.server && a.login == now.login);
         }
     }
 
