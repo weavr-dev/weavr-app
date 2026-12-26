@@ -73,6 +73,28 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     });
     assert!(seen.await.is_ok(), "{}", view.screen.parser().screen().contents());
 
+    // A view that nobody sees types there as well, and the terminal keeps the size of the other one.
+    let mut unseen = link.attach(&session.id);
+    unseen.send.send(Send::Resize(0, 0)).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), unseen.dirty.recv()).await.unwrap().unwrap();
+    assert_eq!(unseen.screen.end(), None);
+    unseen.send.send(Send::Input(b"cls & mode con & echo three^four & echo one^two\r".to_vec())).unwrap();
+    let seen = tokio::time::timeout(Duration::from_secs(20), async {
+        while !view.screen.parser().screen().contents().contains("threefour") {
+            view.dirty.recv().await.expect("the view ended");
+            view.screen.drawn();
+        }
+    });
+    let is_there = seen.await.is_ok();
+    let shown = view.screen.parser().screen().contents();
+    assert!(is_there && [" 90", " 20"].iter().all(|size| shown.contains(size)), "{shown}");
+    drop(unseen);
+    // One of a terminal that is not there gives the same sign, and has ended.
+    let mut none = link.attach("ses_00000000000000000000000000000000");
+    none.send.send(Send::Resize(0, 0)).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), none.dirty.recv()).await.unwrap().unwrap();
+    assert_eq!(none.screen.end(), Some(End::CutOff));
+
     view.send.send(Send::Input(b"exit 3\r".to_vec())).unwrap();
     tokio::time::timeout(Duration::from_secs(20), async {
         while view.dirty.recv().await.is_some() {
