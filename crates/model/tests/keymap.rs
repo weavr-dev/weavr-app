@@ -30,7 +30,7 @@ fn every_key_of_the_table_gives_its_command() {
                     "Ctrl" => c.ctrl = true,
                     "Shift" => c.shift = true,
                     "Alt" => c.alt = true,
-                    other => panic!("{other}"),
+                    other => assert_eq!(other, "Ctrl, Shift or Alt"),
                 }
                 name = rest;
             }
