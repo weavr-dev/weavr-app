@@ -9,7 +9,7 @@ use gpui::{
 };
 use weavr_app_model::emojis::{self, Emoji, Shelf, Step, find, shelves, step};
 use weavr_app_model::talk::{Person, Room, people as people_in};
-use weavr_app_model::writing::{Begun, List, Written, begun, commands, people, with_sign};
+use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, people, shown_in, with_sign};
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
@@ -55,15 +55,15 @@ pub struct Offered {
     pub list: List,
     text: String,
     cursor: usize,
-    /// Empty only where there is no command yet.
+    to_all: bool,
+    /// Empty only where nobody shows a command.
     pub items: Vec<Item>,
     pub chosen: usize,
 }
 
 pub enum Item {
     Person(Person),
-    /// One's own.
-    Command(String),
+    Command(Shown),
     Emoji(&'static Emoji),
 }
 
@@ -72,7 +72,7 @@ impl Offered {
         let begun: Begun = begun(&self.text, self.cursor)?;
         Some(match self.items.get(n)? {
             Item::Person(person) => begun.person(&person.login),
-            Item::Command(name) => begun.command(name),
+            Item::Command(command) => begun.command(command, self.to_all),
             Item::Emoji(emoji) => begun.emoji(emoji.sign),
         })
     }
@@ -88,8 +88,21 @@ impl Shell {
         self.talks.people.get(team).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// The commands that the readers of this room show.
+    pub fn shown_in(&self, room: &Room) -> Vec<Shown> {
+        let Some((me, _)) = self.me() else { return Vec::new() };
+        let all = self.look.talk.as_ref().and_then(|talk| talk.commands.as_deref()).unwrap_or_default();
+        shown_in(room, self.people_of(&room.team), me, all)
+    }
+
+    /// The service says which commands teammates show; one from before them does not.
+    fn names_are_known(&self) -> bool {
+        self.look.talk.as_ref().is_some_and(|talk| talk.commands.is_some())
+    }
+
     pub fn know_people_of(&mut self, team: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.people_of(team).is_empty() || !self.logged_in() {
+        // Those of the team that is worked with are asked for with it.
+        if self.desk.members_of() == Some(team) || !self.logged_in() {
             return;
         }
         let team = team.to_owned();
@@ -130,18 +143,18 @@ impl Shell {
         let room = self.written_room()?;
         let (me, _) = self.me()?;
         let typed = begun.typed();
-        let own = &self.settings.commands;
+        let shown = self.shown_in(&room);
         let items: Vec<Item> = match begun.list {
             List::People => people(typed, self.people_of(&room.team), me).into_iter().cloned().map(Item::Person).collect(),
-            List::Commands => commands(typed, own).into_iter().map(|c| Item::Command(c.name.clone())).collect(),
+            List::Commands => commands(typed, &shown).into_iter().cloned().map(Item::Command).collect(),
             List::Emojis => find(typed, cx.global::<Style>().texts.lang).into_iter().take(FEW).map(Item::Emoji).collect(),
         };
-        if items.is_empty() && !(begun.list == List::Commands && own.is_empty()) {
+        if items.is_empty() && !(begun.list == List::Commands && shown.is_empty()) {
             return None;
         }
         let chosen = panel.writing.at.min(items.len().saturating_sub(1));
         let (list, text, cursor) = (begun.list, field.text().to_owned(), field.cursor());
-        Some(Offered { list, text, cursor, items, chosen })
+        Some(Offered { list, text, cursor, to_all: room.to_all, items, chosen })
     }
 
     /// Another word may have been begun, and the first row fits best.
@@ -336,9 +349,9 @@ impl Shell {
         let offered = Rc::new(self.offered(window, cx)?);
         let Some(Overlay::Team(panel)) = &self.overlay else { return None };
         if offered.items.is_empty() {
-            let own = stays(button("own-commands", t(cx, "talk.make"), Kind::Plain, cx))
+            let own = stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
-            let words = t(cx, "talk.no_commands");
+            let words = t(cx, if self.names_are_known() { "talk.none_shown" } else { "talk.commands_unknown" });
             let line = wrap(words.clone()).flex_1().min_w(u(140.)).line_height(u(18.)).text_color(c(theme(cx).muted));
             let line = div().px(u(10.)).py(u(6.)).flex().flex_wrap().items_center().gap(u(10.)).child(line).child(own);
             return Some(sheet("offered", cx).child(line).child(said_chosen(words)).into_any_element());
@@ -353,7 +366,7 @@ impl Shell {
             .id("offered-list")
             .role(Role::ListBox)
             .aria_label(t(cx, name))
-            .max_h(u((height - if roomy { 46. } else { 14. } - if offered.list == List::Commands { 26. } else { 0. }).min(232.)))
+            .max_h(u((height - if roomy { 46. } else { 14. }).min(232.)))
             .overflow_y_scroll()
             .track_scroll(&panel.writing.scroll);
         for (n, item) in offered.items.iter().enumerate() {
@@ -364,15 +377,13 @@ impl Shell {
         }
         let chosen = offered.items.get(offered.chosen).map(|item| said_chosen(Self::item_words(item, cx)));
         let keys = roomy.then(|| hints(&["hint.move", "hint.pick", "hint.close"], cx));
-        let about = (offered.list == List::Commands).then(|| t(cx, "talk.own_commands"));
-        let about = about.map(|words| small(cx).px(u(12.)).pt(u(4.)).pb(u(6.)).child(wrap(words)));
-        Some(sheet("offered", cx).children(about).child(list).children(chosen).children(keys).into_any_element())
+        Some(sheet("offered", cx).child(list).children(chosen).children(keys).into_any_element())
     }
 
     fn item_words(item: &Item, cx: &gpui::App) -> SharedString {
         match item {
             Item::Person(person) => format!("@{}", person.login).into(),
-            Item::Command(name) => format!("/{name}").into(),
+            Item::Command(Shown { owner, name }) => format!("/{name}, @{}", owner.login).into(),
             Item::Emoji(emoji) => emoji.name(cx.global::<Style>().texts.lang).into(),
         }
     }
@@ -381,7 +392,10 @@ impl Shell {
         let words = Self::item_words(item, cx);
         let part = match item {
             Item::Person(person) => part.child(circle(&person.login, 22., cx)).child(cut(words.clone()).flex_1()),
-            Item::Command(_) => part.child(cut(words.clone()).flex_1().font_weight(FontWeight::SEMIBOLD)),
+            Item::Command(Shown { owner, name }) => part
+                .child(cut(format!("/{name}")).flex_1().font_weight(FontWeight::SEMIBOLD))
+                .child(circle(&owner.login, 18., cx))
+                .child(small(cx).max_w(u(150.)).child(cut(format!("@{}", owner.login)))),
             Item::Emoji(emoji) => part.child(face(emoji.sign, 18.)).child(cut(words.clone()).flex_1()),
         };
         (part, words)

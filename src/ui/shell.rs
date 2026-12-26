@@ -491,6 +491,7 @@ impl Shell {
                 self.service = if again { Service::Starting } else { Service::Down(trouble, since) };
                 self.freeze(true, cx);
                 self.leave_the_others(cx);
+                self.talks.told = None;
                 if again {
                     self.on_down_while_restarting(window, cx);
                 }
@@ -586,6 +587,7 @@ impl Shell {
         self.on_questions(window, cx);
         self.on_answers(window, cx);
         self.on_talk(window, cx);
+        self.tell_names(window, cx);
         // Later ones come with the time.
         if self.desk.theirs.is_none() || !self.logged_in() {
             self.look_at_team_shares(window, cx);

@@ -12,10 +12,11 @@ use weavr_client::TalkState;
 use super::overlay::Page;
 use super::palette::row;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
+use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
 use super::style::{c, mono_font, t, tf, theme, u, ui_font};
-use super::talk::{Carried, CommandForm, TeamPanel};
+use super::talk::{Carried, CommandForm, TELLS_NAMES, TeamPanel};
 use crate::clock::{local, time_of_day};
 
 /// More of a room is not drawn: whoever looks for older ones asks their author.
@@ -34,7 +35,9 @@ pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
 struct Known {
     me: String,
     people: Vec<String>,
-    commands: Vec<String>,
+    /// Those that readers of the room show, and with them one's own.
+    shown: Vec<String>,
+    all: Vec<String>,
 }
 
 impl Shell {
@@ -130,8 +133,9 @@ impl Shell {
         people.extend(messages.iter().map(|m| m.login.clone()));
         people.sort_unstable();
         people.dedup();
-        let commands = self.settings.commands.iter().map(|c| c.name.clone()).collect();
-        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, commands }
+        let shown: Vec<String> = self.shown_in(room).into_iter().map(|c| c.name).collect();
+        let all = self.settings.commands.iter().map(|c| c.name.clone()).chain(shown.iter().cloned()).collect();
+        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, shown, all }
     }
 
     fn draw_written(&self, m: &Message, head: bool, panel: &TeamPanel, known: &Known, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -160,7 +164,7 @@ impl Shell {
             (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
         };
         // One's own command is called by others, not by oneself.
-        let commands = if m.mine { &[][..] } else { &known.commands };
+        let commands = if m.mine { &known.shown } else { &known.all };
         let marks = marks(&m.text, &known.me, &known.people, commands);
         let for_me = !m.mine && marks.iter().any(|(_, mark)| *mark == Mark::Me);
         let (ground, behind_name) = t_.called();
@@ -389,6 +393,8 @@ impl Shell {
         let about = wrap(t(cx, "talk.commands_what")).line_height(u(19.)).text_color(c(t_.muted));
         let mut out = div().id("commands").size_full().overflow_y_scroll();
         out = out.child(self.draw_title(t(cx, "talk.commands"), cx)).child(div().flex().mb(u(12.)).child(back)).child(about);
+        let older = self.look.contract < TELLS_NAMES;
+        out = out.children(older.then(|| wrap(t(cx, "talk.commands_older")).mt(u(8.)).line_height(u(19.))));
         for command in &self.settings.commands {
             out = out.child(self.draw_command(command, cx));
         }
@@ -402,6 +408,14 @@ impl Shell {
         out = out.child(wrap(t(cx, "talk.command_name"))).child(frame(&form.name));
         out = out.child(wrap(t(cx, "talk.command_file"))).child(frame(&form.skill));
         out = out.child(wrap(t(cx, "talk.command_to"))).child(self.draw_targets(form, cx));
+        let on = switch("command-shown", form.shown, t(cx, "talk.sees_name"), cx).on_click(cx.listener(|this, _, _, cx| {
+            if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
+                form.shown = !form.shown;
+            }
+            cx.notify();
+        }));
+        let sees = div().mt(u(10.)).flex().items_center().gap(u(8.)).child(wrap(t(cx, "talk.sees_name")).flex_1()).child(on);
+        out = out.child(sees).child(small(cx).line_height(u(17.)).child(wrap(t(cx, "talk.sees_what"))));
         let wrong = form.wrong.clone().map(|text| wrap(text).mt(u(8.)).text_color(c(t_.danger)));
         let save = button("command-save", t(cx, "talk.save"), Kind::Main, cx)
             .on_click(cx.listener(|this, _, window, cx| this.save_command(window, cx)));
@@ -435,7 +449,13 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| this.open_command(Some(&name), window, cx)));
         let remove = button(id("remove"), t(cx, "talk.remove"), Kind::Plain, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.forget_command(&gone, window, cx)));
-        div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change).child(remove)
+        let (name, shown) = (command.name.clone(), command.shown);
+        let on = switch(id("shown"), shown, tf(cx, "talk.sees_which", &[("command", &name)]), cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.show_command(&name, !shown, window, cx)));
+        let sees = t(cx, if shown { "talk.sees_name" } else { "talk.hidden" });
+        let sees = div().w_full().flex().items_center().gap(u(8.)).child(small(cx).flex_1().child(wrap(sees))).child(on);
+        let actions = div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change);
+        actions.child(remove).child(sees)
     }
 
     /// The terminal in front, or one of those with an agent now.

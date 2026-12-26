@@ -11,8 +11,8 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, StageView, TalkList, TalkState,
-    TalkView, UpdateView, WentOn, WorkspaceView,
+    Account, CONTRACT, GoingOnView, LinkState, RelayError, Request, Response, SessionView, ShownCommands, StageView, TalkList,
+    TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
@@ -208,7 +208,9 @@ impl Fake {
             Request::TeamInvite { .. } => {
                 Response::TeamInvited { invite: json!({}), link: "https://weavr.example/join/abc".into() }
             }
-            Request::TalkSend { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::TalkSend { .. } | Request::TalkCommands { .. } if self.refuse.is_some() => {
+                Response::Error { code: self.refuse.unwrap().into() }
+            }
             Request::TeamSessions => Response::Json { value: self.shared.clone() },
             Request::Conversation { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::Conversation { request_id } => {
@@ -323,7 +325,19 @@ impl Fake {
         };
         let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
         let messages = Some(messages.iter().enumerate().map(one).collect());
-        self.look.talk = Some(TalkList { revision, carried: Some(true), messages });
+        let commands = self.look.talk.take().and_then(|t| t.commands);
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands });
+    }
+
+    /// The commands that teammates show, by the login of their owner.
+    pub fn shows(&mut self, commands: &[(&str, &[&str])]) {
+        let of = |&(login, names): &(&str, &[&str])| ShownCommands {
+            account: format!("acc_{login}"),
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let talk = self.look.talk.as_mut().unwrap();
+        talk.revision += 1;
+        talk.commands = Some(commands.iter().map(of).collect());
     }
 
     /// Answers until nothing is asked any more.
