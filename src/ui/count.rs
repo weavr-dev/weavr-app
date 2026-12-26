@@ -94,6 +94,14 @@ impl Shell {
         self.count.asking == Asking::Shown && !self.has_other_band()
     }
 
+    /// With every frame: behind another band the question waits, and comes back only when nobody is
+    /// disturbed, as it came the first time.
+    pub fn stand_back(&mut self) {
+        if self.count.asking == Asking::Shown && self.has_other_band() {
+            self.count.asking = Asking::Waits;
+        }
+    }
+
     /// Somebody typed or clicked: no question comes now.
     pub fn touch(&mut self) {
         self.count.touched = Some(self.shown.now());

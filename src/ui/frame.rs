@@ -61,6 +61,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_readme(window, cx);
+        self.stand_back();
         if self.has_count_band() {
             self.measure_count(window, cx);
         }

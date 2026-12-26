@@ -297,6 +297,7 @@ fn ac_7_a_click_that_was_meant_for_the_terminal_answers_nothing(cx: &mut TestApp
     assert!(!words(cx, "Daily count"));
 }
 
+/// It comes back as it came: not over somebody who types while the other one goes.
 #[gpui::test]
 fn another_band_stands_there_first_and_the_question_comes_back_after_it(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = asked(cx);
@@ -305,20 +306,31 @@ fn another_band_stands_there_first_and_the_question_comes_back_after_it(cx: &mut
         s.app_replaced("9.9.9+bbbbbbb".into(), cx);
     });
     assert!(!there(cx) && click_seen(cx, "Later"));
+    assert!(!there(cx), "somebody clicked just now");
+    later(&mut fake, cx);
     assert!(there(cx));
-    assert!(click(cx, "Yes"), "it took the place of the other one just now");
-    fake.run(cx);
-    assert_eq!((answers(&fake), asks(&fake)), (vec![], 1));
 
-    read_it(cx);
     fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
     fake.run(cx);
     assert!(!there(cx));
     fake.show(cx);
-    assert!(there(cx));
-    assert!(click(cx, "Yes"), "the same after the one that says that the service is away");
+    for _ in 0..8 {
+        cx.simulate_keystrokes("a");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fake.run(cx);
+        assert!(!there(cx), "the service came back while somebody typed");
+    }
+    let mut waited = 0;
+    while !there(cx) {
+        waited += 1;
+        assert!(waited < 20, "it never came back");
+        // Less than the time in which a click is not yet meant for it.
+        cx.executor().advance_clock(Duration::from_millis(400));
+        fake.run(cx);
+    }
+    assert!(click(cx, "Yes"), "it stands there again just now");
     fake.run(cx);
-    assert!(answers(&fake).is_empty());
+    assert_eq!((answers(&fake), asks(&fake)), (vec![], 1));
 }
 
 #[gpui::test]
