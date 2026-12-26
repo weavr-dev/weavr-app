@@ -16,7 +16,7 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("zoom", run(Command::Alone)),
         ("update", Act::Page(Page::Updates)),
         ("colour", Act::Page(Page::Look)),
-        ("theme", Act::Page(Page::Look)),
+        ("theme", Act::Page(Page::Mods)),
         ("language", Act::Page(Page::Look)),
         ("font", run(Command::LargerText)),
         ("help", Act::Page(Page::Keyboard)),
@@ -30,7 +30,7 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("project", run(Command::OpenProject)),
     ];
     let tr = [
-        ("tema", Act::Page(Page::Look)),
+        ("tema", Act::Page(Page::Mods)),
         ("güncelle", Act::Page(Page::Updates)),
         ("yardim", Act::Page(Page::Keyboard)),
         ("büyüt", run(Command::LargerText)),
@@ -45,6 +45,16 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
     out.extend(en.into_iter().map(|(word, act)| (Lang::En, word, act)));
     out.extend(tr.into_iter().map(|(word, act)| (Lang::Tr, word, act)));
     out
+}
+
+/// Themes have a page of their own; whoever only wants it dark still finds that.
+#[gpui::test]
+fn light_and_dark_are_found_as_a_theme_too(cx: &mut TestAppContext) {
+    for (lang, word) in [(Lang::En, "theme"), (Lang::Tr, "tema")] {
+        let (_, shell, cx) = at_work_in(lang, cx);
+        let items = shell.read_with(cx, |s, cx| s.palette_items(word, cx).iter().map(|i| i.act.clone()).collect::<Vec<_>>());
+        assert!(items.iter().take(3).any(|act| *act == Act::Page(Page::Look)), "{items:?}");
+    }
 }
 
 #[gpui::test]

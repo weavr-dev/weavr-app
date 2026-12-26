@@ -5,7 +5,7 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -497,16 +497,4 @@ fn seven_days_are_kept_and_can_be_looked_at() {
     let words = trial.until("2020-01-09", nothing);
     assert!(has(&words, "Worked 2 h 5 min · finished 3 times") && has(&words, "Waited for you 25 min · 4 times"), "{words:?}");
     assert!(has(&words, "Counted only while Weavr is open"), "{words:?}");
-}
-
-#[test]
-fn the_scripts_of_a_mod_are_all_that_the_app_brings() {
-    for one in weavr_app::mods::ours::OURS.iter().filter(|one| !one.is_design) {
-        let home = std::env::temp_dir().join(format!("weavr-gallery-ours-{}-{}", std::process::id(), one.id));
-        one.put(&weavr_app::mods::store::Store::new(&home)).unwrap();
-        let names =
-            |folder: &Path| weavr_app::mods::store::files_in(folder).into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
-        assert_eq!(names(&home.join("mods").join(one.id)), names(&support::folder(one.id)), "{}", one.id);
-        let _ = std::fs::remove_dir_all(&home);
-    }
 }

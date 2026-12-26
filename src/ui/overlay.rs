@@ -693,7 +693,8 @@ impl Shell {
     fn overlay_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
-            if !self.close_offered(window, cx) {
+            let in_entry = matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.leave_entry(window, cx);
+            if !in_entry && !self.close_offered(window, cx) {
                 self.leave_overlay(window, cx);
             }
             return true;

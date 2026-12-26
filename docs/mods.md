@@ -1,16 +1,16 @@
-# Write a mod or a design
+# Write a mod or a theme
 
-A **mod** is a folder with two files that adds something to the Weavr app: a panel, commands, notices. A **design** is a folder with one file that changes how the whole window looks. Both can be given to others, and you need no tools to write one: a text editor is enough.
+A **mod** is a folder with two files that adds something to the Weavr app: a panel, commands, notices. A **theme** is a folder with one file that changes how the whole window looks; in files it is called a design. Both can be given to others, and you need no tools to write one: a text editor is enough.
 
 - [Your first mod](#your-first-mod)
 - [mod.json](#modjson) · [Permissions](#permissions) · [The script](#the-script) · [Parts of a panel](#parts-of-a-panel)
-- [Designs](#designs)
+- [Themes](#themes)
 - [Give it to others](#give-it-to-others)
 - [Limits](#limits)
 
 ## Your first mod
 
-Open **Settings → Mods and designs → Open the folder**. Make a folder there with the name `who-waits`, and these two files in it.
+Open **Settings → Mods and themes → Installed → Open the folder**. Make a folder there with the name `who-waits`, and these two files in it.
 
 `mod.json`
 
@@ -44,7 +44,7 @@ The mod is on the settings page a moment later. Turn it on, agree to what it may
 
 `console.log(…)` writes to the details of the mod on the settings page.
 
-The mods that come with the app are in [`gallery/mods`](../gallery/mods). They use only what is described here; copy from them.
+Examples are in [`gallery/mods`](../gallery/mods). They use only what is described here; copy from them.
 
 ## mod.json
 
@@ -133,11 +133,11 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 | `ui.bar(value, …)` | From 0 to 1; `colour` |
 | `ui.line()`, `ui.space()` | |
 
-Colours have names, and they fit every design: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
+Colours have names, and they fit every theme: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
 
-## Designs
+## Themes
 
-A design is `design.json` in a folder of its own, in `designs` beside `mods`. Everything but `format`, `id` and `name` can be left out, and what is left out stays as it is in Weavr.
+A theme is `design.json` in a folder of its own, in `designs` beside `mods`. Everything but `format`, `id` and `name` can be left out, and what is left out stays as it is in Weavr.
 
 ```json
 {
@@ -167,13 +167,26 @@ A design is `design.json` in a folder of its own, in `designs` beside `mods`. Ev
 
 A colour that makes text hard to read is not used, and the settings page names it. The signs that protect somebody, such as the one for a shared terminal, cannot be hidden.
 
-A design can bring the mods it needs, in a folder `mods` of its own.
+A theme can bring the mods it needs, in a folder `mods` of its own. Where it names one that is not there, Weavr says so and shows what the gallery has with that `id`.
 
 ## Give it to others
 
-Put the folder in a public GitHub repository. Others write `account/repository` on the settings page, or `account/repository/folder` if there are several, and `@` with a tag or a branch if you want a certain one.
+You need nobody's permission to be in the gallery:
 
-To be found in the gallery, open a pull request that adds a line to [`gallery/list.json`](../gallery/list.json). Somebody looks at it once. Being in the list is no promise that a mod is safe, and Weavr says so to whoever brings it in.
+1. Put the files in a public GitHub repository, with `mod.json` or `design.json` at its root.
+2. Give the repository the topic `weavr-mod`, or `weavr-theme` for a theme: on its page on GitHub, the wheel beside **About**.
+
+After a while it is on [weavr.dev](https://weavr.dev) and in the app, under **Settings → Mods and themes → Browse**. A fork or an archived repository is not listed, and Weavr can take something off the list.
+
+Shown are the `name` (up to 60 characters), the `about` (up to 400, as plain text) and the `version` from your file, what a mod may do, and from GitHub the name of your account, the repository, its stars, its licence and the day of the last change. The `author` in the file is not shown there: anybody can write any name.
+
+**Nobody at Weavr has looked at an entry unless it says so,** and the app writes that on each one. Even where somebody has, it is no promise that it is safe. What protects people is that a mod is off until they have read what it may do.
+
+People install one commit, the one in the list. When you push another, they are offered it as a newer version, whatever `version` says, and nothing is replaced until they press. Their settings and what the mod kept stay. If it asks for more than before, it stops until they agree.
+
+Your `id` belongs to you only in your own repository. Somebody else can use the same one, and then people see both with their owners.
+
+Without the gallery it works too: at the end of **Installed** one writes `account/repository`, or `account/repository/folder` if there are several, and `@` with a tag or a branch for a certain one. A folder on the computer works as well.
 
 ## Limits
 

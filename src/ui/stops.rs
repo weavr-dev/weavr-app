@@ -34,6 +34,11 @@ impl Stops {
         self.shown.take();
     }
 
+    fn handle(&self, id: ElementId, cx: &App) -> FocusHandle {
+        let mut handles = self.handles.borrow_mut();
+        handles.entry(id).or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true)).clone()
+    }
+
     /// Something with this scrolling part lies over the open window, or nothing does any more.
     pub fn lies_over(&self, scroll: Option<ScrollHandle>) {
         *self.over.borrow_mut() = scroll;
@@ -62,6 +67,14 @@ impl Stops {
         }
         bring(scroll, at, px(12.), window, cx);
     }
+}
+
+/// Gives the keyboard to the part with this id, also to one that is only drawn next.
+pub fn go_to(id: ElementId, window: &mut Window, cx: &mut App) {
+    let stops = cx.global::<Stops>();
+    stops.shown.take();
+    let handle = stops.handle(id, cx);
+    window.focus(&handle, cx);
 }
 
 /// Up or down by most of what is seen.
@@ -114,8 +127,7 @@ pub fn stop(part: Stateful<gpui::Div>, id: ElementId, cx: &App) -> Stateful<gpui
 
 /// The same for a part of a list that scrolls by itself, inside the window or beside it.
 pub fn stop_in(part: Stateful<gpui::Div>, id: ElementId, list: Option<ScrollHandle>, cx: &App) -> Stateful<gpui::Div> {
-    let mut handles = cx.global::<Stops>().handles.borrow_mut();
-    let handle = handles.entry(id).or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true)).clone();
+    let handle = cx.global::<Stops>().handle(id, cx);
     part.track_focus(&handle).relative().child(watch(handle, list))
 }
 

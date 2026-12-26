@@ -9,6 +9,7 @@ pub mod field;
 pub mod find_view;
 pub mod finished;
 pub mod frame;
+pub mod gallery_view;
 pub mod going_on;
 pub mod guests;
 pub mod keyboard;
