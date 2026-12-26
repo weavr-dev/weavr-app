@@ -114,7 +114,7 @@ fn changed_elsewhere(fake: &mut Fake, change: impl FnOnce(&mut weavr_types::Layo
     fake.revision += 1;
 }
 
-const EVENTS: [(&str, Step); 22] = [
+const EVENTS: [(&str, Step); 23] = [
     ("a question comes", |fake, _, cx| {
         fake.question(|_| {});
         fake.show(cx);
@@ -218,6 +218,11 @@ const EVENTS: [(&str, Step); 22] = [
     ("a new version is installed", |fake, shell, cx| {
         fake.newer = UpdateView { installed: Some("9.9.9+bbbbbbb".into()), ..UpdateView::default() };
         shell.update(cx, |s, cx| s.app_replaced("9.9.9+bbbbbbb".into(), cx));
+        fake.run(cx);
+    }),
+    ("a new version is held back", |fake, _, cx| {
+        fake.newer = UpdateView { problem: Some("update_sources_differ".into()), ..UpdateView::default() };
+        cx.executor().advance_clock(Duration::from_secs(61));
         fake.run(cx);
     }),
     ("Weavr is started again with a folder", |fake, shell, cx| {

@@ -600,12 +600,19 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
             room.look("a look for updates", cx);
         }
     }
-    for code in ["update_not_writable", "update_broken", "update_managed"] {
+    let (quiet, loud) = (["update_github_unreachable", "update_not_at_github"], "update_sources_differ");
+    for code in ["update_not_writable", "update_broken", "update_managed"].into_iter().chain(quiet).chain([loud]) {
         fake.newer.problem = Some(code.into());
         shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Updates, window, cx));
         fake.run(cx);
         room.look(code, cx);
     }
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    room.look("an update is held back", cx);
+    assert!(cx.debug_bounds(format!("cut {}", Texts::new(room.lang).get("updates.differ")).leak()).is_some());
+    fake.newer.problem = None;
+    shell.update_in(cx, |s, window, cx| s.load_updates(window, cx));
+    fake.run(cx);
     shell.update_in(cx, |s, window, cx| {
         let id = s.terminals[0].id.clone();
         s.open_share(&id, window, cx);

@@ -96,7 +96,8 @@ impl Shell {
         now.extend(self.visits_shown().into_iter().flatten());
         now.insert("step", format!("{:?}", self.next_step()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
-        now.insert("band", format!("{} {offered} {:?}", self.has_new_app(), self.untaught()));
+        let band = (self.has_differ_band(), self.has_new_app(), offered, self.untaught());
+        now.insert("band", format!("{band:?}"));
         now
     }
 
