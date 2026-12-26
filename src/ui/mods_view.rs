@@ -230,6 +230,7 @@ impl Shell {
     fn draw_wrong(&self, id: &str, wrong: &Wrong, cx: &gpui::App) -> Div {
         let why = match wrong {
             Wrong::Newer => t(cx, "mods.newer"),
+            Wrong::Needs(version) => tf(cx, "mods.needs", &[("name", &version.to_string())]),
             Wrong::Broken(why) => tf(cx, "mods.broken", &[("name", why)]),
         };
         let why = small(cx).text_color(c(theme(cx).danger)).child(wrap(why));

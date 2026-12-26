@@ -54,6 +54,7 @@ Examples are in [`gallery/mods`](../gallery/mods). They use only what is describ
 | `id` | The name of the folder: small letters, digits and `-`, from 2 to 40 signs |
 | `name`, `about` | A text, or one for each language: `{"en": "To do", "tr": "Yapılacaklar"}` |
 | `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
+| `needs` | The lowest version of the Weavr app it works with, such as `"1.0.12"`. An earlier app says so and does not start the mod. Left out, it works with each |
 | `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
 | `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height. A mod without a panel leaves this out |
 | `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
@@ -126,14 +127,32 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 | `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip` |
 | `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, …)` | `main`, `danger`, `off` |
-| `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu` |
+| `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`. With `label` alone a screen reader says it, and it stands beside the pointer |
 | `ui.field(id, …)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text |
 | `ui.switch(label, on, press)` | |
+| `ui.choice(id, …)` | One of several. `label`; `value`, the id of the chosen one; `choices`, a list of `{id, title}`; `change`, which gets the id. Without a chosen one it shows the `label`. In a list of more than ten one can type to find |
 | `ui.sign(state)` | The sign of an agent, for `terminal.state` |
 | `ui.bar(value, …)` | From 0 to 1; `colour` |
+| `ui.ring([{value, label, colour}], …)` | A ring that is cut by its values, from the top the way a clock goes. `size`, from 40 to 200; `text`, a few signs in its middle |
+| `ui.bars([{value, label, colour}], …)` | Bars beside each other; the highest value has all of the `height`, from 16 to 200 |
 | `ui.line()`, `ui.space()` | |
 
 Colours have names, and they fit every theme: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
+
+**Pictures.** A ring and bars say every `label` with its `value` to a screen reader and beside the pointer. Not everybody can tell the colours apart, and nobody should have to point to understand: write the numbers that matter beside the picture.
+
+```js
+ui.row(
+  { gap: 12 },
+  ui.ring([
+    { value: 5, label: "Passed", colour: "working" },
+    { value: 1, label: "Failed", colour: "danger" },
+  ], { size: 56, text: "5/6" }),
+  ui.column({ gap: 4 }, ui.text("5 passed"), ui.text("1 failed", { colour: "danger" })),
+);
+```
+
+**A Weavr that does not know a part or an icon** draws nothing in its place and names it once in the details of the mod, so a mod for a newer one goes on in an older one. That is also what happens to a name with a mistake in it: look there if something is missing. `"ring" in ui` says whether there is such a part. If your mod is of no use without it, say so with `needs`. Apps before 1.0.12 know neither: a new part stops the mod, and they refuse a `mod.json` with `needs` in it as one they cannot read.
 
 ## Themes
 
@@ -195,7 +214,8 @@ Without the gallery it works too: at the end of **Installed** one writes `accoun
 | Answering something that happened | half a second; for starting, two |
 | Memory | 32 MB |
 | Errors in a row | the third one stops the mod |
-| One panel | 3000 parts |
+| One panel | 3000 parts, and each part of a ring and each bar is one |
+| `ui.choice`, `ui.ring`, `ui.bars` | 200 choices, 12 parts, 60 bars; more are an error, so that no picture leaves something out unseen |
 | A request | 20 seconds; a program 30 seconds; 2 MB of answer |
 | A folder | 400 files, 20 MB |
 

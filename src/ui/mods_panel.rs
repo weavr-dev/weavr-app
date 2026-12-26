@@ -15,6 +15,7 @@ use weavr_app_model::watch::Mark;
 use weavr_app_mods::Why;
 
 use super::mods::Mod;
+use super::mods_pictures::{draw_bars, draw_ring};
 use super::moving::Grip;
 use super::overlay::Page;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
@@ -237,7 +238,11 @@ impl Shell {
                         let part = icon_button(id, picture, label.clone(), cx).tooltip(tip(label));
                         part.on_click(self.presses(of, press, Value::Null, cx)).into_any_element()
                     }
-                    (None, _) => icon(picture, i.size, c(tint)).into_any_element(),
+                    (None, Some(label)) => {
+                        let part = div().id(id).role(gpui::Role::Image).aria_label(label.clone()).flex_none();
+                        part.tooltip(tip(label.clone())).child(icon(picture, i.size, c(tint))).into_any_element()
+                    }
+                    (None, None) => icon(picture, i.size, c(tint)).into_any_element(),
                 }
             }
             Part::Sign(state) => sign(mark_of(state), 14., cx).into_any_element(),
@@ -258,6 +263,9 @@ impl Shell {
                 let row = div().flex().items_center().gap(u(10.));
                 row.child(wrap(label).flex_1()).child(switch).into_any_element()
             }
+            Part::Choice(choice) => self.draw_choice(of.id(), choice, cx).into_any_element(),
+            Part::Ring(ring) => draw_ring(drawing.next(), ring, cx).into_any_element(),
+            Part::Bars(bars) => draw_bars(drawing.next(), bars, cx).into_any_element(),
             Part::Line => line(cx).into_any_element(),
             Part::Space => div().flex_1().into_any_element(),
         }

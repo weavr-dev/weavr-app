@@ -106,8 +106,15 @@
     bar: (value, how = {}) => ({ ...how, is: "bar", value }),
     field: (id, how = {}) => ({ ...how, is: "field", id: String(id) }),
     switch: (label, on, press) => ({ is: "switch", label, on: Boolean(on), press }),
+    choice: (id, how = {}) => ({ ...how, is: "choice", id: String(id) }),
+    ring: (parts, how = {}) => ({ ...how, is: "ring", parts }),
+    bars: (bars, how = {}) => ({ ...how, is: "bars", bars }),
     line: () => ({ is: "line" }),
     space: () => ({ is: "space" }),
+  };
+  // A part that only a later Weavr has draws nothing here; the app names it to the author.
+  const orNothing = {
+    get: (of, name) => (name in of || typeof name !== "string" ? of[name] : () => ({ is: name })),
   };
 
   // Every function in a view gets a number, and a press comes back with it. A press on what was
@@ -204,7 +211,7 @@
 
   Object.assign(globalThis, {
     weavr: Object.freeze(weavr),
-    ui: Object.freeze(ui),
+    ui: new Proxy(Object.freeze(ui), orNothing),
     console: Object.freeze({ log: said, info: said, warn: said, error: said, debug: said }),
     setTimeout: later(false),
     setInterval: later(true),

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 use weavr_app_model::design::Design;
 use weavr_app_model::gallery::{Entry, origin, read, version};
-use weavr_app_model::mods::{Manifest, Permissions, Source};
+use weavr_app_model::mods::{Manifest, Permissions, Source, Version};
 use weavr_app_model::text::Lang;
 
 #[test]
@@ -169,7 +169,7 @@ fn our_list_agrees_with_what_it_names() {
             let design = Design::read(&std::fs::read_to_string(place.join("design.json")).unwrap()).unwrap();
             (design.name, design.about, Permissions::default())
         } else {
-            let one = Manifest::read(&std::fs::read_to_string(place.join("mod.json")).unwrap()).unwrap();
+            let one = Manifest::read(&std::fs::read_to_string(place.join("mod.json")).unwrap(), Version::new(1, 0, 0)).unwrap();
             (one.name, one.about, one.permissions)
         };
         assert_eq!((&entry.name, &entry.about, &entry.permissions), (&name, &about, &permissions));

@@ -6,10 +6,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+use weavr_app_model::mods::Version;
+
 /// `<version>+<commit>`; a copy built by hand has only the version.
 pub const BUILD: &str = env!("WEAVR_BUILD");
 
 pub const NAME: &str = "weavr-app";
+
+/// The number of this build, which a mod can ask for.
+pub fn version() -> Version {
+    Version::read(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0))
+}
 
 /// The licences of everything that is built in.
 pub const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/notices.txt"));

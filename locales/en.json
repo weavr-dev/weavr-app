@@ -766,6 +766,7 @@
   "mods.no_folder": "There is no such place. A private repository cannot be installed from GitHub.",
   "mods.nothing_in": "There is no mod.json and no design.json in it.",
   "mods.newer": "It was made for a newer Weavr. Update Weavr, then try again.",
+  "mods.needs": "It needs a newer Weavr app, {name} or later. Update Weavr, then try again.",
   "mods.broken": "It cannot be read: {name}",
   "mods.too_large": "It is too large. A mod has at most 400 files and 20 MB.",
   "mods.unreachable": "GitHub could not be reached. Try again in a moment.",

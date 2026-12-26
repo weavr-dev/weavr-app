@@ -8,7 +8,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{Entity, Modifiers, MouseButton, SharedString, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 use support::*;
 use weavr_app::mods::bring::Wish;
@@ -296,6 +296,174 @@ fn a_panel_is_pulled_wider_and_the_terminals_keep_what_they_need(cx: &mut TestAp
     shell.update_in(cx, |s, window, cx| s.show_panel("wide", true, window, cx));
     fake.run(cx);
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Mod(_)))) && seen(cx, "here"));
+}
+
+/// With `many` choices beside a button that says how often it was drawn.
+const CHOOSER: &str = r#"let is = "shop-2"; let gone = false;
+weavr.on("command", () => { gone = true; });
+const choices = Array.from({ length: MANY }, (_, n) => ({ id: `shop-${n}`, title: `example/shop-${n}` }));
+weavr.view(() => ui.column(ui.text(`of ${is}`),
+    !gone && ui.choice("of", { label: "Repository", value: is, choices, change: (id) => { is = id; } })));"#;
+
+fn chooser<'a>(home: &Home, many: usize, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let wants = json!({"panel": {"side": "right"}, "commands": [{"id": "go", "title": "Go"}]});
+    home.a_mod("chooser", wants, &CHOOSER.replace("MANY", &many.to_string()));
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "chooser", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "of shop-2"));
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+fn there(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(selector).is_some()
+}
+
+#[gpui::test]
+fn one_of_a_few_is_chosen_with_the_keyboard_or_the_pointer(cx: &mut TestAppContext) {
+    let home = Home::new("few");
+    let (mut fake, shell, cx) = chooser(&home, 5, cx);
+    let says = told(cx);
+    assert!(says.contains("Repository") && says.contains("example/shop-2") && says.contains("ComboBox"), "{says}");
+    assert!(!there(cx, "choices"));
+    // With the keyboard: the one that is chosen is marked, and nothing goes into the terminal.
+    cx.update(|window, cx| go_to(SharedString::from("choice of chooser: of").into(), window, cx));
+    press(cx, "enter");
+    assert!(there(cx, "choices") && there(cx, "one shop-4") && !there(cx, "field Repository"));
+    assert!(told(cx).contains("ListBoxOption"));
+    press(cx, "down");
+    press(cx, "space");
+    until(&mut fake, &shell, cx, "the next one", |cx| seen(cx, "of shop-3"));
+    assert!(!there(cx, "choices"));
+    // The keyboard is where it was, so Enter opens it again; Esc and a press beside it change nothing.
+    press(cx, "enter");
+    press(cx, "home");
+    press(cx, "escape");
+    assert!(!there(cx, "choices"));
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    cx.simulate_click(point(px(300.), px(500.)), Modifiers::default());
+    assert!(!there(cx, "choices") && seen(cx, "of shop-3"));
+    // With the pointer.
+    assert!(click_on(cx, "choose of") && click_on(cx, "one shop-0"));
+    until(&mut fake, &shell, cx, "the first one", |cx| seen(cx, "of shop-0"));
+    assert_eq!(fake.typed(1), "");
+}
+
+#[gpui::test]
+fn one_of_many_is_found_by_typing(cx: &mut TestAppContext) {
+    let home = Home::new("many");
+    let (mut fake, shell, cx) = chooser(&home, 200, cx);
+    assert!(click_on(cx, "choose of") && there(cx, "field Repository"));
+    cx.simulate_input("shop 17");
+    assert!(there(cx, "one shop-17") && there(cx, "one shop-170") && !there(cx, "one shop-3"));
+    press(cx, "down");
+    press(cx, "up");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "what was found", |cx| seen(cx, "of shop-17"));
+    // The keyboard is on the part again, as after a press on any button. What fits nothing chooses
+    // nothing.
+    press(cx, "enter");
+    assert!(there(cx, "choices"));
+    cx.simulate_input("nowhere");
+    press(cx, "enter");
+    assert!(there(cx, "choices") && seen(cx, "Nothing fits.") && seen(cx, "of shop-17"));
+    // Tab leaves it, and what is typed then goes nowhere it should not.
+    press(cx, "tab");
+    assert!(!there(cx, "choices"));
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "");
+}
+
+#[gpui::test]
+fn a_list_goes_with_what_it_opened_from(cx: &mut TestAppContext) {
+    let home = Home::new("goes");
+    let (mut fake, shell, cx) = chooser(&home, 20, cx);
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx));
+    assert!(!there(cx, "choices"));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    // The panel is hidden, and comes back without the list.
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    shell.update_in(cx, |s, window, cx| s.show_panel("chooser", false, window, cx));
+    assert!(!there(cx, "choices"));
+    shell.update_in(cx, |s, window, cx| s.show_panel("chooser", true, window, cx));
+    assert!(there(cx, "choose of") && !there(cx, "choices"));
+    // The mod shows it no more, and what is typed goes to the terminal again.
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    shell.update(cx, |s, cx| s.command_mod("chooser", "go", cx));
+    until(&mut fake, &shell, cx, "a view without it", |cx| !there(cx, "choose of"));
+    assert!(!there(cx, "choices"));
+    fake.typed(1);
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+}
+
+/// In a small window it is over the panel that lies over the terminals, and Esc closes only it.
+#[gpui::test]
+fn a_list_opens_over_a_panel_that_lies_over_the_terminals(cx: &mut TestAppContext) {
+    let home = Home::new("over");
+    let (mut fake, shell, cx) = chooser(&home, 40, cx);
+    cx.simulate_resize(size(px(630.), px(500.)));
+    shell.update_in(cx, |s, window, cx| s.show_panel("chooser", true, window, cx));
+    fake.run(cx);
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    let (list, window) = (cx.debug_bounds("choices").unwrap(), cx.update(|window, _| window.viewport_size()));
+    assert!(list.top() >= px(0.) && list.bottom() <= window.height && list.right() <= window.width, "{list:?}");
+    press(cx, "escape");
+    assert!(!there(cx, "choices") && there(cx, "choose of"));
+    assert!(click_on(cx, "choose of") && click_on(cx, "one shop-1"));
+    until(&mut fake, &shell, cx, "the other one", |cx| seen(cx, "of shop-1"));
+    assert!(there(cx, "choose of"));
+}
+
+#[gpui::test]
+fn a_picture_says_its_words(cx: &mut TestAppContext) {
+    let home = Home::new("picture");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let script = r#"weavr.view(() => ui.column(
+        ui.row(ui.icon("merged", { label: "Merged" }), ui.icon("sparkle"), ui.text("after it")),
+        ui.ring([{ value: 3, label: "Passed", colour: "working" }, { value: 1, label: "Failed", colour: "danger" }], { size: 80, text: "3/4" }),
+        ui.ring([]), ui.ring([{ value: 1 }]),
+        ui.bars([{ value: 4, label: "Mon" }, { value: 0, label: "Tue" }], { height: 40 })));"#;
+    home.a_mod("pictures", json!({"panel": {"side": "right"}}), script);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "pictures", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "after it"));
+    let says = told(cx);
+    for words in ["\"Merged\"", "3/4, Passed: 3, Failed: 1", "Mon: 4, Tue: 0"] {
+        assert!(says.contains(words), "{words}: {says}");
+    }
+    let ring = cx.debug_bounds("ring 3/4").unwrap();
+    assert_eq!((ring.size.width, ring.size.height), (px(80.), px(80.)));
+    let bars = ["bar Mon: 4", "bar Tue: 0"].map(|bar| cx.debug_bounds(bar).unwrap());
+    assert!(bars[0].size == bars[1].size && bars[0].right() < bars[1].left(), "{bars:?}");
+    assert!(seen(cx, "3/4") || cx.debug_bounds("cut 3/4").is_some());
+    let said = shell.read_with(cx, |s, _| s.mods.get("pictures").unwrap().said.clone());
+    assert!(said.len() == 1 && said[0].contains("`sparkle`"), "{said:?}");
+}
+
+/// Its owner reads which version it needs, and it does not start.
+#[gpui::test]
+fn a_mod_for_a_later_app_says_so_and_does_not_start(cx: &mut TestAppContext) {
+    let home = Home::new("needs");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let later = json!({"panel": {"side": "right"}, "needs": "900.0.1", "permissions": {"fly": true}});
+    home.a_mod("later", later, r#"weavr.view(() => ui.text("here"));"#);
+    open(&shell, &home.0, cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    fake.run(cx);
+    assert!(click_on(cx, "choice Installed"));
+    assert!(seen(cx, "It needs a newer Weavr app, 900.0.1 or later. Update Weavr, then try again."));
+    shell.update_in(cx, |s, window, cx| s.turn_mod("later", true, window, cx));
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| !s.mods.get("later").unwrap().runs() && !matches!(s.overlay, Some(Overlay::Permit(_)))));
 }
 
 #[gpui::test]

@@ -3,7 +3,7 @@
 //! Whatever a script wants beyond drawing leaves here as a [`Told::Call`], and whoever hears it
 //! decides.
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,6 +222,9 @@ struct Api<'js> {
     ctx: Ctx<'js>,
     of: Object<'js>,
     begun: Instant,
+    tell: Rc<dyn Fn(Told)>,
+    /// What of its views this Weavr does not know. Each is told once.
+    unknown: RefCell<BTreeSet<String>>,
 }
 
 impl<'js> Api<'js> {
@@ -262,7 +265,12 @@ impl<'js> Api<'js> {
             return Err(plain("weavr.view: the view is too large".to_owned()));
         }
         let view: Value = serde_json::from_str(&view).map_err(|e| plain(format!("weavr.view: {e}")))?;
-        read(&view).map(Some).map_err(|e| plain(format!("weavr.view: {e}")))
+        let mut unknown = self.unknown.borrow().clone();
+        let part = read(&view, &mut unknown).map_err(|e| plain(format!("weavr.view: {e}")))?;
+        for name in unknown.difference(&self.unknown.replace(unknown.clone())) {
+            (self.tell)(Told::Said(format!("weavr.view: {name}")));
+        }
+        Ok(Some(part))
     }
 
     fn fault(&self, error: Error, files: &BTreeMap<String, String>) -> Fault {
@@ -355,7 +363,7 @@ fn prelude<'js>(ctx: &Ctx<'js>, begin: &Begin, tell: &Rc<dyn Fn(Told)>) -> rquic
     options.filename = Some(OURS.to_owned());
     let make: Function = ctx.eval_with_options(PRELUDE, options)?;
     let of = make.call((host, ctx.json_parse(start.to_string())?))?;
-    Ok(Api { ctx: ctx.clone(), of, begun: Instant::now() })
+    Ok(Api { ctx: ctx.clone(), of, begun: Instant::now(), tell: tell.clone(), unknown: RefCell::default() })
 }
 
 fn live(

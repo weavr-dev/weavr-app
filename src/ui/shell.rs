@@ -773,6 +773,7 @@ impl Shell {
     pub fn on_notification(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.close_visits(window, cx);
+        self.close_choice(window, cx);
         // What a mod told is about nothing that could be opened.
         if tag.starts_with("mod:") {
             return;
@@ -1685,6 +1686,7 @@ impl Shell {
             return;
         }
         self.close_visits(window, cx);
+        self.close_choice(window, cx);
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }

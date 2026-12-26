@@ -140,6 +140,21 @@ icons!(
     "at",
     "slash",
     "smile",
+    "pull-request",
+    "draft",
+    "merged",
+    "branch",
+    "check",
+    "cross",
+    "clock",
+    "comment",
+    "tag",
+    "bolt",
+    "filter",
+    "play",
+    "pause",
+    "bell",
+    "bin",
 );
 
 /// The icon a mod names, if it may use it.

@@ -60,6 +60,7 @@ const BROWSER: f32 = 120.;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_what_is_shown();
+        self.forget_lost_choice();
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         let t_ = theme(cx);
@@ -84,6 +85,7 @@ impl Render for Shell {
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
+        let choosing = self.draw_choosing(window, cx);
         let visits = self.draw_visits(window, cx);
         let carried = self.draw_carried(window, cx);
         div()
@@ -136,6 +138,7 @@ impl Render for Shell {
             .children(over)
             .children(messages)
             .children(overlay)
+            .children(choosing)
             .children(visits)
             .children(carried)
     }
