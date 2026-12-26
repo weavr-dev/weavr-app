@@ -2,6 +2,7 @@
 //! without either is in `weavr-app-model`.
 pub mod clock;
 pub mod door;
+pub mod earlier;
 pub mod find;
 pub mod folders;
 pub mod last_screen;
