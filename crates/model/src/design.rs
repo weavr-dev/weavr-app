@@ -229,6 +229,25 @@ pub struct Room {
     pub height: f32,
 }
 
+/// The strip with the letters of small panels, at the left or right of the window.
+pub const PANEL_STRIP: f32 = 46.;
+
+/// Where such a strip stands at the left and at the right, if one is wanted there and the terminals
+/// keep what they need, and the room between them.
+pub fn strips(wanted: [bool; 2], width: f32, height: f32) -> ([Option<Room>; 2], Room) {
+    let mut left = Room { x: 0., y: 0., width, height };
+    let mut one = |at: usize| {
+        let fits = wanted[at] && left.width - PANEL_STRIP >= LEAST_MAIN;
+        fits.then(|| {
+            left.width -= PANEL_STRIP;
+            let x = if at == 0 { std::mem::replace(&mut left.x, PANEL_STRIP) } else { left.x + left.width };
+            Room { x, y: 0., width: PANEL_STRIP, height }
+        })
+    };
+    let strips = [one(0), one(1)];
+    (strips, left)
+}
+
 /// Where the panels stand, each taken off a side of what the ones before it left, and the room
 /// of the terminals.
 pub fn dock(panels: &[(Side, f32)], width: f32, height: f32) -> (Vec<Option<Room>>, Room) {

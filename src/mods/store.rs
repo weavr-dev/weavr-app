@@ -38,6 +38,8 @@ pub struct Kept {
     pub starts_unasked: bool,
     /// Its panel was closed.
     pub hidden: bool,
+    /// At the left or right two letters stand for it.
+    pub small: bool,
     pub side: Option<Side>,
     pub size: Option<u16>,
     pub settings: Map<String, Value>,

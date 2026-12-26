@@ -235,10 +235,21 @@ impl Mods {
         self.all.iter().filter(is_on).filter(|m| self.panel(m.id()).is_some())
     }
 
+    pub fn is_small(&self, id: &str) -> bool {
+        self.kept(id).small && self.panel(id).is_some_and(|panel| panel.side.is_beside())
+    }
+
+    /// Those whose letters stand in a strip at this side.
+    pub fn small_at(&self, side: Side) -> impl Iterator<Item = &Mod> {
+        let here = move |m: &&Mod| self.panel(m.id()).is_some_and(|panel| panel.side == side);
+        self.with_panel().filter(|m| self.is_small(m.id()) && !self.kept(m.id()).hidden).filter(here)
+    }
+
     /// The panels beside the terminals, in the order in which they get their room.
     pub fn docked(&self) -> Vec<(&Mod, Panel)> {
         let first = self.design().map(|d| d.panels.iter().map(|p| p.of.as_str()).collect::<Vec<_>>()).unwrap_or_default();
         let shown = self.with_panel().filter(|m| !self.kept(m.id()).hidden);
+        let shown = shown.filter(|m| !self.is_small(m.id()));
         let mut all: Vec<_> = shown.filter_map(|m| Some((m, self.panel(m.id())?))).collect();
         all.retain(|(_, panel)| panel.side != Side::Window);
         all.sort_by_key(|(m, _)| first.iter().position(|id| *id == m.id()).unwrap_or(usize::MAX));
@@ -485,6 +496,19 @@ impl Shell {
         self.tell_mods(cx);
     }
 
+    /// Makes its panel small, or gives it room of its own again.
+    pub fn shrink_panel(&mut self, id: &str, small: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The keyboard may be in a field of it.
+        self.end_peek(window, cx);
+        self.change_kept(id, cx, |kept| kept.small = small);
+    }
+
+    /// Whether the keyboard is in a field of its panel.
+    pub fn types_in_mod(&self, id: &str, window: &Window, cx: &gpui::App) -> bool {
+        let fields = self.mods.get(id).into_iter().flat_map(|m| m.fields.values());
+        fields.into_iter().any(|typed| typed.entity.read(cx).focus.is_focused(window))
+    }
+
     /// Shows or hides its panel. One that is a window opens over the terminals.
     pub fn show_panel(&mut self, id: &str, show: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.mods.panel(id) else { return };
@@ -492,7 +516,7 @@ impl Shell {
             self.change_kept(id, cx, |kept| kept.hidden = false);
         }
         // In a small window no room is left beside the terminals.
-        if panel.side == Side::Window || show && !self.dock(window).0.iter().any(|docked| docked.id == id) {
+        if panel.side == Side::Window || show && !self.stands_beside(id, window) {
             if show {
                 self.open_overlay(Overlay::Mod(id.to_owned()), window, cx);
             } else if matches!(&self.overlay, Some(Overlay::Mod(open)) if open == id) {
@@ -993,6 +1017,11 @@ impl Shell {
                 let show = panel.side == Side::Window || self.mods.kept(&manifest.id).hidden;
                 let label = tf(cx, if show { "mods.show" } else { "mods.hide" }, &[("name", name)]);
                 all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Panel(manifest.id.clone(), show)));
+                if panel.side.is_beside() && !show {
+                    let small = !self.mods.is_small(&manifest.id);
+                    let label = tf(cx, if small { "mods.shrink" } else { "mods.pin" }, &[("name", name)]);
+                    all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Shrink(manifest.id.clone(), small)));
+                }
             }
         }
         all

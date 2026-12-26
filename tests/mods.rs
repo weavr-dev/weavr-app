@@ -2104,3 +2104,95 @@ fn ac_8_a_panel_is_shown_and_hidden_from_the_strip(cx: &mut TestAppContext) {
         assert_eq!(rows(cx), before);
     }
 }
+
+fn wait(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+fn width_of_terminals(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> i32 {
+    cx.run_until_parked();
+    shell.update_in(cx, |s, window, _| i32::from(s.panes_area(window).width))
+}
+
+/// AC-8: small, peeked at and pinned, at both sides.
+#[gpui::test]
+fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
+    let home = Home::new("small");
+    let (mut fake, shell, cx) = three_mods(&home, Strip::Icons, cx);
+    for (id, at_right) in [("board", true), ("to-do", false)] {
+        let (panel, letters) = (format!("panel {id}"), format!("small {id}"));
+        let wide = width_of_terminals(&shell, cx);
+        let before = place(cx, &panel).unwrap();
+        press_on(cx, &format!("shrink {id}"));
+        assert!(place(cx, &panel).is_none(), "{id}: it is still there");
+        let strip = place(cx, &letters).unwrap();
+        let edge = if at_right { strip.right() == before.right() } else { strip.left() == before.left() };
+        assert!(edge, "{id}: {strip:?} is not at the edge of {before:?}");
+        assert_eq!(width_of_terminals(&shell, cx), wide + 300 - 46);
+        // The pointer that made it small opens nothing; one that comes and rests does.
+        cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
+        wait(cx, 600);
+        assert!(place(cx, &panel).is_none());
+        cx.simulate_mouse_move(strip.center(), None, Modifiers::default());
+        wait(cx, 160);
+        assert!(place(cx, &panel).is_none(), "{id}: too early");
+        wait(cx, 20);
+        assert_eq!(place(cx, &panel).unwrap().size.width, px(300.));
+        assert_eq!(place(cx, &panel).unwrap().intersect(&strip), strip, "{id}: its letters are seen twice");
+        assert_eq!(width_of_terminals(&shell, cx), wide + 300 - 46, "{id}: a look moved the terminals");
+        cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
+        wait(cx, 300);
+        assert!(place(cx, &panel).is_none(), "{id}: it stayed");
+        // A press for a finger, and the pin.
+        press_on(cx, &letters);
+        press_on(cx, &format!("pin {id}"));
+        fake.run(cx);
+        assert_eq!(place(cx, &panel), Some(before));
+        assert_eq!(width_of_terminals(&shell, cx), wide);
+    }
+}
+
+/// AC-8: what is small stays so, can be hidden, and gives way in a small window.
+#[gpui::test]
+fn ac_8_a_small_panel_is_kept_and_hidden(cx: &mut TestAppContext) {
+    let home = Home::new("small-kept");
+    let (mut fake, shell, cx) = three_mods(&home, Strip::Icons, cx);
+    press_on(cx, "shrink board");
+    assert!(std::fs::read_to_string(home.0.join("mods.json")).unwrap().contains("\"small\": true"));
+    press_on(cx, "mod board shown");
+    assert!(place(cx, "small board").is_none() && place(cx, "mod board hidden").is_some());
+    press_on(cx, "mod board hidden");
+    assert!(place(cx, "small board").is_some() && place(cx, "panel board").is_none());
+    cx.simulate_resize(size(px(500.), px(500.)));
+    fake.run(cx);
+    assert!(place(cx, "small board").is_none());
+    shell.update_in(cx, |s, window, cx| s.show_panel("board", true, window, cx));
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Mod(_)))) && seen(cx, "here is board"));
+}
+
+/// AC-8: what is being typed into it is not taken away.
+#[gpui::test]
+fn ac_8_a_look_stays_while_its_field_is_typed_in(cx: &mut TestAppContext) {
+    let home = Home::new("small-field");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let list = r#"weavr.view(() => ui.column(ui.text("here"), ui.field("new", {label: "New", enter: () => {}})));"#;
+    home.a_mod("list", json!({"panel": {"side": "right", "size": 300}}), list);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "list", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "here"));
+    press_on(cx, "shrink list");
+    press_on(cx, "small list");
+    let field = shell.read_with(cx, |s, _| s.mods.get("list").unwrap().field("new").cloned()).unwrap();
+    cx.update(|window, cx| window.focus(&field.read(cx).focus.clone(), cx));
+    cx.simulate_mouse_move(point(px(500.), px(500.)), None, Modifiers::default());
+    wait(cx, 600);
+    assert!(place(cx, "panel list").is_some(), "it closed over what was being typed");
+    // A press beside it ends that, and the keyboard is the terminal's again.
+    cx.simulate_click(point(px(500.), px(500.)), Modifiers::default());
+    cx.run_until_parked();
+    assert!(place(cx, "panel list").is_none());
+    assert!(!cx.update(|window, cx| field.read(cx).focus.is_focused(window)));
+}

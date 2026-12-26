@@ -56,7 +56,7 @@ Examples are in [`gallery/mods`](../gallery/mods). They use only what is describ
 | `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
 | `needs` | The lowest version of the Weavr app it works with, such as `"1.0.12"`. An earlier app says so and does not start the mod. Left out, it works with each |
 | `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
-| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A mod without a panel leaves this out |
+| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A panel at the left or right can be made small by its owner: two letters of the mod's name stand for it then. A mod without a panel leaves this out |
 | `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
 | `permissions` | What it wants to do beyond drawing; see below |
 | `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the settings page |

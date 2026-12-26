@@ -504,7 +504,7 @@ impl Shell {
         let width = self.mods.panel(id).map_or(640., |panel| f32::from(panel.size));
         let place = div().id("mod window").w(u(width.min(Self::width(window) - 32.)));
         let height = u((Self::height(window) - 120.).clamp(200., 620.));
-        place.children(self.mods.get(id).map(|m| self.draw_panel(m, false, cx).h(height)))
+        place.children(self.mods.get(id).map(|m| self.draw_panel(m, false, None, cx).h(height)))
     }
 }
 

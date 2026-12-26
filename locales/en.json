@@ -852,6 +852,8 @@
   "mods.start_again": "Start again",
   "mods.settings": "Settings of this mod",
   "mods.hide_panel": "Hide this panel",
+  "mods.pin": "Keep {name} open",
+  "mods.shrink": "Make {name} small",
   "mods.show": "Show {name}",
   "mods.hide": "Hide {name}",
   "mods.may": "It may:",

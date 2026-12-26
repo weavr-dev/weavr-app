@@ -852,6 +852,8 @@
   "mods.start_again": "Yeniden başlat",
   "mods.settings": "Bu modun ayarları",
   "mods.hide_panel": "Bu paneli gizle",
+  "mods.pin": "{name}: açık kalsın",
+  "mods.shrink": "{name}: küçült",
   "mods.show": "{name}: göster",
   "mods.hide": "{name}: gizle",
   "mods.may": "Şunları yapabilir:",

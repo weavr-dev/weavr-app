@@ -1,7 +1,7 @@
 //! How a design changes the window, and what it cannot take away.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
-use weavr_app_model::design::{Design, Room, Side, dock, fit};
+use weavr_app_model::design::{Design, PANEL_STRIP, Room, Side, dock, fit, strips};
 use weavr_app_model::mods::Wrong;
 use weavr_app_model::places::LEAST_MAIN;
 use weavr_app_model::settings::Look;
@@ -11,6 +11,17 @@ fn design(more: Value) -> Result<Design, Wrong> {
     let mut all = json!({"format": 1, "id": "calm", "name": "Calm"});
     all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     Design::read(&all.to_string())
+}
+
+#[test]
+fn small_panels_have_a_strip_at_their_side() {
+    let (strips_at, left) = strips([true, true], 1000., 700.);
+    let strip = |x: f32| Some(Room { x, y: 0., width: PANEL_STRIP, height: 700. });
+    assert_eq!(strips_at, [strip(0.), strip(1000. - PANEL_STRIP)]);
+    assert_eq!(left, Room { x: PANEL_STRIP, y: 0., width: 1000. - 2. * PANEL_STRIP, height: 700. });
+    assert_eq!(strips([false, true], 1000., 700.).0, [None, strip(1000. - PANEL_STRIP)]);
+    // The terminals come first.
+    assert_eq!(strips([true, false], 500., 700.), ([None, None], Room { x: 0., y: 0., width: 500., height: 700. }));
 }
 
 #[test]

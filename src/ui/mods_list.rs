@@ -11,6 +11,12 @@ use super::shell::Shell;
 use super::strip::{self, letters};
 use super::style::{c, t, tf, theme, u};
 
+/// What stands for a mod: it has no picture of its own.
+pub fn sign_of(name: &str, cx: &gpui::App) -> Div {
+    let sign = div().size(u(18.)).flex_none().flex().items_center().justify_center().rounded(u(4.)).border_1();
+    sign.border_color(c(theme(cx).border)).child(letters(name))
+}
+
 impl Shell {
     /// How many of them are seen at once.
     fn seen_mods(&self, window: &Window) -> usize {
@@ -24,7 +30,7 @@ impl Shell {
 
     fn shows_panel(&self, id: &str, window: &Window) -> bool {
         let over = matches!(&self.overlay, Some(Overlay::Mod(open)) if open == id);
-        over || self.dock(window).0.iter().any(|docked| docked.id == id)
+        over || self.stands_beside(id, window)
     }
 
     pub fn draw_mods_part(&self, strip: Option<Strip>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -38,8 +44,7 @@ impl Shell {
         let rows = ids.into_iter().map(|id| {
             let (shown, name) = (self.shows_panel(&id, window), self.name_of_mod(&id, cx));
             let says = tf(cx, if shown { "mods.hide" } else { "mods.show" }, &[("name", &name)]);
-            let sign = div().size(u(18.)).flex_none().flex().items_center().justify_center().rounded(u(4.)).border_1();
-            let sign = sign.border_color(c(t_.border)).child(letters(&name));
+            let sign = sign_of(&name, cx);
             div()
                 .id(SharedString::from(format!("mod {id}")))
                 .debug_selector(|| format!("mod {id} {}", if shown { "shown" } else { "hidden" }))

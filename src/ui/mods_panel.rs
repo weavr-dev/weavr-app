@@ -3,27 +3,35 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window, deferred, div,
     prelude::*, px,
 };
 use serde_json::Value;
-use weavr_app_model::design::{Room, dock};
+use weavr_app_model::design::{Room, dock, strips};
 use weavr_app_model::mods::Side;
 use weavr_app_model::parts::{Align, Colour, Group, Part, Spread, Text};
+use weavr_app_model::places::LEAST_BESIDE;
 use weavr_app_model::theme::Theme;
 use weavr_app_model::watch::Mark;
 use weavr_app_mods::Why;
 
 use super::mods::Mod;
+use super::mods_list::sign_of;
 use super::mods_pictures::{draw_bars, draw_ring};
 use super::moving::Grip;
 use super::overlay::Page;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
+use super::peek::Peeked;
 use super::settings_view::switch;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{Style, c, known_icon, mono_font, t, theme, u};
 
 const HEADER: f32 = 32.;
+/// The place of the letters of a small panel, below each other.
+const LETTERS: f32 = 42.;
+
+/// Where a panel can be small.
+const BESIDE: [Side; 2] = [Side::Left, Side::Right];
 
 /// A panel beside the terminals, in the lengths of `u` from below the line over the terminals.
 pub struct Docked {
@@ -81,17 +89,103 @@ impl Shell {
         let height = Self::height(window) - TITLE_HEIGHT - self.band_height(window);
         let panels: Vec<_> = self.mods.docked().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).collect();
         let sizes: Vec<_> = panels.iter().map(|(_, panel)| (panel.side, f32::from(panel.size))).collect();
-        let (rooms, left) = dock(&sizes, self.main_width(window), height);
+        let between = self.panel_strips(window).1;
+        let (rooms, mut left) = dock(&sizes, between.width, height);
+        left.x += between.x;
         let one = |((id, panel), room): ((String, _), Option<Room>)| {
             let panel: weavr_app_model::mods::Panel = panel;
-            Some(Docked { id, side: panel.side, room: room? })
+            let room = room?;
+            Some(Docked { id, side: panel.side, room: Room { x: room.x + between.x, ..room } })
         };
         (panels.into_iter().zip(rooms).filter_map(one).collect(), left)
     }
 
+    /// The strips with the letters of small panels, at the left and the right, and what is between.
+    fn panel_strips(&self, window: &Window) -> ([Option<Room>; 2], Room) {
+        let height = Self::height(window) - TITLE_HEIGHT - self.band_height(window);
+        strips(BESIDE.map(|side| self.mods.small_at(side).next().is_some()), self.main_width(window), height)
+    }
+
+    fn small_panels(&self, window: &Window) -> Vec<(Side, Room, Vec<String>)> {
+        let ids = |side| self.mods.small_at(side).map(|m| m.id().to_owned()).collect();
+        let strips = BESIDE.into_iter().zip(self.panel_strips(window).0);
+        strips.filter_map(|(side, room)| Some((side, room?, ids(side)))).collect()
+    }
+
+    pub fn is_small_panel(&self, id: &str, window: &Window) -> bool {
+        self.small_panels(window).iter().any(|(.., ids)| ids.iter().any(|one| one == id))
+    }
+
+    /// Whether it has a place beside the terminals, small or not.
+    pub fn stands_beside(&self, id: &str, window: &Window) -> bool {
+        self.is_small_panel(id, window) || self.dock(window).0.iter().any(|docked| docked.id == id)
+    }
+
+    /// Where a small panel lies while it is peeked at: it covers its strip.
+    fn peeked_room(&self, id: &str, window: &Window) -> Option<(Side, Room)> {
+        let (side, strip, _) = self.small_panels(window).into_iter().find(|(.., ids)| ids.iter().any(|one| one == id))?;
+        let width = f32::from(self.mods.panel(id)?.size).min(self.main_width(window) - LEAST_BESIDE);
+        let x = if side == Side::Left { strip.x } else { strip.x + strip.width - width };
+        Some((side, Room { x, width, ..strip }))
+    }
+
+    /// The small panel that is meant at this place, from the corner below the title bar: the one that
+    /// lies there, or the one whose letters are nearest.
+    pub fn small_panel_at(&self, x: f32, y: f32, window: &Window) -> Option<String> {
+        let within = |room: &Room| (room.x..room.x + room.width).contains(&x) && (0. ..room.height).contains(&y);
+        if let Some(id) = self.peeked_panel()
+            && self.peeked_room(id, window).is_some_and(|(_, room)| within(&room))
+        {
+            return Some(id.to_owned());
+        }
+        let (.., ids) = self.small_panels(window).into_iter().find(|(_, room, _)| within(room))?;
+        ids.get(((y / LETTERS) as usize).min(ids.len() - 1)).cloned()
+    }
+
+    fn draw_small_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t_ = theme(cx);
+        let edge = |d: Div, side: Side| if side == Side::Left { d.border_r_1() } else { d.border_l_1() };
+        let at = |room: Room| div().absolute().left(u(room.x)).top(u(room.y)).w(u(room.width)).h(u(room.height)).bg(c(t_.base));
+        let mut out = Vec::new();
+        for (side, room, ids) in self.small_panels(window) {
+            let letters_of = ids.into_iter().map(|id| {
+                let name = self.name_of_mod(&id, cx);
+                let place = div().id(SharedString::from(format!("small {id}"))).debug_selector(|| format!("small {id}"));
+                place
+                    .role(gpui::Role::Button)
+                    .aria_label(name.clone())
+                    .tooltip(tip(name.clone()))
+                    .h(u(LETTERS))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c(t_.select)))
+                    .child(sign_of(&name, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_peek(Peeked::Panel(id.clone()), cx)))
+            });
+            out.push(
+                edge(at(room).border_color(c(t_.line)), side)
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .children(letters_of)
+                    .into_any_element(),
+            );
+        }
+        let peeked = self.peeked_panel().and_then(|id| Some((self.mods.get(id)?, self.peeked_room(id, window)?)));
+        if let Some((m, (side, room))) = peeked {
+            let panel = self.draw_panel(m, false, Some(true), cx).size_full();
+            let place = edge(at(room).border_color(c(t_.border)), side).occlude().shadow_lg();
+            out.push(deferred(place.debug_selector(|| format!("panel {}", m.id())).child(panel)).into_any_element());
+        }
+        out
+    }
+
     pub fn draw_docked(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t_ = theme(cx);
-        let mut out = Vec::new();
+        let mut out = self.draw_small_panels(window, cx);
         for Docked { id, side, room } in self.dock(window).0 {
             let Some(m) = self.mods.get(&id) else { continue };
             let place = div().absolute().left(u(room.x)).top(u(room.y)).w(u(room.width)).h(u(room.height)).bg(c(t_.base));
@@ -126,7 +220,7 @@ impl Shell {
                         }
                     }),
                 );
-            let panel = self.draw_panel(m, !side.is_beside(), cx).size_full();
+            let panel = self.draw_panel(m, !side.is_beside(), side.is_beside().then_some(false), cx).size_full();
             out.push(place.debug_selector(|| format!("panel {id}")).child(panel).child(grip).into_any_element());
         }
         out
@@ -150,7 +244,8 @@ impl Shell {
 
     /// One panel with its name, for a side of the window or over the terminals. A `flat` one lies
     /// along the window: its buttons are beside what it shows, and a line for its name is saved.
-    pub fn draw_panel(&self, m: &Mod, flat: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// `shrunk`: whether it is small, where it can be.
+    pub fn draw_panel(&self, m: &Mod, flat: bool, shrunk: Option<bool>, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let id = m.id().to_owned();
         let lang = cx.global::<Style>().texts.lang;
@@ -166,7 +261,17 @@ impl Shell {
             .debug_selector(|| format!("hide {id}"))
             .tooltip(tip(t(cx, "mods.hide_panel")))
             .on_click(cx.listener(move |this, _, window, cx| this.show_panel(&hide, false, window, cx)));
-        let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(4.)).child(menu).child(close);
+        let of = id.clone();
+        let shrink = shrunk.map(|is_small| {
+            let (what, picture, label) =
+                if is_small { ("pin", "pin", "column.pin") } else { ("shrink", "column", "column.shrink") };
+            icon_button(SharedString::from(format!("{what} {id}")), picture, t(cx, label), cx)
+                .debug_selector(|| format!("{what} {id}"))
+                .tooltip(tip(t(cx, label)))
+                .on_click(cx.listener(move |this, _, window, cx| this.shrink_panel(&of, !is_small, window, cx)))
+        });
+        let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(4.));
+        let tools = tools.children(shrink).child(menu).child(close);
         let drawing = Drawing { of: m, count: Cell::new(0) };
         let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
         let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
