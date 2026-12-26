@@ -14,8 +14,10 @@ use serde_json::{Value, json};
 use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
+use weavr_app::mods::bring::{InTheWay, Wish};
 use weavr_app::mods::ours::{OURS, Ours};
 use weavr_app::ui::closing::{Leaving, Part};
+use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
@@ -23,7 +25,7 @@ use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::live_code::LiveCode;
-use weavr_app_model::mods::Manifest;
+use weavr_app_model::mods::{Manifest, Source};
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::share::{Form, May};
@@ -971,6 +973,14 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
         s.mods.ask_for_a_test("to-do", &agent, "Run the tests of the orders service and tell me which of them fail");
     });
     room.look("remove", cx);
+    let place = "somebody-with-a-long-name/a-repository-with-a-long-name/and-a-folder";
+    let source = Source::read(place).unwrap();
+    for why in [InTheWay::Changed, InTheWay::NotNoted, InTheWay::Other(String::new()), InTheWay::Other(place.into())] {
+        let wish = Wish { source: source.clone(), is_design: None, sure: false };
+        let asked = Replacing { wish, id: "to-do".into(), is_design: false, why };
+        shell.update_in(cx, |s, window, cx| s.open_overlay(Overlay::Replace(Box::new(asked)), window, cx));
+        room.look("replace", cx);
+    }
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a line for an agent", cx);
     assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
