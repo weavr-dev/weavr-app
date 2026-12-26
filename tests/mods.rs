@@ -707,6 +707,24 @@ fn a_copy_from_an_earlier_app_is_offered_the_one_of_its_new_repository(cx: &mut 
     }
 }
 
+/// U-1: a repository can be a theme that brings mods, and a mod itself. What the theme brought is
+/// not a copy of that mod.
+#[gpui::test]
+fn a_mod_that_a_theme_brought_is_no_copy_of_another_one_from_there(cx: &mut TestAppContext) {
+    let home = Home::new("both");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    home.a_mod("notes", json!({}), "1;");
+    let kept = json!({"mods": {"notes": {"on": true, "from": at("deniz/dusk", 'b')}}});
+    std::fs::write(home.0.join("mods.json"), kept.to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    browse(&shell, &home, &[listed("mod", "deniz/dusk", "clock", 'a', json!({}))], cx);
+    assert!(!seen(cx, "Newer version") && click_on(cx, &card("deniz/dusk", 'a')) && shows(cx, "button Install"));
+    // With its own id it is one, and there is a newer one.
+    browse(&shell, &home, &[listed("mod", "deniz/dusk", "notes", 'a', json!({}))], cx);
+    assert!(seen(cx, "Newer version") && click_on(cx, &card("deniz/dusk", 'a')) && shows(cx, "button Update"));
+}
+
 /// U-3, U-6: from the address in the repository of the app to the one of its own, with everything.
 #[gpui::test]
 fn a_copy_keeps_everything_when_it_moves_to_its_new_repository(cx: &mut TestAppContext) {
