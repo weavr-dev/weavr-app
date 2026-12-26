@@ -14,6 +14,7 @@ use weavr_app::program::BUILD;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Place, Service, Shell, now_ms};
 use weavr_app_model::keymap::Command;
+use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
 use weavr_types::{ApprovalMode, Capability, Layout, SessionState, SplitDir, workspace_key};
 
@@ -357,6 +358,25 @@ fn without_an_account_no_server_is_asked_for_anything(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!(!click(cx, "Share"));
     assert_eq!(fake.count(|r| matches!(r, Request::Teams | Request::Grant { .. } | Request::LoginStart { .. })), 0);
+}
+
+/// `remote-1` §3.11, item 1, is accepted only for somebody who was told.
+#[gpui::test]
+fn above_the_button_for_a_code_stands_what_a_browser_can_do_and_who_sends_its_page(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.look.remote = Some(weavr_client::RemoteStatus { on: true, ..Default::default() });
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    cx.run_until_parked();
+    let texts = Texts::new(Lang::En);
+    let button = cx.debug_bounds("button New code for a browser").unwrap();
+    for (key, part) in [("remote.allows", "can do on this computer what you can do"), ("remote.page", "comes from Weavr's server")] {
+        let text = texts.get(key);
+        assert!(text.contains(part), "{key}: {text}");
+        let shown = cx.debug_bounds(format!("words {text}").leak()).unwrap_or_else(|| panic!("{key} is not shown"));
+        assert!(shown.bottom() <= button.top(), "{key}");
+    }
 }
 
 #[gpui::test]
