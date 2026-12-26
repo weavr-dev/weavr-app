@@ -78,7 +78,7 @@ The value has to be the one that GitHub shows beside the file in the releases of
 
 ## What Weavr connects to
 
-The app opens no connection by itself. The core it comes with opens one: once a day it asks weavr.dev for a newer version of both and installs it. The request says nothing about you, your terminals or your projects, and `weavr update --off` turns it off. Every other connection begins with something you do:
+The app opens no connection by itself. The core it comes with looks for one thing: once a day it asks weavr.dev for a newer version of both. Only if there is one, it also asks github.com, and installs it if both name the same file. The requests say nothing about you, your terminals or your projects, and `weavr update --off` turns them off. Every other connection begins with something you do:
 
 - After `weavr login` your computer stays connected to app.weavr.dev until `weavr logout`.
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
