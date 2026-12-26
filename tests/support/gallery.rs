@@ -7,11 +7,47 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use weavr_app::mods::bring::Wish;
+use weavr_app_model::mods::{Manifest, Source};
 use weavr_app_model::parts::Part;
 use weavr_app_mods::{Begin, Limits, Running, Say, Script, Told, start};
 
 pub fn folder(id: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery/mods").join(id)
+}
+
+/// One mod or design of `gallery/`.
+pub struct One {
+    pub id: String,
+    pub is_design: bool,
+    pub folder: PathBuf,
+}
+
+impl One {
+    /// As if somebody wrote the path of its folder on the page.
+    pub fn wish(&self) -> Wish {
+        Wish { source: Source::Folder(self.folder.display().to_string()), is_design: Some(self.is_design), sure: false }
+    }
+
+    /// It is a mod, and works without a program of this computer.
+    pub fn starts_nothing(&self) -> bool {
+        let text = std::fs::read_to_string(self.folder.join("mod.json")).unwrap_or_default();
+        !self.is_design && Manifest::read(&text).is_ok_and(|manifest| manifest.permissions.run.is_empty())
+    }
+}
+
+/// All of them, the mods first.
+pub fn all() -> Vec<One> {
+    let mut all = Vec::new();
+    for (kind, is_design) in [("mods", false), ("designs", true)] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery").join(kind);
+        for one in std::fs::read_dir(folder).unwrap().map(|one| one.unwrap()) {
+            all.push(One { id: one.file_name().into_string().unwrap(), is_design, folder: one.path() });
+        }
+    }
+    all.sort_by(|a, b| (a.is_design, &a.id).cmp(&(b.is_design, &b.id)));
+    assert!(all.len() > 8);
+    all
 }
 
 /// The scripts of a mod by their names.

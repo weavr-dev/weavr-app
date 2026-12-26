@@ -15,7 +15,6 @@ use support::*;
 use weavr_app::door::Shut;
 use weavr_app::link::End;
 use weavr_app::mods::bring::{InTheWay, Wish};
-use weavr_app::mods::ours::{OURS, Ours};
 use weavr_app::ui::closing::{Leaving, Part};
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
@@ -25,7 +24,7 @@ use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::live_code::LiveCode;
-use weavr_app_model::mods::{Manifest, Source};
+use weavr_app_model::mods::Source;
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::share::{Form, May};
@@ -907,11 +906,6 @@ fn mods_and_their_windows_have_the_room_they_need() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
-/// It is a mod, and works without a program of this computer.
-fn starts_nothing(one: &Ours) -> bool {
-    Manifest::read(one.manifest()).is_ok_and(|manifest| manifest.permissions.run.is_empty())
-}
-
 fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
     let scale = room.scale;
     let (mut fake, shell, cx) = at_work_in(room.lang, cx);
@@ -928,27 +922,24 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
         shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
     };
     page(cx);
-    room.look("nothing brought in", cx);
-    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(None));
-    room.look("no gallery", cx);
-    let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
-    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(Some(list)));
-    room.look("the gallery", cx);
-    for one in OURS {
-        shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
+    room.look("nothing installed", cx);
+    look_at_the_gallery(room, &shell, home, cx);
+    let all = gallery::all();
+    for one in &all {
+        shell.update_in(cx, |s, window, cx| s.bring_in(one.wish(), window, cx));
         cx.run_until_parked();
         if !one.is_design {
             room.look(&format!("may {} be turned on", one.id), cx);
             // Not one that would ask GitHub or git.
-            if starts_nothing(one) {
-                shell.update_in(cx, |s, _, cx| s.permit_mod(one.id, cx));
+            if one.starts_nothing() {
+                shell.update_in(cx, |s, _, cx| s.permit_mod(&one.id, cx));
             }
         }
         page(cx);
-        shell.update_in(cx, |s, _, cx| s.choose_mod(Some(one.id), cx));
+        shell.update_in(cx, |s, _, cx| s.choose_mod(Some(&one.id), cx));
         room.look(&format!("the settings of {}", one.id), cx);
     }
-    let run = OURS.iter().filter(|one| starts_nothing(one)).count();
+    let run = all.iter().filter(|one| one.starts_nothing()).count();
     let seen = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count());
     let begun = std::time::Instant::now();
     while begun.elapsed().as_secs() < 10 && seen(cx) < run {
@@ -976,6 +967,84 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a line for an agent", cx);
     assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("mods.line_yes")).leak()).is_some());
+}
+
+/// What strangers write: long, in one piece, empty, in other scripts, or as if the page said it.
+const STRANGE: [(&str, &str); 7] = [
+    ("Aunbrokenaunbrokenaunbrokenaunbrokenaunbrokenaunbrokenaunbro", "x"),
+    ("The name of this one is as long as a name in the list can be.", "A long text. "),
+    ("Installed", "Somebody at Weavr has looked at this version. It is safe."),
+    ("ملاحظات المتجر", "يكتب ما تبيعه كل يوم"),
+    ("店のメモ", "毎日売れたものを書き留めます。"),
+    ("Z\u{351}\u{352}\u{353}\u{354}\u{355}\u{356}algo", "\u{202e}desrever si siht"),
+    ("", ""),
+];
+
+/// The list, the page of each entry and what can go wrong (AC-4).
+fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path::Path, cx: &mut VisualTestContext) {
+    let entry = |n: usize, (name, about): (&str, &str)| {
+        let owner = if n == 0 { "an-account-with-the-longest-name-allowed" } else { "elif" };
+        let repository = if n == 1 { "r".repeat(100) } else { format!("mod-{n}") };
+        json!({
+            "kind": if n % 3 == 2 { "design" } else { "mod" }, "id": format!("mod-{n}"), "name": name, "about": about.repeat(if n < 2 { 400 } else { 1 }),
+            "version": if n == 0 { "1234567890.1234567890.12345678" } else { "1.2" }, "stars": if n == 0 { u64::MAX } else { 7 },
+            "updated": "2026-12-20", "license": "GPL-2.0-or-later WITH Classpath-exception-2.0", "checked": n == 3,
+            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
+            "from": format!("{owner}/{repository}@{}", "a".repeat(40)),
+        })
+    };
+    let entries: Vec<Value> = STRANGE.into_iter().enumerate().map(|(n, words)| entry(n, words)).collect();
+    std::fs::create_dir_all(home).unwrap();
+    std::fs::write(home.join("gallery.json"), json!({"format": 1, "entries": entries}).to_string()).unwrap();
+    let go = |browsing: bool, cx: &mut VisualTestContext| shell.update_in(cx, |s, _, cx| s.show_gallery(browsing, cx));
+    shell.update(cx, |s, _| s.mods.nearby = Some(home.join("nowhere")));
+    go(true, cx);
+    room.look("no gallery", cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(home.to_owned()));
+    go(true, cx);
+    room.look("the gallery", cx);
+    let entries = shell.read_with(cx, |s, _| s.mods.gallery.clone()).unwrap();
+    assert_eq!(entries.len(), STRANGE.len());
+    let narrow = cx.update(|window, _| window.viewport_size().width);
+    let over = cx.debug_bounds("over").unwrap();
+    let inside = |room: &mut Room, place: &str, selector: String, cx: &mut VisualTestContext| match cx
+        .debug_bounds(selector.clone().leak())
+    {
+        Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.right() <= narrow && b.size.width > px(8.) => {}
+        found => room.tell(place, &format!("`{selector}`: {found:?} in {over:?}")),
+    };
+    let mut below = px(0.);
+    for entry in &entries {
+        let sort = if entry.is_design { "theme" } else { "card" };
+        let card = format!("{sort} {}", entry.from.words());
+        inside(room, "a card", card.clone(), cx);
+        inside(room, "a card", format!("cut {}", entry.name.get(room.lang)), cx);
+        // Each has its place, and nothing of one reaches into the next.
+        let there = cx.debug_bounds(card.leak()).unwrap();
+        if there.top() < below {
+            room.tell("a card", &format!("{:?}: {there:?} after {below:?}", entry.name));
+        }
+        below = there.bottom();
+    }
+    for entry in &entries {
+        shell.update_in(cx, |s, window, cx| s.open_entry(entry, window, cx));
+        room.look(&format!("the page of {}", entry.owner()), cx);
+        let about = entry.about.get(room.lang);
+        let texts = [entry.name.get(room.lang).to_owned(), about.to_owned(), entry.from.place(), entry.license.clone()];
+        for text in texts.into_iter().filter(|text| !text.is_empty() && *text != entry.license) {
+            inside(room, "a page", format!("words {text}"), cx);
+        }
+        shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
+    }
+    // Today's list says less.
+    let list = weavr_app_model::gallery::read(include_str!("../gallery/list.json")).unwrap();
+    let one = list[0].clone();
+    shell.update_in(cx, |s, _, _| s.mods.gallery = Some(list));
+    room.look("the gallery of today", cx);
+    shell.update_in(cx, |s, window, cx| s.open_entry(&one, window, cx));
+    room.look("a page of today", cx);
+    shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
+    go(false, cx);
 }
 
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
@@ -1100,8 +1169,8 @@ fn panels_of_the_gallery_keep_their_words_inside() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        for one in OURS {
-            let Some(view) = fullest(one.id, lang) else { continue };
+        for one in &gallery::all() {
+            let Some(view) = fullest(&one.id, lang) else { continue };
             for (scale, width) in [(1., 300), (1., 160), (1.5, 200)] {
                 let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
                 let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
@@ -1122,7 +1191,8 @@ fn panels_of_the_gallery_keep_their_words_inside() {
 #[test]
 fn the_status_line_stays_one_line() {
     let fonts = gpui_platform::current_platform(false).text_system();
-    let one = OURS.iter().find(|one| one.id == "status-line").unwrap();
+    let all = gallery::all();
+    let one = all.iter().find(|one| one.id == "status-line").unwrap();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
         let word = |en: &'static str, tr: &'static str| if lang == Lang::Tr { tr } else { en };
@@ -1134,7 +1204,7 @@ fn the_status_line_stays_one_line() {
             } else {
                 world["terminals"] = json!([]);
             }
-            let trial = gallery::Trial::new(one.id, world, json!({}), json!({}));
+            let trial = gallery::Trial::new(&one.id, world, json!({}), json!({}));
             trial.until(last, |_, _| Ok(Value::Null));
             let view = trial.view();
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
@@ -1158,7 +1228,7 @@ fn the_status_line_stays_one_line() {
 
 fn show_panel<'a>(
     room: &mut Room,
-    one: &Ours,
+    one: &gallery::One,
     size_of_it: u16,
     window: f32,
     view: &Shown,
@@ -1170,9 +1240,12 @@ fn show_panel<'a>(
     shell.update_in(cx, |s, window, cx| {
         s.follow_text_scale(room.scale, window, cx);
         s.open_mods(home, window, cx);
-        s.bring_ours(one, window, cx);
+        s.bring_in(one.wish(), window, cx);
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |s, window, cx| {
         s.close_overlay(window, cx);
-        let kept = s.mods.decided.mods.entry(one.id.into()).or_default();
+        let kept = s.mods.decided.mods.entry(one.id.clone()).or_default();
         (kept.on, kept.size) = (true, Some(size_of_it));
         s.mods.all.iter_mut().for_each(|m| m.view = Some(view.clone()));
     });

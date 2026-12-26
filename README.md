@@ -17,7 +17,7 @@ The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows t
 - **Your agents learn to use Weavr.** When an agent runs that does not have the Weavr skill, a line offers to install it. Nothing is installed without your click.
 - **Keyboard first.** `F1` finds every terminal and every command. All of it works with the mouse as well.
 - **Questions from teammates.** A teammate can ask the agent in a terminal that you shared. You see who asks and what they may do, and nothing leaves your computer before you agree.
-- **Make it yours.** [Write a mod](docs/mods.md) that adds a panel, commands or notices, or a design that changes the whole look. Bring in what others wrote with one line. A mod runs in a sandbox and says what it wants before you turn it on.
+- **Make it yours.** [Write a mod](docs/mods.md) that adds a panel, commands or notices, or a theme that changes the whole look. Install what others published from the gallery in the settings. A mod runs in a sandbox and says what it wants before you turn it on.
 - **Dark and light, English and Turkish,** as Windows is set until you choose, and larger when text is larger in Windows.
 
 You need no account. An account is only for working with a team.

@@ -1,5 +1,5 @@
 //! Mods and designs in the window: which of them run, what they are told, and doing what they
-//! ask for once `calls` said yes. Drawing is in `mods_panel` and `mods_view`.
+//! ask for once `calls` said yes. Drawing is in `mods_panel`, `mods_view` and `gallery_view`.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,8 +25,8 @@ use super::shell::{Shell, in_front, notify_if_seen};
 use super::style::{Style, t, tf, theme};
 use crate::link::{Attachment, Send};
 use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
+use crate::mods::outside;
 use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
-use crate::mods::{ours, outside};
 
 /// How often the folders are looked at while the window is seen.
 const LOOK: Duration = Duration::from_secs(1);
@@ -175,9 +175,19 @@ pub struct Mods {
     pub outcome: Option<(SharedString, bool)>,
     /// The mod whose own settings are open on the page.
     pub chosen: Option<super::mods_view::Chosen>,
-    /// The public list, once it was asked for; `Some(None)`: it did not come.
-    pub gallery: Option<Option<Vec<gallery::Entry>>>,
+    /// The page shows the public list, and not what is here.
+    pub browsing: bool,
+    /// The public list, once it came.
+    pub gallery: Option<Vec<gallery::Entry>>,
     pub looking: bool,
+    /// It did not come the last time.
+    pub unreached: bool,
+    /// The entries whose own pages are open, the one that is seen last.
+    pub pages: Vec<gallery::Entry>,
+    /// The field to look through the list, while its page was seen.
+    pub search: Option<Entity<Field>>,
+    /// Only mods are listed, or only designs.
+    pub only: Option<bool>,
     heard: Option<UnboundedSender<Heard>>,
     /// What they said and nobody listens to yet.
     unheard: Option<UnboundedReceiver<Heard>>,
@@ -539,7 +549,11 @@ impl Shell {
         }
         cx.notify();
         let ask = Fetch { address: gallery::ADDRESS.into(), method: "GET".into(), headers: Vec::new(), body: None };
+        let nearby = self.mods.nearby.clone();
         let answer = cx.background_executor().spawn(async move {
+            if let Some(nearby) = nearby {
+                return gallery::read(&std::fs::read_to_string(nearby.join("gallery.json")).ok()?).ok();
+            }
             let answer = outside::fetch(&ask).ok()?;
             let found = answer["status"] == 200;
             gallery::read(answer["text"].as_str().filter(|_| found)?).ok()
@@ -547,8 +561,9 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.mods.looking = false;
-                this.mods.gallery = Some(answer);
+                (this.mods.looking, this.mods.unreached) = (false, answer.is_none());
+                // An earlier one is better than none (B-3).
+                this.mods.gallery = answer.or(this.mods.gallery.take());
                 cx.notify();
             });
         })
@@ -590,13 +605,6 @@ impl Shell {
         .detach();
     }
 
-    /// Brings in one that comes with the app.
-    pub fn bring_ours(&mut self, one: &ours::Ours, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = &self.mods.store else { return };
-        let done = one.put(store).map_err(|e| Trouble::NotSaved(e.to_string()));
-        self.on_brought(done, ours::FROM, window, cx);
-    }
-
     fn on_brought(&mut self, done: Result<Brought, Trouble>, from: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut is_new = false;
         let (key, about) = match &done {
@@ -615,14 +623,18 @@ impl Shell {
             }
             Err(trouble) => trouble_words(trouble),
         };
-        self.mods.outcome = Some((tf(cx, key, &[("name", &about)]), done.is_err()));
         self.keep_decisions(cx);
         self.look_at_mods(window, cx);
+        let name = match &done {
+            Ok(Brought::Mod(id)) => self.name_of_mod(id, cx),
+            Ok(Brought::Design(id, _)) => self.name_of_design(id, cx),
+            Err(_) => about,
+        };
+        self.mods.outcome = Some((tf(cx, key, &[("name", &name)]), done.is_err()));
         // The next question is what it may do, or what it wants more than the one before.
         let asks = |id: &str| if self.mods.kept(id).on { !self.mods.new_wishes(id).is_empty() } else { is_new };
         match done {
             Ok(Brought::Mod(id)) if asks(&id) => self.turn_mod(&id, true, window, cx),
-            Ok(Brought::Design(id, _)) => self.choose_design(Some(&id), window, cx),
             _ => {}
         }
         cx.notify();
@@ -930,6 +942,12 @@ impl Shell {
     pub fn name_of_mod(&self, id: &str, cx: &gpui::App) -> String {
         let lang = cx.global::<Style>().texts.lang;
         self.mods.get(id).and_then(Mod::manifest).map_or_else(|| id.to_owned(), |m| m.name.get(lang).to_owned())
+    }
+
+    pub fn name_of_design(&self, id: &str, cx: &gpui::App) -> String {
+        let lang = cx.global::<Style>().texts.lang;
+        let design = self.mods.designs.iter().find(|d| d.id == id).and_then(|d| d.what.as_ref().ok());
+        design.map_or_else(|| id.to_owned(), |design| design.name.get(lang).to_owned())
     }
 
     /// A notice always says which mod it is from: it cannot look like one of ours.

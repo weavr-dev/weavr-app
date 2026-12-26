@@ -509,6 +509,15 @@ impl Source {
         }
     }
 
+    /// Where it is, without the commit.
+    pub fn place(&self) -> String {
+        let words = self.words();
+        match self {
+            Source::GitHub { at: Some(at), .. } => words.strip_suffix(&format!("@{at}")).unwrap_or(&words).to_owned(),
+            _ => words,
+        }
+    }
+
     /// As it is typed and kept.
     pub fn words(&self) -> String {
         match self {

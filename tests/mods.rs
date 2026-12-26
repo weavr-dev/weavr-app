@@ -1,6 +1,8 @@
 //! Mods and designs in the window (`mods-1`), with a made-up service and mods written here.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[path = "support/gallery.rs"]
+mod gallery;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -13,7 +15,8 @@ use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
-use weavr_app_model::mods::{Manifest, Source};
+use weavr_app::ui::stops::Stops;
+use weavr_app_model::mods::Source;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
 
@@ -417,33 +420,314 @@ fn the_same_id_from_somebody_else_is_another_mod(cx: &mut TestAppContext) {
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Permit(_)))));
 }
 
+/// What weavr.dev says of a mod or a design at `place`, in a made-up list.
+fn listed(kind: &str, place: &str, id: &str, commit: char, more: Value) -> Value {
+    let mut entry = json!({
+        "kind": kind, "id": id, "name": format!("The {id}"), "about": "", "version": "1.2", "stars": 7, "license": "MIT",
+        "updated": "2026-12-20", "author": "Weavr", "checked": false, "from": at(place, commit),
+    });
+    entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    entry
+}
+
+fn at(place: &str, commit: char) -> String {
+    format!("{place}@{}", commit.to_string().repeat(40))
+}
+
+/// Opens the page of the mods and goes to the list, which has this in it.
+fn browse(shell: &Entity<Shell>, home: &Home, entries: &[Value], cx: &mut VisualTestContext) {
+    let github = home.0.join("github");
+    std::fs::create_dir_all(&github).unwrap();
+    std::fs::write(github.join("gallery.json"), json!({"format": 1, "entries": entries}).to_string()).unwrap();
+    shell.update_in(cx, |s, window, cx| {
+        s.mods.nearby = Some(github);
+        s.open_settings_page(Page::Mods, window, cx);
+    });
+    while click_on(cx, "button Back") {}
+    assert!(click_on(cx, "choice Browse"));
+}
+
+/// Presses what has this selector, if it is there.
+fn click_on(cx: &mut VisualTestContext, selector: &str) -> bool {
+    cx.run_until_parked();
+    let Some(there) = cx.debug_bounds(selector.to_owned().leak()) else { return false };
+    cx.simulate_click(there.center(), Modifiers::default());
+    cx.run_until_parked();
+    true
+}
+
+fn card(place: &str, commit: char) -> String {
+    format!("card {}", at(place, commit))
+}
+
+fn theme(place: &str, commit: char) -> String {
+    format!("theme {}", at(place, commit))
+}
+
+fn shows(cx: &mut VisualTestContext, selector: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak()).is_some()
+}
+
+/// What a screen reader finds in the window now.
+fn told(cx: &mut VisualTestContext) -> String {
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.update(|window, _| window.debug_a11y_tree_json()).unwrap()
+}
+
+/// B-1, B-2, B-4, B-5 (AC-1, AC-2, AC-3, AC-9).
 #[gpui::test]
-fn each_one_that_comes_with_the_app_works(cx: &mut TestAppContext) {
+fn the_list_comes_when_its_owner_goes_there(cx: &mut TestAppContext) {
+    let home = Home::new("list");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    open(&shell, &home.0, cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |s, _| s.mods.gallery.is_none() && !s.mods.looking), "nobody asked for it");
+
+    let list = [
+        listed("mod", "elif/notes", "notes", 'a', json!({"about": "Writes down what you sell"})),
+        json!({"kind": "mod", "name": "No place", "from": "C:/code/shop"}),
+        listed("mod", "can/notes", "notes", 'a', json!({"checked": true})),
+        listed("design", "deniz/theme-dusk", "dusk", 'a', json!({"name": "Dusk"})),
+    ];
+    browse(&shell, &home, &list, cx);
+    let all = [card("elif/notes", 'a'), card("can/notes", 'a'), theme("deniz/theme-dusk", 'a')];
+    let there = |cx: &mut VisualTestContext| all.each_ref().map(|card| shows(cx, card));
+    assert_eq!(there(cx), [true, true, true]);
+    let said = told(cx);
+    for words in ["by elif", "by can", "by deniz", "Writes down what you sell", "Version 1.2", "Stars: 7"] {
+        assert!(said.contains(words), "{words}");
+    }
+    assert!(!said.contains("No place") && !said.contains("by Weavr"), "{said}");
+    assert_eq!(said.matches("Nobody at Weavr has looked at it").count(), 2, "one of them was looked at");
+
+    assert!(click_on(cx, "choice Themes"));
+    assert_eq!(there(cx), [false, false, true]);
+    assert!(click_on(cx, "choice Mods") && click_on(cx, "field search"));
+    cx.simulate_input("SELL elif");
+    assert_eq!(there(cx), [true, false, false]);
+    cx.simulate_input(" nothing");
+    assert_eq!(there(cx), [false, false, false]);
+    assert!(seen(cx, "Nothing in the gallery fits that."));
+
+    // It goes on where it was, and does not ask again by itself.
+    std::fs::remove_file(home.0.join("github/gallery.json")).unwrap();
+    shell.update_in(cx, |s, window, cx| {
+        s.close_overlay(window, cx);
+        s.open_settings_page(Page::Mods, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, "field search") && !shows(cx, "button Try again"));
+}
+
+/// B-3 (AC-11).
+#[gpui::test]
+fn without_a_connection_the_page_says_so_and_what_is_here_runs(cx: &mut TestAppContext) {
+    let home = Home::new("offline");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("notes", json!({"panel": {"side": "right"}}), "weavr.view(() => ui.text('still here'));");
+    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true, "from": "elif/notes"}}}).to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    let entry = listed("mod", "elif/notes", "notes", 'a', json!({}));
+    browse(&shell, &home, &[entry], cx);
+    let (file, away) = (home.0.join("github/gallery.json"), home.0.join("away.json"));
+    std::fs::rename(&file, &away).unwrap();
+    let gone = "The gallery cannot be reached now. What is installed goes on working.";
+    // What came before stays.
+    assert!(click_on(cx, "choice Browse") && seen(cx, gone) && shows(cx, &card("elif/notes", 'a')));
+    shell.update(cx, |s, _| s.mods.gallery = None);
+    assert!(click_on(cx, "button Try again") && seen(cx, gone) && !shows(cx, &card("elif/notes", 'a')));
+    std::fs::rename(&away, &file).unwrap();
+    assert!(click_on(cx, "button Try again") && !seen(cx, gone) && shows(cx, &card("elif/notes", 'a')));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "still here"));
+}
+
+/// B-6, B-7, I-1 (AC-5, AC-7, AC-13): with the keyboard, from the card to the running mod.
+#[gpui::test]
+fn an_entry_has_a_page_with_one_button(cx: &mut TestAppContext) {
+    let home = Home::new("page");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    open(&shell, &home.0, cx);
+    let may = json!({"permissions": {"notify": true}});
+    home.publish("elif/notes", "notes", may.clone(), "1;");
+    let mut entry = listed("mod", "elif/notes", "notes", 'a', may.clone());
+    entry["about"] = "Writes down what you sell".into();
+    browse(&shell, &home, &[entry], cx);
+    let is_on = |cx: &mut VisualTestContext, id: String| {
+        let id: &'static str = id.leak();
+        cx.update(|window, cx| cx.global::<Stops>().is_on(id, window))
+    };
+    for _ in 0..12 {
+        if !is_on(cx, card("elif/notes", 'a')) {
+            press(cx, "tab");
+            cx.run_until_parked();
+        }
+    }
+    assert!(is_on(cx, card("elif/notes", 'a')), "the keyboard gets to the card");
+    press(cx, "enter");
+    cx.run_until_parked();
+    for words in ["by elif", "elif/notes", "Version 1.2", "Updated 2026-12-20", "Licence MIT", "Stars: 7"] {
+        assert!(seen(cx, words), "{words}");
+    }
+    assert!(seen(cx, "In the words of elif:") && seen(cx, "Writes down what you sell"));
+    assert!(seen(cx, "Show you notices, always with its own name") && seen(cx, "Nobody at Weavr has looked at it"));
+
+    // Esc goes back to the card, and only then away.
+    press(cx, "escape");
+    cx.run_until_parked();
+    assert!(is_on(cx, card("elif/notes", 'a')) && !seen(cx, "In the words of elif:"));
+    press(cx, "enter");
+    assert!(click_seen(cx, "Back") && is_on(cx, card("elif/notes", 'a')));
+    press(cx, "enter");
+    assert!(click_seen(cx, "Install"));
+    let asks = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Permit(_))));
+    assert!(asks(cx) && !kept(&shell, cx).on, "it is off until its owner agrees");
+    assert!(seen(cx, "by elif") && seen(cx, "Came from: elif/notes@aaaaaaa"));
+
+    // Its owner thinks about it, and is back on its page.
+    assert!(click_seen(cx, "Cancel") && seen(cx, "In the words of elif:"));
+    assert!(click_seen(cx, "Turn on") && asks(cx) && click_seen(cx, "Turn on"));
+    assert!(kept(&shell, cx).on && seen(cx, "In the words of elif:") && seen(cx, "Installed"));
+    assert!(!shows(cx, "button Install") && !shows(cx, "button Turn on"));
+
+    // Another commit is a newer one, whatever its version says.
+    home.publish("elif/notes", "notes", may.clone(), "2;");
+    browse(&shell, &home, &[listed("mod", "elif/notes", "notes", 'b', may)], cx);
+    assert!(seen(cx, "Newer version") && click_on(cx, "choice Installed") && click_seen(cx, "Newer version"));
+    assert!(click_seen(cx, "Update") && seen(cx, "Installed") && kept(&shell, cx).on);
+    assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "2;");
+}
+
+/// I-2, I-3 (AC-6, AC-12).
+#[gpui::test]
+fn a_theme_is_used_after_another_press_and_names_the_mods_it_misses(cx: &mut TestAppContext) {
+    let home = Home::new("theme");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    open(&shell, &home.0, cx);
+    let panels = json!([{"mod": "notes", "side": "right"}, {"mod": "clock", "side": "bottom"}]);
+    home.write("designs", "dusk", json!({"name": "Dusk", "panels": panels}), &[]);
+    let github = home.0.join("github/deniz");
+    std::fs::create_dir_all(&github).unwrap();
+    std::fs::rename(home.0.join("designs/dusk"), github.join("theme-dusk")).unwrap();
+    let list = [
+        listed("design", "deniz/theme-dusk", "dusk", 'a', json!({"name": "Dusk"})),
+        listed("mod", "elif/notes", "notes", 'a', json!({})),
+        listed("mod", "can/notes", "notes", 'a', json!({})),
+        listed("mod", "can/other", "other", 'a', json!({})),
+    ];
+    browse(&shell, &home, &list, cx);
+    assert!(click_on(cx, &theme("deniz/theme-dusk", 'a')) && click_seen(cx, "Install"));
+    let used = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.decided.design.clone());
+    assert_eq!(used(cx), None, "it changes nothing by itself");
+    let cards = |cx: &mut VisualTestContext| ["elif/notes", "can/notes", "can/other"].map(|place| shows(cx, &card(place, 'a')));
+    assert_eq!(cards(cx), [true, true, false]);
+    assert!(seen(cx, "Not here: notes, clock") && shell.read_with(cx, |s, _| s.mods.all.is_empty()));
+    assert!(click_seen(cx, "Use"));
+    assert_eq!(used(cx).as_deref(), Some("dusk"));
+    assert!(seen(cx, "In use") && !shows(cx, "button Use"));
+    // A press on one of them leads to its page, and back to the theme.
+    press(cx, "pagedown");
+    assert!(click_on(cx, &card("can/notes", 'a')) && seen(cx, "by can") && shows(cx, "button Install"));
+    assert!(click_on(cx, "button Back") && seen(cx, "by deniz") && shows(cx, &card("can/notes", 'a')));
+}
+
+/// U-6 (AC-10, AC-14): what came with an earlier app, beside the list of today and that of tomorrow.
+#[gpui::test]
+fn a_copy_from_an_earlier_app_is_offered_the_one_of_its_new_repository(cx: &mut TestAppContext) {
+    let home = Home::new("earlier");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    home.a_mod("notes", json!({}), "1;");
+    home.write("designs", "paper", json!({}), &[]);
+    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true, "from": "weavr"}}}).to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    let old = |kind: &str, place: &str| json!({"kind": kind, "name": "Old", "author": "Weavr", "from": place});
+    let places = ["weavr-dev/weavr-app/gallery/mods/notes", "weavr-dev/weavr-app/gallery/designs/paper"];
+    browse(&shell, &home, &[old("mod", places[0]), old("design", places[1])], cx);
+    assert!(shows(cx, &format!("card {}", places[0])) && shows(cx, &format!("theme {}", places[1])));
+    assert!(!seen(cx, "Newer version") && !told(cx).contains("by Weavr"));
+    assert!(click_on(cx, &format!("card {}", places[0])) && seen(cx, "Installed"));
+
+    let new = [
+        listed("mod", "weavr-dev/mod-notes", "notes", 'a', json!({})),
+        listed("design", "weavr-dev/theme-paper", "paper", 'a', json!({})),
+        listed("mod", "elif/notes", "notes", 'a', json!({})),
+    ];
+    browse(&shell, &home, &new, cx);
+    let paper = theme("weavr-dev/theme-paper", 'a');
+    for (card, button) in [(card("weavr-dev/mod-notes", 'a'), "Update"), (paper, "Update"), (card("elif/notes", 'a'), "Install")]
+    {
+        assert!(click_on(cx, &card) && shows(cx, &format!("button {button}")), "{card}");
+        assert!(click_seen(cx, "Back"));
+    }
+}
+
+/// U-3, U-6: from the address in the repository of the app to the one of its own, with everything.
+#[gpui::test]
+fn a_copy_keeps_everything_when_it_moves_to_its_new_repository(cx: &mut TestAppContext) {
+    let home = Home::new("moves");
+    let (_, shell, cx) = at_work(cx);
+    let github = home.publish("weavr-dev/mod-notes", "notes", json!({}), "2;");
+    home.a_mod("notes", json!({}), "1;");
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    for from in ["weavr", "weavr-dev/weavr-app/gallery/mods/notes", &at("weavr-dev/weavr-app/gallery/mods/notes", 'c')] {
+        std::fs::create_dir_all(home.0.join("mods-data")).unwrap();
+        std::fs::write(home.0.join("mods-data/notes.json"), r#"{"seen": "yes"}"#).unwrap();
+        shell.update(cx, |s, _| {
+            let settings = json!({"large": true}).as_object().unwrap().clone();
+            let agreed = serde_json::from_value(json!({"terminals": true})).unwrap();
+            let before = Kept { on: true, from: from.into(), settings, agreed, ..Kept::default() };
+            s.mods.decided.mods.insert("notes".into(), before);
+        });
+        let before = kept(&shell, cx);
+        install(&shell, "weavr-dev/mod-notes", 'a', cx);
+        assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"), "nobody knows whether it was changed");
+        let after = kept(&shell, cx);
+        assert_eq!(after.from, at("weavr-dev/mod-notes", 'a'));
+        assert_eq!((after.on, &after.settings, &after.agreed), (true, &before.settings, &before.agreed), "{from}");
+        let data = std::fs::read_to_string(home.0.join("mods-data/notes.json")).unwrap();
+        assert!(data.contains("yes"), "{from}: {data}");
+        assert!(!shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Permit(_)))));
+    }
+}
+
+#[gpui::test]
+fn each_one_of_the_gallery_works(cx: &mut TestAppContext) {
     let home = Home::new("ours");
     let (mut fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1900.), px(1000.)));
     fake.stage(&[(1, "waiting"), (2, "working")]);
     fake.show(cx);
     open(&shell, &home.0, cx);
-    for one in weavr_app::mods::ours::OURS {
-        shell.update_in(cx, |s, window, cx| s.bring_ours(one, window, cx));
+    for one in gallery::all() {
+        shell.update_in(cx, |s, window, cx| s.bring_in(one.wish(), window, cx));
         cx.run_until_parked();
         if one.is_design {
+            shell.update_in(cx, |s, window, cx| s.choose_design(Some(&one.id), window, cx));
             let (design, found) = shell.read_with(cx, |s, _| (s.mods.design().cloned(), format!("{:?}", s.mods.designs)));
             let design = design.unwrap_or_else(|| panic!("{}: {found}", one.id));
-            assert_eq!((design.id.as_str(), design.not_used), (one.id, Vec::new()));
+            assert_eq!((design.id.as_str(), design.not_used), (one.id.as_str(), Vec::new()));
             continue;
         }
         // One that starts a program asks GitHub or git: its script is tried in `tests/gallery.rs`.
-        if !Manifest::read(one.manifest()).unwrap().permissions.run.is_empty() {
+        if !one.starts_nothing() {
             shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
             continue;
         }
         assert!(click_seen(cx, "Turn on"), "{}", one.id);
         let m = |cx: &mut VisualTestContext| {
-            shell.read_with(cx, |s, _| s.mods.get(one.id).map(|m| (m.view.is_some(), m.trouble(), m.stopped)))
+            shell.read_with(cx, |s, _| s.mods.get(&one.id).map(|m| (m.view.is_some(), m.trouble(), m.stopped)))
         };
-        until(&mut fake, &shell, cx, one.id, |cx| m(cx) == Some((true, None, None)));
+        until(&mut fake, &shell, cx, &one.id, |cx| m(cx) == Some((true, None, None)));
     }
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
     fake.run(cx);
