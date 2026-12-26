@@ -56,6 +56,9 @@ pub enum Command {
     CutBrowsers,
     Settings,
     Find,
+    /// To the prompt before the text in sight that was sent to the agent, and to the one after it.
+    EarlierPrompt,
+    LaterPrompt,
     Copy,
     Paste,
     LargerText,
@@ -117,6 +120,8 @@ pub const TABLE: &[Entry] = &[
     entry(Command::FocusTree, &["Ctrl+Shift+L"], "cmd.focus_tree", Needs::Nothing),
     entry(Command::CutBrowsers, &["Ctrl+Shift+K"], "cmd.cut_browsers", Needs::Nothing),
     entry(Command::Find, &["Ctrl+Shift+F"], "cmd.find", Needs::Project),
+    entry(Command::EarlierPrompt, &[], "cmd.earlier_prompt", Needs::Terminal),
+    entry(Command::LaterPrompt, &[], "cmd.later_prompt", Needs::Terminal),
     entry(Command::Copy, &["Ctrl+Shift+C"], "cmd.copy", Needs::Terminal),
     entry(Command::Paste, &["Ctrl+Shift+V"], "cmd.paste", Needs::Terminal),
     // The second is the same key without Shift on many keyboards.
@@ -205,6 +210,8 @@ impl Command {
                 | ClosePane
                 | EndProgram
                 | Find
+                | EarlierPrompt
+                | LaterPrompt
                 | Copy
                 | Paste
         )
@@ -241,6 +248,7 @@ impl Command {
             ToggleColumn | FocusTree => "words.column",
             CutBrowsers => "words.cut",
             Find => "words.find",
+            EarlierPrompt | LaterPrompt => "words.prompts",
             Copy => "words.copy",
             Paste => "words.paste",
             LargerText | SmallerText => "words.font",
@@ -293,6 +301,8 @@ impl Command {
         Command::CutBrowsers,
         Command::Settings,
         Command::Find,
+        Command::EarlierPrompt,
+        Command::LaterPrompt,
         Command::Copy,
         Command::Paste,
         Command::LargerText,

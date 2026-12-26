@@ -263,6 +263,8 @@ impl Shell {
                 return t(cx, key).into();
             }
             MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
+            MenuItem::Prompts(..) => return t(cx, "menu.prompts").into(),
+            MenuItem::Prompt(_, _, text) => return text.clone().into(),
             MenuItem::Continue(id) => return SharedString::from(self.agent_name(id)).into(),
             MenuItem::RenameProject(_) => return t(cx, "menu.rename").into(),
             MenuItem::ShareProject(_) => return t(cx, "menu.share").into(),

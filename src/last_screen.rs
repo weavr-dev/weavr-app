@@ -3,10 +3,11 @@
 use std::num::NonZeroU16;
 
 /// Gives the screen `rows` rows and keeps every line. Its width stays: lines are not broken anew.
-pub fn lay_out(parser: &mut vt100::Parser, rows: NonZeroU16, history: usize) {
+pub fn lay_out<C: vt100::Callbacks + Default>(parser: &mut vt100::Parser<C>, rows: NonZeroU16, history: usize) {
     let (_, cols) = parser.screen().size();
     let lines = lines(parser);
-    *parser = vt100::Parser::new(rows, cols, history);
+    let callbacks = std::mem::take(parser.callbacks_mut());
+    *parser = vt100::Parser::new_with_callbacks(rows, cols, history, callbacks);
     parser.process(b"\x1b[?25l");
     for (i, line) in lines.iter().enumerate() {
         parser.process(if i == 0 { b"".as_slice() } else { b"\r\n" });
@@ -17,7 +18,7 @@ pub fn lay_out(parser: &mut vt100::Parser, rows: NonZeroU16, history: usize) {
 }
 
 /// All lines, the history first, without the empty ones at the end.
-fn lines(parser: &mut vt100::Parser) -> Vec<String> {
+fn lines<C: vt100::Callbacks>(parser: &mut vt100::Parser<C>) -> Vec<String> {
     let screen = parser.screen_mut();
     let (_, cols) = screen.size();
     let cols = cols.get();

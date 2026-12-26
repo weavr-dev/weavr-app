@@ -52,6 +52,10 @@ pub enum MenuItem {
     ForgetProject(PathBuf),
     /// A web address in a terminal.
     Open(String),
+    /// The list of the last prompts to the agent in a terminal, opened here.
+    Prompts(String, Point<Pixels>),
+    /// One of them, by its row and its beginning.
+    Prompt(String, usize, SharedString),
     /// An agent that ended and takes up its conversation.
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
@@ -64,7 +68,8 @@ impl MenuItem {
     pub fn group(&self) -> u8 {
         let command = match self {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
-            MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) => return 0,
+            MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) | MenuItem::Prompt(..) => return 0,
+            MenuItem::Prompts(..) => return 1,
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
             MenuItem::MoveProject(..) => return 3,
             MenuItem::ForgetProject(_) => return 4,
@@ -320,6 +325,8 @@ impl Shell {
         let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
         let about = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned()));
         let mut items: Vec<_> = ways.chain(links.into_iter().map(MenuItem::Open)).chain(about).collect();
+        let sent = in_pane && self.views.get(id).is_some_and(|(view, _)| !view.read(cx).prompts().is_empty());
+        items.extend(sent.then(|| MenuItem::Prompts(id.to_owned(), at)));
         items.sort_by_key(MenuItem::group);
         let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
@@ -821,6 +828,12 @@ impl Shell {
             MenuItem::Open(address) => self.open_link(&address, cx),
             MenuItem::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
+            MenuItem::Prompts(id, at) => self.open_prompts(&id, at, window, cx),
+            MenuItem::Prompt(id, row, _) => {
+                if let Some((view, _)) = self.views.get(&id) {
+                    view.update(cx, |view, cx| view.go_to_prompt(row, cx));
+                }
+            }
             MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),

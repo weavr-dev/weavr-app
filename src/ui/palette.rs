@@ -133,7 +133,7 @@ impl Shell {
                 act: Act::StartOver(id.clone(), how),
             });
         }
-        for entry in TABLE.iter().filter(|e| self.possible(e.command)) {
+        for entry in TABLE.iter().filter(|e| self.possible(e.command) && self.leads_to_a_prompt(e.command, cx)) {
             if matches!(entry.command, Command::GoToTab(_) | Command::Commands) {
                 continue;
             }
@@ -327,6 +327,8 @@ fn picture(command: Command) -> &'static str {
     match command {
         Command::NewTerminal | Command::NewShellTab => "plus",
         Command::Find => "find",
+        Command::EarlierPrompt => "up",
+        Command::LaterPrompt => "down",
         Command::SplitRight | Command::SplitBelow | Command::Alone => "split",
         Command::Share => "shared",
         Command::Pin => "pin",
