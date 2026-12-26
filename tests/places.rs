@@ -8,13 +8,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
-use serde_json::json;
+use serde_json::{Value, json};
 use support::*;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mac::{MAC, bar_left};
 use weavr_app_model::settings::Strip;
+use weavr_app_model::team::theirs;
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
 use weavr_types::{SessionId, workspace_key};
@@ -350,28 +351,86 @@ fn the_column_is_made_wider_at_its_edge(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn what_teammates_share_is_a_part_of_its_own_at_the_bottom(cx: &mut TestAppContext) {
-    let share = |n: usize| {
-        json!({"session_id": format!("ses_t{n}"), "owner": "elif", "alias": format!("orders{n}"), "device": "desk",
-            "provider": "some-tool", "state": "idle", "capabilities": ["ask"]})
-    };
-    let (mut fake, _, cx) = at_work_after(cx, |f| {
-        f.log_in();
-        f.shared = (0..9).map(share).collect();
-    });
+    let (mut fake, shell, cx) = with_shares(9, cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     let heading = bounds(cx, "cut Team shares");
-    assert!(heading.top() > px(400.), "at the bottom, not after the last workspace: {heading:?}");
+    // It has all that the workspaces leave, down to the foot, and these are not cut.
+    let (foot, cut) = shell.update_in(cx, |s, window, _| (s.list_bottom(window), s.tree_scroll.max_offset().y));
+    assert_eq!((shell.read_with(cx, |s, _| s.team_scroll.bounds().bottom()), cut), (px(foot), px(0.)));
     let edge = bounds(cx, "shares edge").center();
     press_at(cx, edge);
-    pull_to(cx, edge - point(px(0.), px(100.)));
-    let_go(&mut fake, cx, edge - point(px(0.), px(100.)));
-    assert!((bounds(cx, "cut Team shares").top() - heading.top() + px(100.)).abs() < px(2.));
+    pull_to(cx, edge + point(px(0.), px(100.)));
+    let_go(&mut fake, cx, edge + point(px(0.), px(100.)));
+    assert!((bounds(cx, "cut Team shares").top() - heading.top() - px(100.)).abs() < px(2.));
     assert!(fake.kept().shares_height.is_some());
     // Folded, only its heading is left and there is nothing to pull.
     let at = bounds(cx, "cut Team shares").center();
     cx.simulate_click(at, Modifiers::default());
     assert!(!there(cx, "shares edge"));
     assert!(bounds(cx, "cut Team shares").top() > heading.top());
+}
+
+/// Elif shares so many terminals.
+fn with_shares(count: usize, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_after(cx, |f| {
+        f.log_in();
+        f.shared = shares(count);
+    });
+    cx.simulate_resize(size(px(1400.), px(700.)));
+    (fake, shell, cx)
+}
+
+fn shares(count: usize) -> Value {
+    let one = |n: usize| {
+        json!({"session_id": format!("ses_t{n}"), "owner": "elif", "alias": format!("orders{n}"), "device": "desk",
+            "provider": "some-tool", "state": "idle", "capabilities": ["ask"]})
+    };
+    (0..count).map(one).collect()
+}
+
+/// Its last row ends just above what is below the part.
+#[gpui::test]
+fn the_part_of_teammates_is_as_high_as_its_rows(cx: &mut TestAppContext) {
+    let mut alone = cx.clone();
+    let (_fake, shell, cx) = with_shares(2, cx);
+    let part = shell.read_with(cx, |s, _| s.team_scroll.bounds());
+    let last = bounds(cx, "theirs ses_t1").bottom();
+    assert!(part.bottom() - last < px(8.), "{:?} are blank", part.bottom() - last);
+    // Nothing in it can be pulled apart when there is only one.
+    let (_fake, _, cx) = with_shares(1, &mut alone);
+    assert!(!there(cx, "shares edge"));
+}
+
+#[gpui::test]
+fn the_edge_of_teammates_shares_does_not_jump_and_keeps_what_was_chosen(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with_shares(3, cx);
+    shell.update(cx, |s, cx| {
+        s.settings.shares_height = Some(250);
+        cx.notify();
+    });
+    let top = |cx: &mut VisualTestContext| bounds(cx, "cut Team shares").top();
+    let (at_first, edge) = (top(cx), bounds(cx, "shares edge"));
+    // Taken at its lowest point, and hardly moved.
+    let taken = point(edge.center().x, edge.bottom() - px(1.));
+    press_at(cx, taken);
+    pull_to(cx, taken - point(px(0.), px(1.)));
+    assert_eq!(top(cx), at_first, "it jumped");
+    // Up there is nothing more to show; down it goes along.
+    pull_to(cx, taken - point(px(0.), px(60.)));
+    assert_eq!(top(cx), at_first);
+    pull_to(cx, taken - point(px(0.), px(1.)));
+    let_go(&mut fake, cx, taken - point(px(0.), px(1.)));
+    assert_eq!(fake.kept().shares_height, Some(250));
+    // With more rows it is as high as it was made.
+    shell.update_in(cx, |s, window, cx| s.on_team_shares(theirs(&shares(9)), window, cx));
+    cx.run_until_parked();
+    assert_eq!(shell.update_in(cx, |s, window, _| s.shares_height(window)), 250.);
+    shell.update_in(cx, |s, window, cx| s.on_team_shares(theirs(&shares(3)), window, cx));
+    cx.run_until_parked();
+    press_at(cx, taken);
+    pull_to(cx, taken + point(px(0.), px(30.)));
+    let_go(&mut fake, cx, taken + point(px(0.), px(30.)));
+    assert_eq!(top(cx), at_first + px(30.));
 }
 
 // ---- the weave ----

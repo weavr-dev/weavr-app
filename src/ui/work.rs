@@ -70,7 +70,6 @@ impl Shell {
             .aria_label(said.clone())
             // It changes every few seconds. As its description it does not have the row said again.
             .when_some(doing, |d, doing| d.aria_description(doing))
-            .h(u(22.))
             .on_click(cx.listener(move |this, _, window, cx| this.look_into(work.clone(), window, cx)));
         if let Some(strip) = strip {
             // It is there only while it goes on.

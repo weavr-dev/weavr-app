@@ -438,6 +438,38 @@ fn ac_10_the_keyboard_goes_to_the_list_and_back(cx: &mut TestAppContext) {
     }
 }
 
+/// What is worked out for the parts of the column is what is drawn there, small and open.
+#[gpui::test]
+fn the_heights_that_are_reckoned_with_are_those_of_the_rows(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = every_kind(Settings::default(), cx);
+    let check = |cx: &mut VisualTestContext, what: &str| {
+        cx.run_until_parked();
+        shell.update_in(cx, |s, window, _| {
+            let needs = s.column_needs();
+            let end = |list: &gpui::ScrollHandle| list.bounds_for_item(list.children_count() - 1).unwrap().bottom();
+            let tree = f32::from(end(&s.tree_scroll) - s.tree_scroll.bounds().top()) + 6.;
+            assert_eq!(needs.tree, tree, "{what}");
+            assert_eq!(s.shares_height(window), needs.team, "{what}");
+            let blank = s.team_scroll.bounds().bottom() - end(&s.team_scroll);
+            assert_eq!(blank, px(6.), "{what}");
+        });
+    };
+    for strip in [Strip::Icons, Strip::Names] {
+        check(cx, "open");
+        shell.update(cx, |s, _| s.settings.strip = strip);
+        toggle(&shell, cx);
+        check(cx, "small");
+        toggle(&shell, cx);
+    }
+    // Headings with nothing between them.
+    shell.update_in(cx, |s, window, cx| {
+        for project in s.projects() {
+            s.fold(&project.key, window, cx);
+        }
+    });
+    check(cx, "folded");
+}
+
 /// Where no pointer can rest, a press comes without one. What is pressed for itself opens nothing.
 #[gpui::test]
 fn ac_4_a_press_on_an_empty_place_or_a_heading_opens_it(cx: &mut TestAppContext) {

@@ -9,7 +9,7 @@ use gpui::{
     Window, deferred, div, point, prelude::*, px,
 };
 use weavr_app_model::keymap::Side;
-use weavr_app_model::places::{gap, landing, moved};
+use weavr_app_model::places::{gap, landing, moved, shares_pulled};
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_client::Request;
 use weavr_types::{SplitHandle, workspace_key};
@@ -37,8 +37,9 @@ pub enum Grip {
     Border(SplitHandle),
     /// The edge of the column, and the width that was chosen before.
     Column(Option<u16>),
-    /// The line over the team's part, and the height that was chosen before.
-    Shares(Option<u16>),
+    /// The line over the team's part, the height that was chosen before, and how far below the line
+    /// it was taken.
+    Shares(Option<u16>, f32),
     /// The edge of a mod's panel, and the size that was chosen before.
     Panel(String, Option<u16>),
     Thing(Carry),
@@ -152,10 +153,11 @@ impl Shell {
                 self.settings.column_width = Some(whole(f32::from(ev.position.x) / scale));
                 self.settings.column_width = Some(whole(self.column_width(window)));
             }
-            Some(Grip::Shares(_)) => {
-                let height = self.list_bottom(window) - f32::from(ev.position.y) / scale;
-                self.settings.shares_height = Some(whole(height));
-                self.settings.shares_height = Some(whole(self.shares_height(window)));
+            Some(Grip::Shares(before, beside)) => {
+                let (before, beside) = (*before, *beside);
+                let asked = self.list_bottom(window) - f32::from(ev.position.y) / scale + beside;
+                let (needs, room) = (self.column_needs(), self.list_room(window));
+                self.settings.shares_height = shares_pulled(before, asked, &needs, room);
             }
             Some(Grip::Panel(id, _)) => {
                 let id = id.clone();
@@ -178,7 +180,7 @@ impl Shell {
     pub fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag.take() {
             Some(Grip::Border(_)) => self.save_layout(window, cx),
-            Some(Grip::Column(_) | Grip::Shares(_)) => self.save_settings(cx),
+            Some(Grip::Column(_) | Grip::Shares(..)) => self.save_settings(cx),
             Some(Grip::Panel(..)) => self.keep_decisions(cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 let goal = self.goes_to(&carry, window);
@@ -200,7 +202,7 @@ impl Shell {
     pub fn drop_it(&mut self, cx: &mut Context<Self>) -> bool {
         match self.drag.take() {
             Some(Grip::Column(before)) => self.settings.column_width = before,
-            Some(Grip::Shares(before)) => self.settings.shares_height = before,
+            Some(Grip::Shares(before, _)) => self.settings.shares_height = before,
             Some(Grip::Panel(id, before)) => {
                 self.mods.decided.mods.entry(id).or_default().size = before;
             }
@@ -357,7 +359,7 @@ impl Shell {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.put_down(window, cx)));
         let layer = match self.drag.as_ref()? {
             Grip::Column(_) => layer.cursor_col_resize(),
-            Grip::Shares(_) => layer.cursor_row_resize(),
+            Grip::Shares(..) => layer.cursor_row_resize(),
             Grip::Thing(carry) if carry.going => {
                 let goal = self.goes_to(carry, window);
                 let place = goal.and_then(|goal| self.mark_at(carry, goal, window));

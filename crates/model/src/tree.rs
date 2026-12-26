@@ -124,6 +124,21 @@ pub enum Row {
 }
 
 impl Row {
+    /// How high it is drawn.
+    pub fn height(&self) -> f32 {
+        match self {
+            Row::Pinned | Row::Project { .. } => 28.,
+            Row::Terminal(terminal) if terminal.agent.is_none() => 28.,
+            Row::Terminal(_) | Row::Ended(_) | Row::Theirs(_) => 42.,
+            Row::Child(_) => 22.,
+            Row::TeamShares { .. } => 30.,
+        }
+    }
+
+    pub fn is_heading(&self) -> bool {
+        matches!(self, Row::Pinned | Row::Project { .. })
+    }
+
     /// The same for the same thing, wherever its row is.
     pub fn id(&self) -> String {
         match self {

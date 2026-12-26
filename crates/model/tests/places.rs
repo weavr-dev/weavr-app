@@ -135,28 +135,86 @@ fn a_small_column_leaves_more_to_the_terminals_than_an_open_one() {
 
 #[test]
 fn the_mods_leave_the_lists_what_they_need() {
-    assert_eq!((mods_rows(0, 600.), mods_height(0)), (0, 0.));
-    assert_eq!((mods_rows(3, 600.), mods_height(3)), (3, 119.));
-    assert_eq!(mods_rows(40, 900.), 5);
+    let rows = |mods, room| mods_rows(&Needs { tree: 2000., team: shares_full(9), mods }, room);
+    assert_eq!((rows(0, 600.), mods_height(0)), (0, 0.));
+    assert_eq!((rows(3, 600.), mods_height(3)), (3, 119.));
+    assert_eq!(rows(40, 900.), 5);
     for high in 0..900 {
-        let rows = mods_rows(4, high as f32);
+        let rows = rows(4, high as f32);
         let left = high as f32 - mods_height(rows);
         assert!(rows == 0 || left >= LEAST_TREE + LEAST_SHARES, "{rows} in {high}");
     }
-    assert_eq!(mods_rows(4, 200.), 0);
+    assert_eq!(rows(4, 200.), 0);
+    // What nobody shares takes nothing from them.
+    assert_eq!(mods_rows(&Needs { tree: 2000., team: 0., mods: 4 }, 200.), 1);
 }
 
 #[test]
 fn team_shares_never_push_the_terminals_out() {
-    assert_eq!(shares_height(None, 600.), 160.);
+    let height = |kept, room| shares_height(kept, &Needs { tree: 2000., team: 2000., mods: 0 }, room);
+    assert_eq!(height(None, 600.), 160.);
     // In a low window a smaller part of it.
-    assert_eq!(shares_height(None, 300.), 102.);
-    assert_eq!(shares_height(Some(300), 600.), 300.);
-    assert_eq!(shares_height(Some(10), 600.), LEAST_SHARES);
-    assert_eq!(shares_height(Some(900), 600.), 600. - LEAST_TREE);
+    assert_eq!(height(None, 300.), 102.);
+    assert_eq!(height(Some(300), 600.), 300.);
+    assert_eq!(height(Some(10), 600.), LEAST_SHARES);
+    assert_eq!(height(Some(900), 600.), 600. - LEAST_TREE);
     // Hardly any height: half each.
-    assert_eq!(shares_height(Some(300), 120.), 60.);
-    assert_eq!(shares_height(None, 185.), LEAST_SHARES);
+    assert_eq!(height(Some(300), 120.), 60.);
+    assert_eq!(height(None, 185.), LEAST_SHARES);
+}
+
+#[test]
+fn team_shares_are_never_higher_than_what_is_in_them() {
+    for rows in 1..6 {
+        for kept in [None, Some(90), Some(300), Some(900)] {
+            let needs = Needs { tree: 2000., team: shares_full(rows), mods: 0 };
+            assert!(shares_height(kept, &needs, 700.) <= needs.team, "{rows} rows, {kept:?}");
+        }
+    }
+    let height = |rows| shares_height(Some(200), &Needs { tree: 2000., team: shares_full(rows), mods: 0 }, 700.);
+    // What was chosen holds again with more rows.
+    assert_eq!([1, 3, 9].map(height), [83., 167., 200.]);
+}
+
+/// Nobody pulled an edge: a part has blank room only if nothing of the others is scrolled.
+#[test]
+fn no_part_has_blank_room_while_another_is_cut() {
+    for tree in [62., 150., 400., 900.] {
+        for team in [0., 35., shares_full(1), shares_full(4), shares_full(12)] {
+            for mods in [0, 2, 9] {
+                for room in 60..1400 {
+                    let needs = Needs { tree, team, mods };
+                    let seen = mods_rows(&needs, room as f32);
+                    let left = room as f32 - mods_height(seen);
+                    let high = if team > 0. { shares_height(None, &needs, left) } else { 0. };
+                    let blank = left - high - tree;
+                    assert!(high <= team && high <= left, "{needs:?} in {room}: {high}");
+                    // Mods are seen by whole rows, and with their heading.
+                    let less = if seen == 0 { mods_height(1) } else { MODS_ROW };
+                    let cut = team - high > 0.01 || seen < mods && blank >= less;
+                    assert!(blank < 0.01 || !cut, "{needs:?} in {room}: {seen} mods, {high}, {blank} blank");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_edge_of_team_shares_follows_the_mouse_and_what_is_in_them() {
+    let needs = |rows| Needs { tree: 2000., team: shares_full(rows), mods: 0 };
+    let pull = |before, asked, rows| shares_pulled(before, asked, &needs(rows), 700.);
+    assert_eq!(pull(None, 220., 9), Some(220));
+    assert_eq!(pull(Some(220), 40., 9), Some(83));
+    assert_eq!(pull(Some(220), 900., 20), Some(590));
+    // Three rows are 167 high. More was chosen before: it stays, however little the hand moves.
+    assert_eq!(pull(Some(300), 168., 3), Some(300));
+    assert_eq!(pull(Some(300), 340., 3), Some(340));
+    assert_eq!(pull(Some(300), 150., 3), Some(150));
+    // At first it has 160, or all of a short list.
+    assert_eq!(pull(None, 126., 2), None);
+    assert_eq!(pull(None, 90., 2), Some(90));
+    let can = [(1, 700.), (2, 700.), (2, 190.)].map(|(rows, room)| can_pull_shares(&needs(rows), room));
+    assert_eq!(can, [false, true, false]);
 }
 
 /// It rests at both ends, so that the beginning and the end can be read.
