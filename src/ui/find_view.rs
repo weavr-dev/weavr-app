@@ -88,7 +88,16 @@ impl Shell {
             this.leave_find(cx);
             this.focus_terminal(window, cx);
         }));
-        let bar = div().id("find").occlude().w(u(340.)).max_w_full().p(u(6.)).flex().items_center().gap(u(6.));
+        let bar = div()
+            .id("find")
+            .debug_selector(|| "find bar".into())
+            .occlude()
+            .w(u(340.))
+            .max_w_full()
+            .p(u(6.))
+            .flex()
+            .items_center()
+            .gap(u(6.));
         let bar = bar.bg(c(t_.raised)).border_1().border_color(c(t_.border)).rounded(u(6.));
         Some(
             bar.child(frame).children(count.map(|n| small(cx).flex_none().child(wrap(n)))).child(older).child(newer).child(close),
