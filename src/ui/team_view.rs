@@ -218,7 +218,7 @@ impl Shell {
 
     fn log_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into());
-        let request = Request::LoginStart { server: self.desk.server(), name, dev: None, replace_removed: true };
+        let request = Request::LoginStart { server: self.desk.server(), name, dev: None, replace_removed: true, change: false };
         self.desk.trouble = None;
         self.desk.waits += 1;
         let number = self.desk.waits;
@@ -257,7 +257,7 @@ impl Shell {
                     }
                     match reply {
                         Ok(Response::LoginWaiting { again_in_ms }) => this.wait_for_login(login, number, again_in_ms, window, cx),
-                        Ok(Response::LoggedIn { account }) => {
+                        Ok(Response::LoggedIn { account, .. }) => {
                             this.desk = Desk { server: this.desk.server.take(), waits: number, ..Desk::default() };
                             this.look.account = Some(*account);
                             this.look.link = Some(LinkState::Connecting);

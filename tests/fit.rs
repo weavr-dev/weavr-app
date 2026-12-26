@@ -102,7 +102,14 @@ const WINDOWS: [(&str, Open); 20] = [
         let child =
             Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find every table that has refunds in it".into())) };
         let of = Background { terminal: id(1), agent: Some("Claude Code".into()), depth: 0, child };
-        let work = Work { kind: Kind::Subagent, name: None, about: Some("Which tables?".into()), rows: vec![], running: true };
+        let work = Work {
+            kind: Kind::Subagent,
+            name: None,
+            about: Some("Which tables?".into()),
+            rows: vec![],
+            running: true,
+            cut: false,
+        };
         s.open_overlay(Overlay::Work(Looked::new(of, &work)), window, cx)
     }),
 ];

@@ -140,7 +140,7 @@ fn building(rows: usize, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut 
 
 fn writes(fake: &mut Fake, rows: usize, running: bool) {
     let rows = (1..=rows).map(|n| format!("row {n}")).collect();
-    let work = Work { kind: Kind::Shell, name: Some("Build".into()), about: Some(BUILD.into()), rows, running };
+    let work = Work { kind: Kind::Shell, name: Some("Build".into()), about: Some(BUILD.into()), rows, running, cut: false };
     fake.works.insert("b1".into(), work);
 }
 
@@ -306,7 +306,7 @@ fn one_step_leads_to_the_terminal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_window_follows_what_a_sub_agent_does(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = with_work(1, vec![sub_agent("Find it", Some("Read: orders.sql"))], cx);
-    let mut work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    let mut work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true, cut: false };
     fake.works.insert("a1".into(), work.clone());
     click_row("Find it", &mut fake, cx);
     // The one in the window, and not the one in the row behind it.
