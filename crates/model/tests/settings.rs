@@ -1,4 +1,4 @@
-use weavr_app_model::settings::{Look, Settings};
+use weavr_app_model::settings::{Look, Settings, Strip};
 use weavr_app_model::text::Lang;
 
 #[test]
@@ -23,6 +23,26 @@ fn sizes_are_kept_and_go_back_to_what_they_were() {
     assert_eq!(Settings::read(&chosen.write()), chosen);
     assert_eq!((Settings::default().column_width, Settings::default().shares_height), (None, None));
     assert_eq!(Settings::read(r#"{"column_width": -4}"#).column_width, None);
+}
+
+/// `arrange-1` AC-7. Whoever had hidden the column chose that nothing is seen there.
+#[test]
+fn ac_7_what_was_chosen_for_the_column_before_stays() {
+    let read = |text: &str| {
+        let s = Settings::read(text);
+        (s.column, s.strip)
+    };
+    assert_eq!(read(r#"{"column": true}"#), (true, Strip::Icons));
+    assert_eq!(read(r#"{"look": "dark"}"#), (true, Strip::Icons));
+    assert_eq!(read(r#"{"column": false}"#), (false, Strip::Hidden));
+    // Chosen since then.
+    assert_eq!(read(r#"{"column": false, "strip": "names"}"#), (false, Strip::Names));
+    assert_eq!(read(r#"{"column": false, "strip": "thin"}"#), (false, Strip::Icons));
+    assert_eq!(read(r#"{"column": 3, "strip": 4}"#), (true, Strip::Icons));
+    for strip in [Strip::Icons, Strip::Names, Strip::Hidden] {
+        let chosen = Settings { column: false, strip, ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
 }
 
 #[test]

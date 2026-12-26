@@ -20,7 +20,7 @@ use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
-use weavr_app_model::settings::{Look as Colours, Settings};
+use weavr_app_model::settings::{Look as Colours, Settings, Strip};
 use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
@@ -38,6 +38,7 @@ use super::layouts::Stored;
 use super::left_behind::LookedAt;
 use super::moving::{Grip, Order, Thing};
 use super::overlay::{Dialog, Overlay, Page};
+use super::peek::Peeked;
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
@@ -174,6 +175,7 @@ pub struct Shell {
     pub tree_on: Option<String>,
     /// The column lies over the terminals in a narrow window.
     pub column_over: bool,
+    pub peek: super::peek::Peek,
     /// What the mouse holds.
     pub drag: Option<Grip>,
     /// The tab or the workspace that was pressed last, if nothing else was since.
@@ -182,6 +184,7 @@ pub struct Shell {
     pub order: Option<Order>,
     pub tree_scroll: ScrollHandle,
     pub team_scroll: ScrollHandle,
+    pub mods_scroll: ScrollHandle,
     /// The tab the pointer is on.
     pub tab_under: Option<usize>,
     /// Many tabs are scrolled; the one in front is brought into sight once.
@@ -452,11 +455,13 @@ impl Shell {
             tree_at: 0,
             tree_on: None,
             column_over: false,
+            peek: Default::default(),
             drag: None,
             clicked: None,
             order: None,
             tree_scroll: ScrollHandle::new(),
             team_scroll: ScrollHandle::new(),
+            mods_scroll: ScrollHandle::new(),
             tab_under: None,
             tabs: ScrollHandle::new(),
             tab_in_sight: Cell::new(None),
@@ -1302,7 +1307,7 @@ impl Shell {
         if folder.is_none() && !here {
             return self.say(t(cx, "told.gone"), None, true, cx);
         }
-        self.column_over = false;
+        self.leave_list(cx);
         if here {
             self.show_here(id);
             self.save_layout(window, cx);
@@ -1600,7 +1605,7 @@ impl Shell {
 
     /// Where the lists of the column end, from the top of the window.
     pub fn list_bottom(&self, window: &Window) -> f32 {
-        Self::height(window) - self.foot_height() - 1.
+        Self::height(window) - self.foot_height() - 1. - self.mods_height(window)
     }
 
     /// The height of the team's part, with its heading.
@@ -1617,9 +1622,29 @@ impl Shell {
         self.settings.column && !Self::narrow(window)
     }
 
+    /// What is seen of the column while it is small.
+    pub fn strip(&self, window: &Window) -> Option<Strip> {
+        let small = !self.settings.column && !Self::narrow(window) && self.settings.strip != Strip::Hidden;
+        small.then_some(self.settings.strip)
+    }
+
+    /// What the column takes from the window, open or small.
+    pub fn side_width(&self, window: &Window) -> f32 {
+        match self.column_beside(window) {
+            true => self.column_width(window),
+            false => self.strip(window).map_or(0., places::strip_width),
+        }
+    }
+
+    /// How wide the list of terminals is drawn, whatever it lies over.
+    pub fn list_width(&self, window: &Window) -> f32 {
+        let strip = self.strip(window).filter(|_| !self.peeks_at(&Peeked::Column));
+        strip.map_or_else(|| self.column_width(window), places::strip_width)
+    }
+
     /// Of the window without the column.
     pub fn main_width(&self, window: &Window) -> f32 {
-        Self::width(window) - if self.column_beside(window) { self.column_width(window) } else { 0. }
+        Self::width(window) - self.side_width(window)
     }
 
     pub fn is_tight(&self, window: &Window) -> bool {
@@ -1666,8 +1691,7 @@ impl Shell {
     pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Grip::Border(handle)) = &self.drag else { return };
         let room = self.dock(window).1;
-        let column = if self.column_beside(window) { self.column_width(window) } else { 0. };
-        let left = (column + room.x) * Self::scale(window);
+        let left = (self.side_width(window) + room.x) * Self::scale(window);
         let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
         let whole = |v: f32| v.clamp(0., 60_000.) as u16;
         let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
@@ -1785,6 +1809,7 @@ impl Shell {
                     self.column_over = !self.column_over;
                 } else {
                     self.set(window, cx, |s| s.column = !s.column);
+                    self.end_peek(window, cx);
                 }
                 self.focus_terminal(window, cx);
             }
@@ -1863,7 +1888,7 @@ impl Shell {
         if Self::narrow(window) {
             self.column_over = true;
         } else if !self.settings.column {
-            self.set(window, cx, |s| s.column = true);
+            self.open_peek(Peeked::Column, cx);
         }
     }
 

@@ -9,7 +9,7 @@ use weavr_app::ui::mac;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
-use weavr_app_model::settings::Settings;
+use weavr_app_model::settings::{Settings, Strip};
 
 #[gpui::test]
 fn cmd_v_pastes_where_the_keyboard_is(cx: &mut TestAppContext) {
@@ -67,8 +67,14 @@ fn a_button_or_a_tab_does_not_move_the_window(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let column = |cx: &mut gpui::VisualTestContext| shell.read_with(cx, |s, _| s.settings.column);
+    // Small, it leaves a strip below the window's own buttons.
     press("hide column", cx);
-    assert!(!column(cx));
+    assert!(!column(cx) && cx.debug_bounds("strip").is_some() && cx.debug_bounds("show column").is_none());
+    shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
+    // Hidden, its signs stand in the bar.
+    shell.update(cx, |s, _| s.settings.strip = Strip::Hidden);
+    press("hide column", cx);
+    assert!(!column(cx) && cx.debug_bounds("strip").is_none());
     fake.show(cx);
     press(format!("bar {}", id(2)).leak(), cx);
     assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(2)));

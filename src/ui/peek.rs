@@ -1,0 +1,185 @@
+//! A look at what is small at a side of the window: all of it, over the terminals, for as long as
+//! the pointer or the keyboard is there. No terminal gets another size by it.
+use std::time::Duration;
+
+use gpui::{Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*};
+use weavr_app_model::places::strip_width;
+
+use super::overlay::Overlay;
+use super::shell::Shell;
+
+/// So long the pointer rests on it before it opens: passing over it opens nothing.
+const RESTS: Duration = Duration::from_millis(170);
+/// So long after the pointer has left it closes.
+const LEAVES: Duration = Duration::from_millis(280);
+/// The edge that is pulled reaches this far beyond it.
+const EDGE: f32 = 4.;
+
+/// What can be small.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Peeked {
+    Column,
+}
+
+#[derive(Default)]
+pub struct Peek {
+    /// What lies over the terminals now.
+    open: Option<Peeked>,
+    /// Where the pointer is; `None`: outside the window.
+    at: Option<Point<Pixels>>,
+    /// What it is on.
+    over: Option<Peeked>,
+    /// A button of it is held.
+    held: bool,
+    /// It was closed under the pointer: that has to come again.
+    done: bool,
+    /// What will be open in a moment.
+    soon: Option<(Option<Peeked>, Task<()>)>,
+    /// The window told that the pointer is in it.
+    hovered: bool,
+}
+
+impl Peek {
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+}
+
+impl Shell {
+    pub fn peeks_at(&self, part: &Peeked) -> bool {
+        self.peek.open.as_ref() == Some(part)
+    }
+
+    /// The parts below the pointer are covered and uncovered by this, so none of them can tell when
+    /// it comes and goes: the window does.
+    pub fn follow_pointer(&self, cx: &mut Context<Self>) -> Canvas<()> {
+        let moved = cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+            this.point_at(Some(ev.position), ev.pressed_button.is_some(), window, cx);
+        });
+        let left = cx.listener(|this, _: &MouseExitEvent, window, cx| this.point_at(None, false, window, cx));
+        let pressed = cx.listener(|this, ev: &MouseDownEvent, window, cx| this.press_at(ev.position, window, cx));
+        let listen = move |_, _, window: &mut Window, _: &mut gpui::App| {
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture() {
+                    moved(ev, window, cx);
+                }
+            });
+            window.on_mouse_event(move |ev: &MouseExitEvent, phase, window, cx| {
+                if phase.capture() {
+                    left(ev, window, cx);
+                }
+            });
+            window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+                if phase.capture() {
+                    pressed(ev, window, cx);
+                }
+            });
+        };
+        canvas(|_, _, _| (), listen).absolute().size_0()
+    }
+
+    fn part_at(&self, at: Point<Pixels>, window: &Window) -> Option<Peeked> {
+        let x = f32::from(at.x) / Self::scale(window);
+        let wide = match self.peeks_at(&Peeked::Column) {
+            true => self.column_width(window) + EDGE,
+            false => self.strip(window).map_or(0., strip_width),
+        };
+        (0. ..wide).contains(&x).then_some(Peeked::Column)
+    }
+
+    fn point_at(&mut self, at: Option<Point<Pixels>>, held: bool, window: &mut Window, cx: &mut Context<Self>) {
+        (self.peek.at, self.peek.held) = (at, held);
+        let over = at.and_then(|at| self.part_at(at, window));
+        if self.peek.over != over {
+            (self.peek.over, self.peek.done) = (over, false);
+        }
+        self.settle_peek(window, cx);
+    }
+
+    /// A press beside it closes it at once.
+    fn press_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.point_at(Some(at), false, window, cx);
+        self.peek.done = false;
+        if self.peek.open.is_some() && self.peek.over != self.peek.open && !self.is_in_hand() {
+            self.end_peek(window, cx);
+        }
+    }
+
+    /// Something that belongs to it is not finished.
+    fn is_in_hand(&self) -> bool {
+        let naming = self.overlay.is_some() && self.over_the_terminals().is_none();
+        naming || matches!(self.overlay, Some(Overlay::Menu { .. })) || self.drag.is_some()
+    }
+
+    /// Opens or closes it in a moment, if things stay as they are now.
+    pub fn settle_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.column || Self::narrow(window) {
+            self.peek.open = None;
+        }
+        let Peek { open, over, held, done, .. } = &self.peek;
+        // The questions and the messages stand beside the list, all else lies over it.
+        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let free = free && !self.has_visits_open() && self.mods.choosing.is_none();
+        let opens = over.is_some() && over != open && !held && !done && free && self.drag.is_none();
+        let stays = over == open || self.tree_focus.is_focused(window) || self.is_in_hand();
+        let wanted = match opens {
+            true => Some((over.clone(), RESTS)),
+            false => (open.is_some() && !stays).then_some((None, LEAVES)),
+        };
+        if self.peek.soon.as_ref().map(|(to, _)| to) == wanted.as_ref().map(|(to, _)| to) {
+            return;
+        }
+        self.peek.soon = wanted.map(|(to, wait)| {
+            let then = to.clone();
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.peek.open = then;
+                    this.peek.soon = None;
+                    cx.notify();
+                });
+            });
+            (to, task)
+        });
+    }
+
+    /// Before the window is drawn. Windows does not tell a program that the pointer left its window,
+    /// only that it is not there.
+    pub fn mind_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hovered = window.is_window_hovered();
+        if std::mem::replace(&mut self.peek.hovered, hovered) && !hovered {
+            return self.point_at(None, false, window, cx);
+        }
+        self.settle_peek(window, cx);
+    }
+
+    /// At once: a press asked for it, or a command.
+    pub fn open_peek(&mut self, part: Peeked, cx: &mut Context<Self>) {
+        (self.peek.open, self.peek.soon, self.peek.done) = (Some(part), None, false);
+        cx.notify();
+    }
+
+    /// The keyboard goes back to the terminal if it was there.
+    pub fn end_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.column_over = false;
+        (self.peek.open, self.peek.soon) = (None, None);
+        // What is below the pointer now was not pointed at.
+        self.peek.over = self.peek.at.and_then(|at| self.part_at(at, window));
+        self.peek.done = true;
+        if self.tree_focus.is_focused(window) {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Something in the list was chosen. The pointer goes on there if it is there.
+    pub fn leave_list(&mut self, cx: &mut Context<Self>) {
+        self.column_over = false;
+        self.peek.done = true;
+        if self.peek.over != self.peek.open {
+            self.peek.open = None;
+        }
+        self.peek.soon = None;
+        cx.notify();
+    }
+}

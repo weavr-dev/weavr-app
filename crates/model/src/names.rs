@@ -13,6 +13,17 @@ pub fn short_browser(label: &str) -> &str {
     label.split(" · ").next().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(label)
 }
 
+/// Two letters for a thing that has a name and no picture: `SA` for `shop-api`, `DO` for `docs`.
+pub fn two_letters(name: &str) -> String {
+    let mut words = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+    let first = words.next().unwrap_or(name);
+    let letters: String = match words.next() {
+        Some(second) => first.chars().take(1).chain(second.chars().take(1)).collect(),
+        None => first.chars().take(2).collect(),
+    };
+    letters.to_uppercase()
+}
+
 /// The short name of a tool: its command, or made from its name.
 fn short(tool: &str) -> Option<Alias> {
     match Provider::ALL.into_iter().find(|p| p.name() == tool) {

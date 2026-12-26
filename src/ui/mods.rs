@@ -229,14 +229,17 @@ impl Mods {
         Some(Panel { side, size })
     }
 
+    /// Those that are on and have a panel, whether it is shown or not.
+    pub fn with_panel(&self) -> impl Iterator<Item = &Mod> {
+        let is_on = |m: &&Mod| self.kept(m.id()).on && (m.runs() || m.stopped.is_some() || m.view.is_some());
+        self.all.iter().filter(is_on).filter(|m| self.panel(m.id()).is_some())
+    }
+
     /// The panels beside the terminals, in the order in which they get their room.
     pub fn docked(&self) -> Vec<(&Mod, Panel)> {
         let first = self.design().map(|d| d.panels.iter().map(|p| p.of.as_str()).collect::<Vec<_>>()).unwrap_or_default();
-        let is_on = |m: &&Mod| {
-            let kept = self.kept(m.id());
-            kept.on && !kept.hidden && (m.runs() || m.stopped.is_some() || m.view.is_some())
-        };
-        let mut all: Vec<_> = self.all.iter().filter(is_on).filter_map(|m| Some((m, self.panel(m.id())?))).collect();
+        let shown = self.with_panel().filter(|m| !self.kept(m.id()).hidden);
+        let mut all: Vec<_> = shown.filter_map(|m| Some((m, self.panel(m.id())?))).collect();
         all.retain(|(_, panel)| panel.side != Side::Window);
         all.sort_by_key(|(m, _)| first.iter().position(|id| *id == m.id()).unwrap_or(usize::MAX));
         all

@@ -14,6 +14,11 @@ pub fn bar_left(mac: bool, fullscreen: bool, usual: f32) -> f32 {
     if mac && !fullscreen { LIGHTS } else { usual }
 }
 
+/// How far right of a strip this wide the title bar begins: the buttons may be wider than that.
+pub fn beside_strip(mac: bool, fullscreen: bool, strip: f32) -> f32 {
+    (bar_left(mac, fullscreen, 0.) - strip).max(0.)
+}
+
 /// Whether a key pressed with Option makes text, as `@` with Q on a Turkish keyboard. Elsewhere Alt
 /// is told to the program. Space stays a chord: its text is a blank that no shell understands.
 pub fn option_types(mac: bool, key: &str) -> bool {

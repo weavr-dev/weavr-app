@@ -1,13 +1,16 @@
 //! What an agent runs in the background: one row for each piece, below the agent.
 use gpui::{Context, Div, ElementId, SharedString, Stateful, div, prelude::*};
+use weavr_app_model::settings::Strip;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::Background;
+use weavr_app_model::watch::Mark;
 use weavr_types::{Child, Kind};
 
 use super::agents::badge;
 use super::column::{below, tree_row};
-use super::parts::{cut, icon, small};
+use super::parts::{cut, icon, sign, small};
 use super::shell::Shell;
+use super::strip::{CORNER, Little, little_row};
 use super::style::{c, t, tf, theme, u};
 
 /// Where the title leaves less than this, a row does not say what its sub-agent does: a few letters
@@ -47,6 +50,7 @@ impl Shell {
         id: impl Into<ElementId>,
         work: Background,
         chosen: bool,
+        strip: Option<Strip>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let name = work.child.name.clone().map(SharedString::from);
@@ -60,16 +64,22 @@ impl Shell {
         let words = small(cx).flex_1().min_w_0().h(u(16.)).flex().flex_wrap().gap_x(u(6.)).overflow_hidden();
         let words = words.child(cut(name.clone()).max_w_full().text_color(c(theme(cx).text)));
         let words = words.children(doing.clone().map(|doing| cut(doing).flex_1().flex_basis(u(LEAST))));
-        tree_row(id, false, chosen, cx)
+        let (depth, picture) = (work.depth, draw_kind(&work, cx));
+        let row = tree_row(id, false, chosen, cx)
             .debug_selector(|| format!("work {name}"))
-            .aria_label(said)
+            .aria_label(said.clone())
             // It changes every few seconds. As its description it does not have the row said again.
             .when_some(doing, |d, doing| d.aria_description(doing))
             .h(u(22.))
-            // Its icon and its words stand where those of a helper with a terminal do.
-            .pl(below(work.depth + 1) + u(22.))
-            .child(draw_kind(&work, cx))
-            .child(words)
-            .on_click(cx.listener(move |this, _, window, cx| this.look_into(work.clone(), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.look_into(work.clone(), window, cx)));
+        if let Some(strip) = strip {
+            // It is there only while it goes on.
+            let state = || sign(Some(Mark::Background), CORNER, cx).into_any_element();
+            let (picture, state) = (state(), (strip == Strip::Names).then(state));
+            let (depth, back) = (depth + 1, c(theme(cx).base));
+            return little_row(row, strip, Little { picture, state, other: None, name, said, depth, waits: false, back }, cx);
+        }
+        // Its icon and its words stand where those of a helper with a terminal do.
+        row.pl(below(depth + 1) + u(22.)).child(picture).child(words)
     }
 }

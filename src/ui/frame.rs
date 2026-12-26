@@ -9,10 +9,10 @@ use gpui::{
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
 use weavr_app_model::live_code::LiveCode;
-use weavr_app_model::mac::{MAC, bar_left};
+use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
-use weavr_app_model::places::{LEAST_TAB, TAB};
+use weavr_app_model::places::{LEAST_TAB, TAB, strip_width};
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
@@ -25,6 +25,7 @@ use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
+use super::peek::Peeked;
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
@@ -64,16 +65,24 @@ impl Render for Shell {
         self.forget_lost_choice();
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
+        self.mind_peek(window, cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));
-        let over = (!beside && self.column_over).then(|| {
+        let peeks = self.peeks_at(&Peeked::Column);
+        // While the column lies there it covers its strip, which has nothing to show then.
+        let strip = self.strip(window).map(|strip| match peeks {
+            true => div().flex_none().w(u(strip_width(strip))).into_any_element(),
+            false => self.draw_strip(strip, window, cx).into_any_element(),
+        });
+        let over = (peeks || Self::narrow(window) && self.column_over).then(|| {
             let column = self.draw_column(window, cx);
             let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
                 this.column_over = false;
                 cx.notify();
             });
-            deferred(div().absolute().left_0().top_0().bottom_0().occlude().child(column).on_mouse_down_out(away))
+            let place = div().absolute().left_0().top_0().bottom_0().occlude().child(column);
+            deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) })
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
@@ -124,7 +133,9 @@ impl Render for Shell {
                     this.put_down(window, cx);
                 }),
             )
+            .child(self.follow_pointer(cx))
             .children(column)
+            .children(strip)
             .child(
                 div()
                     .flex_1()
@@ -184,8 +195,8 @@ impl Shell {
         let signs = guests.as_ref().map(|sign| sign.width).or(marker.as_ref().map(|marker| marker.width));
         let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
-        let narrow = !self.column_beside(window);
-        let show = narrow.then(|| {
+        let nothing = self.side_width(window) == 0.;
+        let show = nothing.then(|| {
             let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
                 .debug_selector(|| "show column".into())
                 .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
@@ -196,7 +207,7 @@ impl Shell {
                 .items_center()
                 .child(show)
         });
-        let weave = narrow.then(|| {
+        let weave = nothing.then(|| {
             let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
@@ -244,6 +255,7 @@ impl Shell {
                     .flex()
                     .items_stretch()
                     .overflow_hidden()
+                    .pl(u(self.beside_strip(window)))
                     .children(show)
                     .children(new)
                     .children(weave)
@@ -259,7 +271,7 @@ impl Shell {
     /// front unless a teammate is there; the weave and the words give way first.
     fn bar_parts(&self, signs: f32, window: &Window) -> Bar {
         let room = self.bar_room(window) - signs;
-        let beside = self.column_beside(window);
+        let beside = self.side_width(window) > 0.;
         let bars = if beside { 0. } else { ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor() };
         let tabs = room - bars * BAR;
         // Only for the sign of a teammate do they give way altogether.
@@ -269,8 +281,16 @@ impl Shell {
     /// What the title bar has for tabs, the weave and signs.
     fn bar_room(&self, window: &Window) -> f32 {
         let new = if self.open.is_some() { NEW } else { 0. };
-        let show = if self.column_beside(window) { 0. } else { SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT) };
+        let show = match self.side_width(window) {
+            0. => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
+            _ => self.beside_strip(window),
+        };
         self.main_width(window) - self.beside_controls() - DRAG - new - show
+    }
+
+    /// On a Mac the window's own buttons are wider than the strip.
+    fn beside_strip(&self, window: &Window) -> f32 {
+        self.strip(window).map_or(0., |strip| beside_strip(MAC, window.is_fullscreen(), strip_width(strip)))
     }
 
     /// Several tabs are several on the screen too.

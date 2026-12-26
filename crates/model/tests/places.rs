@@ -1,6 +1,7 @@
 //! Sizes a person chose, tabs that share a row, and things that are carried to another place.
 use weavr_app_model::keymap::Side;
 use weavr_app_model::places::*;
+use weavr_app_model::settings::Strip;
 
 #[test]
 fn what_is_let_go_lands_between_the_middles_around_it() {
@@ -123,6 +124,26 @@ fn the_column_keeps_its_width_and_leaves_room_for_the_terminals() {
     assert!(column_width(Some(480), 300., true) >= LEAST_COLUMN);
     // Over the terminals it takes nothing from them.
     assert_eq!(column_width(Some(400), 640., true), 400.);
+}
+
+#[test]
+fn a_small_column_leaves_more_to_the_terminals_than_an_open_one() {
+    let wide = [Strip::Icons, Strip::Names, Strip::Hidden].map(strip_width);
+    assert_eq!(wide, [46., 112., 0.]);
+    assert!(wide.iter().all(|wide| *wide < LEAST_COLUMN));
+}
+
+#[test]
+fn the_mods_leave_the_lists_what_they_need() {
+    assert_eq!((mods_rows(0, 600.), mods_height(0)), (0, 0.));
+    assert_eq!((mods_rows(3, 600.), mods_height(3)), (3, 119.));
+    assert_eq!(mods_rows(40, 900.), 5);
+    for high in 0..900 {
+        let rows = mods_rows(4, high as f32);
+        let left = high as f32 - mods_height(rows);
+        assert!(rows == 0 || left >= LEAST_TREE + LEAST_SHARES, "{rows} in {high}");
+    }
+    assert_eq!(mods_rows(4, 200.), 0);
 }
 
 #[test]

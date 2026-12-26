@@ -467,7 +467,7 @@ impl Shell {
         }
         if let Some(name) = running {
             let keys = Command::ToggleColumn.shortcut();
-            let seen = self.settings.column && !Self::narrow(window);
+            let seen = self.side_width(window) > 0.;
             let key = if seen || keys.is_empty() { "told.keeps_running" } else { "told.keeps_running_hidden" };
             self.say(tf(cx, key, &[("name", &name), ("keys", &keys)]), None, false, cx);
         }

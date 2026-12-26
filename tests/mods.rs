@@ -18,8 +18,10 @@ use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app::ui::stops::{Stops, go_to};
 use weavr_app_model::calls::Start;
+use weavr_app_model::keymap::Command;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::Source;
+use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
 use weavr_client::{PairState, RemoteShared, RemoteStatus, Request, WentOn};
@@ -2044,4 +2046,61 @@ fn each_one_of_the_gallery_works(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
     fake.run(cx);
     assert!(seen(cx, "Agent board") && seen(cx, "Control room"));
+}
+
+// ---- in the column and its strip (`arrange-1`) ----
+
+/// Two mods with a panel each and one without, in a window with a small column.
+fn three_mods<'a>(home: &Home, strip: Strip, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_with(Settings { column: false, strip, ..Settings::default() }, cx, |_| {});
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    for (id, side) in [("board", "right"), ("to-do", "left")] {
+        home.a_mod(id, json!({"panel": {"side": side, "size": 300}}), &format!(r#"weavr.view(() => ui.text("here is {id}"));"#));
+    }
+    home.a_mod("quiet", json!({}), "");
+    open(&shell, &home.0, cx);
+    for id in ["board", "to-do", "quiet"] {
+        turn_on(&shell, id, cx);
+    }
+    until(&mut fake, &shell, cx, "the panels", |cx| seen(cx, "here is board") && seen(cx, "here is to-do"));
+    (fake, shell, cx)
+}
+
+fn place(cx: &mut VisualTestContext, selector: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak())
+}
+
+fn press_on(cx: &mut VisualTestContext, selector: &str) {
+    let at = place(cx, selector).unwrap_or_else(|| panic!("no {selector}")).center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// AC-8, and AC-2 for this part.
+#[gpui::test]
+fn ac_8_a_panel_is_shown_and_hidden_from_the_strip(cx: &mut TestAppContext) {
+    for strip in [Strip::Icons, Strip::Names] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("strip-{strip:?}"));
+        let (mut fake, shell, cx) = three_mods(&home, strip, &mut cx);
+        assert!(place(cx, "mod quiet shown").is_none() && place(cx, "mod quiet hidden").is_none(), "it has no panel");
+        let wide = shell.update_in(cx, |s, window, _| s.panes_area(window).width);
+        press_on(cx, "mod board shown");
+        assert!(place(cx, "panel board").is_none() && place(cx, "panel to-do").is_some());
+        assert_eq!(shell.update_in(cx, |s, window, _| s.panes_area(window).width), wide + 300);
+        // Its row stays where it was, and brings the panel back.
+        press_on(cx, "mod board hidden");
+        fake.run(cx);
+        assert!(place(cx, "panel board").is_some());
+        // As high as in the open column.
+        let rows = |cx: &mut VisualTestContext| {
+            ["mods part", "mod board shown", "mod to-do shown"].map(|row| place(cx, row).map(|b| (b.top(), b.bottom())))
+        };
+        let before = rows(cx);
+        assert!(before.iter().all(Option::is_some));
+        shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
+        assert_eq!(rows(cx), before);
+    }
 }

@@ -1,6 +1,7 @@
 //! How wide and how high the parts of the window are, and where a thing that is carried lands.
 //! Lengths are as drawn, before the text size of Windows.
 use crate::keymap::Side;
+use crate::settings::Strip;
 
 /// No tab is wider or, while there is room, narrower.
 pub const TAB: f32 = 176.;
@@ -24,6 +25,24 @@ pub const LEAST_BESIDE: f32 = 80.;
 /// The heading of the team's part and one row.
 pub const LEAST_SHARES: f32 = 78.;
 pub const LEAST_TREE: f32 = 110.;
+
+/// The heading of the part with the mods, and each of its rows.
+pub const MODS_HEAD: f32 = 24.;
+pub const MODS_ROW: f32 = 28.;
+/// More than these are scrolled.
+const MOST_MODS: usize = 5;
+
+/// How many mods are seen at once in a column that has `room` for them and its lists. In a low
+/// window there are none: the terminals and what teammates share come first.
+pub fn mods_rows(count: usize, room: f32) -> usize {
+    let fit = ((room - LEAST_TREE - LEAST_SHARES - mods_height(1)) / MODS_ROW).floor() + 1.;
+    count.min(MOST_MODS).min(fit.max(0.) as usize)
+}
+
+/// Of their part, with the line above it and what is around the rows.
+pub fn mods_height(rows: usize) -> f32 {
+    if rows == 0 { 0. } else { 1. + 4. + MODS_HEAD + rows as f32 * MODS_ROW + 6. }
+}
 
 /// The width of each of `count` tabs: the same for all. When they are too many for `room`, the
 /// row is scrolled.
@@ -98,6 +117,15 @@ pub fn column_width(kept: Option<u16>, window: f32, over: bool) -> f32 {
     let rest = if over { LEAST_BESIDE } else { LEAST_MAIN };
     let most = (window - rest).clamp(LEAST_COLUMN, MOST_COLUMN);
     kept.map_or(usual, |kept| f32::from(kept).clamp(LEAST_COLUMN, most))
+}
+
+/// What the column takes from the window while it is small.
+pub fn strip_width(strip: Strip) -> f32 {
+    match strip {
+        Strip::Icons => 46.,
+        Strip::Names => 112.,
+        Strip::Hidden => 0.,
+    }
 }
 
 /// The height of the team's part, when it shares `room` with the list of terminals.
