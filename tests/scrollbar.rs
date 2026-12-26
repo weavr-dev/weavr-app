@@ -6,6 +6,7 @@ mod support;
 use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use support::*;
+use weavr_app::link::HISTORY;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::rail::LEAST_THUMB;
 use weavr_types::SessionId;
@@ -89,6 +90,8 @@ fn it_is_there_when_something_went_by_and_not_under_a_program_that_fills_the_scr
     // An editor has a screen of its own, without a history.
     print(&fake, 1, "\x1b[?1049h", cx);
     assert_eq!((thumb(1, &shell, cx), cx.debug_bounds("history")), (None, None));
+    print(&fake, 1, &lines(100), cx);
+    assert_eq!((thumb(1, &shell, cx), cx.debug_bounds("history")), (None, None), "nor when more goes by in it");
     print(&fake, 1, "\x1b[?1049l", cx);
     assert_eq!(thumb(1, &shell, cx), Some(there));
 }
@@ -239,6 +242,32 @@ fn what_comes_does_not_move_the_thumb_in_the_hand(cx: &mut TestAppContext) {
     let_go(cx, hand);
     assert!(thumb(1, &shell, cx).unwrap().size.height < there.size.height);
     assert_eq!(text(cx), seen);
+}
+
+/// After hours the history is full: it gets no longer, and its oldest lines fall off.
+#[gpui::test]
+fn a_full_history_does_not_move_the_thumb_in_the_hand_either(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = with_history(cx);
+    print(&fake, 1, &lines(HISTORY + 100), cx);
+    assert_eq!(up(1, &shell, cx).1, HISTORY);
+    let from = thumb(1, &shell, cx).expect("a thumb").center();
+    take(cx, from);
+    let hand = from - point(px(0.), px(150.));
+    go(cx, hand, true);
+    let there = (thumb(1, &shell, cx), up(1, &shell, cx).0);
+    let row = |cx: &mut VisualTestContext, n: usize| {
+        shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).screen().screen().rows(0, 80).nth(n).unwrap())
+    };
+    print(&fake, 1, &(0..400).map(|n| format!("line {n}\r\n")).collect::<String>(), cx);
+    go(cx, hand + point(px(5.), px(0.)), true);
+    assert_eq!((thumb(1, &shell, cx), up(1, &shell, cx)), (there.0, (there.1 + 400, HISTORY)));
+    assert_eq!(row(cx, 0), "one more line", "the text stays, too");
+    // One step of the pointer towards the end is as many lines of this text as before.
+    go(cx, hand + point(px(0.), px(1.)), true);
+    let step = there.1 + 400 - up(1, &shell, cx).0;
+    assert!((1..40).contains(&step), "{step}");
+    go(cx, hand, true);
+    assert_eq!(up(1, &shell, cx).0, there.1 + 400);
 }
 
 /// In the hand it would show a place where the view is not any more.
