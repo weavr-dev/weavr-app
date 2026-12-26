@@ -50,6 +50,16 @@ impl LiveCode {
         self.came = came.or(self.came.take());
     }
 
+    /// Whether its sharing may still stand, as far as this window knows.
+    pub fn stands(&self) -> bool {
+        self.came.as_ref().is_none_or(|one| !one.ended)
+    }
+
+    /// "api (@deniz)".
+    pub fn about(&self) -> String {
+        format!("{} ({})", self.terminal, self.login)
+    }
+
     /// How long it still works; `None` when it does not.
     pub fn left(&self) -> Option<Duration> {
         let waits = |one: &RemoteShared| matches!(one.code, PairState::Waiting { .. });

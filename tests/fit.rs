@@ -638,7 +638,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     for may in [May::Watch, May::Type] {
         shell.update(cx, |s, cx| {
             if let Some(Overlay::Share(form)) = &mut s.overlay {
-                *form = Form::new(form.places.clone(), true);
+                *form = Form::new(form.places.clone(), May::LIVE.to_vec());
             }
             s.settle_share();
             if let Some(Overlay::Share(form)) = &mut s.overlay {

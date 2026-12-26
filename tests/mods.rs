@@ -19,6 +19,7 @@ use weavr_app::ui::stops::{Stops, go_to};
 use weavr_app_model::mods::Source;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
+use weavr_client::{PairState, RemoteShared, RemoteStatus, Request};
 
 /// A folder of Weavr's own that goes when the test ends.
 struct Home(PathBuf);
@@ -640,6 +641,44 @@ fn an_entry_has_a_page_with_one_button(cx: &mut TestAppContext) {
     assert!(seen(cx, "Newer version") && click_on(cx, "choice Installed") && click_seen(cx, "Newer version"));
     assert!(click_seen(cx, "Update") && seen(cx, "Installed") && kept(&shell, cx).on);
     assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "2;");
+}
+
+/// `remote-2` R-8: on a page where Escape goes back first, the key ends a sharing whose code nobody
+/// has used, and the page stays.
+#[gpui::test]
+fn the_key_that_cuts_everybody_off_works_on_the_page_of_an_entry(cx: &mut TestAppContext) {
+    let home = Home::new("cut");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let waits = RemoteShared {
+        grant_id: "grt_1".into(),
+        login: "deniz".into(),
+        session_id: id(1),
+        alias: "api".into(),
+        types: false,
+        since_ms: 0,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        code: PairState::Waiting { expires_in_secs: 290 },
+        used_at_ms: None,
+        visits: 0,
+        here: false,
+        last_here_ms: None,
+        typed: false,
+        on_sign: false,
+        ended: false,
+    };
+    fake.look.remote = Some(RemoteStatus { shared: vec![waits], ..RemoteStatus::default() });
+    fake.show(cx);
+    open(&shell, &home.0, cx);
+    let entry = listed("mod", "elif/notes", "notes", 'a', json!({}));
+    browse(&shell, &home, &[entry], cx);
+    assert!(click_on(cx, &card("elif/notes", 'a')) && seen(cx, "In the words of elif:"));
+    fake.asked.clear();
+    press(cx, "ctrl-shift-k");
+    fake.run(cx);
+    let ends = |r: &Request| matches!(r, Request::Revoke { grant_id, capability: None } if grant_id == "grt_1");
+    assert_eq!(fake.asked.iter().filter(|r| ends(r)).count(), 1, "{:?}", fake.asked);
+    assert!(seen(cx, "In the words of elif:"), "the page stays");
 }
 
 /// I-2, I-3 (AC-6, AC-12).

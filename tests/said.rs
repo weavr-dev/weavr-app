@@ -88,7 +88,7 @@ fn ac_4_a_live_sharing_is_said(cx: &mut TestAppContext) {
     fake.run(cx);
     shell.update(cx, |s, _| {
         let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
-        *form = Form::new(form.places.clone(), true);
+        *form = Form::new(form.places.clone(), May::LIVE.to_vec());
         form.settle(Some("team_1"), &["deniz".into()]);
         form.choose_may(May::Type);
     });

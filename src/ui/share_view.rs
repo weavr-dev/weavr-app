@@ -46,8 +46,7 @@ impl Shell {
     fn open_share_of(&mut self, mut places: Vec<What>, window: &mut Window, cx: &mut Context<Self>) {
         places.push(What::Computer);
         self.read.take();
-        // Nothing but the build opens the two live choices, and no release does (`remote-2` D-2).
-        self.open_overlay(Overlay::Share(Form::new(places, Capability::View.is_open())), window, cx);
+        self.open_overlay(Overlay::Share(Form::new(places, May::open())), window, cx);
         self.settle_share();
         self.load_team(window, cx);
     }
@@ -233,21 +232,33 @@ impl Shell {
     }
 
     /// Put into the part with `words`, it notes how much of that part is seen.
-    fn note_what_is_read(&self, words: SharedString) -> Canvas<()> {
-        let read = self.read.clone();
-        let note = move |part: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
-            // Also when nothing of it is seen: other words are read from their beginning.
-            let seen = window.content_mask().bounds.intersect(&part);
+    fn note_what_is_read(&self, words: SharedString) -> Canvas<Bounds<Pixels>> {
+        let (read, covers, menu) = (self.read.clone(), self.covers.clone(), self.visits_place());
+        let seen = |part: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| window.content_mask().bounds.intersect(&part);
+        // While it is painted: by then all that lies over this window is laid out, too.
+        let note = move |part: Bounds<Pixels>, seen: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
             let from_top = |y: Pixels| f32::from(y - part.top());
+            let covers = covers.borrow();
+            let covers = covers.iter().copied().chain(menu.as_ref().map(|menu| menu.bounds()));
+            let covers = covers.filter(|cover| cover.intersects(&seen));
+            let covers: Vec<_> = covers.map(|cover| (from_top(cover.top()), from_top(cover.bottom()))).collect();
             let mut read = read.borrow_mut();
             let before = read.whole(&words);
-            read.saw(&words, f32::from(part.size.height), (from_top(seen.top()), from_top(seen.bottom())));
+            // Also when nothing of it is seen: other words are read from their beginning.
+            let part_seen = (from_top(seen.top()), from_top(seen.bottom()));
+            read.saw(&words, f32::from(part.size.height), part_seen, &covers);
             if read.whole(&words) != before {
                 // What asks to read on goes.
                 draw_again(window, cx);
             }
         };
-        canvas(note, |_, _, _, _| {}).absolute().inset_0()
+        canvas(seen, note).absolute().inset_0()
+    }
+
+    /// Put into something that can lie over those words, it notes where that is.
+    pub fn note_cover(&self) -> Canvas<()> {
+        let covers = self.covers.clone();
+        canvas(move |part, _, _| covers.borrow_mut().push(part), |_, _, _, _| {}).absolute().inset_0()
     }
 
     /// What they will be able to do, what not, and until when: read before anything is saved. With

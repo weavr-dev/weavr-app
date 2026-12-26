@@ -296,6 +296,25 @@ fn ac_6_the_key_ends_all_that_the_sign_tells_of(cx: &mut TestAppContext) {
     assert_eq!(text, "-2", "what was being written stays");
 }
 
+/// AC-5, R-8: also a sharing whose code nobody has used, whose note was closed, or whose teammate is
+/// away and could come back without a code. What is over is not ended again.
+#[gpui::test]
+fn ac_5_the_key_ends_every_sharing_that_stands(cx: &mut TestAppContext) {
+    let of = |grant: &str, one: RemoteShared| RemoteShared { grant_id: grant.into(), ..one };
+    let away = RemoteShared { on_sign: false, ..was_there(false) };
+    let over = RemoteShared { ended: true, ..was_there(false) };
+    let shared = vec![was_there(false), of("grt_2", just_begun(false)), of("grt_3", away), of("grt_4", over)];
+    let (mut fake, shell, cx) = at_work_told(known(vec![shared[1].clone()]), cx);
+    let offered = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.possible(Command::CutBrowsers));
+    assert!(offered(cx), "though nobody is there");
+    read_it();
+    press_on(cx, "begun");
+    assert!(!sees(cx, "begun"));
+    told(&mut fake, RemoteStatus { watching: vec![deniz(false)], ..known(shared) }, cx);
+    press(cx, "ctrl-shift-k");
+    assert_eq!(ended(&mut fake, cx), (["grt_1", "grt_2", "grt_3"].map(String::from).to_vec(), false));
+}
+
 #[gpui::test]
 fn the_key_says_when_nobody_is_connected(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work_told(RemoteStatus::default(), cx);
@@ -309,7 +328,7 @@ fn the_key_says_when_nobody_is_connected(cx: &mut TestAppContext) {
     fake.asked.clear();
     press(cx, "ctrl-shift-k");
     assert_eq!(ended(&mut fake, cx), (vec![], false));
-    assert!(sees(cx, "words No browser is connected now. Remote access is in the settings."));
+    assert!(sees(cx, "words No browser is connected, and no terminal is shared live. Remote access is in the settings."));
 }
 
 /// AC-14: the window looks once a second, and a visit can be shorter.

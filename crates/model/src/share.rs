@@ -50,8 +50,21 @@ pub enum May {
 }
 
 impl May {
+    /// The ways to share a terminal live.
+    pub const LIVE: [May; 2] = [May::Watch, May::Type];
+
+    /// Those that this build opens (`remote-2` D-2). Nothing but its copy of the core says so.
+    pub fn open() -> Vec<May> {
+        let open = |may: &May| match may {
+            May::See | May::Ask => true,
+            May::Watch => Capability::View.is_open(),
+            May::Type => Capability::Control.is_open(),
+        };
+        Self::LIVE.into_iter().filter(open).collect()
+    }
+
     pub fn is_live(self) -> bool {
-        matches!(self, May::Watch | May::Type)
+        Self::LIVE.contains(&self)
     }
 
     /// Its text in the catalog, in a few words.
@@ -70,8 +83,8 @@ pub struct Form {
     /// The narrowest first.
     pub places: Vec<What>,
     place: usize,
-    /// Whether a terminal can be shared live at all.
-    live: bool,
+    /// The ways in which a terminal can be shared live, if any.
+    live: Vec<May>,
     /// With whom, exactly as it is shown.
     who: Option<Who>,
     /// Who was chosen is not there any more, and nobody took their place.
@@ -93,8 +106,8 @@ pub struct Form {
 }
 
 impl Form {
-    /// `live`: whether this build can share a terminal live, which no release can (`remote-2` D-2).
-    pub fn new(places: Vec<What>, live: bool) -> Form {
+    /// `live`: what [`May::open`] says, except in tests.
+    pub fn new(places: Vec<What>, live: Vec<May>) -> Form {
         let (who, team, gone) = (None, None, false);
         let (place, length, live_length, moved) = (0, 0, 0, 0);
         let (may, approval, busy, unread) = (May::Ask, 1, false, false);
@@ -129,21 +142,18 @@ impl Form {
         self.may
     }
 
-    /// One terminal for one person, in a build that can (`remote-2` R-1).
-    fn offers_live(&self) -> bool {
-        self.live && matches!((self.what(), &self.who), (Some(What::Terminal { .. }), Some(Who::One(_))))
-    }
-
     /// Live does not go along to something or somebody else: what is left is the least.
     fn fall_back(&mut self) {
-        if self.may.is_live() && !self.offers_live() {
+        if !self.choices().contains(&self.may) {
             self.may = May::See;
         }
     }
 
-    /// What can be chosen for them.
-    pub fn choices(&self) -> &'static [May] {
-        if self.offers_live() { &[May::Ask, May::See, May::Watch, May::Type] } else { &[May::Ask, May::See] }
+    /// What can be chosen for them. Live is one terminal for one person (`remote-2` R-1).
+    pub fn choices(&self) -> Vec<May> {
+        let one = matches!((self.what(), &self.who), (Some(What::Terminal { .. }), Some(Who::One(_))));
+        let live = self.live.iter().filter(|_| one).copied();
+        [May::Ask, May::See].into_iter().chain(live).collect()
     }
 
     /// The length with this number among those that are offered.
@@ -251,14 +261,18 @@ pub struct Read {
 }
 
 impl Read {
-    /// `words` are drawn `high`, and the part `from`..`to` of that is seen.
-    pub fn saw(&mut self, words: &str, high: f32, (from, to): (f32, f32)) {
+    /// `words` are drawn `high`, and the part `from`..`to` of that is on the screen, except where
+    /// one of `covers` lies over it.
+    pub fn saw(&mut self, words: &str, high: f32, (from, to): (f32, f32), covers: &[(f32, f32)]) {
         if self.words != words || self.high != high {
             *self = Read { words: words.to_owned(), high, upto: 0. };
         }
         // Lengths on a screen are not whole numbers.
         if from <= self.upto + 0.5 {
-            self.upto = self.upto.max(to);
+            // Free up to the first cover that ends below what was read before.
+            let below = covers.iter().filter(|(_, end)| *end > self.upto + 0.5);
+            let free = below.map(|(begin, _)| *begin).fold(to, f32::min);
+            self.upto = self.upto.max(free);
         }
     }
 
