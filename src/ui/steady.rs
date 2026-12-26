@@ -83,8 +83,8 @@ impl Shell {
         if let Some(question) = self.waiting_question().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("card", format!("{question:?}"));
         }
-        if let Some(line) = self.asked_line().filter(|_| self.over_the_terminals().is_none()) {
-            now.insert("line", format!("{} {} {}", line.of, line.terminal, line.line));
+        if let Some(line) = self.is_asked_about().filter(|_| self.over_the_terminals().is_none()) {
+            now.insert("line", line);
         }
         // Which message a button is about, where its line would go, and what stands above it.
         let panel = match &self.overlay {

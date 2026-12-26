@@ -261,6 +261,18 @@ impl Fake {
                 Some(work) => Response::Work { work: work.clone() },
                 None => Response::NotFound,
             },
+            Request::RemoteStatus {} => match &self.look.remote {
+                Some(status) => Response::Remote(Box::new(status.clone())),
+                None => Response::Error { code: "invalid_request".into() },
+            },
+            Request::Questions => match &self.look.questions {
+                Some(questions) => Response::Questions { questions: questions.clone() },
+                None => Response::Error { code: "invalid_request".into() },
+            },
+            Request::Stages => match &self.look.agents {
+                Some(stages) => Response::Stages { stages: stages.clone() },
+                None => Response::Error { code: "invalid_request".into() },
+            },
             Request::StopDaemon if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StopDaemon => Response::Stopped,
             Request::Logout => Response::LoggedOut { relay: None },

@@ -789,8 +789,12 @@ impl Shell {
                 .track_scroll(&cx.global::<Stops>().scroll)
         }));
         out = out.children(line.map(|line| {
-            let words = self.asked_line().map(|line| line.line.clone()).unwrap_or_default();
-            telling(over(line, cx), words).max_w(u(Self::width(window) - 24.))
+            let words = self.words_of_line(cx).unwrap_or_default();
+            telling(over(line, cx), words)
+                .max_h(u(room))
+                .max_w(u(Self::width(window) - 24.))
+                .overflow_y_scroll()
+                .track_scroll(&cx.global::<Stops>().scroll)
         }));
         out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
         // Over a window in the middle it stands at the other side: the buttons there are at the right.

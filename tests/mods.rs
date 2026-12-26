@@ -199,6 +199,7 @@ fn a_line_for_an_agent_is_seen_first_and_waits_until_it_is_free(cx: &mut TestApp
     let home = Home::new("line");
     let (mut fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1500.), px(900.)));
+    well(&mut fake, 1, cx);
     fake.stage(&[(1, "working")]);
     fake.show(cx);
     let wants = json!({"panel": {"side": "right"}, "permissions": {"terminals": true, "send": true}});
@@ -228,15 +229,15 @@ fn a_line_for_an_agent_is_seen_first_and_waits_until_it_is_free(cx: &mut TestApp
     until(&mut fake, &shell, cx, "that it was sent", |cx| seen(cx, "said yes"));
 }
 
-const LINE: &str = "look at the tests now\r";
-
-/// A mod that may write without asking, and an agent only in the terminal `n`.
+/// A mod that may write without asking, and an agent only in the terminal `n`, which is free and
+/// which nobody else sees.
 fn teller<'a>(home: &Home, n: u8, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1500.), px(900.)));
-    fake.stage(&[(n, "idle")]);
-    fake.show(cx);
-    home.a_mod("teller", json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}}), SENDER);
+    well(&mut fake, n, cx);
+    // At the left: what the window says about a sharing stands at the right.
+    let wants = json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}});
+    home.a_mod("teller", wants, SENDER);
     open(&shell, &home.0, cx);
     turn_on(&shell, "teller", cx);
     until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "said nothing"));
@@ -245,10 +246,22 @@ fn teller<'a>(home: &Home, n: u8, cx: &'a mut TestAppContext) -> (Fake, Entity<S
     (fake, shell, cx)
 }
 
-/// Presses in the mod and waits until the app has its line.
+fn well(fake: &mut Fake, n: u8, cx: &mut VisualTestContext) {
+    fake.stage(&[(n, "idle")]);
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.show(cx);
+}
+
+/// Presses in the mod, and waits until its line went, waits, is shown or was refused.
 fn tell(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let calls = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.lines_so_far());
+    let before = calls(cx);
     assert!(click(cx, "Tell"));
-    until(fake, shell, cx, "the line", |cx| shell.read_with(cx, |s, _| !s.mods.lines.is_empty()) || seen(cx, "said yes"));
+    until(fake, shell, cx, "the call", |cx| calls(cx) > before);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fake.run(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fake.run(cx);
 }
 
 /// Time goes by, and the service has nothing new to say.
@@ -259,6 +272,35 @@ fn a_moment(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) 
         shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
     }
 }
+
+fn is_asked(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds("button Not now").is_some()
+}
+
+fn shared_with(login: &str) -> RemoteStatus {
+    let one = RemoteShared {
+        grant_id: "grt_1".into(),
+        login: login.into(),
+        session_id: id(1),
+        alias: "api".into(),
+        types: false,
+        since_ms: 1,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        code: PairState::None,
+        used_at_ms: None,
+        visits: 0,
+        // Nobody has come yet.
+        here: false,
+        last_here_ms: None,
+        typed: false,
+        on_sign: false,
+        ended: false,
+    };
+    RemoteStatus { shared: vec![one], ..RemoteStatus::default() }
+}
+
+const LINE: &str = "look at the tests now\r";
 
 #[gpui::test]
 fn a_line_reaches_an_agent_that_no_pane_shows(cx: &mut TestAppContext) {
@@ -288,6 +330,7 @@ fn a_line_whose_terminal_cannot_be_reached_waits_and_nobody_says_that_it_went(cx
         assert!(!seen(cx, "said yes"));
     }
     assert_eq!(fake.typed(3), "");
+    assert!(!home.0.join("mods-did.json").exists(), "it is not noted either");
     fake.no_views = false;
     a_moment(&mut fake, &shell, cx);
     a_moment(&mut fake, &shell, cx);
@@ -299,7 +342,7 @@ fn a_line_whose_terminal_cannot_be_reached_waits_and_nobody_says_that_it_went(cx
 /// The pane is there, but its view was cut off: what is typed in it goes nowhere.
 #[gpui::test]
 fn a_line_does_not_go_into_a_view_that_was_cut_off(cx: &mut TestAppContext) {
-    let home = Home::new("cut");
+    let home = Home::new("ended");
     let (mut fake, shell, cx) = teller(&home, 1, cx);
     end(&fake, 1, End::CutOff);
     fake.run(cx);
@@ -315,10 +358,273 @@ fn a_message_for_an_agent_waits_on_while_a_mod_is_written(cx: &mut TestAppContex
     let (mut fake, shell, cx) = teller(&home, 1, cx);
     fake.stage(&[(1, "working")]);
     fake.show(cx);
-    shell.update(cx, |s, _| s.mods.give("msg_0", &id(1), "My teammate elif wrote this.".into()));
+    shell.update(cx, |s, cx| s.put_message("msg_0", &id(1), "My teammate elif wrote this.".into(), cx));
     home.a_mod("teller", json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}}), "// new\n");
     shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
     assert!(shell.read_with(cx, |s, _| s.waits_for_agent("msg_0")));
+}
+
+#[gpui::test]
+fn a_line_goes_unseen_and_its_owner_reads_what_was_done(cx: &mut TestAppContext) {
+    let home = Home::new("unseen");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    tell(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), LINE);
+    until(&mut fake, &shell, cx, "the answer", |cx| seen(cx, "said yes"));
+    // The notice says who and where, and not what (WR-UI-09).
+    let notices = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.messages.iter().map(|m| (m.text.to_string(), m.about.clone())).collect::<Vec<_>>())
+    };
+    assert_eq!(notices(cx), [("The teller wrote to the agent in api.".to_owned(), Some(id(1)))]);
+    // Another one within a minute makes it no second notice.
+    cx.executor().advance_clock(Duration::from_secs(5));
+    tell(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), LINE);
+    assert_eq!(notices(cx), [("The teller wrote 2 lines to agents, the last one in api.".to_owned(), Some(id(1)))]);
+    // It is kept here, in a file of its own.
+    assert!(std::fs::read_to_string(home.0.join("mods-did.json")).unwrap().contains("look at the tests now"));
+    let press_in_list = |shell: &Entity<Shell>, id: &'static str, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_overlay(Overlay::Settings(Page::Mods), window, cx));
+        shell.update(cx, |s, cx| s.choose_mod(Some("teller"), cx));
+        cx.run_until_parked();
+        assert!(seen(cx, "look at the tests now"));
+        cx.update(|window, cx| go_to(SharedString::from(id).into(), window, cx));
+        cx.run_until_parked();
+        press(cx, "enter");
+        cx.run_until_parked();
+    };
+    // A press leads to the terminal.
+    shell.update_in(cx, |s, window, cx| s.choose(&id(2), window, cx));
+    press_in_list(&shell, "deed 0", cx);
+    assert_eq!(shell.read_with(cx, |s, _| (s.current(), s.overlay.is_none())), (Some(id(1)), true));
+    press_in_list(&shell, "clear deeds", cx);
+    assert!(!seen(cx, "look at the tests now") && shell.read_with(cx, |s, _| s.overlay.is_some()));
+    assert!(!std::fs::read_to_string(home.0.join("mods-did.json")).unwrap().contains("look at the tests"));
+}
+
+/// Each row of 3.3: what is true or cannot be told, what comes of it, and whether that is known
+/// before the mod calls or only at the last moment.
+#[gpui::test]
+fn what_stands_in_the_way_of_a_line_holds_it_back_also_at_the_last_moment(cx: &mut TestAppContext) {
+    let home = Home::new("rows");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    type Change = fn(&mut Fake);
+    let asks: [(&str, Change, &str); 2] = [
+        ("shared live", |fake| fake.look.remote = Some(shared_with("elif")), "elif can see this terminal live"),
+        (
+            "sharing not told",
+            |fake| fake.look.remote = None,
+            "Weavr cannot tell now whether a teammate can see this terminal live",
+        ),
+    ];
+    let waits: [(&str, Change); 7] = [
+        ("being answered", |fake| fake.question(|q| q["status"] = json!("running"))),
+        ("accepted, and waits", |fake| {
+            fake.question(|q| (q["status"], q["queued"], q["waits_for"]) = (json!("running"), json!(true), json!("busy")));
+        }),
+        ("a state of a question from a later service", |fake| fake.question(|q| q["status"] = json!("resting"))),
+        ("questions not told", |fake| fake.look.questions = None),
+        ("waits for its owner", |fake| fake.stage(&[(1, "waiting")])),
+        ("works", |fake| fake.stage(&[(1, "working")])),
+        ("the screen does not tell", |fake| fake.look.agents.iter_mut().flatten().for_each(|a| a.stage = None)),
+    ];
+    for before in [true, false] {
+        for (what, change, words) in asks {
+            change(&mut fake);
+            if before {
+                fake.show(cx);
+            }
+            tell(&mut fake, &shell, cx);
+            assert_eq!(fake.typed(1), "", "{what}, before: {before}");
+            assert!(is_asked(cx), "{what}, before: {before}");
+            fake.show(cx);
+            assert!(cx.debug_bounds("line seen by").is_some(), "{what}");
+            let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+            assert!(said.contains(words) && said.contains("look at the tests now"), "{said}");
+            assert!(click_seen(cx, "Not now"));
+            well(&mut fake, 1, cx);
+            cx.executor().advance_clock(Duration::from_secs(5));
+        }
+        for (what, change) in waits {
+            change(&mut fake);
+            if before {
+                fake.show(cx);
+            }
+            tell(&mut fake, &shell, cx);
+            assert_eq!(fake.typed(1), "", "{what}, before: {before}");
+            assert!(!is_asked(cx), "{what}, before: {before}");
+            // It goes as soon as that is over.
+            well(&mut fake, 1, cx);
+            cx.executor().advance_clock(Duration::from_secs(2));
+            fake.run(cx);
+            cx.executor().advance_clock(Duration::from_secs(2));
+            assert_eq!(fake.typed(1), LINE, "{what}, before: {before}");
+            cx.executor().advance_clock(Duration::from_secs(5));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_question_that_is_over_or_of_another_terminal_holds_nothing_back(cx: &mut TestAppContext) {
+    let home = Home::new("answered");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    let others: [fn(&mut serde_json::Value); 3] = [
+        |q| q["status"] = json!("answered"),
+        // Its owner has not accepted it.
+        |q| q["status"] = json!("delivered"),
+        |q| (q["status"], q["session_id"]) = (json!("running"), json!(id(3))),
+    ];
+    for change in others {
+        fake.question(change);
+        tell(&mut fake, &shell, cx);
+        assert_eq!(fake.typed(1), LINE);
+        cx.executor().advance_clock(Duration::from_secs(5));
+    }
+}
+
+#[gpui::test]
+fn a_line_waits_for_its_owner_who_types_also_while_the_service_is_quiet(cx: &mut TestAppContext) {
+    let home = Home::new("typist");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    shell.update_in(cx, |s, window, cx| s.focus_terminal(window, cx));
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+    tell(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), "");
+    // Nothing new comes from the service: the time alone lets it go.
+    for _ in 0..25 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        fake.run(cx);
+    }
+    assert_eq!(fake.typed(1), LINE);
+    // Typed while the service is asked for the last time.
+    cx.executor().advance_clock(Duration::from_secs(5));
+    let before = shell.read_with(cx, |s, _| s.mods.lines_so_far());
+    assert!(click(cx, "Tell"));
+    let begun = Instant::now();
+    while shell.read_with(cx, |s, _| s.mods.lines_so_far()) == before && begun.elapsed() < Duration::from_secs(10) {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let held = fake.hold(|r| matches!(r, Request::RemoteStatus {}), cx);
+    assert_eq!(held.len(), 1);
+    shell.update_in(cx, |s, window, cx| s.focus_terminal(window, cx));
+    cx.simulate_input("cd");
+    held.into_iter().for_each(|one| one.go_on(&mut fake, cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "cd");
+}
+
+#[gpui::test]
+fn a_yes_is_asked_for_again_when_somebody_else_can_see_the_terminal(cx: &mut TestAppContext) {
+    let home = Home::new("again");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    fake.look.remote = Some(shared_with("elif"));
+    fake.show(cx);
+    tell(&mut fake, &shell, cx);
+    // At the last moment it is deniz too.
+    let mut both = shared_with("elif");
+    both.shared.extend(shared_with("deniz").shared);
+    fake.look.remote = Some(both);
+    assert!(click_seen(cx, "Send"));
+    fake.run(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(fake.typed(1), "");
+    fake.show(cx);
+    let said = shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap());
+    assert!(said.contains("elif, deniz can see this terminal live"), "{said}");
+    assert!(click_seen(cx, "Send"));
+    fake.run(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(fake.typed(1), LINE);
+    // It was seen first, so no notice tells of it; the list does.
+    assert!(shell.read_with(cx, |s, _| s.messages.is_empty()));
+    assert!(std::fs::read_to_string(home.0.join("mods-did.json")).unwrap().contains("\"seen\":true"));
+}
+
+#[gpui::test]
+fn only_twenty_lines_an_hour_go_unseen_whatever_is_started_again(cx: &mut TestAppContext) {
+    let home = Home::new("twenty");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    for n in 0..20 {
+        tell(&mut fake, &shell, cx);
+        assert_eq!(fake.typed(1), LINE, "{n}");
+        cx.executor().advance_clock(Duration::from_secs(5));
+    }
+    let told = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.messages.iter().filter(|m| m.text.contains("more than 20 lines")).count())
+    };
+    let enough = |fake: &mut Fake, says: usize, cx: &mut VisualTestContext| {
+        tell(fake, &shell, cx);
+        assert_eq!(told(cx), says);
+        assert_eq!(fake.typed(1), "");
+        until(fake, &shell, cx, "the refusal", |cx| seen(cx, "said no more than 20 lines an hour go without being seen first"));
+        cx.executor().advance_clock(Duration::from_secs(5));
+    };
+    enough(&mut fake, 1, cx);
+    // The mod, and what the app has read, begin anew. It says so once an hour.
+    shell.update(cx, |s, cx| s.restart_mod("teller", cx));
+    until(&mut fake, &shell, cx, "the next start", |cx| seen(cx, "said nothing"));
+    enough(&mut fake, 0, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods(&home.0, window, cx);
+        s.restart_mod("teller", cx);
+    });
+    until(&mut fake, &shell, cx, "the next app", |cx| seen(cx, "said nothing"));
+    enough(&mut fake, 0, cx);
+    // Removed, and installed again.
+    let wants = json!({"panel": {"side": "right"}, "permissions": {"terminals": true, "send": true}});
+    shell.update_in(cx, |s, window, cx| s.remove_mod("teller", window, cx));
+    assert!(!std::fs::read_to_string(home.0.join("mods-did.json")).unwrap().contains("look at the tests"));
+    home.a_mod("teller", wants, SENDER);
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    turn_on(&shell, "teller", cx);
+    until(&mut fake, &shell, cx, "the new one", |cx| seen(cx, "said nothing"));
+    shell.update(cx, |s, cx| s.change_kept("teller", cx, |kept| kept.unasked = true));
+    enough(&mut fake, 0, cx);
+    // What its owner sees first is not held back by that.
+    shell.update(cx, |s, cx| s.change_kept("teller", cx, |kept| kept.unasked = false));
+    tell(&mut fake, &shell, cx);
+    assert!(is_asked(cx) && click_seen(cx, "Send"));
+    fake.run(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(fake.typed(1), LINE);
+}
+
+#[gpui::test]
+fn one_switch_lets_every_mod_ask_again_also_for_what_waits(cx: &mut TestAppContext) {
+    let home = Home::new("switch");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    fake.stage(&[(1, "working")]);
+    fake.show(cx);
+    tell(&mut fake, &shell, cx);
+    assert!(!is_asked(cx));
+    shell.update_in(cx, |s, window, cx| s.open_overlay(Overlay::Settings(Page::Mods), window, cx));
+    assert!(click_on(cx, "switch Mods may act without asking"));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    assert!(is_asked(cx));
+    well(&mut fake, 1, cx);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "");
+    assert!(click_seen(cx, "Not now"));
+    // It is written down, and what was allowed for the mod itself stays for later.
+    let written = std::fs::read_to_string(home.0.join("mods.json")).unwrap();
+    let written: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!((&written["always_ask"], &written["mods"]["teller"]["unasked"]), (&json!(true), &json!(true)));
+}
+
+#[gpui::test]
+fn a_line_that_cannot_be_noted_is_shown_first(cx: &mut TestAppContext) {
+    let home = Home::new("unwritten");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    // Nobody can write a file where a folder is.
+    std::fs::create_dir_all(home.0.join("mods-did.json/x")).unwrap();
+    tell(&mut fake, &shell, cx);
+    assert!(is_asked(cx));
+    assert_eq!(fake.typed(1), "");
 }
 
 #[gpui::test]

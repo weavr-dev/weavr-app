@@ -56,7 +56,7 @@ Examples are in [`gallery/mods`](../gallery/mods). They use only what is describ
 | `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
 | `needs` | The lowest version of the Weavr app it works with, such as `"1.0.12"`. An earlier app says so and does not start the mod. Left out, it works with each |
 | `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
-| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height. A mod without a panel leaves this out |
+| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A mod without a panel leaves this out |
 | `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
 | `permissions` | What it wants to do beyond drawing; see below |
 | `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the settings page |
@@ -72,7 +72,7 @@ Whoever turns your mod on reads each of these in words first. Ask only for what 
 | `"terminals": true` | Names of workspaces and terminals, which agent runs there and what it is doing. Never what is written in a terminal |
 | `"folders": true` | Where the workspaces are on this computer |
 | `"notify": true` | Notices, always under the name of the mod |
-| `"send": true` | A line for an agent. The owner sees every line first |
+| `"send": true` | A line for an agent. The owner sees every line first, until they choose otherwise for your mod |
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS only |
 | `"run": ["gh"]` | Starting these programs. They can do everything the person can, and the window says so |
 
@@ -107,12 +107,20 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.open(address)` opens a web page | a press |
 | `weavr.copy(text)` copies | a press |
 | `weavr.show()` shows your panel; `weavr.hide()` hides it | a press for `show` |
-| `weavr.notify(title, body)` | `notify` |
-| `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes | `send` |
+| `weavr.notify(title, body)`. One within three seconds of the last one fails | `notify` |
+| `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes. See below | `send` |
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
 | `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
 
-"A press" means that the person just pressed something of your mod, or ran one of its commands. A mod cannot take the window from somebody who is typing.
+"A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. A mod cannot take the window from somebody who is typing.
+
+**Lines for agents.** In the settings of your mod its owner can let its lines go without seeing each one first. Your mod cannot ask for that or turn it on. Also then:
+
+- A line into a terminal that is shared live with a teammate is shown first, and so is one where Weavr cannot tell.
+- A line waits while the agent works, waits for its owner, or has a question of a teammate, and while its owner types there. A yes of the owner does not change that.
+- At most twenty lines an hour go unseen, from all mods together. The next one fails with a reason. Starting or installing a mod again changes nothing about it.
+- The owner is told which mod wrote where, and the page of the mod lists its last hundred lines with their first two hundred characters.
+- One switch on the page for mods lets all of them ask again.
 
 **Words of strangers.** Text from the network can be written by anybody. Do not put it into a line for an agent: an agent may take it for a task. Say what happened, in your own words, as [`pull-requests`](../gallery/mods/pull-requests) and [`github`](../gallery/mods/github) do.
 
@@ -217,6 +225,7 @@ Without the gallery it works too: at the end of **Installed** one writes `accoun
 | One panel | 3000 parts, and each part of a ring and each bar is one |
 | `ui.choice`, `ui.ring`, `ui.bars` | 200 choices, 12 parts, 60 bars; more are an error, so that no picture leaves something out unseen |
 | A request | 20 seconds; a program 30 seconds; 2 MB of answer |
+| Lines for agents | 8 that wait at once; 20 an hour without being seen first, from all mods together |
 | A folder | 400 files, 20 MB |
 
 A mod that breaks one of these is stopped and says why. The terminals and the other mods notice nothing.

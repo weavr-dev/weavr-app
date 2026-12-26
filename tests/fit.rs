@@ -33,6 +33,7 @@ use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
+use weavr_app_model::unseen::Deed;
 use weavr_client::{
     PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, UpdateView,
     WentOn,
@@ -937,6 +938,14 @@ fn mods_and_their_windows_have_the_room_they_need() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
+/// Something a mod did, with words that do not break by themselves.
+fn did(of: &str, n: i64) -> Deed {
+    let text =
+        "Run the tests of the orders service and read target/reports/orders-service/integration/2026-12-26T10-15-00/summary.txt";
+    let (terminal, name) = (id(1), "a-terminal-with-a-long-name".into());
+    Deed { of: of.into(), at_ms: n * 86_400_000, terminal, name, text: text.into(), seen: n % 2 == 0 }
+}
+
 fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::path::Path, cx: &mut TestAppContext) {
     let scale = room.scale;
     let (mut fake, shell, cx) = at_work_in(room.lang, cx);
@@ -966,9 +975,12 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
                 shell.update_in(cx, |s, _, cx| s.permit_mod(&one.id, cx));
             }
         }
+        shell.update_in(cx, |s, _, _| (0..12).for_each(|n| s.mods.unseen.deeds.note(did(&one.id, n))));
         page(cx);
         shell.update_in(cx, |s, _, cx| s.choose_mod(Some(&one.id), cx));
         room.look(&format!("the settings of {}", one.id), cx);
+        let all = format!("button {}", Texts::new(room.lang).get("mods.did_all")).leak();
+        assert_eq!(cx.debug_bounds(all).is_some(), !one.is_design);
     }
     let run = all.iter().filter(|one| one.starts_nothing()).count();
     let seen = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count());
@@ -984,7 +996,7 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     let agent = id(2);
     shell.update_in(cx, |s, window, cx| {
         s.open_overlay(Overlay::RemoveMod("to-do".into()), window, cx);
-        s.mods.ask_for_a_test("to-do", &agent, "Run the tests of the orders service and tell me which of them fail");
+        s.ask_for_a_test("to-do", &agent, "Run the tests of the orders service and tell me which of them fail", cx);
     });
     room.look("remove", cx);
     let place = "somebody-with-a-long-name/a-repository-with-a-long-name/and-a-folder";

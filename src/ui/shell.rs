@@ -925,6 +925,12 @@ impl Shell {
         self.questions.iter().find(|q| q.needs_owner() && !aside(q))
     }
 
+    /// Its number, by which it can be taken away again.
+    pub fn say_noted(&mut self, text: SharedString, about: String, cx: &mut Context<Self>) -> u64 {
+        self.say(text, Some(about), false, cx);
+        self.next_message
+    }
+
     pub fn say(&mut self, text: SharedString, about: Option<String>, failure: bool, cx: &mut Context<Self>) {
         // One line for each terminal, three in all.
         self.messages.retain(|m| about.is_none() || m.about != about);

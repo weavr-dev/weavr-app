@@ -30,6 +30,7 @@ pub mod text;
 pub mod theme;
 pub mod time;
 pub mod tree;
+pub mod unseen;
 pub mod unsent;
 pub mod watch;
 pub mod writing;

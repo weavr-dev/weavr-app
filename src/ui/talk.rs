@@ -362,7 +362,7 @@ impl Shell {
             return self.say(tf(cx, "talk.no_file", &[("command", &command.name)]), None, true, cx);
         }
         let line = self.line_of(&m, command.as_ref(), cx).to_string();
-        self.mods.give(id, terminal, line);
+        self.put_message(id, terminal, line, cx);
         if let Some(panel) = self.team_panel() {
             (panel.chosen, panel.all_terminals) = (None, false);
         }

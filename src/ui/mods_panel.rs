@@ -21,7 +21,7 @@ use super::overlay::Page;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
 use super::settings_view::switch;
 use super::shell::{Shell, TITLE_HEIGHT};
-use super::style::{Style, c, known_icon, mono_font, t, tf, theme, u};
+use super::style::{Style, c, known_icon, mono_font, t, theme, u};
 
 const HEADER: f32 = 32.;
 
@@ -322,36 +322,6 @@ impl Shell {
         let d = d.role(gpui::Role::Button).aria_label(label).cursor_pointer().hover(|d| d.bg(c(t_.select)));
         let d = d.focus_visible(|d| d.border_1().border_color(c(t_.accent)));
         super::stops::stop(d.on_click(self.presses(drawing.of, press, Value::Null, cx)), id.into(), cx).into_any_element()
-    }
-
-    /// The line a mod wants to give to an agent, over the terminals, until the person decides.
-    pub fn draw_line_card(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let t_ = theme(cx);
-        let asked = self.asked_line()?;
-        let terminal = self.full_name(&asked.terminal).unwrap_or_default();
-        let title = tf(cx, "mods.line_title", &[("name", &self.name_of_mod(&asked.of, cx)), ("terminal", &terminal)]);
-        let answer = |yes: bool| {
-            cx.listener(move |this: &mut Shell, _: &ClickEvent, _, cx| {
-                if this.steady("line") {
-                    this.answer_line(yes, cx);
-                }
-            })
-        };
-        let (no, yes) = (answer(false), answer(true));
-        let no = button("line no", t(cx, "mods.line_no"), Kind::Plain, cx).on_click(no);
-        let yes = button("line yes", t(cx, "mods.line_yes"), Kind::Main, cx).on_click(yes);
-        let line = div().mt(u(8.)).p(u(10.)).rounded(u(5.)).bg(c(t_.screen)).font(mono_font(false, false, cx));
-        Some(
-            div()
-                .id("line card")
-                .w(u(440.))
-                .max_w_full()
-                .p(u(14.))
-                .child(wrap(title).font_weight(FontWeight::SEMIBOLD))
-                .child(line.child(wrap(asked.line.clone())))
-                .child(small(cx).mt(u(6.)).child(wrap(t(cx, "mods.line_what"))))
-                .child(super::dialogs::buttons().child(no).child(yes)),
-        )
     }
 }
 
