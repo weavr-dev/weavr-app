@@ -315,6 +315,8 @@ impl Shell {
             .child(more)
             .child(may)
             .children(missing)
+            // The last: nothing it says stands between what the app says.
+            .children(self.draw_readme(entry, cx))
     }
 
     /// The mods that a theme places and that are not here (I-3). Anybody can give a mod any id, so

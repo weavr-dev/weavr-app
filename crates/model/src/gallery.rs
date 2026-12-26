@@ -124,6 +124,16 @@ impl Entry {
         self.from.owner().unwrap_or_default()
     }
 
+    /// Its account and repository, if it is all of that at one commit.
+    pub(crate) fn whole_repository(&self) -> Option<(&str, &str)> {
+        match &self.from {
+            Source::GitHub { owner, repository, folder, at: Some(at) } if folder.is_empty() && is_commit(at) => {
+                Some((owner, repository))
+            }
+            _ => None,
+        }
+    }
+
     pub fn day(&self, lang: Lang) -> Option<String> {
         let [year, month, day] = self.updated.as_ref()?;
         Some(if lang == Lang::Tr { format!("{day}.{month}.{year}") } else { format!("{year}-{month}-{day}") })

@@ -59,6 +59,7 @@ const BROWSER: f32 = 120.;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_readme(window, cx);
         self.note_what_is_shown();
         self.forget_lost_choice();
         self.covers.borrow_mut().clear();

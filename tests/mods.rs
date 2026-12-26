@@ -1655,6 +1655,212 @@ fn an_entry_has_a_page_with_one_button(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "2;");
 }
 
+// ---- the README on the page of an entry ----
+
+/// Puts what weavr.dev keeps for `elif/notes` at `commit` there, with pictures of 8 × 5.
+fn readme(home: &Home, commit: char, blocks: Value, pictures: &[char]) {
+    let folder = home.0.join("github/mods/elif/notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let named = |sign: &char| (format!("p{sign}"), json!({"large": file_of(*sign), "width": 8, "height": 5}));
+    let pictures: serde_json::Map<String, Value> = pictures.iter().map(named).collect();
+    let file = json!({"format": 1, "entry": {"from": at("elif/notes", commit)}, "pictures": pictures,
+        "readme": {"en": blocks, "tr": null}, "cut": false});
+    std::fs::write(folder.join("readme.json"), file.to_string()).unwrap();
+}
+
+fn file_of(sign: char) -> String {
+    format!("picture-{}.png", sign.to_string().repeat(64))
+}
+
+fn p(words: &str) -> Value {
+    json!({"t": "p", "text": [{"s": words}]})
+}
+
+fn a_picture(sign: char, alt: &str) -> Value {
+    json!({"t": "picture", "name": format!("p{sign}"), "alt": alt})
+}
+
+/// Goes to the list with this one entry, and to its page.
+fn its_page(shell: &Entity<Shell>, home: &Home, more: Value, cx: &mut VisualTestContext) {
+    browse(shell, home, &[listed("mod", "elif/notes", "notes", 'a', more)], cx);
+    assert!(click_on(cx, &card("elif/notes", 'a')));
+}
+
+/// Presses what has this selector, as somebody who has seen it.
+fn press_seen(cx: &mut VisualTestContext, selector: &str) -> bool {
+    cx.run_until_parked();
+    read_it(cx);
+    click_on(cx, selector)
+}
+
+/// The button below the README, with the keyboard: it may be out of sight.
+fn all_or_less(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| go_to("readme all".into(), window, cx));
+    cx.run_until_parked();
+    read_it(cx);
+    press(cx, "enter");
+    cx.run_until_parked();
+}
+
+const NONE: &str = "The README cannot be shown here.";
+
+#[gpui::test]
+fn the_page_shows_the_beginning_of_the_readme_and_all_of_it_when_asked(cx: &mut TestAppContext) {
+    let home = Home::new("readme");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(3000.)));
+    open(&shell, &home.0, cx);
+    let long = "Counts what you sell. ".repeat(60);
+    let link = json!({"t": "p", "text": [{"s": "Read "}, {"s": "the guide", "to": "https://example.com/guide"}]});
+    readme(&home, 'a', json!([p("What you get"), link, p(&long), p(&"b".repeat(300)), p("The very end")]), &[]);
+    browse(&shell, &home, &[listed("mod", "elif/notes", "notes", 'a', json!({}))], cx);
+    assert!(shell.read_with(cx, |s, _| s.mods.opened.is_none()), "nobody opened it");
+    assert!(click_on(cx, &card("elif/notes", 'a')));
+    assert!(seen(cx, "README, in the words of elif:") && seen(cx, "What you get") && !seen(cx, "The very end"));
+
+    // Where a link leads stands there, and it opens by a press and not by one that came too early.
+    assert!(seen(cx, "https://example.com/guide") && click_on(cx, "link https://example.com/guide"));
+    assert_eq!(cx.opened_url(), None);
+    assert!(press_seen(cx, "link https://example.com/guide"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/guide"));
+    let said = told(cx);
+    assert!(said.contains("README, in the words of elif:") && said.contains("Read the guide"), "{said}");
+
+    all_or_less(cx);
+    assert!(seen(cx, "The very end") && shows(cx, "button Show less"));
+    all_or_less(cx);
+    assert!(!seen(cx, "The very end") && shows(cx, "button Show all of it"));
+    press(cx, "escape");
+    cx.run_until_parked();
+    assert!(shows(cx, "field search") && shell.read_with(cx, |s, _| s.mods.opened.is_none()));
+}
+
+#[gpui::test]
+fn a_link_is_reached_and_opened_with_the_keyboard(cx: &mut TestAppContext) {
+    let home = Home::new("readme-keys");
+    let (_, shell, cx) = at_work(cx);
+    open(&shell, &home.0, cx);
+    readme(&home, 'a', json!([{"t": "p", "text": [{"s": "x", "to": "https://example.com/guide"}]}]), &[]);
+    its_page(&shell, &home, json!({}), cx);
+    read_it(cx);
+    // Back, Install, Open on GitHub, and then the link.
+    for _ in 0..3 {
+        press(cx, "tab");
+        cx.run_until_parked();
+    }
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/guide"));
+
+    // Where weavr.dev had to cut it, that is said at its end.
+    let (file, rest) = (home.0.join("github/mods/elif/notes/readme.json"), "The rest of it is on GitHub.");
+    assert!(!seen(cx, rest));
+    let cut = std::fs::read_to_string(&file).unwrap().replace(r#""cut":false"#, r#""cut":true"#);
+    std::fs::write(&file, cut).unwrap();
+    its_page(&shell, &home, json!({}), cx);
+    assert!(seen(cx, rest));
+}
+
+/// Without it the page is as it was, with one line; and what stands above is where it is with it.
+#[gpui::test]
+fn a_readme_that_cannot_be_shown_leaves_the_page_as_it_was(cx: &mut TestAppContext) {
+    let home = Home::new("readme-none");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    open(&shell, &home.0, cx);
+    let may = json!({"permissions": {"notify": true}});
+    let above = |cx: &mut VisualTestContext| {
+        let words =
+            ["button Install", "words Nobody at Weavr has looked at it", "words Show you notices, always with its own name"];
+        words.map(|words| cx.debug_bounds(words).unwrap())
+    };
+    let file = home.0.join("github/mods/elif/notes/readme.json");
+    readme(&home, 'a', json!([p("Installed. Somebody at Weavr has looked at this version.")]), &[]);
+    its_page(&shell, &home, may.clone(), cx);
+    let (with, frame) = (above(cx), cx.debug_bounds("readme").unwrap());
+    assert!(!seen(cx, NONE) && frame.top() > with[2].bottom(), "what it may do stands above the words of a stranger");
+    let theirs = cx.debug_bounds("words Installed. Somebody at Weavr has looked at this version.").unwrap();
+    assert!(theirs.top() > frame.top() && theirs.bottom() < frame.bottom() && theirs.left() > frame.left());
+
+    let good = std::fs::read_to_string(&file).unwrap();
+    let large = good.replace("Installed.", &"x".repeat(250_000));
+    let other = good.replace(&"a".repeat(40), &"b".repeat(40));
+    for (what, text) in
+        [("nothing", None), ("broken", Some("{".to_owned())), ("too large", Some(large)), ("of another commit", Some(other))]
+    {
+        let _ = std::fs::remove_file(&file);
+        text.iter().for_each(|text| std::fs::write(&file, text).unwrap());
+        its_page(&shell, &home, may.clone(), cx);
+        assert!(seen(cx, NONE) && cx.debug_bounds("readme").is_none(), "{what}");
+        assert_eq!(above(cx), with, "{what}");
+    }
+}
+
+#[gpui::test]
+fn its_pictures_are_on_its_page_and_nowhere_else(cx: &mut TestAppContext) {
+    let home = Home::new("readme-pictures");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(3000.)));
+    open(&shell, &home.0, cx);
+    let long = p(&"Counts what you sell. ".repeat(60));
+    readme(
+        &home,
+        'a',
+        json!([a_picture('1', "The list"), a_picture('2', "Broken"), long, long, a_picture('3', "Later")]),
+        &['1', '2', '3'],
+    );
+    let put = |sign: char, bytes: &[u8]| std::fs::write(home.0.join("github").join(file_of(sign)), bytes).unwrap();
+    put('1', PNG);
+    // It could be drawn, but it is not what weavr.dev makes.
+    put('2', &[PNG, b"more"].concat());
+    put('3', PNG);
+    browse(&shell, &home, &[listed("mod", "elif/notes", "notes", 'a', json!({}))], cx);
+    assert!(!shows(cx, "picture 0"), "none on a card");
+    assert!(click_on(cx, &card("elif/notes", 'a')));
+    let come = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.opened.as_ref().unwrap().come());
+    assert_eq!(come(cx), [true, false], "and only those that are shown are asked for");
+    assert!(!seen(cx, "The list") && seen(cx, "Broken"), "words stand in for one that is not good");
+    let (first, second) = (cx.debug_bounds("picture 0").unwrap(), cx.debug_bounds("picture 1").unwrap());
+    assert_eq!(first.size, second.size, "its room does not depend on whether it came");
+    let words = cx.debug_bounds("words Broken").unwrap().intersect(&second);
+    assert!(words.size.width >= px(30.) && words.size.height >= px(14.), "also in a small one they can be read: {words:?}");
+    let said = told(cx);
+    assert!(said.contains("The list") && said.contains("Broken"), "{said}");
+    all_or_less(cx);
+    assert_eq!(come(cx), [true, false, true]);
+    // The page of a mod that was looked at is the same.
+    its_page(&shell, &home, json!({"checked": true}), cx);
+    assert_eq!(come(cx), [true, false]);
+}
+
+/// What was asked for one page does not come to the next.
+#[gpui::test]
+fn a_late_answer_is_for_nobody(cx: &mut TestAppContext) {
+    let home = Home::new("readme-late");
+    let (_, shell, cx) = at_work(cx);
+    open(&shell, &home.0, cx);
+    readme(&home, 'a', json!([p("What you get")]), &[]);
+    // Nothing is asked for the second: it is of no commit.
+    let two = [
+        listed("mod", "elif/notes", "notes", 'a', json!({})),
+        listed("mod", "can/notes", "notes", 'a', json!({"from": "can/notes"})),
+    ];
+    browse(&shell, &home, &two, cx);
+    let entries = shell.read_with(cx, |s, _| s.mods.gallery.clone()).unwrap();
+    // Drawn, so that it is asked for, but nothing else goes on.
+    let show = |entry: usize, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| {
+            s.mods.pages.clear();
+            s.open_entry(&entries[entry], window, cx);
+            s.keep_readme(window, cx);
+        });
+    };
+    show(0, cx);
+    show(1, cx);
+    cx.run_until_parked();
+    assert!(seen(cx, "by can") && seen(cx, NONE) && !seen(cx, "What you get"));
+}
+
 /// `remote-2` R-8: on a page where Escape goes back first, the key ends a sharing whose code nobody
 /// has used, and the page stays.
 #[gpui::test]

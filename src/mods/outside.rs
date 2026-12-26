@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use weavr_app_model::calls::{Exec, Fetch};
+use weavr_app_model::readme::SITE;
 
 const REQUEST: Duration = Duration::from_secs(20);
 const PROGRAM: Duration = Duration::from_secs(30);
+/// Of the head of an answer.
+const HEAD: usize = 64 << 10;
 /// The most a mod gets back.
 const MOST: usize = 2 << 20;
 
@@ -121,8 +124,14 @@ fn options(ask: &Fetch) -> String {
     all
 }
 
+struct Answer {
+    status: u16,
+    headers: Map<String, Value>,
+    body: Vec<u8>,
+}
+
 /// The last head of an answer and what comes after it.
-fn answer(mut said: &[u8]) -> Option<Value> {
+fn answer(mut said: &[u8]) -> Option<Answer> {
     loop {
         let end = said.windows(4).position(|w| w == b"\r\n\r\n")?;
         let head = String::from_utf8_lossy(&said[..end]).into_owned();
@@ -137,17 +146,36 @@ fn answer(mut said: &[u8]) -> Option<Value> {
             .filter_map(|line| line.split_once(':'))
             .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().into()))
             .collect();
-        return Some(json!({"status": status, "headers": headers, "text": String::from_utf8_lossy(said)}));
+        return Some(Answer { status, headers, body: said.to_vec() });
     }
+}
+
+/// What weavr.dev keeps under this name, if it is no larger than `most`. `nearby` is a folder that
+/// stands for it in tests.
+pub fn load(name: &str, most: usize, nearby: Option<&Path>) -> Option<Vec<u8>> {
+    let body = match nearby {
+        Some(nearby) => std::fs::read(nearby.join(name)).ok()?,
+        None => ask(&at_home(name), most + HEAD).ok().filter(|answer| answer.status == 200)?.body,
+    };
+    (body.len() <= most).then_some(body)
+}
+
+fn at_home(name: &str) -> Fetch {
+    Fetch { address: format!("{SITE}{name}"), method: "GET".into(), headers: Vec::new(), body: None }
 }
 
 /// Asks a server. Another address it names is not followed: whether the mod may go there is
 /// decided anew when it asks for it.
-pub fn fetch(ask: &Fetch) -> Result<Value, String> {
+pub fn fetch(wanted: &Fetch) -> Result<Value, String> {
+    let Answer { status, headers, body } = ask(wanted, MOST)?;
+    Ok(json!({"status": status, "headers": headers, "text": String::from_utf8_lossy(&body)}))
+}
+
+fn ask(ask: &Fetch, most: usize) -> Result<Answer, String> {
     let mut command = Command::new(of_windows("curl"));
     command.args(["--disable", "--config", "-"]);
     let time = REQUEST + Duration::from_secs(2);
-    let done = run(command, options(ask).into_bytes(), time, MOST).map_err(|e| e.to_string())?;
+    let done = run(command, options(ask).into_bytes(), time, most).map_err(|e| e.to_string())?;
     if done.cut {
         return Err("it took too long, or the answer is too large".to_owned());
     }
@@ -205,12 +233,29 @@ mod tests {
     fn an_answer_has_a_status_headers_and_a_text() {
         let said = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/2 201 \r\nContent-Type: text/plain\r\nX: a: b\r\n\r\nline\r\n\r\nmore";
         let answer = answer(said).unwrap();
-        assert_eq!(
-            answer,
-            json!({"status": 201, "headers": {"content-type": "text/plain", "x": "a: b"}, "text": "line\r\n\r\nmore"})
-        );
-        assert_eq!(super::answer(b"nothing"), None);
-        assert_eq!(super::answer(b"HTTP/2 204 \r\n\r\n").unwrap()["status"], 204);
+        assert_eq!(Value::from(answer.headers), json!({"content-type": "text/plain", "x": "a: b"}));
+        assert_eq!((answer.status, &answer.body[..]), (201, &b"line\r\n\r\nmore"[..]));
+        assert_eq!(super::answer(b"HTTP/2 200 \r\n\r\n\x89P\xff\r\n").unwrap().body, b"\x89P\xff\r\n");
+        assert!(super::answer(b"nothing").is_none());
+        assert_eq!(super::answer(b"HTTP/2 204 \r\n\r\n").unwrap().status, 204);
+    }
+
+    /// The README and its pictures: from there, and from nowhere it would send us to.
+    #[test]
+    fn what_weavr_keeps_is_asked_of_weavr_alone() {
+        let all = options(&at_home("mods/elif/clock/readme.json"));
+        assert!(all.contains("url = \"https://weavr.dev/mods/elif/clock/readme.json\"\n"), "{all}");
+        assert!(all.contains("proto = \"=https\"") && !all.contains("location") && all.matches("url").count() == 1, "{all}");
+    }
+
+    #[test]
+    fn what_is_too_large_is_not_there() {
+        let folder = std::env::temp_dir().join(format!("weavr-load-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("x"), "12345").unwrap();
+        let load = |name: &str, most: usize| load(name, most, Some(&folder));
+        assert_eq!((load("x", 5).as_deref(), load("x", 4), load("y", 5)), (Some(&b"12345"[..]), None, None));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

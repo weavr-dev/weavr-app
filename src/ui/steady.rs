@@ -63,6 +63,7 @@ impl Shell {
             Some(Overlay::Settings(Page::Mods)) => {
                 let open = self.mods.pages.last();
                 now.extend(open.map(|entry| ("entry", format!("{window} {} {:?}", entry.from.words(), self.mods.next(entry)))));
+                now.extend(self.mods.opened.as_ref().map(|opened| ("readme", opened.what())));
             }
             // Whatever is above a button of the page moves it.
             Some(Overlay::Settings(Page::Team)) => {

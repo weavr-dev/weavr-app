@@ -84,7 +84,7 @@ The app opens no connection by itself. The core it comes with looks for one thin
   - **What the server keeps:** your GitHub account, the names of your computers and your teams, the permissions you gave, and for each question who asked whom, about which terminal and when.
   - **What it knows while you are connected:** the names, descriptions and states of the terminals you shared.
   - **What passes through it:** questions, answers and messages between you and your teammates, and the names of the team commands you show them. It could read them on the way; it does not store them. A terminal of yours that you open in a browser passes through encrypted, so the server cannot read it.
-- The app loads the public list of mods and themes from weavr.dev when you press **Browse**, and one of them from GitHub when you install it. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
+- The app loads the public list of mods and themes from weavr.dev when you press **Browse**, the README and the pictures of one of them from there too when you open its page, and its files from GitHub when you install it. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
 - The AI tools you run in Weavr make connections of their own; what those send is up to them.
 
 More on this is in [the security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md).
