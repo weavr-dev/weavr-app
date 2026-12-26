@@ -72,7 +72,7 @@ certutil -hashfile file.zip SHA256
 
 The value has to be the one that GitHub shows beside the file in the releases of [the app](https://github.com/weavr-dev/weavr-app/releases) or of [the core and the command](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
 
-**Proof of origin is being added:** with it, anybody can check which workflow of our public repositories built a file, and from which commit. It is not there yet. It will not be a signature for Windows either, so Windows goes on asking.
+**Proof of origin.** GitHub attests every build of the app from 1.0.13 on. With the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr-app` tells whether a workflow of this repository released that file. For the core and the command it is `--repo weavr-dev/weavr`, from 1.0.38 on. It wants you to log in to GitHub once, with `gh auth login`. It is not a signature for Windows, so Windows goes on asking.
 
 **Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release of the app from the source in it, and those of [`weavr`](https://github.com/weavr-dev/weavr) do the same for the core and the command. In both, a change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
 
