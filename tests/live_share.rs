@@ -118,7 +118,7 @@ fn share(fake: &mut Fake, reply: Response, cx: &mut VisualTestContext) {
 /// AC-12: this build is like a release. It offers neither, whoever is chosen.
 #[gpui::test]
 fn ac_12_the_two_choices_are_not_in_the_window_of_a_release(cx: &mut TestAppContext) {
-    assert!(!Capability::View.is_open() && !Capability::Control.is_open(), "it is built with share-terminal");
+    assert!(!Capability::View.is_open() && !Capability::Control.is_open(), "it is built to share live");
     let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
     shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
     fake.run(cx);

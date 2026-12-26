@@ -185,7 +185,7 @@ fn what_a_sub_agent_does_now_is_read_and_not_called_out(cx: &mut TestAppContext)
     let (mut fake, shell, cx) = at_work(cx);
     fake.stage(&[(1, "idle")]);
     let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
-    let work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true };
+    let work = Work { kind: Kind::Subagent, name: None, about: None, rows: vec!["Hello".into()], running: true, cut: false };
     fake.works.insert("a1".into(), work);
     let label = "Find the tables, sub-agent of Agent, runs in the background";
     let mut look = |doing: &str, cx: &mut VisualTestContext| {
@@ -215,7 +215,7 @@ fn the_window_of_background_work_says_what_it_is_and_when_it_ends(cx: &mut TestA
     let child = Child { id: Some("a1".into()), ..Child::new(Kind::Subagent, Some("Find the tables".into())) };
     fake.look.agents.as_mut().unwrap()[0].background = Some(vec![child]);
     let (about, rows) = (Some("Which tables hold refunds?".into()), vec!["Read orders.sql".into()]);
-    let mut work = Work { kind: Kind::Subagent, name: None, about, rows, running: true };
+    let mut work = Work { kind: Kind::Subagent, name: None, about, rows, running: true, cut: false };
     fake.works.insert("a1".into(), work.clone());
     fake.show(cx);
     let row = shell.read_with(cx, |s, _| s.tree_rows().into_iter().find(|row| row.id().ends_with("a1")));
