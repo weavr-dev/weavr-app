@@ -11,7 +11,7 @@ use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
-use weavr_app_model::places::{LEAST_TAB, TAB, strip_width};
+use weavr_app_model::places::{LEAST_TAB, TAB};
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
@@ -28,6 +28,7 @@ use super::peek::Peeked;
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
+use super::sides::placed;
 use super::stops::{Stops, into_sight};
 use super::style::{Style, TITLE_FONT, c, t, tf, theme, u, ui_font};
 use super::work_view::FROM_TOP;
@@ -69,21 +70,19 @@ impl Render for Shell {
         self.mind_carry(window, cx);
         self.tell_sizes_held(cx);
         let t_ = theme(cx);
-        let beside = self.column_beside(window);
-        let column = beside.then(|| self.draw_column(window, cx));
-        let peeks = self.peeks_at(&Peeked::Column);
+        let list = self.column_room(window);
+        let column = self.column_beside(window).then(|| placed(list).child(self.draw_column(window, cx)));
+        let (peeks, covers) = (self.peeks_at(&Peeked::Column), self.column_covers(window));
         // While the column lies there it covers its strip, which has nothing to show then.
-        let strip = self.strip(window).map(|strip| match peeks {
-            true => div().flex_none().w(u(strip_width(strip))).into_any_element(),
-            false => self.draw_strip(strip, window, cx).into_any_element(),
-        });
-        let over = (peeks || Self::narrow(window) && self.column_over).then(|| {
+        let strip = self.strip(window).filter(|_| !covers);
+        let strip = strip.map(|strip| placed(list).child(self.draw_strip(strip, window, cx)));
+        let over = covers.then(|| {
             let column = self.draw_column(window, cx);
             let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
                 this.column_over = false;
                 cx.notify();
             });
-            let place = div().absolute().left_0().top_0().bottom_0().occlude().child(column);
+            let place = placed(list).occlude().child(column);
             deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) })
         });
         let bar = self.draw_bar(window, cx);
@@ -91,7 +90,8 @@ impl Render for Shell {
         self.tell_mods(cx);
         let main = self.draw_main(window, cx);
         let left = self.dock(window).1;
-        let main = div().absolute().left(u(left.x)).top(u(left.y)).w(u(left.width)).h(u(left.height)).child(main);
+        let main = placed(left).overflow_hidden().child(main);
+        let head = placed(self.sides(window).rooms.head).flex().flex_col().child(bar).children(band);
         let panels = self.draw_docked(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
@@ -138,17 +138,9 @@ impl Render for Shell {
             .child(self.follow_pointer(cx))
             .children(column)
             .children(strip)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(bar)
-                    .children(band)
-                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main).children(panels)),
-            )
+            .child(head)
+            .child(main)
+            .children(panels)
             .children(over)
             .children(messages)
             .children(overlay)
@@ -290,9 +282,12 @@ impl Shell {
         self.main_width(window) - self.beside_controls() - DRAG - new - show
     }
 
-    /// On a Mac the window's own buttons are wider than the strip.
+    /// On a Mac the window's own buttons are wider than a strip.
     fn beside_strip(&self, window: &Window) -> f32 {
-        self.strip(window).map_or(0., |strip| beside_strip(MAC, window.is_fullscreen(), strip_width(strip)))
+        match self.side_width(window) {
+            0. => 0.,
+            side => beside_strip(MAC, window.is_fullscreen(), side),
+        }
     }
 
     /// Several tabs are several on the screen too.
@@ -390,8 +385,13 @@ impl Shell {
         let tight = self.is_tight(window);
         let row = || div().flex().items_center().gap(u(12.));
         let says = row().min_w_0().when(!tight, |d| d.flex_1()).child(sign).child(words.flex_1().min_w_0());
-        let band =
-            telling(div().id("band"), title).h(u(self.band_height(window))).flex_none().px(u(16.)).flex().bg(c(theme(cx).raised));
+        let band = telling(div().id("band"), title)
+            .debug_selector(|| "band".into())
+            .h(u(self.band_height(window)))
+            .flex_none()
+            .px(u(16.))
+            .flex()
+            .bg(c(theme(cx).raised));
         band.border_b_2()
             .border_color(c(edge))
             .map(|d| if tight { d.flex_col().justify_center().gap(u(8.)) } else { d.items_center().gap(u(12.)) })

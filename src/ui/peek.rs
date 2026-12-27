@@ -3,10 +3,9 @@
 use std::time::Duration;
 
 use gpui::{Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*};
-use weavr_app_model::places::strip_width;
 
 use super::overlay::Overlay;
-use super::shell::{Shell, TITLE_HEIGHT};
+use super::shell::Shell;
 
 /// So long the pointer rests on it before it opens: passing over it opens nothing.
 const RESTS: Duration = Duration::from_millis(170);
@@ -88,16 +87,17 @@ impl Shell {
     }
 
     fn part_at(&self, at: Point<Pixels>, window: &Window) -> Option<Peeked> {
-        let x = f32::from(at.x) / Self::scale(window);
-        let wide = match self.peeks_at(&Peeked::Column) {
-            true => self.column_width(window) + EDGE,
-            false => self.strip(window).map_or(0., strip_width),
-        };
-        if (0. ..wide).contains(&x) {
-            return Some(Peeked::Column);
+        let (x, y) = (f32::from(at.x) / Self::scale(window), f32::from(at.y) / Self::scale(window));
+        let peeks = self.peeks_at(&Peeked::Column);
+        // While it lies there because it was asked for, there is nothing to look at.
+        if peeks || self.strip(window).is_some() && !self.column_covers(window) {
+            let list = self.column_room(window);
+            let wide = list.width + if peeks { EDGE } else { 0. };
+            if (list.x..list.x + wide).contains(&x) && (list.y..list.y + list.height).contains(&y) {
+                return Some(Peeked::Column);
+            }
         }
-        let y = f32::from(at.y) / Self::scale(window) - TITLE_HEIGHT - self.band_height(window);
-        self.small_panel_at(x - self.side_width(window), y, window).map(Peeked::Panel)
+        self.small_panel_at(x, y, window).map(Peeked::Panel)
     }
 
     fn point_at(&mut self, at: Option<Point<Pixels>>, held: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,7 +127,7 @@ impl Shell {
     /// Opens or closes it in a moment, if things stay as they are now.
     pub fn settle_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_small = match &self.peek.open {
-            Some(Peeked::Column) => !self.settings.column && !Self::narrow(window),
+            Some(Peeked::Column) => !self.column_beside(window),
             Some(Peeked::Panel(id)) => self.is_small_panel(id, window),
             None => true,
         };

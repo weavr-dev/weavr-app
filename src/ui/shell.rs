@@ -20,7 +20,7 @@ use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
-use weavr_app_model::settings::{Look as Colours, Settings, Strip};
+use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
@@ -53,9 +53,7 @@ const BAND_HEIGHT: f32 = 58.;
 const TALL_BAND_HEIGHT: f32 = 96.;
 /// Where the right part of the window is narrower than this, the words and the buttons of a band
 /// do not fit beside each other, and the title bar leaves out what can be left out.
-const TIGHT: f32 = 560.;
-/// Narrower than this the column hides by itself and opens over the terminals.
-const COLUMN_FROM: f32 = 860.;
+const TIGHT: f32 = 628.;
 pub const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
 pub const FAILURE_SHOWN: Duration = Duration::from_secs(12);
 
@@ -1611,13 +1609,9 @@ impl Shell {
         f32::from(window.viewport_size().height) / Self::scale(window)
     }
 
-    pub fn column_width(&self, window: &Window) -> f32 {
-        places::column_width(self.settings.column_width, Self::width(window), Self::narrow(window))
-    }
-
     /// Where the lists of the column end, from the top of the window.
     pub fn list_bottom(&self, window: &Window) -> f32 {
-        Self::height(window) - self.foot_height() - 1. - self.mods_height(window)
+        self.column_room(window).height - self.foot_height() - 1. - self.mods_height(window)
     }
 
     /// The height of the team's part, with its heading.
@@ -1628,40 +1622,6 @@ impl Shell {
     /// For the terminals and what teammates share, together.
     pub fn list_room(&self, window: &Window) -> f32 {
         self.list_bottom(window) - LIST_TOP
-    }
-
-    pub fn narrow(window: &Window) -> bool {
-        Self::width(window) < COLUMN_FROM
-    }
-
-    /// Whether the column has a place of its own beside the terminals.
-    pub fn column_beside(&self, window: &Window) -> bool {
-        self.settings.column && !Self::narrow(window)
-    }
-
-    /// What is seen of the column while it is small.
-    pub fn strip(&self, window: &Window) -> Option<Strip> {
-        let small = !self.settings.column && !Self::narrow(window) && self.settings.strip != Strip::Hidden;
-        small.then_some(self.settings.strip)
-    }
-
-    /// What the column takes from the window, open or small.
-    pub fn side_width(&self, window: &Window) -> f32 {
-        match self.column_beside(window) {
-            true => self.column_width(window),
-            false => self.strip(window).map_or(0., places::strip_width),
-        }
-    }
-
-    /// How wide the list of terminals is drawn, whatever it lies over.
-    pub fn list_width(&self, window: &Window) -> f32 {
-        let strip = self.strip(window).filter(|_| !self.peeks_at(&Peeked::Column));
-        strip.map_or_else(|| self.column_width(window), places::strip_width)
-    }
-
-    /// Of the window without the column.
-    pub fn main_width(&self, window: &Window) -> f32 {
-        Self::width(window) - self.side_width(window)
     }
 
     pub fn is_tight(&self, window: &Window) -> bool {
@@ -1676,7 +1636,12 @@ impl Shell {
 
     /// The height of the line over the terminals; 0 while there is none.
     pub fn band_height(&self, window: &Window) -> f32 {
-        match (self.has_band(), self.is_tight(window)) {
+        self.band_in(self.main_width(window))
+    }
+
+    /// The same below a title bar that is this wide.
+    pub fn band_in(&self, width: f32) -> f32 {
+        match (self.has_band(), width < TIGHT) {
             (false, _) => 0.,
             (true, false) => BAND_HEIGHT,
             (true, true) => TALL_BAND_HEIGHT,
@@ -1829,11 +1794,14 @@ impl Shell {
                 window.focus(&self.tree_focus.clone(), cx);
             }
             Command::ToggleColumn => {
-                if Self::narrow(window) {
-                    self.column_over = !self.column_over;
-                } else {
+                if self.has_room(&Peeked::Column, window) {
                     self.set(window, cx, |s| s.column = !s.column);
                     self.end_peek(window, cx);
+                } else {
+                    // What its owner chose stays for a larger window.
+                    let covers = self.column_covers(window);
+                    self.end_peek(window, cx);
+                    self.column_over = !covers;
                 }
                 self.focus_terminal(window, cx);
             }
@@ -1935,7 +1903,7 @@ impl Shell {
     }
 
     fn show_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::narrow(window) {
+        if !self.has_room(&Peeked::Column, window) {
             self.column_over = true;
         } else if !self.settings.column {
             self.open_peek(Peeked::Column, cx);

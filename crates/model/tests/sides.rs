@@ -1,6 +1,6 @@
 //! `arrange-4`: three sides that parts share, and what is left for the terminals.
 #![allow(clippy::unwrap_used, clippy::panic)]
-use weavr_app_model::design::{self, LEAST_HIGH, PANEL_STRIP, Room, dock, strips};
+use weavr_app_model::design::{self, LEAST_HIGH, PANEL_STRIP, Room, dock};
 use weavr_app_model::places::{LEAST_COLUMN, LEAST_MAIN, column_width, strip_width};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::sides::{LOW_STRIP, NARROW, Part, Rooms, Side, Signs, Stand, What, rooms};
@@ -303,10 +303,9 @@ fn one_part_alone_has_the_size_of_today() {
         }
         let small = |side| part(What::Other, side, true, (320., 160.), (160., 48.));
         let all = rooms(&[small(Side::Left), small(Side::Right)], width, height, HEAD);
-        let (today, left) = strips([true, true], width, height - HEAD);
-        assert_eq!(all.strips.iter().map(|s| s.room.x).collect::<Vec<_>>(), today.map(|r| r.unwrap().x));
-        assert_eq!((all.main.x, all.main.width), (left.x, left.width));
-        assert_eq!(all.strips[0].room.width, PANEL_STRIP);
+        let edges: Vec<_> = all.strips.iter().map(|s| (s.room.x, s.room.width)).collect();
+        assert_eq!(edges, [(0., PANEL_STRIP), (width - PANEL_STRIP, PANEL_STRIP)]);
+        assert_eq!((all.main.x, all.main.width), (PANEL_STRIP, width - 2. * PANEL_STRIP));
     }
     assert!(narrowed > 100, "{narrowed}");
 }
