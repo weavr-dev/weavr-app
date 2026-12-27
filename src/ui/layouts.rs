@@ -35,10 +35,17 @@ struct Workspace {
 fn workspace(reply: Result<Response, String>) -> Result<Workspace, String> {
     match reply? {
         Response::Workspace { path, layout, sessions, revision, went_on } => {
-            Ok(Workspace { path, layout: *layout, sessions, revision, went_on })
+            Ok(Workspace { path, layout: without_pins(*layout), sessions, revision, went_on })
         }
         _ => Err("invalid_request".to_owned()),
     }
+}
+
+/// Until this app follows the rules of pinned tabs (`arrange-3`) it knows none: else a pinned tab
+/// would stay when it is closed, and the programs in it end. Goes when `knows_pins` becomes true.
+fn without_pins(mut layout: Layout) -> Layout {
+    layout.tabs.iter_mut().for_each(|tab| tab.pinned = false);
+    layout
 }
 
 fn open(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
@@ -122,8 +129,14 @@ impl Shell {
             stored.sending = true;
             stored.revision
         });
-        let request =
-            Request::SaveLayout { path: path.clone(), layout: layout.clone(), revision: (revision > 0).then_some(revision) };
+        let request = Request::SaveLayout {
+            path: path.clone(),
+            layout: layout.clone(),
+            revision: (revision > 0).then_some(revision),
+            // Not before this app follows the rules of pinned tabs (`arrange-3`). Until then the
+            // service keeps the pins that were set elsewhere; see `without_pins`.
+            knows_pins: false,
+        };
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
             let stored = this.stored.get_mut(&key);
             let next = stored.and_then(|stored| {

@@ -1,6 +1,6 @@
 //! `arrange-2`: where something lands that is taken to another place.
 #![allow(clippy::unwrap_used, clippy::panic)]
-use weavr_app_model::drop_place::{Held, LEAST_PANE, Landing, Place, Refusal, Row, Step};
+use weavr_app_model::drop_place::{Held, LEAST_PANE, Landing, Pin, Place, Refusal, Row, Step};
 use weavr_app_model::keymap::Side;
 use weavr_app_model::panes::places;
 use weavr_types::{Layout, PaneId, Panes, Rect, SplitDir};
@@ -247,6 +247,85 @@ fn ac_9_a_menu_names_the_place() {
     assert_eq!(pane(3).toward(Side::Left), None);
 }
 
+/// Pane 0 and panes 1 and 2 in two pinned tabs, panes 3 and 4 and then 5 in two that are not.
+fn two_pinned() -> Layout {
+    let mut layout = Layout::new(None);
+    layout.new_tab("2");
+    layout.split(P[1], SplitDir::SideBySide).unwrap();
+    layout.new_tab("3");
+    layout.split(P[3], SplitDir::SideBySide).unwrap();
+    layout.new_tab("4");
+    assert!(layout.pin_tab(P[0], true) && layout.pin_tab(P[1], true));
+    layout
+}
+
+/// `arrange-3` 3.2: what is said of the pin, and what comes of it.
+#[test]
+fn ac_1_carrying_pins_and_unpins_and_says_so() {
+    let layout = two_pinned();
+    let (tab, one) = (|n: usize| Panes::Tab(P[n]), |n: usize| Panes::One(P[n]));
+    let row = Place::Row;
+    let at = |of| Place::Beside(Side::Right, of);
+    let (set, gone) = (Ok(Some(Pin::Set)), Ok(Some(Pin::Gone)));
+    let cases = [
+        // Before a pinned one it is pinned; at the border and behind it, it is not.
+        (tab(5), [row(0), row(1), row(2)], [set, set, Ok(None)]),
+        (one(5), [row(0), row(1), row(2)], [set, set, Ok(None)]),
+        (one(3), [row(1), row(2), row(4)], [set, Ok(None), Ok(None)]),
+        // Among the pinned ones and up to the border it keeps its pin.
+        (tab(0), [row(1), row(2), row(3)], [Err(Refusal::Here), Ok(None), gone]),
+        (one(0), [row(0), row(2), row(4)], [Err(Refusal::Here), Ok(None), gone]),
+        (tab(1), [row(0), row(2), row(4)], [Ok(None), Err(Refusal::Here), gone]),
+        // One pane of several: the tab that it leaves stays pinned, and it had no pin of its own.
+        (one(1), [row(0), row(1), row(2)], [set, set, Ok(None)]),
+        // Over the panes of another one, pinned or not, a pinned tab is one no more.
+        (tab(0), [at(one(5)), at(tab(3)), at(one(1))], [gone; 3]),
+        (one(0), [at(one(5)), at(tab(3)), at(one(1))], [gone; 3]),
+        (one(1), [at(one(5)), at(one(0)), at(one(2))], [Ok(None); 3]),
+        (tab(5), [at(one(0)), at(tab(1)), at(one(3))], [Ok(None); 3]),
+    ];
+    for (what, places, wanted) in cases {
+        for (place, wanted) in places.into_iter().zip(wanted) {
+            let landing = held(what, &layout).landing(place);
+            let pin = landing.as_ref().map(|landing| landing.pin).map_err(|why| *why);
+            assert_eq!(pin, wanted, "{what:?} {place:?}");
+            let Ok(Landing { layout, tab, pin: Some(pin), room }) = landing else { continue };
+            let is_pinned = layout.tabs[tab].pinned;
+            // Over panes it is in the tab of others, whose pin that is.
+            assert!(is_pinned == (pin == Pin::Set) || room.is_some(), "{what:?} {place:?}");
+        }
+    }
+}
+
+/// AC-6: with a service from before pins there are none, and nothing is said of any.
+#[test]
+fn ac_6_without_pinned_tabs_nothing_is_said_of_pins() {
+    let mut layout = two_pinned();
+    layout.tabs.iter_mut().for_each(|tab| tab.pinned = false);
+    for what in [Panes::Tab(P[5]), Panes::One(P[1]), Panes::One(P[0])] {
+        let landings = (0..=4).filter_map(|gap| held(what, &layout).landing(Place::Row(gap)).ok());
+        let said: Vec<_> = landings.map(|landing| landing.pin).collect();
+        assert!(said.len() > 2 && said.iter().all(Option::is_none), "{what:?}: {said:?}");
+    }
+}
+
+/// A tab of its own is not one more pinned one, wherever in the row it comes from.
+#[test]
+fn a_pane_out_of_a_pinned_tab_gets_one_behind_all_of_them() {
+    let mut layout = two_pinned();
+    // Panes 1 and 2 in the first of the two.
+    layout.move_tab(1, 0);
+    let place = held(Panes::One(P[1]), &layout).own_tab();
+    assert_eq!(place, Some(Place::Row(2)));
+    let landing = held(Panes::One(P[1]), &layout).landing(place.unwrap()).unwrap();
+    assert_eq!((landing.tab, landing.pin, landing.layout.tabs[2].pinned), (2, None, false));
+    // Those that are alone in theirs have one already.
+    for n in [0, 5] {
+        let one = held(Panes::One(P[n]), &layout);
+        assert_eq!(one.landing(one.own_tab().unwrap()), Err(Refusal::Here), "{n}");
+    }
+}
+
 /// Always the same numbers.
 struct Numbers(u64);
 
@@ -290,6 +369,12 @@ impl Case {
         let all = all_panes(&layout);
         let what = if by.below(3) == 0 { Panes::Tab(by.one(&all)) } else { Panes::One(by.one(&all)) };
         let alone = (by.below(8) == 0).then(|| by.one(&all));
+        // In every second one some tabs are pinned.
+        for (n, pane) in all.iter().enumerate() {
+            if seed.is_multiple_of(2) && (seed / 2 + n as u64).is_multiple_of(3) {
+                layout.pin_tab(*pane, true);
+            }
+        }
         let (width, height) = by.one(&[(1, 1), (400, 260), (1000, 600), (2560, 1400)]);
         let area = Rect { x: by.one(&[0, 268]), y: by.one(&[0, 46]), width, height };
         Case { what, seen: by.below(layout.tabs.len()), alone, area, scale: by.one(&[1., LARGEST_TEXT]), layout }
@@ -339,7 +424,7 @@ fn all_panes(layout: &Layout) -> Vec<PaneId> {
 /// AC-1: what is painted is what comes of saving it.
 #[test]
 fn what_is_painted_is_the_room_in_the_layout_that_is_saved() {
-    let (mut landed, mut refused) = (0, 0);
+    let (mut landed, mut refused, mut pins) = (0, 0, 0);
     for seed in 1..=200 {
         let case = Case::new(seed);
         let held = case.held(case.seen);
@@ -359,6 +444,7 @@ fn what_is_painted_is_the_room_in_the_layout_that_is_saved() {
             };
             let after = case.after(place);
             let said = format!("seed {seed}, {place:?}");
+            pins += usize::from(after.tabs.iter().any(|tab| tab.pinned));
             assert!(saved.as_ref().is_none_or(|saved| *saved == after), "{said}");
             let Place::Beside(..) = place else {
                 assert_eq!(room, None, "{said}");
@@ -385,7 +471,7 @@ fn what_is_painted_is_the_room_in_the_layout_that_is_saved() {
             if saved.is_some() { landed += 1 } else { refused += 1 }
         }
     }
-    assert!(landed > 1_500 && refused > 1_500, "{landed} landed, {refused} refused");
+    assert!(landed > 1_500 && refused > 1_500 && pins > 1_000, "{landed} landed, {refused} refused, {pins} with pins");
 }
 
 /// AC-8: from wherever the arrows lead they lead to every landing in the tab that is looked at and
