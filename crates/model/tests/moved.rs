@@ -27,7 +27,8 @@ fn titles(layout: &Layout) -> Vec<Option<&str>> {
 #[test]
 fn everything_is_as_before() {
     let (before, [a, b, c]) = three();
-    let moves: [fn(&mut Layout, [PaneId; 3]) -> (Panes, bool); 4] = [
+    type Move = fn(&mut Layout, [PaneId; 3]) -> (Panes, bool);
+    let moves: [Move; 4] = [
         |l, [a, _, _]| (Panes::One(a), l.move_to_row(Panes::One(a), 1)),
         |l, [a, _, c]| (Panes::One(a), l.move_beside(Panes::One(a), Direction::Up, Panes::One(c))),
         |l, [a, _, c]| (Panes::Tab(c), l.move_beside(Panes::Tab(c), Direction::Left, Panes::Tab(a))),
