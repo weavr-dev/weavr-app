@@ -433,8 +433,8 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
 }
 
 /// AC-15 for the messages of the team, as wide as at first and as narrow as they can be: whatever is
-/// open in them has its room, and so has their menu. 650 is about the lowest window in which what comes up
-/// over the field stays within them while they share a side with the open list.
+/// open in them has its room, and so has their menu. In a window lower than about 650 what comes up at the
+/// field stands below it while they share a side with the open list.
 #[test]
 fn ac_15_the_messages_have_room_at_each_side() {
     let fonts = gpui_platform::current_platform(false).text_system();
@@ -596,18 +596,18 @@ fn what_is_carried_has_room_for_its_words() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for (lang, scale) in [(Lang::En, 1.), (Lang::En, 1.5), (Lang::Tr, 1.), (Lang::Tr, 1.5), (Lang::En, 2.25), (Lang::Tr, 2.25)] {
-        for width in [640., 1400.] {
+        for (width, pinned) in [(640., false), (1400., false), (640., true), (1400., true)] {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
-            look_at_what_is_carried(&mut room, width, &mut cx);
-            problems.extend(room.problems.into_iter().map(|p| format!("width {width}, {p}")));
+            look_at_what_is_carried(&mut room, width, pinned, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("width {width}, pinned {pinned}, {p}")));
             cx.quit();
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-fn look_at_what_is_carried(room: &mut Room, width: f32, cx: &mut TestAppContext) {
+fn look_at_what_is_carried(room: &mut Room, width: f32, pinned: bool, cx: &mut TestAppContext) {
     let (lang, scale) = (room.lang, room.scale);
     let long = "refunds-of-last-year-and-the-years-before";
     let (mut fake, shell, cx) = at_work_as(lang, cx, |fake| {
@@ -616,6 +616,9 @@ fn look_at_what_is_carried(room: &mut Room, width: f32, cx: &mut TestAppContext)
         let pane = layout.new_tab("2");
         layout.assign(pane, SessionId::parse(&id(4)).unwrap());
         layout.active_tab = 0;
+        if pinned {
+            layout.pin_tab(pane, true);
+        }
         fake.look.sessions.push(session(4, long, API));
     });
     cx.simulate_resize(size(px(width), px(600.)));
@@ -629,7 +632,11 @@ fn look_at_what_is_carried(room: &mut Room, width: f32, cx: &mut TestAppContext)
     // Only the name is cut.
     let name = format!("{}…", long.chars().take(24).collect::<String>());
     let fill = |key: &str| (1..4).map(|n| texts.with(key, &[("name", &name), ("n", &n.to_string())])).collect::<Vec<_>>();
-    let known: Vec<String> = texts.keys().filter(|key| key.starts_with("move.")).flat_map(fill).collect();
+    let mut known: Vec<String> = texts.keys().filter(|key| key.starts_with("move.")).flat_map(fill).collect();
+    if pinned {
+        let pins = |words: &String| format!("{words} · {}", texts.get("move.pins"));
+        known.extend(known.iter().map(pins).collect::<Vec<_>>());
+    }
     let whole = Bounds { origin: Default::default(), size: size(px(width), px(600.)) };
     let mut kinds = std::collections::HashSet::new();
     let mut look = |room: &mut Room, place: &str, known: &[String], cx: &mut VisualTestContext| {
@@ -865,12 +872,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
             Command::CarryTab,
             Command::MoveTab(Side::Left),
             Command::MoveTab(Side::Right),
+            Command::PinTab,
             Command::ToBackground,
             Command::CloseTab,
         ];
         s.open_menu(of_a_tab.map(MenuItem::Run).into(), corner, window, cx);
     });
-    for row in 0..6 {
+    for row in 0..7 {
         room.look(&format!("menu of a tab, row {row}"), cx);
         press(cx, "down");
     }
@@ -1000,6 +1008,86 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         s.say_refusal("update_not_writable", cx);
     });
     room.look("message", cx);
+}
+
+/// Over a shared terminal its name and what it does give way, never the eye (WR-UI-10): in a small
+/// window, with a long name, in half of it, and whatever stands beside it.
+#[test]
+fn what_is_shared_is_seen_over_every_terminal() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale, width) in [Lang::En, Lang::Tr]
+        .into_iter()
+        .flat_map(|lang| [(1., 640.), (1.5, 640.), (1.5, 1000.), (2.25, 1000.)].map(|(scale, width)| (lang, scale, width)))
+    {
+        for (halves, focus) in [(false, 1), (true, 1), (true, 2)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_over_a_shared_one(&mut room, width, halves, focus, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("{width}, halves {halves}, focus {focus}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_over_a_shared_one(room: &mut Room, width: f32, halves: bool, focus: u8, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    let long = "refunds-of-last-year-and-the-years-before";
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+        fake.look.sessions.iter_mut().for_each(|s| s.alias = long.into());
+        if !halves {
+            fake.layouts[0].1 = tab_with(1);
+        }
+    });
+    fake.log_in();
+    fake.look.shares = vec![shared_out(1, long)];
+    cx.simulate_resize(size(px(width), px(600.)));
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.go_to(&id(focus), window, cx);
+    });
+    let texts = Texts::new(room.lang);
+    let words = ["share.mark", "eye.reads", "eye.asks_short"].map(|key| texts.with(key, &[("who", "elif")]));
+    for stage in ["working", "waiting"] {
+        fake.stage(&[(1, stage)]);
+        for (eye, words) in ["open", "reads", "asks"].iter().zip(&words) {
+            match *eye {
+                "open" => fake.look.questions = None,
+                "reads" => fake.question(|q| q["status"] = json!("running")),
+                _ => fake.question(|_| {}),
+            }
+            fake.show(cx);
+            let place = format!("{stage}, {eye}");
+            let header = cx.debug_bounds(format!("header {}", id(1)).leak()).unwrap();
+            let Some(sign) = cx.debug_bounds(format!("head eye {} {eye}", id(1)).leak()) else {
+                room.tell(&place, "no eye");
+                continue;
+            };
+            // Behind it are three buttons, where the keyboard is.
+            let behind = if focus == 1 { 3. * (26. + 8.) + 6. } else { 6. };
+            if sign.left() < header.left() || sign.right() + px(behind * scale) > header.right() + px(1.) {
+                room.tell(&place, &format!("the eye {sign:?} in {header:?}"));
+            }
+            // It is 14 wide, with 6 at each side.
+            if sign.size.width < px(26. * scale) {
+                room.tell(&place, &format!("the eye is cut: {sign:?}"));
+            }
+            if halves {
+                continue;
+            }
+            let needs = room.width(words, cx) * SMALL;
+            match cx.debug_bounds(format!("cut {words}").leak()) {
+                Some(b) if b.size.width + px(1.) >= needs => {}
+                found => room.tell(&place, &format!("`{words}` needs {needs:?}, has {found:?}")),
+            }
+            // Of its name there is still enough to know it by.
+            match cx.debug_bounds(format!("cut {long}").leak()) {
+                Some(b) if b.size.width >= px(48. * scale) && b.right() <= sign.left() => {}
+                found => room.tell(&place, &format!("its name has {found:?}")),
+            }
+        }
+    }
 }
 
 /// With large text the buttons are below what is seen. Nobody shares without seeing the button.
@@ -1234,6 +1322,103 @@ fn the_tab_in_front_keeps_its_name() {
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The widest letters beside every sign, the menu that says why it does not close, and the line
+/// about one that stays.
+#[test]
+fn ac_8_pinned_tabs_have_the_room_they_need() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale) in [(Lang::En, 1.), (Lang::Tr, 1.), (Lang::En, 1.5), (Lang::Tr, 1.5), (Lang::En, 2.25), (Lang::Tr, 2.25)] {
+        for width in [640., 1400.] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_at_pinned_tabs(&mut room, width, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("width {width}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_at_pinned_tabs(room: &mut Room, width: f32, cx: &mut TestAppContext) {
+    let names = ["WM", "il", "refunds-of-last-year-and-the-years-before", "MW", "notes"];
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+        fake.look.sessions = vec![session(50, "cart", WEB)];
+        fake.layouts[1].1 = tab_with(50);
+        let mut layout = tab_with(1);
+        for (n, name) in (1..).zip(names) {
+            if n > 1 {
+                let pane = layout.new_tab(&n.to_string());
+                layout.assign(pane, SessionId::parse(&id(n)).unwrap());
+            }
+            let pane = layout.tabs[layout.active_tab].focus;
+            fake.look.sessions.push(session(n, name, API));
+            fake.look.shares.push(shared_out(n, name));
+            if n < 5 {
+                layout.pin_tab(pane, true);
+            }
+        }
+        fake.layouts[0].1 = layout;
+    });
+    cx.simulate_resize(size(px(width), px(600.)));
+    let scale = room.scale;
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    fake.stage(&[(1, "waiting"), (2, "waiting"), (3, "waiting"), (4, "waiting"), (5, "waiting")]);
+    fake.show(cx);
+    for (tab, name) in names.iter().enumerate().take(4) {
+        shell.update_in(cx, |s, window, cx| s.go_to_tab(tab, window, cx));
+        fake.run(cx);
+        shell.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let letters = weavr_app_model::pinned::letters(name);
+        let mut part =
+            |what: String| cx.debug_bounds(what.clone().leak()).unwrap_or_else(|| panic!("no {what} at {width}, {scale}"));
+        let face = part(format!("face {tab}"));
+        let parts = [
+            part(format!("letters {tab} {letters}")),
+            part(format!("icon {tab} Agent")),
+            part(format!("tab state {tab} waits")),
+            part(format!("tab eye {tab} open")),
+        ];
+        for (at, one) in parts.iter().enumerate() {
+            if one.left() < face.left() || one.right() > face.right() || one.top() < face.top() || one.bottom() > face.bottom() {
+                room.tell(&format!("pinned tab {tab}"), &format!("part {at} leaves it: {one:?} in {face:?}"));
+            }
+            if let Some(other) = parts[at + 1..].iter().find(|other| other.intersects(one)) {
+                room.tell(&format!("pinned tab {tab}"), &format!("part {at} lies over another one: {one:?} and {other:?}"));
+            }
+        }
+    }
+    // The largest text is not for the smallest window.
+    if width < 400. * scale {
+        return;
+    }
+    // Words over the terminal itself are not what this is about.
+    fake.look.shares.clear();
+    fake.show(cx);
+    // The one with the long name is in front.
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(2, window, cx));
+    fake.run(cx);
+    room.look("behind the menus of a pinned tab", cx);
+    let at = cx.debug_bounds("face 2").unwrap().center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    let corner = point(px(5000.), px(5000.));
+    for row in 0..8 {
+        room.look(&format!("menu of a pinned tab, row {row}"), cx);
+        press(cx, "down");
+    }
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(3), true, corner, window, cx));
+    room.look("menu of a pane in a pinned tab", cx);
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.run(Command::CloseTab, window, cx));
+    fake.run(cx);
+    room.look("the line about a tab that stays", cx);
+    let button = format!("button {}", Texts::new(room.lang).get("button.unpin"));
+    assert!(cx.debug_bounds(button.leak()).is_some());
 }
 
 /// The page for mods with everything on it, the window that asks, a panel on every side, and the
@@ -1559,6 +1744,8 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     fake.look.talk.as_mut().unwrap().commands = None;
     fake.show(cx);
     above(room, "team, an older service", "offered", cx);
+    // Where they are low the list lies over the signs.
+    press(cx, "escape");
     assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));
     above(room, "team, all emojis", "picker", cx);
     press(cx, "escape");

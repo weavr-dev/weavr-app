@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Window};
 use weavr_app_model::panes;
 use weavr_client::{Request, Response, SessionView, WentOn};
-use weavr_types::{Layout, workspace_key};
+use weavr_types::{Layout, Panes, workspace_key};
 
 use super::elsewhere::UNSEEN;
 use super::shell::Shell;
@@ -21,6 +21,8 @@ pub struct Stored {
     /// one is made from.
     sending: bool,
     next: Option<Layout>,
+    /// Another one is there by now, and it was asked for.
+    asked: bool,
 }
 
 /// A workspace as the service answers with it.
@@ -35,17 +37,10 @@ struct Workspace {
 fn workspace(reply: Result<Response, String>) -> Result<Workspace, String> {
     match reply? {
         Response::Workspace { path, layout, sessions, revision, went_on } => {
-            Ok(Workspace { path, layout: without_pins(*layout), sessions, revision, went_on })
+            Ok(Workspace { path, layout: *layout, sessions, revision, went_on })
         }
         _ => Err("invalid_request".to_owned()),
     }
-}
-
-/// Until this app follows the rules of pinned tabs (`arrange-3`) it knows none: else a pinned tab
-/// would stay when it is closed, and the programs in it end. Goes when `knows_pins` becomes true.
-fn without_pins(mut layout: Layout) -> Layout {
-    layout.tabs.iter_mut().for_each(|tab| tab.pinned = false);
-    layout
 }
 
 fn open(path: PathBuf, go_on: Option<Vec<String>>) -> Request {
@@ -73,7 +68,7 @@ impl Shell {
             let found = workspace(reply).map(|w| {
                 this.learn(w.sessions);
                 this.on_went_on(&w.path, w.went_on, cx);
-                let stored = Stored { revision: w.revision, layout: w.layout.clone(), sending: false, next: None };
+                let stored = Stored { revision: w.revision, layout: w.layout.clone(), sending: false, next: None, asked: false };
                 this.stored.insert(workspace_key(&w.path), stored);
                 (w.path, w.layout)
             });
@@ -103,7 +98,7 @@ impl Shell {
         } else if !self.stored.get(&key).is_some_and(|stored| stored.sending) {
             // What is on its way was made from the tabs before: it will be refused, and those of
             // then are asked for.
-            let stored = Stored { revision: found.revision, layout: found.layout, sending: false, next: None };
+            let stored = Stored { revision: found.revision, layout: found.layout, sending: false, next: None, asked: false };
             self.stored.insert(key, stored);
         }
         self.refresh(window);
@@ -133,9 +128,7 @@ impl Shell {
             path: path.clone(),
             layout: layout.clone(),
             revision: (revision > 0).then_some(revision),
-            // Not before this app follows the rules of pinned tabs (`arrange-3`). Until then the
-            // service keeps the pins that were set elsewhere; see `without_pins`.
-            knows_pins: false,
+            knows_pins: true,
         };
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
             let stored = this.stored.get_mut(&key);
@@ -149,19 +142,25 @@ impl Shell {
             });
             match reply {
                 Err(code) if code == "layout_changed" => this.changed_elsewhere(path, next.unwrap_or(layout), window, cx),
-                Err(code) => this.say_refusal(&code, cx),
-                Ok(_) => {
-                    if let Some(next) = next {
-                        this.send_layout(path, next, window, cx);
-                    }
+                Err(code) => {
+                    this.end_nothing(&key, window);
+                    this.say_refusal(&code, cx);
                 }
+                Ok(_) => match next {
+                    Some(next) => this.send_layout(path, next, window, cx),
+                    None => this.end_what_waits(&key, window, cx),
+                },
             }
         });
     }
 
     /// `ours` was refused: another one is stored by now. It is shown instead, and said.
     fn changed_elsewhere(&mut self, path: PathBuf, ours: Layout, window: &mut Window, cx: &mut Context<Self>) {
-        let made_from = self.stored.get(&workspace_key(&path)).map(|stored| stored.layout.clone());
+        let key = workspace_key(&path);
+        let made_from = self.stored.get_mut(&key).map(|stored| {
+            stored.asked = true;
+            stored.layout.clone()
+        });
         self.load_layout(path, None, window, cx, move |this, found, window, cx| match found {
             // Another number for the same layout, as after an update of the service.
             Ok((path, layout)) if Some(&layout) == made_from.as_ref() => this.send_layout(path, ours, window, cx),
@@ -177,9 +176,21 @@ impl Shell {
                 if this.show_layout(&path, layout, window, cx) && !this.is_adrift() {
                     this.say(t(cx, "told.layout_changed"), None, false, cx);
                 }
+                this.end_what_waits(&key, window, cx);
             }
-            Err(code) => this.say_refusal(&code, cx),
+            Err(code) => {
+                if let Some(stored) = this.stored.get_mut(&key) {
+                    stored.asked = false;
+                }
+                this.end_nothing(&key, window);
+                this.say_refusal(&code, cx);
+            }
         });
+    }
+
+    /// Whether the tabs of a project are on their way to the service, or others from there.
+    pub fn is_storing(&self, project: &str) -> bool {
+        self.stored.get(project).is_some_and(|stored| stored.sending || stored.asked)
     }
 
     /// Takes over what the terminal interface may have changed meanwhile.
@@ -228,6 +239,7 @@ impl Shell {
             held.terminal = Some(new);
         }
         self.closings.forget_places();
+        self.spare_the_pinned();
         self.mind_move();
         self.alone = None;
         let there = self.keep_pane(&held);
@@ -285,15 +297,18 @@ impl Shell {
 
     /// Its pane goes from the tabs of a project that is not open.
     pub fn take_from_others(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let has = |(key, layout): (&String, &Layout)| {
-            let pane = panes::tab_of(layout, id)?.1;
-            let path = self.projects().into_iter().find(|project| project.key == *key)?.folder;
-            Some((path, pane, layout.clone()))
-        };
+        let has = |(key, layout): (&String, &Layout)| Some((key.clone(), panes::tab_of(layout, id)?.1, layout.clone()));
         let found = self.other_layouts().find_map(has);
-        if let Some((path, pane, mut layout)) = found {
+        if let Some((project, pane, mut layout)) = found.filter(|(_, pane, layout)| !layout.keeps(Panes::One(*pane))) {
             layout.close(pane);
-            self.send_layout(path, layout, window, cx);
+            self.store_other(&project, layout, window, cx);
+        }
+    }
+
+    /// Stores the tabs of a project that is not open.
+    pub fn store_other(&mut self, project: &str, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.projects().into_iter().find(|one| one.key == project) {
+            self.send_layout(project.folder, layout, window, cx);
         }
     }
 

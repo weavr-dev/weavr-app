@@ -44,12 +44,21 @@ fn letters(agent: &str) -> (String, usize) {
 
 /// `None` is a terminal without an agent.
 pub fn badge(terminal: &str, agent: Option<&str>, cx: &App) -> Stateful<gpui::Div> {
+    let badge = badge_alone(terminal, agent, cx);
+    match agent {
+        Some(agent) => badge.tooltip(tip(agent.to_owned())),
+        None => badge,
+    }
+}
+
+/// The same where pointing at it says more than its name.
+pub fn badge_alone(terminal: &str, agent: Option<&str>, cx: &App) -> Stateful<gpui::Div> {
     const SIZE: f32 = 18.;
     let t = theme(cx);
     let place = div().id(SharedString::from(format!("agent {terminal}"))).size(u(SIZE)).flex_none().flex();
     let place = place.items_center().justify_center();
     let Some(agent) = agent else { return place.child(icon("terminal", 15., c(t.muted))) };
-    let place = place.debug_selector(|| format!("agent {agent}")).tooltip(tip(agent.to_owned()));
+    let place = place.debug_selector(|| format!("agent {agent}"));
     if let Some(own) = cx.try_global::<AgentIcons>().and_then(|icons| icons.0.get(agent)) {
         return place.child(img(own.clone()).size(u(SIZE - 1.)));
     }

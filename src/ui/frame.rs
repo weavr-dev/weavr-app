@@ -11,7 +11,8 @@ use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
-use weavr_app_model::places::{LEAST_TAB, TAB};
+use weavr_app_model::pinned;
+use weavr_app_model::places::tabs_need;
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
@@ -101,6 +102,8 @@ impl Render for Shell {
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
+        // The line somebody was at may be gone.
+        self.settle_peek(window, cx);
         let below = self.draw_below_menu(window, cx).map(|d| deferred(d).with_priority(1));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
         let choosing = self.draw_choosing(window, cx);
@@ -302,13 +305,9 @@ impl Shell {
         }
     }
 
-    /// Several tabs are several on the screen too.
     fn room_for_tabs(&self) -> f32 {
-        match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
-            0 | 1 => TAB,
-            2 => 2. * LEAST_TAB,
-            _ => 2.5 * LEAST_TAB,
-        }
+        let (pinned, count) = self.open.as_ref().map_or((0, 0), |o| (pinned::count(&o.layout), o.layout.tabs.len()));
+        tabs_need(pinned, count)
     }
 
     /// The window's own buttons, at its right end.
@@ -678,7 +677,7 @@ impl Shell {
         });
         let mut tools: Vec<AnyElement> = Vec::new();
         if self.alone.is_some() {
-            let alone = small(cx).id("not-alone").flex_none().cursor_pointer().child(wrap(t(cx, "pane.alone")));
+            let alone = small(cx).id("not-alone").min_w_0().cursor_pointer().child(cut(t(cx, "pane.alone")));
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
@@ -738,14 +737,24 @@ impl Shell {
                     this.open_terminal_menu(&header_of, true, ev.position, window, cx);
                 }),
             )
-            .child(sign(mark, 14., cx))
-            .child(cut(name).flex_none().max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
-            .children(stage)
-            .child(cut(rest).flex_1().text_color(c(t_.muted)))
+            // It has what the tools leave: that others reach the terminal is always on the screen.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(sign(mark, 14., cx))
+                    .child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
+                    .children(stage)
+                    .child(cut(rest).flex_1().text_color(c(t_.muted))),
+            )
             .child(
                 // Two clicks on a button are not two on the header.
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(u(8.))
@@ -819,6 +828,7 @@ impl Shell {
         let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
         let begun = self.draw_begun(window, cx);
         if card.is_none() && line.is_none() && called.is_none() && begun.is_none() && self.messages.is_empty() {
+            self.has_no_lines();
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -838,7 +848,7 @@ impl Shell {
         }
         .absolute();
         let room = Self::height(window) - top - 12.;
-        let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        let mut out = out.flex().flex_col().items_end().gap(u(8.)).child(self.note_lines(cx));
         // Beside a question the note keeps its button; the question scrolls.
         out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
@@ -907,8 +917,9 @@ impl Shell {
             },
         ));
         // Said for itself: a click beside it takes nothing back.
-        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_))).map(|offer| {
-            button(("undo", id as usize), t(cx, "button.undo"), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
+        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_))).map(|offer| {
+            let words = if matches!(offer, Offer::Unpin(_)) { "button.unpin" } else { "button.undo" };
+            button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.dismiss(id, cx);
                     this.take_offer(offer.clone(), window, cx);

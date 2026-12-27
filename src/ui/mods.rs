@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Window, prelude::*};
+use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Task, Window, prelude::*};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use weavr_app_model::calls::{self, Call, Fetch, Refused};
@@ -36,6 +36,7 @@ use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
 const LOOK: Duration = Duration::from_secs(1);
 /// So long after a press a mod may do what needs one.
 const PRESSED: Duration = Duration::from_secs(3);
+/// Of what a mod tells sooner than that, the last is shown when it is over.
 const BETWEEN_NOTICES: Duration = Duration::from_secs(3);
 /// Requests and programs of one mod at the same time.
 const AT_ONCE: usize = 8;
@@ -63,6 +64,14 @@ struct Typed {
     _heard: Subscription,
 }
 
+/// A notice that came too soon after the one before.
+struct Waiting {
+    of: (u64, u32),
+    title: String,
+    body: String,
+    _shows: Task<()>,
+}
+
 pub struct Mod {
     pub found: Found<Manifest>,
     running: Option<One>,
@@ -78,6 +87,7 @@ pub struct Mod {
     noticed: Option<Instant>,
     pub said: VecDeque<String>,
     outside: usize,
+    waiting: Option<Waiting>,
 }
 
 impl Mod {
@@ -95,6 +105,7 @@ impl Mod {
             noticed: None,
             said: VecDeque::new(),
             outside: 0,
+            waiting: None,
         }
     }
 
@@ -153,6 +164,7 @@ impl Mod {
         (self.running, self.coming, self.view, self.fault) = (None, None, None, None);
         (self.stopped, self.not_started) = (None, None);
         self.fields.clear();
+        self.waiting = None;
     }
 }
 
@@ -952,7 +964,7 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 nothing
             }
-            Call::Notify { title, body } => self.notice_of(id, &title, body, window, cx).map(|()| Value::Null),
+            Call::Notify { title, body } => return self.take_notice(id, (run, call), title, body, window, cx),
             Call::Send { terminal, line } => match self.take_line(id, (run, call), terminal, line, cx) {
                 Ok(()) => return cx.notify(),
                 Err(why) => Err(why),
@@ -1036,14 +1048,43 @@ impl Shell {
         design.map_or_else(|| id.to_owned(), |design| design.name.get(lang).to_owned())
     }
 
-    /// A notice always says which mod it is from: it cannot look like one of ours.
-    fn notice_of(&mut self, id: &str, title: &str, body: String, window: &Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let text: SharedString = format!("{}: {title}", self.name_of_mod(id, cx)).into();
-        let Some(m) = self.mods.get_mut(id) else { return Ok(()) };
-        if m.noticed.is_some_and(|at| at.elapsed() < BETWEEN_NOTICES) {
-            return Err("a notice was shown a moment ago".to_owned());
+    /// Shows a notice now, or when the time since the one before is over. The mod is answered then.
+    fn take_notice(
+        &mut self,
+        id: &str,
+        of: (u64, u32),
+        title: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        let Some(m) = self.mods.get_mut(id) else { return };
+        let since = m.noticed.map_or(BETWEEN_NOTICES, |at| now.saturating_duration_since(at));
+        let left = BETWEEN_NOTICES.saturating_sub(since);
+        if left.is_zero() {
+            m.noticed = Some(now);
+            self.show_notice(id, &title, body, window, cx);
+            return self.answer(id, of.0, of.1, Ok(Value::Null));
         }
-        m.noticed = Some(Instant::now());
+        let mod_id = id.to_owned();
+        let shows = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let waiting = this.mods.get_mut(&mod_id).and_then(|m| m.waiting.take());
+                if let Some(Waiting { of, title, body, .. }) = waiting {
+                    this.take_notice(&mod_id, of, title, body, window, cx);
+                }
+            });
+        });
+        if let Some(before) = m.waiting.replace(Waiting { of, title, body, _shows: shows }) {
+            self.answer(id, before.of.0, before.of.1, Err("a later notice took its place".to_owned()));
+        }
+    }
+
+    /// A notice always says which mod it is from: it cannot look like one of ours.
+    fn show_notice(&mut self, id: &str, title: &str, body: String, window: &Window, cx: &mut Context<Self>) {
+        let text: SharedString = format!("{}: {title}", self.name_of_mod(id, cx)).into();
         if in_front(window) {
             let text = if body.is_empty() { text } else { format!("{text} — {body}").into() };
             self.say(text, None, false, cx);
@@ -1051,7 +1092,6 @@ impl Shell {
             let tag = format!("mod:{id}").into();
             cx.show_system_notification(SystemNotification { tag, title: text, body: body.into(), actions: Vec::new() });
         }
-        Ok(())
     }
 
     /// What the mods that run add to the command list.
