@@ -27,7 +27,7 @@ use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{PairPicture, RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Direction, Layout, PaneId, Panes, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
@@ -1260,9 +1260,10 @@ impl Shell {
 
     // ---- going somewhere ----
 
-    /// Gives the keyboard to the pane with the focus, but takes it from nothing that lies over it.
+    /// Gives the keyboard to the pane with the focus, but takes it from nothing that lies over it
+    /// or is carried with it.
     pub fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() {
+        if self.overlay.is_some() || self.away().is_some() {
             return;
         }
         self.found_keyboard();
@@ -1720,6 +1721,8 @@ impl Shell {
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
+                (Command::CarryPane, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::One(tab.focus))),
+                (Command::CarryTab, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::Tab(tab.focus))),
                 (Command::OwnTab | Command::MovePane(_), Some(open)) => {
                     open.layout.active().is_some_and(|tab| self.can_move(command, tab.focus))
                 }
@@ -1756,7 +1759,11 @@ impl Shell {
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }
-        self.overlay = None;
+        let was_open = self.overlay.take().is_some();
+        // Its field is gone, and what is carried gives the keyboard back to whatever had it.
+        if was_open && matches!(command, Command::CarryPane | Command::CarryTab) {
+            self.focus_terminal(window, cx);
+        }
         cx.notify();
         if command.is_for_terminal()
             && let Some(id) = self.current()
@@ -1770,6 +1777,11 @@ impl Shell {
             Command::NewShellTab => self.start(shell_choice(), Place::Tab, window, cx),
             // In a pane without a terminal.
             Command::ClosePane => self.close_pane(window, cx),
+            Command::CarryPane => {
+                if let Some(spot) = self.spot_of_focus() {
+                    self.carry(Thing::Pane(spot), window, cx);
+                }
+            }
             Command::OwnTab | Command::MovePane(_) => {
                 if let Some(pane) = self.spot_of_focus().and_then(|spot| spot.pane()) {
                     self.move_pane(command, pane, window, cx);
@@ -1784,7 +1796,7 @@ impl Shell {
                     self.move_project(&path, side, window, cx);
                 }
             }
-            Command::RenameTab | Command::CloseTab | Command::MoveTab(_) => {
+            Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::MoveTab(_) => {
                 let tab = self.open.as_ref().map(|open| open.layout.active_tab);
                 if let Some(spot) = tab.and_then(|index| self.spot_of_tab(index)) {
                     self.run_for_tab(command, spot, window, cx);
@@ -1839,7 +1851,13 @@ impl Shell {
     pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let needs_it_running = !matches!(
             command,
-            Command::ClosePane | Command::Find | Command::Copy | Command::Pin | Command::OwnTab | Command::MovePane(_)
+            Command::ClosePane
+                | Command::Find
+                | Command::Copy
+                | Command::Pin
+                | Command::CarryPane
+                | Command::OwnTab
+                | Command::MovePane(_)
         );
         if needs_it_running && self.terminal(id).is_none() {
             self.say(t(cx, "told.gone"), None, true, cx);
@@ -1852,6 +1870,11 @@ impl Shell {
             Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::CarryPane => {
+                if let Some(spot) = self.spot_of(id) {
+                    self.carry(Thing::Pane(spot), window, cx);
+                }
+            }
             Command::OwnTab | Command::MovePane(_) => {
                 if let Some(pane) = self.spot_of(id).and_then(|spot| spot.pane()) {
                     self.move_pane(command, pane, window, cx);
@@ -1900,6 +1923,7 @@ impl Shell {
     pub fn run_for_tab(&mut self, command: Command, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::RenameTab => self.open_rename_tab(spot, window, cx),
+            Command::CarryTab => self.carry(Thing::Tab(spot), window, cx),
             Command::MoveTab(side) => {
                 if let Some((from, to)) = self.tab_at(&spot).and_then(|at| Some((at, self.beside_tab(at, side)?))) {
                     self.put_tab(from, to, window, cx);

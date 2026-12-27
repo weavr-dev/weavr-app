@@ -77,7 +77,7 @@ impl MenuItem {
         match command {
             Command::Paste | Command::Find => 1,
             Command::SplitRight | Command::SplitBelow | Command::Alone => 3,
-            Command::OwnTab | Command::MovePane(_) | Command::MoveTab(_) => 4,
+            Command::CarryPane | Command::CarryTab | Command::OwnTab | Command::MovePane(_) | Command::MoveTab(_) => 4,
             Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 5,
             _ => 2,
         }
@@ -590,10 +590,13 @@ impl Shell {
         if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }
-        // AltGr makes a character: that is text, never a command.
         if self.enter_from_elsewhere(ev, window, cx) {
             return cx.stop_propagation();
         }
+        if self.carry_key(ev, window, cx) {
+            return cx.stop_propagation();
+        }
+        // AltGr makes a character: that is text, never a command.
         if ev.prefer_character_input {
             return;
         }

@@ -10,7 +10,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
 use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, Piece, Ribbon, TabRow, goes_by, ribbon, tab_width, time_to_go_by};
 use weavr_app_model::watch::Mark;
-use weavr_types::Tab;
+use weavr_types::{Panes, Tab};
 
 use super::agents::badge;
 use super::closing::Spot;
@@ -51,8 +51,9 @@ impl Shell {
     pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let layout = &self.open.as_ref()?.layout;
         let mut row = self.tab_row(room, layout.tabs.len(), window);
-        if self.tab_in_sight.replace(Some(layout.active_tab)) != Some(layout.active_tab) {
-            row.at = row.with_in_sight(layout.active_tab);
+        let sought = self.tab_beside_gap().unwrap_or(layout.active_tab);
+        if self.tab_in_sight.replace(Some(sought)) != Some(sought) {
+            row.at = row.with_in_sight(sought);
             self.scroll_tabs(row.at, window);
         }
         let width = row.width;
@@ -317,8 +318,9 @@ impl Shell {
 
     fn tab_menu(&self, index: usize, spot: &Spot) -> Vec<MenuItem> {
         let moves = [Side::Left, Side::Right].into_iter().filter(|side| self.beside_tab(index, *side).is_some());
-        let commands =
-            [Command::RenameTab].into_iter().chain(moves.map(Command::MoveTab)).chain([Command::ToBackground, Command::CloseTab]);
+        let carry = spot.pane().filter(|pane| self.can_carry(Panes::Tab(*pane))).map(|_| Command::CarryTab);
+        let commands = [Command::RenameTab].into_iter().chain(carry).chain(moves.map(Command::MoveTab));
+        let commands = commands.chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
 }

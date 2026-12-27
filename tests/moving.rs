@@ -9,11 +9,11 @@ use weavr_app::ui::closing::TAKE_BACK;
 use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::palette::Act;
 use weavr_app::ui::shell::{Shell, TITLE_HEIGHT};
-use weavr_app_model::drop_place::LEAST_PANE;
+use weavr_app_model::drop_place::{LEAST_PANE, Place};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
 use weavr_client::Request;
-use weavr_types::{Layout, Rect, SessionId, SplitDir};
+use weavr_types::{Layout, Panes, Rect, SessionId, SplitDir};
 
 const LEFT: Command = Command::MovePane(Side::Left);
 const RIGHT: Command = Command::MovePane(Side::Right);
@@ -99,7 +99,9 @@ fn offered(n: u8, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<Comm
     let moves = shell.read_with(cx, |s, _| {
         let Some(Overlay::Menu { items, .. }) = &s.overlay else { panic!("no menu") };
         let one = |item: &MenuItem| match item {
-            MenuItem::For(command @ (Command::OwnTab | Command::MovePane(_)), of) if *of == id(n) => Some(*command),
+            MenuItem::For(command @ (Command::CarryPane | Command::OwnTab | Command::MovePane(_)), of) if *of == id(n) => {
+                Some(*command)
+            }
             _ => None,
         };
         items.iter().filter_map(one).collect()
@@ -219,14 +221,14 @@ fn ac_9_a_tab_moves_in_the_row(cx: &mut TestAppContext) {
 fn ac_9_a_move_that_does_nothing_is_not_offered(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four(cx);
     // api is at the left of all others.
-    assert_eq!(offered(1, &shell, cx), [Command::OwnTab, RIGHT, UP, DOWN]);
-    assert_eq!(offered(4, &shell, cx), [Command::OwnTab, LEFT, RIGHT, UP, DOWN]);
+    assert_eq!(offered(1, &shell, cx), [Command::CarryPane, Command::OwnTab, RIGHT, UP, DOWN]);
+    assert_eq!(offered(4, &shell, cx), [Command::CarryPane, Command::OwnTab, LEFT, RIGHT, UP, DOWN]);
     for command in [Command::OwnTab, LEFT, RIGHT, UP, DOWN] {
         assert_eq!(possible(&shell, cx, command), command != LEFT, "{command:?}");
     }
-    // Alone in its tab there is nothing beside it.
+    // Alone in its tab there is nothing beside it, but it can be carried into the other one.
     go_to(5, &shell, &mut fake, cx);
-    assert!(offered(5, &shell, cx).is_empty());
+    assert_eq!(offered(5, &shell, cx), [Command::CarryPane]);
     for command in [Command::OwnTab, LEFT, RIGHT, UP, DOWN] {
         assert!(!possible(&shell, cx, command), "{command:?}");
         let before = saves(&fake);
@@ -238,14 +240,14 @@ fn ac_9_a_move_that_does_nothing_is_not_offered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ac_9_a_move_without_room_is_not_offered(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
-    assert_eq!(offered(1, &shell, cx), [Command::OwnTab, RIGHT, UP, DOWN]);
+    assert_eq!(offered(1, &shell, cx), [Command::CarryPane, Command::OwnTab, RIGHT, UP, DOWN]);
     // One below the other, both would be lower than the least size.
     let rest = cx.update(|window, _| window.viewport_size().height) - gpui::px(f32::from(room(1, &shell, cx).height));
     let low = rest + gpui::px(2. * LEAST_PANE.1 - 4.);
     let width = cx.update(|window, _| window.viewport_size().width);
     cx.simulate_resize(gpui::size(width, low));
     fake.run(cx);
-    assert_eq!(offered(1, &shell, cx), [Command::OwnTab, RIGHT]);
+    assert_eq!(offered(1, &shell, cx), [Command::CarryPane, Command::OwnTab, RIGHT]);
     assert!(!possible(&shell, cx, DOWN) && possible(&shell, cx, RIGHT));
 }
 
@@ -268,7 +270,7 @@ fn a_move_that_lost_its_room_is_said_and_changes_nothing(cx: &mut TestAppContext
 fn a_pane_that_is_shown_alone_gets_only_a_tab_of_its_own(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four(cx);
     run(&shell, &mut fake, cx, Command::Alone);
-    assert_eq!(offered(1, &shell, cx), [Command::OwnTab]);
+    assert_eq!(offered(1, &shell, cx), [Command::CarryPane, Command::OwnTab]);
     run(&shell, &mut fake, cx, Command::OwnTab);
     assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(1)], vec![id(5)]]);
     assert_eq!(shell.read_with(cx, |s, _| s.alone), None);
@@ -281,7 +283,7 @@ fn panes_without_a_running_program_move_too(cx: &mut TestAppContext) {
     fake.look.sessions.retain(|s| s.id != id(2));
     end(&fake, 2, weavr_app::link::End::Exited(Some(0)));
     fake.show(cx);
-    assert_eq!(offered(2, &shell, cx), [Command::OwnTab, LEFT, UP, DOWN]);
+    assert_eq!(offered(2, &shell, cx), [Command::CarryPane, Command::OwnTab, LEFT, UP, DOWN]);
     right_click(cx, &format!("header {}", id(2)));
     click_row(cx, "Move to the left");
     fake.run(cx);
@@ -1295,6 +1297,437 @@ fn ac_10_the_tab_of_a_shared_terminal_has_its_sign(cx: &mut TestAppContext) {
     go_to(4, &shell, &mut fake, cx);
     run(&shell, &mut fake, cx, Command::OwnTab);
     assert!(seen(cx, "tab eye 1 open").is_some() && seen(cx, "tab eye 0 open").is_none());
+}
+
+// ---- with the keyboard ----
+
+const CARRY: &str = "ctrl-shift-y";
+
+fn keys(cx: &mut VisualTestContext, fake: &mut Fake, keys: &[&'static str]) {
+    for key in keys {
+        press(cx, key);
+    }
+    fake.run(cx);
+}
+
+/// The words about the place, as a screen reader hears them.
+fn place_told(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    let tree = spoken(shell, cx);
+    let nodes = tree["nodes"].as_object().unwrap().values().map(|node| &node["aria"]);
+    let told = nodes.filter(|aria| aria["role"] == "Status").filter_map(|aria| aria["label"].as_str());
+    // Not the line about the move before.
+    let mut told = told.filter(|words| !words.contains("was moved"));
+    told.next().expect("nothing is held").to_owned()
+}
+
+fn is_held(cx: &mut VisualTestContext) -> bool {
+    seen(cx, "carried").is_some()
+}
+
+/// Every layout that a landing in any tab would save, as the model knows them.
+fn results(what: Panes, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<Layout> {
+    shell.update_in(cx, |s, window, _| {
+        let held = s.over_panes(what, Some(window)).unwrap();
+        let layout = held.layout;
+        let panes = layout.tabs.iter().flat_map(|tab| tab.root.leaves()).map(|(pane, _)| Panes::One(pane));
+        let all = panes
+            .chain(layout.tabs.iter().map(|tab| Panes::Tab(tab.focus)))
+            .flat_map(|of| [Side::Left, Side::Right, Side::Up, Side::Down].map(|side| Place::Beside(side, of)));
+        let mut out: Vec<Layout> = Vec::new();
+        for place in all.chain((0..=layout.tabs.len()).map(Place::Row)) {
+            if let Ok(landing) = held.landing(place)
+                && !out.iter().any(|one| same(one, &landing.layout))
+            {
+                out.push(landing.layout);
+            }
+        }
+        out
+    })
+}
+
+/// A pane by its key and a whole tab by its command: with the arrows and the page keys each place is
+/// reached, and Enter puts it where it was painted.
+#[gpui::test]
+fn ac_8_the_arrows_reach_every_place(cx: &mut TestAppContext) {
+    for whole in [false, true] {
+        let (mut fake, shell, cx) = wide(cx);
+        let start = fake.layout(API).clone();
+        let what = if whole { Panes::Tab(start.tabs[0].focus) } else { Panes::One(start.tabs[0].focus) };
+        let mut missing = results(what, &shell, cx);
+        assert!(missing.len() >= if whole { 5 } else { 12 }, "{whole}: {}", missing.len());
+        // Each way there from where it was taken, the shortest first; places are known by their words.
+        let mut ways: Vec<Vec<&'static str>> = vec![Vec::new()];
+        let mut known: Vec<String> = Vec::new();
+        let mut next = 0;
+        while let Some(way) = ways.get(next).cloned() {
+            next += 1;
+            let before = sent(&fake);
+            if whole {
+                run(&shell, &mut fake, cx, Command::CarryTab);
+            } else {
+                keys(cx, &mut fake, &[CARRY]);
+            }
+            keys(cx, &mut fake, &way);
+            let place = place_told(&shell, cx);
+            assert_eq!(sent(&fake), before, "{way:?}");
+            let painted = seen(cx, "landing");
+            keys(cx, &mut fake, &["enter"]);
+            // A tab that is looked at itself is where it is.
+            let here = place == "It is here already";
+            assert_eq!(is_held(cx), here, "{way:?}");
+            if here {
+                keys(cx, &mut fake, &["escape"]);
+            }
+            // Some arrows lead nowhere from where it was taken.
+            if here || place.starts_with("The arrows") {
+                assert!(same(fake.layout(API), &start) && sent(&fake) == before, "put down where it was: {way:?}");
+            } else {
+                assert_eq!(saves(&fake), before.0 + 1, "{way:?}");
+                missing.retain(|one| !same(one, fake.layout(API)));
+                assert!(told(&shell, cx).last().unwrap().contains(&place), "{way:?}: {place}");
+                if let Some(painted) = painted
+                    && !whole
+                {
+                    let now = room(1, &shell, cx);
+                    assert_eq!(in_window(now, &shell, cx), painted, "{way:?}");
+                }
+                run(&shell, &mut fake, cx, Command::TakeBack);
+                assert!(same(fake.layout(API), &start), "{way:?}");
+            }
+            if known.contains(&place) {
+                continue;
+            }
+            known.push(place);
+            for key in ["left", "right", "up", "down", "pageup", "pagedown"] {
+                ways.push([way.as_slice(), &[key]].concat());
+            }
+        }
+        assert!(missing.is_empty(), "whole tab: {whole}, not reached: {:?}", missing.iter().map(tabs).collect::<Vec<_>>());
+    }
+}
+
+/// Whether a terminal or a field has the keyboard: a word that is put together does not come as a
+/// key, so that no other way keeps it off.
+fn takes_text(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    shell.update_in(cx, |s, window, cx| {
+        s.views.values().any(|(view, _)| view.read(cx).focus.is_focused(window)) || s.finding(window, cx)
+    })
+}
+
+/// While it is held no key gets anywhere, whoever had the keyboard, and then all of them do again.
+#[gpui::test]
+fn ac_8_other_keys_reach_nobody(cx: &mut TestAppContext) {
+    for from in ["terminal", "field", "list"] {
+        let (mut fake, shell, cx) = wide(cx);
+        match from {
+            "field" => run(&shell, &mut fake, cx, Command::Find),
+            "list" => run(&shell, &mut fake, cx, Command::FocusTree),
+            _ => {}
+        }
+        keys(cx, &mut fake, &[CARRY, "right"]);
+        let (before, layout, alone) = (sent(&fake), shown(&shell, cx), shell.read_with(cx, |s, _| s.alone));
+        let asked = fake.count(|_| true);
+        let others = [
+            "x",
+            "7",
+            "space",
+            "tab",
+            "shift-tab",
+            "backspace",
+            "delete",
+            "home",
+            "end",
+            "f1",
+            "f5",
+            "menu",
+            "shift-f10",
+            "ctrl-c",
+            "ctrl-v",
+            "ctrl-y",
+            "ctrl-tab",
+            "ctrl-2",
+            "ctrl-shift-t",
+            "ctrl-shift-w",
+            "ctrl-shift-z",
+            "ctrl-shift-y",
+            "ctrl-shift-p",
+            "ctrl-shift-pageup",
+            "ctrl-alt-left",
+            "ctrl-alt-shift-left",
+            "alt-up",
+            "shift-left",
+            "ctrl-enter",
+            "shift-enter",
+            "alt-f4",
+            "ctrl-,",
+            "ctrl-=",
+        ];
+        for key in others {
+            keys(cx, &mut fake, &[key]);
+            assert!(says(cx, "Right of the pane “logs”"), "{from}, {key}");
+        }
+        cx.simulate_input("ls");
+        // What a keyboard types with AltGr.
+        let keystroke = gpui::Keystroke::parse("ctrl-alt-q").unwrap();
+        cx.simulate_event(gpui::KeyDownEvent { keystroke, is_held: false, prefer_character_input: true });
+        fake.run(cx);
+        assert_eq!([1, 2, 4].map(|n| fake.typed(n)), ["", "", ""], "{from}");
+        assert_eq!((sent(&fake), shown(&shell, cx), fake.count(|_| true)), (before, layout, asked), "{from}");
+        assert!(shell.read_with(cx, |s, _| s.overlay.is_none() && s.alone == alone));
+        assert!(!takes_text(&shell, cx), "{from}");
+        keys(cx, &mut fake, &["escape"]);
+        assert!(!is_held(cx));
+        shell.update_in(cx, |s, window, cx| {
+            let of_terminal = s.views[&id(1)].0.read(cx).focus.is_focused(window);
+            let has = (of_terminal, s.finding(window, cx), s.tree_focus.is_focused(window));
+            assert_eq!(has, (from == "terminal", from == "field", from == "list"), "{from}");
+        });
+        if from != "list" {
+            cx.simulate_input("ok");
+            fake.run(cx);
+            assert_eq!(fake.typed(1), if from == "terminal" { "ok" } else { "" });
+        }
+    }
+}
+
+/// Another tab is only looked at, also with these keys, and the terminal in it is attached once
+/// something was put there.
+#[gpui::test]
+fn ac_8_page_down_shows_another_tab(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    let before = sent(&fake);
+    keys(cx, &mut fake, &[CARRY, "pagedown"]);
+    assert!(header(5, cx) && says(cx, "Right of the pane “notes”"));
+    assert_eq!(chosen_tab(&shell, cx), "notes");
+    assert_eq!((sent(&fake), fake.layout(API).active_tab), (before, 0));
+    keys(cx, &mut fake, &["escape"]);
+    assert!(!header(5, cx) && header(1, cx));
+    keys(cx, &mut fake, &[CARRY, "pageup", "enter"]);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(5), id(1)]]);
+    let (saved, attached, _) = sent(&fake);
+    assert_eq!((saved, attached, fake.sizes_of(5).len()), (before.0 + 1, before.1 + 1, 1));
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "x");
+}
+
+/// Enter says why not and keeps it; the next arrow goes on from there. An Enter that is held down
+/// since it chose "Move…" puts nothing down.
+#[gpui::test]
+fn ac_8_enter_keeps_what_has_no_room(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let top = corner(&shell, cx).y;
+    cx.simulate_resize(size(px(900.), top + px(2. * LEAST_PANE.1 - 10.)));
+    fake.run(cx);
+    let before = sent(&fake);
+    keys(cx, &mut fake, &[CARRY]);
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent { keystroke, is_held: true, prefer_character_input: false });
+    assert!(is_held(cx));
+    keys(cx, &mut fake, &["right", "down"]);
+    assert!(seen(cx, "no room").is_some() && says(cx, "Below the pane “tests”: Not enough room here"));
+    keys(cx, &mut fake, &["enter"]);
+    assert!(seen(cx, "no room").is_some() && says(cx, "Not enough room here. Choose another place or press Esc."));
+    assert_eq!(sent(&fake), before);
+    keys(cx, &mut fake, &["right"]);
+    assert!(says(cx, "Right of the pane “tests”"));
+    keys(cx, &mut fake, &["enter"]);
+    assert_eq!(tabs(fake.layout(API)), [[id(2), id(1)]]);
+}
+
+/// The mouse ends it: on a landing it puts down there, elsewhere it leaves.
+#[gpui::test]
+fn ac_8_a_press_of_the_mouse_ends_it(cx: &mut TestAppContext) {
+    for (at, button, lands) in [
+        (At::Pane(4, 0.1, 0.5), MouseButton::Left, true),
+        (At::Pane(1, 0.5, 0.5), MouseButton::Left, false),
+        (At::List(2), MouseButton::Left, false),
+        (At::Pane(4, 0.1, 0.5), MouseButton::Right, false),
+    ] {
+        let (mut fake, shell, cx) = wide(cx);
+        let before = sent(&fake);
+        keys(cx, &mut fake, &[CARRY, "right"]);
+        let to = point_of(at, &shell, cx);
+        // To move it does nothing, with a button that was let go outside too.
+        cx.simulate_mouse_move(to, None, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        assert!(says(cx, "Right of the pane “logs”"));
+        cx.simulate_mouse_down(to, button, Modifiers::default());
+        cx.simulate_mouse_up(to, button, Modifiers::default());
+        fake.run(cx);
+        assert!(!is_held(cx) && shell.read_with(cx, |s, _| s.overlay.is_none()));
+        assert_eq!(saves(&fake), before.0 + usize::from(lands), "{at:?} {button:?}");
+        let front = if lands { vec![id(2), id(1), id(4)] } else { vec![id(1), id(2), id(4)] };
+        assert_eq!(tabs(fake.layout(API))[0], front);
+        cx.simulate_input("x");
+        fake.run(cx);
+        assert_eq!(fake.typed(1), "x", "{at:?}: nobody else got the keyboard");
+    }
+}
+
+/// From both menus and, for the pane and for its tab, from the list of commands.
+#[gpui::test]
+fn ac_8_it_is_taken_from_the_menus_and_the_list_of_commands(cx: &mut TestAppContext) {
+    for (from, name) in [("header", "logs"), ("row", "logs"), ("tab", "api"), ("move the pane", "api"), ("move the tab", "api")] {
+        let (mut fake, shell, cx) = wide(cx);
+        match from {
+            "header" | "row" => right_click(cx, &format!("{from} {}", id(4))),
+            "tab" => right_click(cx, "tab 0"),
+            typed => {
+                shell.update_in(cx, |s, window, cx| s.open_palette(window, cx));
+                cx.simulate_input(typed);
+                let first = shell.read_with(cx, |s, cx| s.palette_items(typed, cx).first().map(|item| item.act.clone()));
+                let command = if typed == "move the pane" { Command::CarryPane } else { Command::CarryTab };
+                assert_eq!(first, Some(Act::Run(command)));
+                press(cx, "enter");
+            }
+        }
+        if matches!(from, "header" | "row" | "tab") {
+            click_row(cx, "Move…");
+        }
+        fake.run(cx);
+        assert!(is_held(cx) && seen(cx, &format!("cut {name}")).is_some(), "{from}");
+        // A pane goes into the row, a whole tab over the one beside it.
+        keys(cx, &mut fake, &["pagedown", "enter"]);
+        let after = match (from, name) {
+            ("tab" | "move the tab", _) => vec![vec![id(5), id(1), id(2), id(4)]],
+            (_, "logs") => vec![vec![id(1), id(2)], vec![id(5), id(4)]],
+            _ => vec![vec![id(2), id(4)], vec![id(5), id(1)]],
+        };
+        assert_eq!(tabs(fake.layout(API)), after, "{from}");
+        cx.simulate_input("x");
+        fake.run(cx);
+        assert_eq!(fake.typed(if name == "logs" { 4 } else { 1 }), "x", "{from}");
+    }
+}
+
+/// Where there is no other place it is in no menu, and its key does nothing.
+#[gpui::test]
+fn ac_9_what_can_go_nowhere_is_not_taken(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        let layout = &mut fake.layouts[0].1;
+        let (_, tests) = panes::tab_of(layout, &id(2)).unwrap();
+        layout.close(tests);
+    });
+    assert!(offered(1, &shell, cx).is_empty());
+    for command in [Command::CarryPane, Command::CarryTab] {
+        assert!(!possible(&shell, cx, command));
+    }
+    keys(cx, &mut fake, &[CARRY]);
+    assert!(!is_held(cx));
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "x");
+}
+
+/// The pane beside which it would go is closed elsewhere: there is no such place any more, and the
+/// arrows go on from the others.
+#[gpui::test]
+fn ac_7_the_place_that_the_keys_chose_is_gone(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    keys(cx, &mut fake, &[CARRY, "right"]);
+    let mut layout = fake.layout(API).clone();
+    let pane = panes::tab_of(&layout, &id(4)).unwrap().1;
+    layout.close(pane);
+    stored_elsewhere(&shell, &mut fake, cx, layout);
+    let before = sent(&fake);
+    assert!(seen(cx, "landing").is_none() && is_held(cx) && !takes_text(&shell, cx));
+    keys(cx, &mut fake, &["enter"]);
+    assert!(is_held(cx) && says(cx, "It cannot be put here. Choose another place or press Esc."));
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!((sent(&fake), fake.typed(1).as_str()), (before, ""));
+    keys(cx, &mut fake, &["right", "enter"]);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(1)], vec![id(5)]]);
+}
+
+/// Everything is as it was, and whoever had the keyboard has it.
+#[gpui::test]
+fn ac_4_it_goes_back_from_the_keys_too(cx: &mut TestAppContext) {
+    for way in ["escape", "focus", "window", "closed"] {
+        let (mut fake, shell, cx) = wide(cx);
+        let before = sent(&fake);
+        keys(cx, &mut fake, &[CARRY, "pagedown"]);
+        match way {
+            "escape" => press(cx, "escape"),
+            "focus" => {
+                cx.deactivate_window();
+                cx.update(|window, _| window.activate_window());
+            }
+            // Another one opens by itself, and has the keyboard.
+            "window" => shell.update_in(cx, |s, window, cx| s.open_settings(window, cx)),
+            _ => {
+                let mut layout = fake.layout(API).clone();
+                let pane = panes::tab_of(&layout, &id(1)).unwrap().1;
+                layout.close(pane);
+                stored_elsewhere(&shell, &mut fake, cx, layout);
+            }
+        }
+        fake.run(cx);
+        assert!(!is_held(cx) && !header(5, cx), "{way}");
+        assert_eq!((saves(&fake), fake.attached.len()), (before.0, before.1), "{way}");
+        if way == "window" {
+            press(cx, "escape");
+            assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+        }
+        cx.simulate_input("x");
+        fake.run(cx);
+        let typed = [1, 2, 4, 5].map(|n| fake.typed(n)).concat();
+        // After its terminal was closed nobody gets the rest of a line.
+        assert_eq!(typed, if way == "closed" { "" } else { "x" }, "{way}");
+    }
+}
+
+/// A field that had the keyboard has it after a landing too.
+#[gpui::test]
+fn a_field_keeps_the_keyboard_after_the_keys(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    run(&shell, &mut fake, cx, Command::Find);
+    keys(cx, &mut fake, &[CARRY, "right", "enter"]);
+    assert_eq!(tabs(fake.layout(API))[0], [id(2), id(4), id(1)]);
+    assert!(shell.update_in(cx, |s, window, cx| s.finding(window, cx)));
+}
+
+/// It is in hand by its name, each place is told once it is reached, and why one is none.
+#[gpui::test]
+fn ac_14_a_screen_reader_follows_the_keys(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    fake.log_in();
+    fake.look.shares = vec![shared_out(1, "api")];
+    fake.show(cx);
+    let asked = |fake: &Fake| fake.count(|r| !matches!(r, Request::SaveLayout { .. }));
+    let hears = |cx: &mut VisualTestContext, words: &str| {
+        let tree = spoken(&shell, cx);
+        let nodes = tree["nodes"].as_object().unwrap().values().map(|node| node["aria"].to_string());
+        nodes.filter(|aria| aria.contains("Status")).any(|aria| aria.contains(words))
+    };
+    keys(cx, &mut fake, &[CARRY]);
+    let tree = spoken(&shell, cx).to_string();
+    assert!(tree.contains("Moving api"), "the part with the keyboard has a name");
+    // The sign of a shared terminal is beside its name (`AC-10`).
+    assert!(hears(cx, "The arrows choose the place") && seen(cx, "carried eye").is_some());
+    let before = asked(&fake);
+    for (key, words) in [
+        ("right", "Right of the pane “logs”"),
+        ("up", "Above the pane “logs”"),
+        ("up", "Above the pane “tests”"),
+        ("left", "Left of the pane “tests”"),
+        ("down", "Below the pane “tests”"),
+        ("down", "Below the pane “logs”"),
+        ("down", "Below all panes"),
+        ("pagedown", "Right of the pane “notes”"),
+        ("up", "Above the pane “notes”"),
+        ("up", "A tab of its own, at place 3"),
+    ] {
+        keys(cx, &mut fake, &[key]);
+        assert!(hears(cx, words), "{key}: {words}");
+        assert!(seen(cx, "carried eye").is_some());
+    }
+    keys(cx, &mut fake, &["enter"]);
+    assert!(hears(cx, "api was moved: A tab of its own, at place 3."));
+    assert_eq!(asked(&fake), before, "nothing is said to the service about a share");
+    keys(cx, &mut fake, &[CARRY, "left", "escape"]);
+    assert!(hears(cx, "api is back in its place."));
 }
 
 /// What is taken, each place, the reason and the result.

@@ -329,7 +329,12 @@ fn picture(command: Command) -> &'static str {
         Command::Find => "find",
         Command::EarlierPrompt => "up",
         Command::LaterPrompt => "down",
-        Command::SplitRight | Command::SplitBelow | Command::Alone | Command::OwnTab | Command::MovePane(_) => "split",
+        Command::SplitRight
+        | Command::SplitBelow
+        | Command::Alone
+        | Command::CarryPane
+        | Command::OwnTab
+        | Command::MovePane(_) => "split",
         Command::Share => "shared",
         Command::Pin => "pin",
         Command::OpenProject => "folder",

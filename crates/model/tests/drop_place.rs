@@ -393,7 +393,7 @@ fn what_is_painted_is_the_room_in_the_layout_that_is_saved() {
 #[test]
 fn ac_8_the_keys_reach_every_landing_from_every_place() {
     type At = (usize, Option<Place>);
-    let mut most = 0;
+    let (mut most, mut nowhere) = (0, 0);
     for seed in 1..=100 {
         let case = Case::new(seed);
         let mut states: Vec<At> = vec![(case.seen, None)];
@@ -435,6 +435,10 @@ fn ac_8_the_keys_reach_every_landing_from_every_place() {
             let place = |at: &usize| states[*at].1.filter(|p| !matches!(case.held(0).landing(*p), Err(Refusal::Here)));
             seen.iter().filter_map(place).map(|place| case.after(place)).collect::<Vec<_>>()
         };
+        let somewhere = (0..case.layout.tabs.len()).flat_map(|tab| case.places(tab));
+        let somewhere = somewhere.into_iter().any(|place| case.held(0).landing(place).is_ok());
+        assert_eq!(case.held(case.seen).could_land(), somewhere, "seed {seed}");
+        nowhere += usize::from(!somewhere);
         let of_tab: Vec<Vec<Layout>> = (0..case.layout.tabs.len()).map(|tab| case.results(tab)).collect();
         for from in 0..states.len() {
             let said = || format!("seed {seed}, from {:?}", states[from]);
@@ -444,7 +448,7 @@ fn ac_8_the_keys_reach_every_landing_from_every_place() {
             assert!(of_tab.iter().flatten().all(|one| by_keys.contains(one)), "{}", said());
         }
     }
-    assert!(most > 40, "{most}");
+    assert!(most > 40 && nowhere > 0, "{most}, {nowhere}");
 }
 
 fn first(what: Panes) -> PaneId {

@@ -216,6 +216,15 @@ impl Held<'_> {
 
     // ---- with the keyboard ----
 
+    /// Whether there is any place at all where it would land, in whichever tab.
+    pub fn could_land(&self) -> bool {
+        let tabs = &self.layout.tabs;
+        let beside = |of: Panes| [Side::Left, Side::Right, Side::Up, Side::Down].map(|side| Place::Beside(side, of));
+        let panes = tabs.iter().flat_map(|tab| tab.root.leaves()).map(|(pane, _)| Panes::One(pane));
+        let all = panes.chain(tabs.iter().map(|tab| Panes::Tab(tab.focus))).flat_map(beside);
+        (0..=tabs.len()).map(Place::Row).chain(all).any(|place| self.landing(place).is_ok())
+    }
+
     /// Where an arrow brings it from `at`; `None` there: it was only just taken. `None` as the
     /// answer: there is nothing further that way.
     pub fn arrow(&self, at: Option<Place>, side: Side) -> Option<Step> {
