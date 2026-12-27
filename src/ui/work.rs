@@ -94,7 +94,7 @@ impl Shell {
                 return little_row(
                     row,
                     strip,
-                    Little { picture, state: None, other: None, name, said, depth, waits: false, back },
+                    Little { picture, state: None, other: None, name, said, depth, waits: false, low: false, back },
                     cx,
                 );
             }
@@ -149,7 +149,12 @@ impl Shell {
             let state = || sign(Some(Mark::Background), CORNER, cx).into_any_element();
             let (picture, state) = (state(), (strip == Strip::Names).then(state));
             let (depth, back) = (depth + 1, c(theme(cx).base));
-            return little_row(row, strip, Little { picture, state, other: None, name, said, depth, waits: false, back }, cx);
+            return little_row(
+                row,
+                strip,
+                Little { picture, state, other: None, name, said, depth, waits: false, low: false, back },
+                cx,
+            );
         }
         // Its icon and its words stand where those of a helper with a terminal do.
         row.pl(below(depth + 1) + u(22.)).child(picture).child(words)

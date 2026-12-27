@@ -271,6 +271,21 @@ fn ac_6_only_titles_are_one_line_with_the_time_of_what_stopped(cx: &mut TestAppC
     }
 }
 
+/// The row is too low for a sign below the picture.
+#[gpui::test]
+fn ac_6_among_icons_no_sign_covers_the_agent(cx: &mut TestAppContext) {
+    let settings = Settings { only_titles: true, column: false, ..Settings::default() };
+    let (mut fake, _, cx) = between_shells(settings, cx);
+    // Its workspace is not open, so that no tab has the same picture.
+    fake.stage(&[(3, "working")]);
+    fake.show(cx);
+    let [row, picture, state] =
+        [format!("row {}", id(3)), "agent Agent".into(), format!("state {} stage.working", id(3))].map(|one| bounds(cx, &one));
+    assert_eq!(row.size.height, px(28.));
+    assert!(picture.right() <= state.left() && state.right() <= row.right(), "{picture:?}, {state:?} in {row:?}");
+    assert!(picture.left() >= row.left());
+}
+
 // ---- background work in one row ----
 
 fn work(shells: usize, subagents: usize) -> Vec<Child> {

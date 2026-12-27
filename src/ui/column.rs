@@ -557,7 +557,12 @@ impl Shell {
             let picture = badge(&terminal.id, agent.as_deref(), cx).into_any_element();
             let (depth, waits) = (terminal.depth, terminal.mark == Some(Mark::Waiting));
             let back = c(if here { t_.chosen } else { t_.base });
-            return little_row(row, strip, Little { picture, state, other, name: name.into(), said, depth, waits, back }, cx);
+            return little_row(
+                row,
+                strip,
+                Little { picture, state, other, name: name.into(), said, depth, waits, low: titles, back },
+                cx,
+            );
         }
         let place = if titles { rests.map(|since| ago(since, now_ms(), cx)) } else { place };
         row.pl(below(terminal.depth))
@@ -659,7 +664,12 @@ impl Shell {
             let (picture, state) = (badge(&id, agent.as_deref(), cx).into_any_element(), Some(sign(CORNER).into_any_element()));
             let back = c(if here { t_.chosen } else { t_.base });
             let (name, depth) = (ended.name.into(), ended.depth);
-            return little_row(row, strip, Little { picture, state, other: None, name, said, depth, waits: false, back }, cx);
+            return little_row(
+                row,
+                strip,
+                Little { picture, state, other: None, name, said, depth, waits: false, low: self.settings.only_titles, back },
+                cx,
+            );
         }
         let titles = self.settings.only_titles;
         let place = if titles { since } else { place };

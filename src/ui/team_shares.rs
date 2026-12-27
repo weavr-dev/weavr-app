@@ -202,7 +202,12 @@ impl Shell {
             let (state, other) = if strip == Strip::Names { (Some(people(CORNER)), None) } else { (None, Some(people(CORNER))) };
             let picture = icon("terminal", 15., c(t_.muted)).into_any_element();
             let (name, back) = (share.name.clone().into(), c(t_.base));
-            return little_row(row, strip, Little { picture, state, other, name, said, depth: 0, waits: false, back }, cx);
+            return little_row(
+                row,
+                strip,
+                Little { picture, state, other, name, said, depth: 0, waits: false, low: false, back },
+                cx,
+            );
         }
         row.child(icon("people", 14., c(t_.muted)))
             .child(div().flex_1().min_w_0().child(cut(whose).line_height(u(18.))).child(small(cx).child(cut(state))))
