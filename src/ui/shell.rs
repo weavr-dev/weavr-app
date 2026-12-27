@@ -152,6 +152,8 @@ pub struct Shell {
     pub terminals: Vec<Terminal>,
     /// Names of terminals after the agents in them.
     agent_names: HashMap<String, String>,
+    /// Which agent was in a terminal when it was looked at last, also of those that ended since.
+    pub last_agents: HashMap<String, String>,
     pub round: Round,
     pub alone: Option<PaneId>,
     /// The room of all panes and the text size of the system when they were drawn last.
@@ -449,6 +451,7 @@ impl Shell {
             find: None,
             terminals: Vec::new(),
             agent_names: HashMap::new(),
+            last_agents: HashMap::new(),
             round: Round::default(),
             alone: None,
             drawn_in: Cell::new((Rect { x: 0, y: 0, width: 0, height: 0 }, 1.)),
@@ -667,10 +670,10 @@ impl Shell {
         let layout = self.open.as_ref().map(|o| &o.layout);
         let place = |s: &SessionView| self.layout_of(&workspace_key(s.listed_in())).and_then(|l| panes::tab_of(l, &s.id));
         let there = |s: &&SessionView| s.state == SessionState::Running && !self.closings.has(&s.id);
+        // One that has not said yet what it does is an agent too.
+        let named = |id: &str| self.look.agents.iter().flatten().find(|one| one.session_id == id).map(|one| one.name.as_str());
+        let no_tab = |s: &SessionView| self.stored.contains_key(&workspace_key(s.listed_in())) && place(s).is_none();
         let running = self.look.sessions.iter().filter(there);
-        let ids: HashSet<&str> = running.clone().map(|s| s.id.as_str()).collect();
-        // A command that only waits for a terminal of the list is the same job as that one.
-        let own = |c: &&weavr_types::Child| !c.waits_for.as_deref().is_some_and(|id| ids.contains(id));
         self.terminals = running
             .map(|s| Terminal {
                 id: s.id.clone(),
@@ -682,17 +685,22 @@ impl Shell {
                 depth: 0,
                 about: s.description.clone(),
                 started_ms: s.started_at_ms,
-                agent: self.watch.agent(&s.id).map(str::to_owned),
+                agent: self.watch.agent(&s.id).or_else(|| named(&s.id)).map(str::to_owned),
                 agent_name: None,
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
-                children: self.watch.children(&s.id).iter().filter(own).cloned().collect(),
+                children: self.watch.children(&s.id).to_vec(),
                 shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
                 pinned_from: None,
+                stays: no_tab(s),
             })
             .collect();
+        let mut agents = std::mem::take(&mut self.last_agents);
+        agents.retain(|id, _| self.terminal(id).is_none() && self.has_a_tab(id));
+        agents.extend(self.terminals.iter().filter_map(|t| Some((t.id.clone(), t.agent.clone()?))));
+        self.last_agents = agents;
         // A tab whose program ended by itself keeps the name it had.
         let mut kept = self.agent_names.clone();
         kept.retain(|id, _| self.terminal(id).is_none() && self.has_a_tab(id));
@@ -1834,12 +1842,16 @@ impl Shell {
             }
             Command::FocusTree => {
                 self.show_column(window, cx);
-                let here = self.current();
-                let at = self.tree_rows().iter().position(|row| match row {
+                let (here, rows) = (self.current(), self.tree_rows());
+                let at = rows.iter().position(|row| match row {
                     Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => Some(id) == here.as_ref(),
                     _ => false,
                 });
-                self.put_tree_at(at.unwrap_or(0), &self.tree_rows());
+                // One without a row is in this workspace.
+                let open = self.open.as_ref().map(|open| open.key.as_str());
+                let heading = |row: &Row| matches!(row, Row::Project { project, .. } if Some(project.key.as_str()) == open);
+                let at = at.or_else(|| rows.iter().position(heading));
+                self.put_tree_at(at.unwrap_or(0), &rows);
                 window.focus(&self.tree_focus.clone(), cx);
             }
             Command::ToggleColumn => {

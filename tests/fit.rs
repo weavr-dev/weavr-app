@@ -602,7 +602,8 @@ fn the_rows_below_an_agent_have_room_for_their_words() {
 fn look_below_an_agent(room: &mut Room, column: Option<u16>, cx: &mut TestAppContext) {
     let (lang, scale, place) = (room.lang, room.scale, "below an agent");
     let ends = [(4, "checker", Some(3)), (5, "importer", None)];
-    let (mut fake, shell, cx) = at_work_as(lang, cx, |fake| {
+    let settings = Settings { language: Some(lang), only_agents: false, ..Settings::default() };
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
         for (n, name, code) in ends {
             let layout = &mut fake.layouts[0].1;
             let pane = layout.new_tab(name);
@@ -653,6 +654,32 @@ fn look_below_an_agent(room: &mut Room, column: Option<u16>, cx: &mut TestAppCon
         }
         if title == short && (!shown || name.size.width + px(1.) < room.width(title, cx) * SMALL) {
             room.tell(place, &format!("not all of a short title, or not what it does: {name:?}, {now:?}"));
+        }
+    }
+
+    // All of it in one row, and nothing but titles (`arrange-5` AC-10).
+    shell.update_in(cx, |s, window, cx| {
+        s.set(window, cx, |s| (s.group_work, s.only_titles) = (Some(2), true));
+    });
+    room.look(place, cx);
+    let count = |one: &str, several: &str, n: usize| match n {
+        1 => texts.get(one).to_owned(),
+        _ => texts.with(several, &[("n", &n.to_string())]),
+    };
+    let what = [count("work.one_subagent", "work.subagents", 2), count("work.other", "work.others", 1)].join(" · ");
+    let words = texts.with("work.all", &[("what", &what)]);
+    let row = cx.debug_bounds(format!("work of {}", id(1)).leak()).unwrap();
+    let shown = cx.debug_bounds(format!("cut {words}").leak()).unwrap();
+    // The number and the kind of what there is most of can be read in the narrowest column.
+    let least = if column == Some(480) { &words } else { &what.split(' ').next().unwrap_or_default().to_owned() };
+    if shown.right() > row.right() || shown.size.width + px(1.) < room.width(least, cx) * SMALL {
+        room.tell(place, &format!("`{least}` of a group: {shown:?} in {row:?}"));
+    }
+    for n in [4, 5] {
+        let row = cx.debug_bounds(format!("row {}", id(n)).leak()).unwrap();
+        let time = cx.debug_bounds(format!("cut {since}").leak()).unwrap();
+        if row.size.height != px(28.) * scale || time.size.width + px(1.) < room.width(&since, cx) * SMALL {
+            room.tell(place, &format!("only titles: `{since}` has {time:?} in {row:?}"));
         }
     }
 }

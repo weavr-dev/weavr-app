@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::settings::{Look, Settings, Strip};
+use weavr_app_model::settings::{Look, MOST_WORK, Settings, Strip};
 use weavr_app_model::sides::Side;
 use weavr_app_model::text::Lang;
 
@@ -138,4 +138,20 @@ fn the_text_size_stays_readable() {
     let mut s = Settings { text_size: 28, ..Settings::default() };
     s.grow_text(1);
     assert_eq!(s.text_size, 28);
+}
+
+/// `arrange-5` AC-9.
+#[test]
+fn ac_9_what_the_list_shows_is_kept() {
+    let usual = |s: &Settings| (s.only_agents, s.only_titles, s.group_work);
+    assert_eq!(usual(&Settings::read("{}")), (true, false, Some(3)), "in a file of before");
+    let broken = r#"{"only_agents": "no", "only_titles": 1, "group_work": "many", "open_work": 4, "text_size": 15}"#;
+    assert_eq!(Settings::read(broken), Settings { text_size: 15, ..Settings::default() });
+    for group_work in [None, Some(1), Some(MOST_WORK)] {
+        let open_work = vec!["ses_1".to_owned()];
+        let chosen = Settings { only_agents: false, only_titles: true, group_work, open_work, ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
+    let read = |n: u8| Settings::read(&format!(r#"{{"group_work": {n}}}"#)).group_work;
+    assert_eq!([read(0), read(21)], [Some(1), Some(MOST_WORK)]);
 }

@@ -14,7 +14,7 @@ use weavr_app_model::moved::Moved;
 use weavr_app_model::panes;
 use weavr_app_model::pinned;
 use weavr_app_model::places::{gap, landing, moved, shares_pulled};
-use weavr_app_model::tree::{Ended, Project, Row, Terminal};
+use weavr_app_model::tree::{Background, Ended, Group, Project, Row, Terminal};
 use weavr_client::Request;
 use weavr_types::{PaneId, Panes, Rect, workspace_key};
 
@@ -406,7 +406,7 @@ impl Shell {
                         {
                             Some(*tab)
                         }
-                        Row::Child(_) => None,
+                        Row::Group(_) | Row::Child(_) => None,
                         Row::TeamShares { .. } => break,
                         _ => {
                             open &= of_projects;
@@ -486,6 +486,11 @@ impl Shell {
             Thing::Project(key) => self.shown_projects().iter().position(|p| p.key == *key)?,
             Thing::Terminal(_) | Thing::Tab(_) | Thing::Pane(_) => return None,
         };
+        // Beside its own row it stays: tabs without a row lie there, and nobody sees them.
+        let own = slots.iter().position(|slot| slot.place == from);
+        if own.is_some_and(|own| gap == own || gap == own + 1) {
+            return None;
+        }
         let before = slots.get(gap).map_or(slots.last()?.place + 1, |slot| slot.place);
         let to = landing(from, before);
         (from != to).then_some(Goal::Move(from, to))
@@ -611,7 +616,9 @@ impl Shell {
         self.tree_rows().into_iter().enumerate().find(|(i, _)| there(*i)).is_some_and(|(_, row)| match row {
             Row::Project { project, .. } => project.key != open.key,
             Row::Terminal(Terminal { project, .. }) | Row::Ended(Ended { project, .. }) => project != open.key,
-            Row::Child(child) => self.terminal(&child.terminal).is_some_and(|terminal| terminal.project != open.key),
+            Row::Group(Group { terminal, .. }) | Row::Child(Background { terminal, .. }) => {
+                self.terminal(&terminal).is_some_and(|terminal| terminal.project != open.key)
+            }
             Row::Pinned | Row::TeamShares { .. } | Row::Theirs(_) => false,
         })
     }
@@ -1123,6 +1130,20 @@ impl Shell {
     /// Where a tab comes to that is moved one place; `None` at the end, also of the pinned ones.
     pub fn beside_tab(&self, at: usize, side: Side) -> Option<usize> {
         pinned::step(&self.open.as_ref()?.layout, at, side)
+    }
+
+    /// The same for its row in the list: over the next one that is seen there. Tabs between them
+    /// have none.
+    pub fn beside_row(&self, rows: &[Row], at: usize, side: Side) -> Option<usize> {
+        let layout = &self.open.as_ref()?.layout;
+        let seen = |tab: usize| {
+            rows.iter().any(|row| match row {
+                Row::Terminal(Terminal { tab: own, pinned_from: None, .. })
+                | Row::Ended(Ended { tab: own, pinned_from: None, .. }) => *own == Some(tab),
+                _ => false,
+            })
+        };
+        std::iter::successors(pinned::step(layout, at, side), |to| pinned::step(layout, *to, side)).find(|to| seen(*to))
     }
 
     pub fn beside_project(&self, key: &str, side: Side) -> Option<usize> {

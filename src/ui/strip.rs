@@ -38,6 +38,9 @@ pub struct Little {
     pub said: String,
     pub depth: usize,
     pub waits: bool,
+    /// Its row has one line: the corners are beside its picture, for below and above it there is no
+    /// room.
+    pub low: bool,
     /// What is behind it.
     pub back: Hsla,
 }
@@ -45,7 +48,7 @@ pub struct Little {
 /// The row of a terminal without its words. `row` has its height and what a press does.
 pub fn little_row(row: Stateful<Div>, strip: Strip, what: Little, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
-    let Little { picture, state, other, name, said, depth, waits, back } = what;
+    let Little { picture, state, other, name, said, depth, waits, low, back } = what;
     let indent = BELOW * depth.min(3) as f32;
     let row = row.tooltip(tip(said)).when(waits, |d| d.border_color(c(t_.warning)));
     if strip == Strip::Names {
@@ -54,10 +57,9 @@ pub fn little_row(row: Stateful<Div>, strip: Strip, what: Little, cx: &gpui::App
         return row.child(state.unwrap_or(picture)).child(cut(name).flex_1()).children(other);
     }
     let corner = |part: AnyElement| div().absolute().right(u(1.)).p(u(1.)).rounded(u(3.)).bg(back).child(part);
-    row.pl(u(2. * indent))
-        .pr(u(0.))
+    let row = if low { row.pl(u(2. + indent)) } else { row.pl(u(2. * indent)).justify_center() };
+    row.pr(u(0.))
         .gap(u(0.))
-        .justify_center()
         .child(picture)
         .children(state.map(|state| corner(state).bottom(u(0.))))
         .children(other.map(|other| corner(other).top(u(0.))))

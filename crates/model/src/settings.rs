@@ -10,6 +10,10 @@ use crate::text::Lang;
 
 pub const SMALLEST_TEXT: u8 = 9;
 pub const LARGEST_TEXT: u8 = 28;
+/// So many pieces of background work can be wanted as rows of their own at most.
+pub const MOST_WORK: u8 = 20;
+/// So many without anybody's choice.
+pub const USUAL_WORK: u8 = 3;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,6 +46,12 @@ pub struct Settings {
     pub column: bool,
     /// What it is otherwise.
     pub strip: Strip,
+    /// Only terminals with an agent are in it, and those that nothing else leads to.
+    pub only_agents: bool,
+    /// Its terminals have no second line.
+    pub only_titles: bool,
+    /// More pieces of background work than this are one row; `None`: never.
+    pub group_work: Option<u8>,
     /// Where it stands: left or right.
     pub list_side: Side,
     /// How wide it is and how high the team's part of it, where a person chose that (`places`).
@@ -73,6 +83,8 @@ pub struct Settings {
     pub project: Option<String>,
     /// Projects folded in the tree, by key.
     pub folded: Vec<String>,
+    /// Terminals whose background work is open though it is one row.
+    pub open_work: Vec<String>,
     /// The terminals at the top of the list, in their order.
     pub pinned: Vec<String>,
     /// Agents that ended with the service and are not to go on by themselves.
@@ -95,6 +107,9 @@ impl Default for Settings {
             text_size: 13,
             column: true,
             strip: Strip::Icons,
+            only_agents: true,
+            only_titles: false,
+            group_work: Some(USUAL_WORK),
             list_side: Side::Left,
             column_width: None,
             shares_height: None,
@@ -113,6 +128,7 @@ impl Default for Settings {
             last_start: None,
             project: None,
             folded: Vec::new(),
+            open_work: Vec::new(),
             pinned: Vec::new(),
             not_continued: Vec::new(),
             unseen: Vec::new(),
@@ -143,6 +159,10 @@ impl Settings {
             s.strip = Strip::Hidden;
         }
         take(&mut from, "strip", &mut s.strip);
+        take(&mut from, "only_agents", &mut s.only_agents);
+        take(&mut from, "only_titles", &mut s.only_titles);
+        take(&mut from, "group_work", &mut s.group_work);
+        s.group_work = s.group_work.map(|most| most.clamp(1, MOST_WORK));
         take(&mut from, "list_side", &mut s.list_side);
         // A later app puts it there; this one cannot draw it so.
         if s.list_side == Side::Bottom {
@@ -167,6 +187,7 @@ impl Settings {
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);
+        take(&mut from, "open_work", &mut s.open_work);
         take(&mut from, "pinned", &mut s.pinned);
         take(&mut from, "not_continued", &mut s.not_continued);
         take(&mut from, "unseen", &mut s.unseen);

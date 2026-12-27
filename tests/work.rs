@@ -53,6 +53,7 @@ fn each_kind_of_work_has_its_icon(cx: &mut TestAppContext) {
 fn the_arrows_reach_work_that_looks_the_same(cx: &mut TestAppContext) {
     let unnamed = Child::new(Kind::Task, None);
     let (_, shell, cx) = with_work(1, vec![unnamed.clone(), unnamed, child(Kind::Shell, "cargo test")], cx);
+    shell.update(cx, |s, _| s.settings.only_agents = false);
     shell.update_in(cx, |s, window, cx| s.run(Command::FocusTree, window, cx));
     press(cx, "home");
     let places: Vec<usize> = (0..6)

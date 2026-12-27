@@ -109,6 +109,8 @@ impl Shell {
     /// One that ended, as the list shows it: its tab is at this `place` in that project.
     pub fn ended_in(&self, project: &str, place: usize, id: &str) -> Option<Ended> {
         let known = self.known.get(id)?;
+        // Of one that ended before this window was there, what it was started with says it.
+        let started = || tool_in(known.program.as_deref(), &known.args).map(|(tool, _)| tool.name().to_owned());
         Some(Ended {
             id: id.to_owned(),
             name: known.alias.clone(),
@@ -123,6 +125,8 @@ impl Shell {
             left: known.left,
             code: known.exit_code,
             pinned_from: None,
+            agent: self.last_agents.get(id).cloned().or_else(started),
+            stays: known.continues.is_some(),
         })
     }
 

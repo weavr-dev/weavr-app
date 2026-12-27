@@ -438,7 +438,8 @@ fn the_edge_of_teammates_shares_does_not_jump_and_keeps_what_was_chosen(cx: &mut
 
 #[gpui::test]
 fn the_bars_are_in_the_order_of_the_rows(cx: &mut TestAppContext) {
-    let (mut fake, _, cx) = four_tabs(cx);
+    let (mut fake, shell, cx) = four_tabs(cx);
+    shell.update(cx, |s, _| s.settings.only_agents = false);
     fake.stage(&[(5, "waiting"), (1, "working")]);
     fake.show(cx);
     let list = [(1, "api"), (2, "tests"), (4, "one"), (5, "two"), (6, "three"), (3, "cart")];
