@@ -37,6 +37,8 @@ pub struct Wish {
     pub is_design: Option<bool>,
     /// Somebody said yes to replacing the copy that is here.
     pub sure: bool,
+    /// It is a mod that was chosen in the public gallery.
+    pub listed: bool,
 }
 
 /// Why somebody is asked before the copy that is here is replaced.
@@ -395,7 +397,7 @@ mod tests {
         let take = |folder: &str| {
             let workshop = Workshop::new(&root).unwrap();
             as_github_packs(&workshop.0);
-            let wish = Wish { source: Source::Folder(String::new()), is_design: None, sure: false };
+            let wish = Wish { source: Source::Folder(String::new()), is_design: None, sure: false, listed: false };
             let (here, store) = (Decided::default(), Store::new(&root));
             let all = copy_from_archive(folder, &Work { wish: &wish, here: &here, store, workshop: &workshop.0 })?;
             Ready { all, anew: Vec::new(), store: Store::new(&root), workshop }.place().map_err(|not| not.why)

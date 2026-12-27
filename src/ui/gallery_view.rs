@@ -45,6 +45,20 @@ impl Mods {
         self.decided.came(id, is_design).0.filter(|from| same && entry.is_of(from))
     }
 
+    /// Notes which of the mods here the list has, for the daily count (`count-1` M-4). `true`: some
+    /// of that is new.
+    pub fn note_listed(&mut self) -> bool {
+        let on_github = |id: &&String| matches!(self.decided.came(id, false).0, Some(Source::GitHub { .. }));
+        let has = |id: &str| self.gallery.iter().flatten().any(|entry| self.belongs(entry, id, false).is_some());
+        let found: Vec<_> = self.decided.mods.keys().filter(on_github).map(|id| (id.clone(), Some(has(id)))).collect();
+        let mut is_new = false;
+        for (id, listed) in found {
+            let kept = self.decided.mods.entry(id).or_default();
+            is_new |= std::mem::replace(&mut kept.listed, listed) != listed;
+        }
+        is_new
+    }
+
     /// The entry that is newer than the copy with this id (U-2).
     pub fn newer(&self, id: &str, is_design: bool) -> Option<&Entry> {
         let is_newer = |e: &&Entry| self.belongs(e, id, is_design).is_some_and(|from| e.is_newer_than(&from));
@@ -232,7 +246,8 @@ impl Shell {
                 return div().py(u(5.)).text_color(c(theme(cx).muted)).child(heard("entry state", wrap(words.clone()), words));
             }
         };
-        let wish = Wish { source: entry.from.clone(), is_design: Some(entry.is_design), sure: false };
+        let from = entry.from.clone();
+        let wish = Wish { source: from, is_design: Some(entry.is_design), sure: false, listed: !entry.is_design };
         let press = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
             // Not by the second click on the card, nor by one that was to install.
             if !this.steady("entry") {

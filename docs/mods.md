@@ -211,7 +211,7 @@ You need nobody's permission to be in the gallery:
 
 After a while it is on [weavr.dev](https://weavr.dev) and in the app, under **Settings → Mods and themes → Browse**. A fork or an archived repository is not listed, and Weavr can take something off the list.
 
-Shown are the `name` (up to 60 characters), the `about` (up to 400, as plain text) and the `version` from your file, what a mod may do, and from GitHub the name of your account, the repository, its stars, its licence and the day of the last change. The `author` in the file is not shown there: anybody can write any name.
+Shown are the `name` (up to 60 characters), the `about` (up to 400, as plain text) and the `version` from your file, what a mod may do, and from GitHub the name of your account, the repository, its stars, its licence and the day of the last change. The `author` in the file is not shown there: anybody can write any name. From computers whose user said yes to the daily count, Weavr's server learns once a day that a mod of the gallery is on, each mod on its own and without an identifier.
 
 The page of an entry in the app also shows your `README.md`, below what the app says itself: first its beginning, as far as its first picture if that comes soon, and the rest when somebody asks for it. So put a picture of what people get near the top.
 

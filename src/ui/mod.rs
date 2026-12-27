@@ -4,6 +4,8 @@ pub mod asked_view;
 pub mod carried_part;
 pub mod closing;
 pub mod column;
+pub mod count;
+pub mod count_view;
 pub mod dialogs;
 pub mod elsewhere;
 pub mod eye;

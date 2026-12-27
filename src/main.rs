@@ -11,7 +11,7 @@ use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, W
 use weavr_app::door;
 use weavr_app::folders;
 use weavr_app::link::{Link, serve};
-use weavr_app::program::{Program, build_of, told_version};
+use weavr_app::program::{BUILD, Program, build_of, told_version};
 use weavr_app::skill;
 use weavr_app::text_scale::{stands_still, text_scale};
 use weavr_app::ui::agents::installed;
@@ -109,6 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let weavr = skill::beside(program.path());
                     let _ = window.update(cx, |shell, _, _| {
                         shell.start_again = Some(Rc::new(start_again));
+                        let number = weavr_client::number(BUILD).to_owned();
+                        shell.count.app = weavr_client::commit(BUILD).map(|_| number);
                         shell.teaching.weavr =
                             weavr.map(|weavr| Arc::new(move |words: &[&str]| skill::run(&weavr, words)) as Arc<_>);
                     });

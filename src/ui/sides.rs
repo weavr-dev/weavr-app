@@ -183,7 +183,7 @@ impl Shell {
         // How wide everything is does not depend on the line over the terminals, whose height does
         // depend on how wide it is.
         let head = rooms(&all, width, height, TITLE_HEIGHT).head.width;
-        let rooms = rooms(&all, width, height, TITLE_HEIGHT + self.band_in(head));
+        let rooms = rooms(&all, width, height, TITLE_HEIGHT + self.band_in(head, window));
         Sides { parts, rooms }
     }
 
