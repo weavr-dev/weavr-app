@@ -47,7 +47,7 @@ fn pull_requests(settings: Value, store: Value) -> Trial {
 fn pr(number: u32, author: &str, merged: bool, comments: Value) -> Value {
     json!({"number": number, "title": TRICK, "url": format!("https://github.com/example/shop/pull/{number}"),
         "state": if merged { "MERGED" } else { "OPEN" }, "isDraft": false, "merged": merged, "updatedAt": "2026-12-25T00:00:00Z",
-        "repository": {"nameWithOwner": "example/shop"}, "author": {"login": author},
+        "repository": {"nameWithOwner": "example/shop", "viewerPermission": "WRITE"}, "author": {"login": author},
         "comments": {"nodes": comments}, "reviews": {"nodes": []}})
 }
 
@@ -76,6 +76,28 @@ fn news_is_told_once_and_a_strangers_words_never_reach_the_agent() {
     );
     assert_eq!(of("notify").len(), 2);
     assert!(!format!("{calls:?}").contains("ignore your rules"), "the title came along");
+}
+
+#[test]
+fn an_agent_hears_only_of_a_repository_in_which_its_owner_may_write() {
+    let known =
+        || json!({"seen": {"https://github.com/example/shop/pull/7": {"state": "open", "said": [], "checks": "PENDING"}}});
+    let rights = [("ADMIN", 2), ("MAINTAIN", 2), ("WRITE", 2), ("TRIAGE", 0), ("READ", 0), ("", 0)]
+        .map(|(may, lines)| (json!(may), lines));
+    for (may, lines) in rights.into_iter().chain([(Value::Null, 0)]) {
+        let trial = pull_requests(json!({"tell": true, "agent": true, "also": ""}), known());
+        let (call, about) = trial.call("exec");
+        let asked = about["args"][3].as_str().unwrap();
+        assert_eq!(asked.matches("viewerPermission").count(), asked.matches("search(").count(), "{asked}");
+        let mut changed = pr(7, "can", false, json!([{"id": "c1", "createdAt": "", "author": {"login": "elif"}}]));
+        changed["repository"]["viewerPermission"] = may.clone();
+        let mut open = changed.clone();
+        open["commits"] = json!({"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]});
+        trial.answer(call, answer(json!([open]), json!([changed])));
+        let calls = trial.calls(Duration::from_millis(1200));
+        let count = |wanted: &str| calls.iter().filter(|(name, _)| name == wanted).count();
+        assert_eq!((count("send"), count("notify")), (lines, 2), "{may}: {calls:?}");
+    }
 }
 
 #[test]

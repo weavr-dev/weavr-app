@@ -50,7 +50,8 @@ async function look() {
 function tell(event) {
   const { tell: me, agent } = weavr.settings();
   if (me) weavr.notify(sentence(event, weavr.language)).catch(() => {});
-  if (!agent) return;
+  // An agent hears only of a repository in which its owner may write.
+  if (!agent || !event.write) return;
   const name = event.repository.split("/")[1].toLowerCase();
   const there = weavr.terminals().find((t) => t.agent && t.workspace?.toLowerCase() === name);
   // Only what happened. What a stranger wrote never becomes a line for an agent.
