@@ -288,6 +288,7 @@
   "menu.quit": "Weavr’dan çık",
   "menu.rename": "Yeniden adlandır…",
   "menu.share": "Paylaş…",
+  "menu.still_shared": "Daha geniş bir paylaşım sürüyor",
   "menu.unpin": "Sabitlemeyi kaldır",
   "move.above": "“{name}” panelinin üstüne",
   "move.above_all": "Bütün panellerin üstüne",
