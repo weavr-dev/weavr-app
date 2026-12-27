@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::panes::{border_near, name_in_tab, names_after_tab, shown_name, tab_of, terminals_in};
-use weavr_types::{Layout, Rect, SessionId, SplitDir};
+use weavr_app_model::panes::{borders, divided, name_in_tab, names_after_tab, panes, shown_name, split_of, tab_of, terminals_in};
+use weavr_types::{Layout, Rect, SessionId, SplitDir, split_border_at};
 
 fn id(c: char) -> SessionId {
     SessionId::parse(&format!("ses_{}", c.to_string().repeat(32))).unwrap()
@@ -36,13 +36,40 @@ fn a_tab_is_called_by_its_title_or_the_terminal_with_the_focus() {
 }
 
 #[test]
-fn the_border_can_be_grabbed_a_little_beside_it() {
-    let layout = two_panes_and_a_tab();
+fn each_line_moves_its_own_split_also_where_two_lines_meet() {
+    let mut layout = two_panes_and_a_tab();
     let area = Rect { x: 0, y: 0, width: 1000, height: 600 };
-    let tab = &layout.tabs[0];
-    assert!(border_near(tab, area, 497, 100, 4).is_some());
-    assert!(border_near(tab, area, 504, 100, 4).is_some());
-    assert!(border_near(tab, area, 480, 100, 4).is_none());
+    let left = panes(&layout.tabs[0])[0].0;
+    let below = layout.split(left, SplitDir::Stacked).unwrap();
+    layout.split(below, SplitDir::SideBySide).unwrap();
+    layout.active_tab = 0;
+    // In the middle of the upright one the layout names the one that meets it there.
+    assert_eq!(split_border_at(&layout.tabs[0], area, 499, 300).unwrap().dir(), SplitDir::Stacked);
+    let before = borders(&layout.tabs[0], area);
+    // The upright one, the one that meets the middle of it, and one that ends at that.
+    assert_eq!(before.len(), 3);
+    for place in 0..3 {
+        let mut moved = layout.clone();
+        moved.drag_split(&split_of(&layout.tabs[0], area, place).unwrap(), 300, 200);
+        let after = borders(&moved.tabs[0], area);
+        let (dir, line) = after[place];
+        let (at, wanted) = if dir == SplitDir::SideBySide { (line.x, 300) } else { (line.y, 200) };
+        assert_eq!(at, wanted, "{place}");
+        assert_eq!(after[place].0, before[place].0);
+        assert!(divided(&moved.tabs[0]) != divided(&layout.tabs[0]), "{place}");
+    }
+    assert!(split_of(&layout.tabs[0], area, 3).is_none());
+}
+
+#[test]
+fn how_a_tab_is_divided_does_not_depend_on_what_runs_in_it() {
+    let layout = two_panes_and_a_tab();
+    let (mut other, first) = (layout.clone(), panes(&layout.tabs[0])[0].0);
+    other.assign(first, SessionId::parse(&format!("ses_{:032x}", 77)).unwrap());
+    other.tabs[0].title = Some("refunds".into());
+    assert_eq!(divided(&other.tabs[0]), divided(&layout.tabs[0]));
+    other.resize(first, 40);
+    assert_ne!(divided(&other.tabs[0]), divided(&layout.tabs[0]));
 }
 
 #[test]
@@ -51,7 +78,7 @@ fn borders_lie_where_two_panes_meet() {
     let left = layout.tabs[0].focus;
     layout.split(left, SplitDir::Stacked).unwrap();
     let area = Rect { x: 0, y: 0, width: 1000, height: 600 };
-    let found = weavr_app_model::panes::borders(&layout.tabs[0], area);
+    let found = borders(&layout.tabs[0], area);
     let at = |dir| found.iter().find(|(d, _)| *d == dir).map(|(_, r)| (r.x, r.y, r.width, r.height)).unwrap();
     assert_eq!(found.len(), 2);
     assert_eq!(at(SplitDir::SideBySide), (499, 0, 1, 600));
