@@ -8,19 +8,22 @@ use gpui::{
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::pinned;
-use weavr_app_model::places::{BETWEEN, BEYOND, LEAST_BETWEEN, Piece, Ribbon, TabRow, goes_by, ribbon, time_to_go_by};
+use weavr_app_model::pinned::{self, State};
+use weavr_app_model::places::{
+    BETWEEN, BEYOND, LEAST_BETWEEN, PINNED_TAB, Piece, Ribbon, TabRow, goes_by, ribbon, time_to_go_by,
+};
 use weavr_app_model::watch::Mark;
 use weavr_types::{Layout, Panes, Tab};
 
-use super::agents::badge;
+use super::agents::{badge, badge_alone};
 use super::closing::Spot;
-use super::eye::{state_of, still as still_eye};
+use super::eye::{Eye, state_of, still as still_eye};
 use super::moving::Thing;
 use super::overlay::{About, MenuItem};
 use super::parts::{cut, icon, icon_button, sign, small, tip};
 use super::shell::Shell;
 use super::stops::stop;
+use super::strip::CORNER;
 use super::style::{c, t, tf, theme, u};
 
 const BESIDE_TITLE: f32 = 12.;
@@ -41,6 +44,11 @@ const ROUND: f32 = 7.;
 /// The ribbon at the top of a tab: its height, and the gap between its pieces.
 const RIBBON: f32 = 3.;
 const APART: f32 = 4.;
+/// In a pinned tab: before the sign of its program, and between that and its letters.
+const BESIDE_SIGN: f32 = 4.;
+const BESIDE_LETTERS: f32 = 3.;
+/// So much is there for the letters, between that sign and the ones in the corners.
+const LETTERS: f32 = 18.;
 /// Its pieces take so long until they are where they were, and move so many times a second.
 const PASSES: Duration = Duration::from_millis(3600);
 const STEPS: f32 = 30.;
@@ -143,15 +151,15 @@ impl Shell {
         let t_ = theme(cx);
         let mark = self.tab_mark(tab);
         let name = panes::shown_name(tab, |id| self.shown_name(id));
-        let mut said = match mark {
-            Some(mark) => format!("{name}, {}", t(cx, mark.text())),
-            None => name.clone(),
-        };
         // Always on the screen while teammates may reach something in it.
         let eye = self.eye_of_tab(tab);
-        if let Some(eye) = &eye {
-            said = format!("{said}, {}", self.eye_words(eye, cx));
-        }
+        let state = if tab.pinned { self.pinned_state(tab) } else { None };
+        let said = if tab.pinned { self.pinned_words(i, &name, state, cx) } else { vec![name.clone().into()] };
+        let mark_words = mark.filter(|_| !tab.pinned).map(|mark| t(cx, mark.text()));
+        let said: Vec<_> = said.into_iter().chain(mark_words).chain(eye.as_ref().map(|eye| self.eye_words(eye, cx))).collect();
+        let said = said.join(", ");
+        // What is seen of it; behind the last pinned one there is a line, too.
+        let seen = if tab.pinned { PINNED_TAB - BETWEEN } else { width - BETWEEN };
         // The tab itself, wherever it is when it is clicked.
         let number = panes::panes(tab).first().map_or(i, |(pane, _)| pane.0 as usize);
         let Some(spot) = self.spot_of_tab(i) else { return div().id(("tab", number)) };
@@ -163,13 +171,15 @@ impl Shell {
         // How much of the title has no room, in pixels, with the button over its end.
         let scale = Self::scale(window);
         let beside = if width < LEAST_BETWEEN { BESIDE_SHORT } else { BESIDE_TITLE };
-        let has = width - BETWEEN - 2. * beside - 2. - ICON - if eye.is_some() { EYE + AFTER } else { 0. };
+        let has = seen - 2. * beside - 2. - ICON - if eye.is_some() { EYE + AFTER } else { 0. };
         let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
         let field = self.draw_in_place(|about| matches!(about, About::RenameTab(spot) if self.tab_at(spot) == Some(i)), cx);
         let renames = field.is_some();
         let title: AnyElement = if let Some(field) = field {
             field.into_any_element()
+        } else if tab.pinned {
+            self.draw_letters(i, &name, weight, window).into_any_element()
         } else if pointed && !still && over > 0. {
             let over = over + COVERED * scale;
             let time = Duration::from_secs_f32(time_to_go_by(over / scale));
@@ -200,7 +210,7 @@ impl Shell {
             if what == "works" && !still {
                 let moves = div().debug_selector(|| format!("ribbon {i} moves")).size_full().overflow_hidden();
                 // Without the edges of the tab.
-                let wide = (width - BETWEEN) * scale - 2.;
+                let wide = seen * scale - 2.;
                 return place.child(moves.children(moving_ribbon(wide, [first, second], window)));
             }
             place
@@ -218,31 +228,38 @@ impl Shell {
         let terminal = panes::focused(tab).unwrap_or_default();
         let agent = self.terminal(terminal).and_then(|terminal| terminal.agent.as_deref());
         let program = div().flex_none().debug_selector(|| format!("icon {i} {}", agent.unwrap_or("terminal")));
+        let eye_sign = eye.map(|eye| self.draw_tab_eye(i, &eye, if tab.pinned { CORNER } else { EYE }, cx));
+        // Pointing at a pinned tab says all of it, wherever that is.
+        let program = program.child(if tab.pinned { badge_alone(terminal, agent, cx) } else { badge(terminal, agent, cx) });
         let face = div()
             .debug_selector(|| format!("face {i}"))
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(u(beside))
+            .px(u(if tab.pinned { BESIDE_SIGN } else { beside }))
             .flex()
             .items_center()
-            .gap(u(AFTER))
+            .gap(u(if tab.pinned { BESIDE_LETTERS } else { AFTER }))
             .bg(c(back))
             .border_1()
             .border_b_0()
             .border_color(c(if active { t_.border } else { t_.line }))
             .rounded_t(u(ROUND))
-            .child(program.child(badge(terminal, agent, cx)))
-            .children(eye.map(|eye| {
-                let place = div().flex_none().debug_selector(|| format!("tab eye {i} {}", state_of(&eye)));
-                place.child(still_eye(&eye, EYE, cx))
-            }))
-            .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
+            .child(program)
+            .map(|face| {
+                let title = div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title);
+                if !tab.pinned {
+                    return face.children(eye_sign).child(title);
+                }
+                let corner = || div().absolute().right(u(2.));
+                let state = state.map(|state| corner().bottom(u(2.)).child(draw_state(i, state, cx)));
+                face.child(title).children(state).children(eye_sign.map(|eye| corner().top(u(4.)).child(eye)))
+            })
             .children(ribbon)
             .children(corners.into_iter().flatten())
             // A screen reader finds it in every tab, and can press it: what is hidden cannot be pressed.
-            .when((pointed || window.is_a11y_active()) && !renames, |d| {
+            .when((pointed || window.is_a11y_active()) && !renames && !tab.pinned, |d| {
                 d.child(self.draw_tab_close(i, number, spot, back, cx).when(!pointed, |d| d.opacity(0.)))
             });
         div()
@@ -250,12 +267,13 @@ impl Shell {
             .debug_selector(|| format!("whole tab {i}"))
             .role(Role::Tab)
             .aria_selected(active)
-            .aria_label(said)
+            .aria_label(said.clone())
+            .relative()
             .flex_none()
             .w(u(width))
             .h_full()
             .pt(u(7.))
-            .pr(u(BETWEEN))
+            .pr(u(width - seen))
             .flex()
             // The line below the title bar goes on under those that are not in front.
             .when(!active, |d| d.pb(px(1.)))
@@ -263,8 +281,13 @@ impl Shell {
             .text_color(c(if active || pointed { t_.text } else { t_.muted }))
             .font_weight(weight)
             .when(self.is_carried(&to_take), |d| d.opacity(0.4))
-            .when(still && over > 0., |d| d.tooltip(tip(name)))
+            .when(tab.pinned || still && over > 0., |d| d.tooltip(tip(if tab.pinned { said } else { name })))
             .child(face)
+            // In the middle of what is free there. Letting something go here has its own mark.
+            .when(width - seen > BETWEEN && tab.pinned, |d| {
+                let line = div().debug_selector(|| "after the pinned".into()).absolute().top(u(11.)).bottom(u(8.));
+                d.child(line.right(u((width - seen) / 2.)).w(px(1.)).bg(c(t_.border)))
+            })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
                     this.tab_under = Some(number);
@@ -298,6 +321,44 @@ impl Shell {
             )
     }
 
+    /// What the terminals of a pinned tab do, or how they ended: the most pressing.
+    fn pinned_state(&self, tab: &Tab) -> Option<State> {
+        let all = panes::terminals_in(tab);
+        let runs: Vec<_> = all.iter().filter_map(|id| Some(self.terminal(id)?.mark)).collect();
+        let over = all.iter().filter(|id| self.has_ended(id)).filter_map(|id| self.known.get(id));
+        pinned::state(&runs, &over.map(|one| (one.exit_code, one.left)).collect::<Vec<_>>())
+    }
+
+    /// Of a small tab all is said that has no room in it.
+    fn pinned_words(&self, i: usize, name: &str, state: Option<State>, cx: &gpui::App) -> Vec<SharedString> {
+        let tabs = self.open.as_ref().map(|open| open.layout.tabs.as_slice()).unwrap_or_default();
+        let names: Vec<_> = tabs.iter().map(|tab| panes::shown_name(tab, |id| self.shown_name(id))).collect();
+        let place = pinned::says_place(&names, i).then(|| tf(cx, "move.tab_place", &[("n", &(i + 1).to_string())]));
+        let state = state.map(|state| match state {
+            State::Failed(code) => tf(cx, state.text(), &[("code", &code.to_string())]),
+            _ => t(cx, state.text()),
+        });
+        [Some(name.to_owned().into()), place, state, Some(t(cx, "tab.pinned"))].into_iter().flatten().collect()
+    }
+
+    /// Two wide ones are written smaller: they never lie below the signs in the corners.
+    fn draw_letters(&self, i: usize, name: &str, weight: FontWeight, window: &Window) -> Div {
+        let letters = pinned::letters(name);
+        // As wide as text of 13 pixels is.
+        let size = (13. * LETTERS / Self::text_width(&letters, weight, window).max(1.)).min(12.);
+        div()
+            .debug_selector(|| format!("letters {i} {letters}"))
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(u(size))
+            .child(letters)
+    }
+
+    fn draw_tab_eye(&self, i: usize, eye: &Eye, size: f32, cx: &gpui::App) -> Div {
+        let place = div().flex_none().debug_selector(|| format!("tab eye {i} {}", state_of(eye)));
+        place.child(still_eye(eye, size, cx))
+    }
+
     /// Lies over the end of the title, which stays where it is.
     fn draw_tab_close(&self, i: usize, number: usize, spot: Spot, back: u32, cx: &mut Context<Self>) -> Div {
         let close = icon_button(("close-tab", number), "close", t(cx, "cmd.close_tab"), cx)
@@ -319,10 +380,25 @@ impl Shell {
     fn tab_menu(&self, index: usize, spot: &Spot) -> Vec<MenuItem> {
         let moves = [Side::Left, Side::Right].into_iter().filter(|side| self.beside_tab(index, *side).is_some());
         let carry = spot.pane().filter(|pane| self.can_carry(Panes::Tab(*pane))).map(|_| Command::CarryTab);
-        let commands = [Command::RenameTab].into_iter().chain(carry).chain(moves.map(Command::MoveTab));
+        let pin = spot.pane().and_then(|pane| self.turns_pin(Panes::Tab(pane))).map(|_| Command::PinTab);
+        let commands = [Command::RenameTab].into_iter().chain(carry).chain(moves.map(Command::MoveTab)).chain(pin);
         let commands = commands.chain([Command::ToBackground, Command::CloseTab]);
         commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
     }
+}
+
+/// In the corner of a pinned tab, as in the list on the left.
+fn draw_state(i: usize, state: State, cx: &gpui::App) -> Div {
+    let t_ = theme(cx);
+    let (what, sign) = match state {
+        State::Waits => ("waits", sign(Some(Mark::Waiting), CORNER, cx)),
+        State::Works(mark) => ("works", sign(Some(mark), CORNER, cx)),
+        State::Done => ("done", sign(Some(Mark::Done), CORNER, cx)),
+        State::Failed(_) => ("failed", icon("sign-failed", CORNER, c(t_.danger))),
+        State::Finished => ("finished", icon("sign-done", CORNER, c(t_.muted))),
+        State::Ended | State::Left => ("ended", icon("sign-quiet", CORNER, c(t_.muted))),
+    };
+    div().debug_selector(|| format!("tab state {i} {what}")).child(sign)
 }
 
 /// What a round corner of a tab leaves free, in the colour behind the tabs: it lies over the end of

@@ -293,12 +293,12 @@ impl Shell {
 
     // ---- tabs in which nothing runs ----
 
-    /// Also empty ones; not those with a conversation that can go on.
+    /// Also empty ones; not those with a conversation that can go on, and none that is pinned.
     pub fn ended_tabs(&self) -> Vec<usize> {
         let Some(open) = self.open.as_ref().filter(|_| matches!(self.service, Service::Up)) else { return Vec::new() };
         let over = |id: &String| self.has_ended(id) && self.goes_on(id).is_none();
         let tabs = open.layout.tabs.iter().enumerate();
-        tabs.filter(|(_, tab)| panes::terminals_in(tab).iter().all(over)).map(|(index, _)| index).collect()
+        tabs.filter(|(_, tab)| !tab.pinned && panes::terminals_in(tab).iter().all(over)).map(|(index, _)| index).collect()
     }
 
     /// No question first, as when one is closed: nothing that runs is ended. The service is asked

@@ -280,6 +280,16 @@ fn no_part_has_blank_room_while_another_is_cut() {
     }
 }
 
+/// A row of small ones needs little; several others are several on the screen too.
+#[test]
+fn the_title_bar_leaves_room_for_the_tabs_there_are() {
+    assert_eq!([0, 1, 2, 3, 9].map(|count| tabs_need(0, count)), [TAB, TAB, 232., 290., 290.]);
+    assert_eq!(
+        [(1, 1), (3, 3), (1, 2), (2, 5), (8, 9)].map(|(pinned, count)| tabs_need(pinned, count)),
+        [61., 183., 184., 290., 290.]
+    );
+}
+
 #[test]
 fn the_edge_of_team_shares_follows_the_mouse_and_what_is_in_them() {
     let needs = |rows| Needs { tree: 2000., team: shares_full(rows), mods: 0 };

@@ -102,7 +102,7 @@ impl Shell {
             code: t.code,
             left: t.left,
             ended_ms: t.ended_ms,
-            kept: self.is_pinned(&t.id) || self.looks_at(&t.id, window),
+            kept: self.is_pinned(&t.id) || self.is_all_of_a_pinned_tab(&t.project, &t.id) || self.looks_at(&t.id, window),
         };
         let all: Vec<_> = ended.iter().map(one).collect();
         self.helpers.leaving.see(cx.background_executor().now(), now_ms(), &all);
@@ -149,11 +149,12 @@ impl Shell {
     }
 
     /// Those that left, also while another project was open, lose their tabs. The one that is in
-    /// front stays: the person sees it.
+    /// front stays: the person sees it. So does one alone in a pinned tab.
     pub fn leave_open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
         let mut ids: Vec<String> = open.layout.tabs.iter().flat_map(panes::terminals_in).collect();
-        ids.retain(|id| self.helpers.unlisted.remove(id) && !self.looks_at(id, window));
+        let key = open.key.clone();
+        ids.retain(|id| self.helpers.unlisted.remove(id) && !self.looks_at(id, window) && !self.is_all_of_a_pinned_tab(&key, id));
         self.take_from_here(&ids, window, cx);
     }
 

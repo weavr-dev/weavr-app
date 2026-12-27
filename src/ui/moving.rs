@@ -8,10 +8,11 @@ use gpui::{
     Anchor, ClickEvent, Context, Deferred, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Role, SharedString, Task, Window, anchored, deferred, div, point, prelude::*, px,
 };
-use weavr_app_model::drop_place::{self, Held, Landing, Place, Refusal, Step};
+use weavr_app_model::drop_place::{self, Held, Landing, Pin, Place, Refusal, Step};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::moved::Moved;
 use weavr_app_model::panes;
+use weavr_app_model::pinned;
 use weavr_app_model::places::{gap, landing, moved, shares_pulled};
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_client::Request;
@@ -578,7 +579,8 @@ impl Shell {
         let key = match (&aim.landing, aim.place) {
             (Ok(landing), Some(place)) => {
                 let among = self.open.as_ref().map_or(0, |open| open.layout.tabs.len());
-                return self.place_words(place, (landing.tab, landing.layout.tabs.len() == among), cx);
+                let words = self.place_words(place, (landing.tab, landing.layout.tabs.len() == among), cx);
+                return landing.pin.map_or(words.clone(), |pin| format!("{words} · {}", t(cx, pin.text())).into());
             }
             (Err(Refusal::NoRoom(_)), _) => "move.no_room",
             (Err(Refusal::Here), _) => "move.here",
@@ -755,6 +757,7 @@ impl Shell {
                 let does = match goal {
                     Some(Goal::Pin(_)) if carry.terminal.as_ref().is_some_and(|id| !self.is_pinned(id)) => Some("menu.pin"),
                     Some(Goal::Unpin) => Some("menu.unpin"),
+                    Some(Goal::Move(from, to)) if matches!(carry.thing, Thing::Row(_)) => self.pin_of_move(from, to, window),
                     _ => None,
                 };
                 let mark = place.map(|along| {
@@ -966,8 +969,14 @@ impl Shell {
     /// Puts a tab of the open project to another place; the one in front stays in front.
     pub fn put_tab(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.spot_of_tab(from).and_then(|spot| spot.pane()) else { return };
-        // The gap is counted before the tab leaves its place.
-        let _ = self.land(Panes::Tab(pane), Place::Row(if from < to { to + 1 } else { to }), window, cx);
+        let _ = self.land(Panes::Tab(pane), gap_before(from, to), window, cx);
+    }
+
+    /// The words about the pin of a tab whose row in the list is carried there.
+    fn pin_of_move(&self, from: usize, to: usize, window: &Window) -> Option<&'static str> {
+        let pane = self.spot_of_tab(from)?.pane()?;
+        let landing = self.over_panes(Panes::Tab(pane), Some(window))?.landing(gap_before(from, to)).ok()?;
+        landing.pin.map(Pin::text)
     }
 
     /// A pane or a tab in hand, over the tabs as they are now. Without a window in the room that
@@ -1027,6 +1036,7 @@ impl Shell {
     pub fn land(&mut self, what: Panes, place: Place, window: &mut Window, cx: &mut Context<Self>) -> Result<Landed, Refusal> {
         let landing = self.over_panes(what, Some(window)).map_or(Err(Refusal::Nothing), |held| held.landing(place))?;
         let Some(open) = &mut self.open else { return Err(Refusal::Nothing) };
+        let pin = landing.pin.map(|pin| if pin == Pin::Set { "told.now_pinned" } else { "told.now_unpinned" });
         let before = std::mem::replace(&mut open.layout, landing.layout);
         let after = open.layout.clone();
         // A whole tab in the row changes nothing that is on the screen but its place there.
@@ -1046,7 +1056,9 @@ impl Shell {
         let at = self.place_words(place, (landing.tab, in_row), cx);
         self.save_layout(window, cx);
         self.arrange(window, cx);
-        self.remember_move(Moved::new(what, before, after), tf(cx, "told.moved", &[("name", &name), ("where", &at)]), cx);
+        let text = tf(cx, "told.moved", &[("name", &name), ("where", &at)]);
+        let text = pin.map_or(text.clone(), |pin| format!("{text} {}", t(cx, pin)).into());
+        self.remember_move(Moved::new(what, before, after), text, cx);
         Ok(if in_row { Landed::InRow } else { Landed::InPanes })
     }
 
@@ -1085,10 +1097,9 @@ impl Shell {
         }
     }
 
-    /// Where a tab comes to that is moved one place; `None` at the end.
+    /// Where a tab comes to that is moved one place; `None` at the end, also of the pinned ones.
     pub fn beside_tab(&self, at: usize, side: Side) -> Option<usize> {
-        let count = self.open.as_ref()?.layout.tabs.len();
-        beside(at, side).filter(|to| *to < count)
+        pinned::step(&self.open.as_ref()?.layout, at, side)
     }
 
     pub fn beside_project(&self, key: &str, side: Side) -> Option<usize> {
@@ -1170,6 +1181,11 @@ fn drop_mark(cx: &gpui::App) -> Div {
 fn held_name(cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     div().px(u(10.)).py(u(4.)).bg(c(t_.raised)).border_1().border_color(c(t_.accent)).rounded(u(5.)).shadow_md()
+}
+
+/// The place of a tab as a gap of the row, counted before it leaves its own.
+fn gap_before(from: usize, to: usize) -> Place {
+    Place::Row(if from < to { to + 1 } else { to })
 }
 
 fn beside(at: usize, side: Side) -> Option<usize> {
