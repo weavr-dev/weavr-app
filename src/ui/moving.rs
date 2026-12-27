@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    ClickEvent, Context, Deferred, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
-    Task, Window, anchored, deferred, div, point, prelude::*, px,
+    Anchor, ClickEvent, Context, Deferred, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Role, SharedString, Task, Window, anchored, deferred, div, point, prelude::*, px,
 };
-use weavr_app_model::drop_place::{self, Held, Landing, Place, Refusal};
+use weavr_app_model::drop_place::{self, Held, Landing, Place, Refusal, Step};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::moved::Moved;
 use weavr_app_model::panes;
@@ -19,6 +19,7 @@ use weavr_types::{PaneId, Panes, Rect, workspace_key};
 
 use super::closing::Spot;
 use super::eye::{Eye, still};
+use super::keyboard::Away;
 use super::parts::{cut, said, small, wrap};
 use super::pulling::Pulled;
 use super::shell::{Shell, TITLE_HEIGHT, at};
@@ -78,11 +79,24 @@ pub struct Carry {
     /// A tab that is looked at meanwhile, over the one in front: a pane of each. The layout knows
     /// nothing of it, so that it is gone with what is carried.
     looks: Option<(PaneId, PaneId)>,
+    /// It is carried without the mouse.
+    keys: Option<ByKeys>,
+}
+
+/// What is carried with the arrows.
+struct ByKeys {
+    /// Where they have brought it; `None`: it was only just taken.
+    place: Option<Place>,
+    /// Enter was pressed where it cannot be.
+    refused: bool,
+    /// Has the keyboard meanwhile, so that no program and no field gets anything.
+    focus: FocusHandle,
+    away: Away,
 }
 
 impl Carry {
     fn new(thing: Thing, terminal: Option<String>, name: SharedString, at: Point<Pixels>) -> Carry {
-        Carry { thing, terminal, name, from: at, at, going: false, rests: None, looks: None }
+        Carry { thing, terminal, name, from: at, at, going: false, rests: None, looks: None, keys: None }
     }
 }
 
@@ -124,6 +138,12 @@ struct Aim {
     what: Panes,
     place: Option<Place>,
     landing: Result<Landing, Refusal>,
+}
+
+impl Aim {
+    fn new(held: &Held<'_>, place: Option<Place>) -> Aim {
+        Aim { what: held.what, place, landing: place.map_or(Err(Refusal::Nothing), |place| held.landing(place)) }
+    }
 }
 
 impl Shell {
@@ -203,7 +223,7 @@ impl Shell {
 
     /// The mouse moved with something in hand.
     pub fn pull(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drag.is_none() {
+        if self.drag.is_none() || self.away().is_some() {
             return;
         }
         if ev.pressed_button != Some(MouseButton::Left) {
@@ -239,6 +259,9 @@ impl Shell {
 
     /// The button was let go there, which can be further than the last movement that was seen.
     pub fn put_down(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.away().is_some() {
+            return;
+        }
         if let Some(Grip::Thing(carry)) = &mut self.drag {
             carry.at = at;
         }
@@ -268,9 +291,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// The button was let go with a tab or a pane in hand. Whoever types into a terminal goes on in
+    /// It is put down there. Whoever types into a terminal goes on in
     /// the one that was moved, but a tab that is only at another place of the row leaves that alone.
     fn put_panes(&mut self, carry: &Carry, aim: Option<Aim>, window: &mut Window, cx: &mut Context<Self>) {
+        self.get_keys_back(carry, window, cx);
         let by_terminal = self.held(window, cx).by_terminal();
         let put = match aim {
             Some(Aim { what, place: Some(place), .. }) => self.land(what, place, window, cx),
@@ -295,6 +319,16 @@ impl Shell {
         if let Some(Grip::Thing(Carry { thing: Thing::Tab(spot) | Thing::Pane(spot), .. })) = &self.drag
             && self.tab_at(spot).is_none()
         {
+            let gone = self.drag.take();
+            cx.defer_in(window, move |this, window, cx| {
+                if let Some(Grip::Thing(carry)) = &gone {
+                    this.get_keys_back(carry, window, cx);
+                }
+                this.arrange(window, cx);
+            });
+        }
+        // A window that opened by itself has the keyboard now, and its keys are its own.
+        if self.away().is_some() && self.overlay.is_some() {
             self.drag = None;
             cx.defer_in(window, |this, window, cx| this.arrange(window, cx));
         }
@@ -308,6 +342,7 @@ impl Shell {
             Some(Grip::Line(_)) => {}
             Some(Grip::Thing(carry)) if carry.going => {
                 if matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_)) {
+                    self.get_keys_back(&carry, window, cx);
                     self.leave_it(&carry, window, cx);
                 }
             }
@@ -383,6 +418,10 @@ impl Shell {
         }
     }
 
+    fn slots_of_tabs(&self) -> Vec<Slot> {
+        self.spot_of_focus().map(|spot| self.slots(&Thing::Tab(spot))).unwrap_or_default()
+    }
+
     /// The gap a thing would fall into.
     fn gap_for(&self, thing: &Thing, at: Point<Pixels>, slots: &[Slot], window: &Window) -> Option<usize> {
         let scale = Self::scale(window);
@@ -439,14 +478,26 @@ impl Shell {
 
     // ---- a tab or a pane over the panes ----
 
-    /// What letting it go would do now, worked out from the tabs as they are at this moment.
-    /// `None`: it is gone, or was taken from the list.
-    fn aim(&self, carry: &Carry, window: &Window) -> Option<Aim> {
+    /// It over the tabs as they are at this moment, and over the one that is looked at. `None`: it
+    /// is gone, or was taken from the list.
+    fn in_hand(&self, carry: &Carry, window: &Window) -> Option<Held<'_>> {
         let (Thing::Tab(spot) | Thing::Pane(spot)) = &carry.thing else { return None };
         let pane = self.pane_at(spot)?.1;
         let what = if matches!(carry.thing, Thing::Pane(_)) { Panes::One(pane) } else { Panes::Tab(pane) };
         let mut held = self.over_panes(what, Some(window))?;
         held.seen = self.tab_in_view().unwrap_or(held.seen);
+        Some(held)
+    }
+
+    /// What letting it go would do now.
+    fn aim(&self, carry: &Carry, window: &Window) -> Option<Aim> {
+        let held = self.in_hand(carry, window)?;
+        let place = carry.keys.as_ref().map_or_else(|| self.below(carry, &held, window), |keys| keys.place);
+        Some(Aim::new(&held, place))
+    }
+
+    /// The place below the pointer.
+    fn below(&self, carry: &Carry, held: &Held<'_>, window: &Window) -> Option<Place> {
         // All in pixels, from where the panes begin.
         let corner = self.panes_corner(window);
         let (left, top) = (f32::from(corner.x), f32::from(corner.y));
@@ -466,9 +517,7 @@ impl Shell {
         if (row.left..row.right).contains(&x) && y < row.bottom {
             x = x.clamp(f32::from(sight.left()) - left, f32::from(sight.right()) - left);
         }
-        let place = held.under((x, y), &row);
-        let landing = place.map_or(Err(Refusal::Nothing), |place| held.landing(place));
-        Some(Aim { what, place, landing })
+        held.under((x, y), &row)
     }
 
     /// The tab that lies over the one in front while something is carried.
@@ -528,7 +577,8 @@ impl Shell {
             }
             (Err(Refusal::NoRoom(_)), _) => "move.no_room",
             (Err(Refusal::Here), _) => "move.here",
-            _ if self.over_another_project(carry.at, window) => "move.other_project",
+            _ if carry.keys.as_ref().is_some_and(|keys| keys.place.is_none()) => "move.how",
+            _ if carry.keys.is_none() && self.over_another_project(carry.at, window) => "move.other_project",
             _ => "move.nowhere",
         };
         t(cx, key)
@@ -560,7 +610,10 @@ impl Shell {
             Err(_) => return None,
         };
         let (place, scale) = (at(room) + self.panes_corner(window), Self::scale(window));
-        let fits = f32::from(room.width) >= FOR_WORDS.0 * scale && f32::from(room.height) >= FOR_WORDS.1 * scale;
+        // Carried with the keys, the name with the words lies in the middle of it.
+        let fits = self.away().is_none()
+            && f32::from(room.width) >= FOR_WORDS.0 * scale
+            && f32::from(room.height) >= FOR_WORDS.1 * scale;
         let label = fits.then(|| {
             let label = div().max_w_full().px(u(10.)).py(u(4.)).bg(c(t_.raised)).border_1().border_color(c(colour));
             label.rounded(u(5.)).text_center().child(wrap(words.clone()))
@@ -575,7 +628,7 @@ impl Shell {
 
     /// The line in the row of tabs at that gap.
     fn draw_gap(&self, gap: usize, window: &Window, cx: &gpui::App) -> Option<Div> {
-        let slots = self.slots(&self.spot_of_focus().map(Thing::Tab)?);
+        let slots = self.slots_of_tabs();
         let along = slots.get(gap).map(|slot| slot.from).or(slots.last().map(|slot| slot.to))?;
         let left = (along - 2.5 * Self::scale(window)).max(f32::from(self.tabs.bounds().left()));
         Some(drop_mark(cx).left(px(left)).top(u(5.)).w(u(3.)).h(u(TITLE_HEIGHT - 6.)))
@@ -594,19 +647,57 @@ impl Shell {
     fn draw_aim(&self, carry: &Carry, window: &Window, cx: &gpui::App) -> Option<Div> {
         let t_ = theme(cx);
         let aim = self.aim(carry, window)?;
-        let words = self.aim_words(carry, &aim, window, cx);
+        let mut words = self.aim_words(carry, &aim, window, cx);
         let place = match (&aim.landing, aim.place) {
             (Ok(_), Some(Place::Row(gap))) => self.draw_gap(gap, window, cx),
             _ => self.draw_landing(&aim, &words, window, cx),
         };
+        words = match (&carry.keys, &aim.landing, aim.place) {
+            (Some(ByKeys { refused: true, .. }), Err(_), _) => tf(cx, "move.stays", &[("why", &words)]),
+            // Two places after each other can be refused: each is said.
+            (Some(_), Err(_), Some(to @ Place::Beside(..))) => {
+                tf(cx, "told.about", &[("what", &self.place_words(to, (0, false), cx)), ("why", &words)])
+            }
+            _ => words,
+        };
         let eye = self.eye_in_hand(aim.what).map(|eye| div().debug_selector(|| "carried eye".into()).child(still(&eye, 14., cx)));
-        let colour = if aim.landing.is_ok() { t_.muted } else { t_.warning };
+        let colour = if aim.landing.is_ok() || aim.place.is_none() && carry.keys.is_some() { t_.muted } else { t_.warning };
         let label = held_name(cx).max_w(u(260.)).debug_selector(|| "carried".into());
         let name = div().flex().items_center().gap(u(6.)).children(eye).child(cut(carry.name.clone()));
         let label = label.child(name).child(small(cx).text_color(c(colour)).child(wrap(words.clone())));
-        let label = anchored().position(carry.at + point(px(12.), px(14.))).snap_to_window_with_margin(px(4.)).child(label);
-        let taken = said(div().id("taken").absolute().size_0(), tf(cx, "move.holding", &[("name", &carry.name)]));
+        let holding = tf(cx, "move.holding", &[("name", &carry.name)]);
+        let taken = div().id("taken").absolute().size_0();
+        // With the keys it has the keyboard, and so its name is read.
+        let taken = match &carry.keys {
+            Some(keys) => taken.track_focus(&keys.focus).role(Role::Group).aria_label(holding),
+            None => said(taken, holding),
+        };
+        let label = match &carry.keys {
+            Some(_) => anchored().anchor(Anchor::TopCenter).position(self.beside_place(&aim, window)),
+            None => anchored().position(carry.at + point(px(12.), px(14.))),
+        }
+        .snap_to_window_with_margin(px(4.))
+        .child(label);
         Some(div().children(place).child(label).child(taken).child(said(div().id("place").absolute().size_0(), words)))
+    }
+
+    /// Where the name is shown without a pointer: in the middle of the painted room, below the line
+    /// in the row, or in the middle of all panes.
+    fn beside_place(&self, aim: &Aim, window: &Window) -> Point<Pixels> {
+        let scale = Self::scale(window);
+        let corner = self.panes_corner(window);
+        let room = match (&aim.landing, aim.place) {
+            (Ok(_), Some(Place::Row(gap))) => {
+                let slots = self.slots_of_tabs();
+                let along = slots.get(gap).map(|slot| slot.from).or(slots.last().map(|slot| slot.to));
+                return point(px(along.unwrap_or_default()), px((TITLE_HEIGHT + 8.) * scale));
+            }
+            (Ok(landing), _) => landing.room,
+            (Err(Refusal::NoRoom(room)), _) => Some(*room),
+            _ => None,
+        };
+        let room = at(room.unwrap_or_else(|| self.panes_area(window))) + corner;
+        point(room.center().x, (room.center().y - px(22. * scale)).max(room.top()))
     }
 
     /// Where along the row, or down the column, the line is drawn for it.
@@ -647,6 +738,9 @@ impl Shell {
                 (line, false) => layer.cursor_row_resize().child(line),
             },
             Grip::Shares(..) => layer.cursor_row_resize(),
+            Grip::Thing(carry) if carry.keys.is_some() => layer
+                .on_any_mouse_down(cx.listener(|this, ev, window, cx| this.press_while_carried(ev, window, cx)))
+                .children(self.draw_aim(carry, window, cx)),
             Grip::Thing(carry) if self.carries_panes() => layer.cursor_grabbing().children(self.draw_aim(carry, window, cx)),
             Grip::Thing(carry) if carry.going => {
                 let goal = self.goes_to(carry, window);
@@ -716,7 +810,145 @@ impl Shell {
         .detach();
     }
 
-    // ---- without it ----
+    // ---- with the keyboard ----
+
+    /// Who has the keyboard back once nothing is carried with the keys; `None` while nothing is.
+    pub fn away(&self) -> Option<&Away> {
+        match &self.drag {
+            Some(Grip::Thing(Carry { keys: Some(keys), .. })) => Some(&keys.away),
+            _ => None,
+        }
+    }
+
+    /// Whether "Move…" could end anywhere, in the room that was drawn last.
+    pub fn can_carry(&self, what: Panes) -> bool {
+        self.over_panes(what, None).is_some_and(|held| held.could_land())
+    }
+
+    /// "Move…": takes a pane or a tab in hand, to be carried with the arrows.
+    pub fn carry(&mut self, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
+        let (Thing::Tab(spot) | Thing::Pane(spot)) = &thing else { return };
+        // Something is held with the mouse.
+        if self.drag.is_some() {
+            return;
+        }
+        let Some((tab, pane)) = self.pane_at(spot) else { return };
+        let (what, name) = match &thing {
+            Thing::Pane(_) => (Panes::One(pane), self.pane_name(pane, cx)),
+            _ => (Panes::Tab(pane), self.tab_name(tab)),
+        };
+        // The window became smaller while the menu was open.
+        if !self.over_panes(what, Some(window)).is_some_and(|held| held.could_land()) {
+            return self.say(t(cx, "move.no_room"), None, false, cx);
+        }
+        self.put_back = SharedString::default();
+        self.column_over = false;
+        let focus = cx.focus_handle();
+        let away = self.take_keyboard(&focus, window, cx);
+        let keys = Some(ByKeys { place: None, refused: false, focus, away });
+        self.drag = Some(Grip::Thing(Carry { going: true, keys, ..Carry::new(thing, None, name, Point::default()) }));
+        cx.notify();
+    }
+
+    /// Every key while something is carried that way: the others do nothing. `false`: nothing is.
+    pub fn carry_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Grip::Thing(carry @ Carry { keys: Some(_), .. })) = &self.drag else { return false };
+        if ev.prefer_character_input || ev.keystroke.modifiers.modified() {
+            return true;
+        }
+        let side = match ev.keystroke.key.as_str() {
+            "left" => Side::Left,
+            "right" => Side::Right,
+            "up" => Side::Up,
+            "down" => Side::Down,
+            key @ ("pageup" | "pagedown") => {
+                let step = self.in_hand(carry, window).and_then(|held| held.page(key == "pagedown"));
+                self.step_to(step, cx);
+                return true;
+            }
+            "enter" => {
+                self.put_by_key(window, cx);
+                return true;
+            }
+            _ => return true,
+        };
+        let at = carry.keys.as_ref().and_then(|keys| keys.place);
+        let step = self.in_hand(carry, window).and_then(|held| held.arrow(at, side));
+        self.step_to(step, cx);
+        true
+    }
+
+    /// `None`: there is nothing further that way.
+    fn step_to(&mut self, step: Option<Step>, cx: &mut Context<Self>) {
+        let Some(step) = step else { return };
+        let seen = self.open.as_ref().and_then(|open| open.layout.tabs.get(step.seen)).map(|tab| tab.focus);
+        if let Some(seen) = seen {
+            self.look_at(seen, cx);
+        }
+        if let Some(Grip::Thing(Carry { keys: Some(keys), .. })) = &mut self.drag {
+            (keys.place, keys.refused) = (Some(step.place), false);
+        }
+        cx.notify();
+    }
+
+    /// Enter. Where it cannot be, that is said and it stays in hand; where it was taken it is left.
+    fn put_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Grip::Thing(carry)) = &self.drag else { return };
+        let aim = self.aim(carry, window);
+        match aim {
+            Some(Aim { place: Some(_), landing: Err(_), .. }) => {
+                if let Some(Grip::Thing(Carry { keys: Some(keys), .. })) = &mut self.drag {
+                    keys.refused = true;
+                }
+                cx.notify();
+            }
+            Some(Aim { place: Some(_), .. }) => self.put_there(aim, window, cx),
+            _ => {
+                self.drop_it(window, cx);
+            }
+        }
+    }
+
+    fn put_there(&mut self, aim: Option<Aim>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Grip::Thing(carry)) = self.drag.take() {
+            self.put_panes(&carry, aim, window, cx);
+        }
+    }
+
+    /// The mouse ends it: what is carried goes to the place below the pointer, if that takes it.
+    fn press_while_carried(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        window.prevent_default();
+        if ev.button != MouseButton::Left {
+            self.drop_it(window, cx);
+            return;
+        }
+        if let Some(Grip::Thing(carry)) = &mut self.drag {
+            carry.at = ev.position;
+        }
+        let Some(Grip::Thing(carry)) = &self.drag else { return };
+        let aim = self.in_hand(carry, window).map(|held| Aim::new(&held, self.below(carry, &held, window)));
+        self.put_there(aim, window, cx);
+    }
+
+    fn get_keys_back(&self, carry: &Carry, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(keys) = &carry.keys {
+            self.give_keyboard_back(&keys.away, window, cx);
+        }
+    }
+
+    /// The tab beside the line in the row, or the one that the keys have brought to the front: a
+    /// long row shows it.
+    pub fn tab_beside_gap(&self) -> Option<usize> {
+        let Some(Grip::Thing(Carry { keys: Some(keys), .. })) = &self.drag else { return None };
+        let last = self.open.as_ref()?.layout.tabs.len().checked_sub(1)?;
+        match keys.place {
+            Some(Place::Row(gap)) => Some(gap.min(last)),
+            _ => self.tab_in_view(),
+        }
+    }
+
+    // ---- without either ----
 
     /// Puts a tab of the open project to another place; the one in front stays in front.
     pub fn put_tab(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -764,7 +996,8 @@ impl Shell {
             Command::MovePane(Side::Down),
         ];
         let Some(pane) = self.spot_of(id).and_then(|spot| spot.pane()) else { return Vec::new() };
-        all.into_iter().filter(|command| self.can_move(*command, pane)).collect()
+        let carry = self.can_carry(Panes::One(pane)).then_some(Command::CarryPane);
+        carry.into_iter().chain(all.into_iter().filter(|command| self.can_move(*command, pane))).collect()
     }
 
     pub fn move_pane(&mut self, command: Command, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
@@ -802,6 +1035,11 @@ impl Shell {
         self.arrange(window, cx);
         self.remember_move(Moved::new(what, before, after), tf(cx, "told.moved", &[("name", &name), ("where", &at)]), cx);
         Ok(if in_row { Landed::InRow } else { Landed::InPanes })
+    }
+
+    fn tab_name(&self, tab: usize) -> SharedString {
+        let tab = self.open.as_ref().and_then(|open| open.layout.tabs.get(tab));
+        tab.map(|tab| panes::shown_name(tab, |id| self.shown_name(id))).unwrap_or_default().into()
     }
 
     fn pane_name(&self, pane: PaneId, cx: &gpui::App) -> SharedString {

@@ -280,6 +280,7 @@ impl Shell {
             Command::Find => ("menu.find", None),
             Command::Alone if self.alone.is_some() => ("menu.all_panes", None),
             Command::Alone => ("menu.alone", None),
+            Command::CarryPane | Command::CarryTab => ("menu.carry", None),
             Command::MoveTab(Side::Left) | Command::MovePane(Side::Left) => ("menu.move_left", None),
             Command::MoveTab(_) | Command::MovePane(Side::Right) => ("menu.move_right", None),
             Command::MoveProject(Side::Up) | Command::MovePane(Side::Up) => ("menu.move_up", None),

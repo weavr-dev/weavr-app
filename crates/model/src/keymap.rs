@@ -57,6 +57,9 @@ pub enum Command {
     GoToTab(u8),
     /// The tab in front, to the left or to the right.
     MoveTab(Side),
+    /// Takes the pane in hand, to be carried with the arrows; and the whole tab.
+    CarryPane,
+    CarryTab,
     /// A pane out of its tab, into one of its own.
     OwnTab,
     /// A pane beside the next one at that side, or beside all where there is none.
@@ -116,6 +119,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Share, &["Ctrl+Shift+S"], "cmd.share", Needs::Terminal),
     entry(Command::Pin, &[], "cmd.pin", Needs::Terminal),
     // Also one without a terminal.
+    entry(Command::CarryPane, &["Ctrl+Shift+Y"], "cmd.carry_pane", Needs::Project),
     entry(Command::OwnTab, &[], "cmd.own_tab", Needs::Project),
     entry(Command::MovePane(Side::Left), &[], "cmd.move_pane_left", Needs::Project),
     entry(Command::MovePane(Side::Right), &[], "cmd.move_pane_right", Needs::Project),
@@ -132,6 +136,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::ContinueAll, &[], "cmd.continue_all", Needs::Project),
     entry(Command::NextTab, &["Ctrl+Tab"], "cmd.next_tab", Needs::Project),
     entry(Command::PreviousTab, &["Ctrl+Shift+Tab"], "cmd.previous_tab", Needs::Project),
+    entry(Command::CarryTab, &[], "cmd.carry_tab", Needs::Project),
     entry(Command::MoveTab(Side::Left), &["Ctrl+Shift+PageUp"], "cmd.move_tab_left", Needs::Project),
     entry(Command::MoveTab(Side::Right), &["Ctrl+Shift+PageDown"], "cmd.move_tab_right", Needs::Project),
     entry(Command::MoveProject(Side::Up), &[], "cmd.move_project_up", Needs::Project),
@@ -229,6 +234,7 @@ impl Command {
                 | RenameTerminal
                 | Describe
                 | Share
+                | CarryPane
                 | OwnTab
                 | MovePane(_)
                 | ToBackground
@@ -243,7 +249,7 @@ impl Command {
     }
 
     pub fn is_for_tab(self) -> bool {
-        matches!(self, Command::RenameTab | Command::CloseTab | Command::MoveTab(_))
+        matches!(self, Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::MoveTab(_))
     }
 
     /// Other words for it, as people type them into the command list: a text of the catalog.
@@ -278,7 +284,7 @@ impl Command {
             Paste => "words.paste",
             LargerText | SmallerText => "words.font",
             Grow(_) => "words.grow",
-            MoveTab(_) | OwnTab | MovePane(_) | MoveProject(_) => "words.move",
+            CarryPane | CarryTab | MoveTab(_) | OwnTab | MovePane(_) | MoveProject(_) => "words.move",
             Commands | NextTab | PreviousTab | GoToTab(_) | Focus(_) => return None,
         })
     }
@@ -295,6 +301,7 @@ impl Command {
         Command::Describe,
         Command::Share,
         Command::Pin,
+        Command::CarryPane,
         Command::OwnTab,
         Command::MovePane(Side::Left),
         Command::MovePane(Side::Right),
@@ -311,6 +318,7 @@ impl Command {
         Command::NextTab,
         Command::PreviousTab,
         Command::GoToTab(0),
+        Command::CarryTab,
         Command::MoveTab(Side::Left),
         Command::MoveTab(Side::Right),
         Command::MoveProject(Side::Up),

@@ -496,32 +496,49 @@ fn look_at_what_is_carried(room: &mut Room, width: f32, cx: &mut TestAppContext)
     let known: Vec<String> = texts.keys().filter(|key| key.starts_with("move.")).flat_map(fill).collect();
     let whole = Bounds { origin: Default::default(), size: size(px(width), px(600.)) };
     let mut kinds = std::collections::HashSet::new();
+    let mut look = |room: &mut Room, place: &str, known: &[String], cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let label = cx.debug_bounds("carried").expect("something is carried");
+        if !whole.contains(&label.origin) || label.right() > whole.right() || label.bottom() > whole.bottom() {
+            room.tell(place, &format!("the name leaves the window: {label:?}"));
+        }
+        let around = cx.debug_bounds("landing").or(cx.debug_bounds("no room"));
+        // The same words can stand in the painted room and at the pointer: one of the two is found.
+        let holds =
+            |a: Bounds<Pixels>, b: Bounds<Pixels>| a.contains(&b.origin) && b.right() <= a.right() && b.bottom() <= a.bottom();
+        let mut said = 0;
+        for words in known {
+            let Some(b) = cx.debug_bounds(format!("words {words}").leak()) else { continue };
+            said += 1;
+            if !holds(label, b) && !around.is_some_and(|room| holds(room, b)) {
+                room.tell(place, &format!("`{words}` has {b:?} in {label:?} or {around:?}"));
+            }
+        }
+        if said == 0 {
+            room.tell(place, "it says nothing");
+        }
+        kinds.insert((around.is_some(), cx.debug_bounds("no room").is_some(), cx.debug_bounds("drop mark").is_some()));
+    };
     for x in [2., width * 0.3, width * 0.6, width * 0.75, width * 0.9, width - 2.] {
         for y in [20., 120., 200., 400., 560., 598.] {
             cx.simulate_mouse_move(point(px(x), px(y)), button, modifiers);
-            cx.run_until_parked();
-            let place = format!("at {x}, {y}");
-            let label = cx.debug_bounds("carried").expect("something is carried");
-            if !whole.contains(&label.origin) || label.right() > whole.right() || label.bottom() > whole.bottom() {
-                room.tell(&place, &format!("the name leaves the window: {label:?}"));
-            }
-            let around = cx.debug_bounds("landing").or(cx.debug_bounds("no room"));
-            // The same words can stand in the painted room and at the pointer: one of the two is found.
-            let holds = |a: Bounds<Pixels>, b: Bounds<Pixels>| {
-                a.contains(&b.origin) && b.right() <= a.right() && b.bottom() <= a.bottom()
-            };
-            let mut said = 0;
-            for words in &known {
-                let Some(b) = cx.debug_bounds(format!("words {words}").leak()) else { continue };
-                said += 1;
-                if !holds(label, b) && !around.is_some_and(|room| holds(room, b)) {
-                    room.tell(&place, &format!("`{words}` has {b:?} in {label:?} or {around:?}"));
-                }
-            }
-            if said == 0 {
-                room.tell(&place, "it says nothing");
-            }
-            kinds.insert((around.is_some(), cx.debug_bounds("no room").is_some(), cx.debug_bounds("drop mark").is_some()));
+            look(room, &format!("at {x}, {y}"), &known, cx);
+        }
+    }
+    // The same with the keys, where Enter says why it stays in hand.
+    press(cx, "escape");
+    let why = ["move.no_room", "move.here", "move.nowhere"].map(|key| texts.get(key));
+    let stays = why.iter().map(|why| texts.with("move.stays", &[("why", why)]));
+    let refused = known.iter().flat_map(|what| why.iter().map(|why| texts.with("told.about", &[("what", what), ("why", why)])));
+    let known: Vec<String> = known.iter().cloned().chain(stays).chain(refused.collect::<Vec<_>>()).collect();
+    press(cx, "ctrl-shift-y");
+    look(room, "taken with its key", &known, cx);
+    for key in ["right", "right", "down", "up", "left", "up", "up", "right", "down", "pagedown", "down", "up"] {
+        press(cx, key);
+        look(room, &format!("key {key}"), &known, cx);
+        if cx.debug_bounds("no room").is_some() {
+            press(cx, "enter");
+            look(room, &format!("key {key}, and Enter"), &known, cx);
         }
     }
     if width > 1000. && scale == 1. {
@@ -694,6 +711,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     shell.update_in(cx, |s, window, cx| {
         let of_a_tab = [
             Command::RenameTab,
+            Command::CarryTab,
             Command::MoveTab(Side::Left),
             Command::MoveTab(Side::Right),
             Command::ToBackground,
@@ -701,7 +719,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         ];
         s.open_menu(of_a_tab.map(MenuItem::Run).into(), corner, window, cx);
     });
-    for row in 0..5 {
+    for row in 0..6 {
         room.look(&format!("menu of a tab, row {row}"), cx);
         press(cx, "down");
     }

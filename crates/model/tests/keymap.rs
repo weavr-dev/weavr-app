@@ -43,7 +43,7 @@ fn every_key_of_the_table_gives_its_command() {
 
 #[test]
 fn what_programs_need_stays_theirs() {
-    for key in ["a", "b", "c", "d", "k", "p", "r", "w", "z", "space"] {
+    for key in ["a", "b", "c", "d", "k", "p", "r", "w", "y", "z", "space"] {
         assert_eq!(command_for(&chord(key, true, false, false), true), None, "Ctrl+{key}");
         assert_eq!(command_for(&chord(key, false, false, true), true), None, "Alt+{key}");
         assert_eq!(command_for(&chord(key, false, false, false), true), None, "{key}");

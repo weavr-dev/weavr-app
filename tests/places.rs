@@ -808,6 +808,37 @@ fn the_tab_that_the_row_stops_at_comes_to_the_front(cx: &mut TestAppContext) {
     assert!(!there(cx, &format!("header {}", id(19))));
 }
 
+/// With the keys there is no pointer at the end of the row: it goes with the line in it, and with the
+/// tab that is looked at.
+#[gpui::test]
+fn a_long_row_follows_the_keys(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 9);
+    // The last tab in sight ends with the row, or is cut by it.
+    for width in [760., 840., 900., 1000., 1070., 1150., 1230.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        fake.run(cx);
+        let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+        // Above the pane beside it, above both, and into the row.
+        for key in ["ctrl-shift-y", "up", "up", "up"] {
+            press(cx, key);
+        }
+        for place in 0..9 {
+            let mark = bounds(cx, "drop mark");
+            assert!(row.left() <= mark.left() && mark.right() <= row.right() + px(1.), "{width}, {place}: {mark:?} in {row:?}");
+            press(cx, "right");
+        }
+        press(cx, "escape");
+        assert_eq!(shell.read_with(cx, |s, _| s.tabs.offset().x), px(0.), "{width}: the one in front is in sight again");
+        for key in ["ctrl-shift-y", "pageup"] {
+            press(cx, key);
+        }
+        let tab = bounds(cx, "whole tab 9");
+        assert!(row.left() <= tab.left() && tab.right() <= row.right() + px(1.), "{width}: {tab:?} in {row:?}");
+        press(cx, "escape");
+        assert!(shell.read_with(cx, |s, _| s.tabs.max_offset().x) > px(0.), "{width}: the row is longer than its room");
+    }
+}
+
 /// The row goes on while something is held at its end, and not while that is below it.
 #[gpui::test]
 fn a_long_row_goes_on_only_under_what_is_held_there(cx: &mut TestAppContext) {
