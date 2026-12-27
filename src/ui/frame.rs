@@ -875,11 +875,11 @@ impl Shell {
     fn draw_below_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let below = self.lies_below_menu(window);
         let panel = below.then(|| over(self.draw_team_panel(window, cx), cx).aria_label(t(cx, "talk.title")));
-        Some(self.from_the_right(panel?, window))
+        Some(self.at_the_right(panel?, window))
     }
 
     /// The questions and the messages over the terminals: all the height below the title bar.
-    fn from_the_right(&self, panel: Stateful<Div>, window: &Window) -> Div {
+    fn at_the_right(&self, panel: Stateful<Div>, window: &Window) -> Div {
         let beside = self.list_from_right(window);
         let place = div().absolute().right(u(beside)).top(u(TITLE_HEIGHT)).bottom_0();
         place.w(u(QUESTIONS.min(Self::width(window) - beside))).child(panel.size_full().rounded(u(0.)))
@@ -1054,7 +1054,7 @@ impl Shell {
                     Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
                     _ => div().into_any_element(),
                 };
-                self.from_the_right(named(over(panel, cx)), window)
+                self.at_the_right(named(over(panel, cx)), window)
             }
         };
         let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);
