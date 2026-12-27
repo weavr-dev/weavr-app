@@ -83,7 +83,10 @@ impl Render for Shell {
                 cx.notify();
             });
             let place = placed(list).occlude().child(column);
-            deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) })
+            let place = deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) });
+            // The questions and the messages open from the right, and it widens over them there.
+            let beside = matches!(self.overlay, Some(Overlay::Questions(_) | Overlay::Team(_)));
+            place.with_priority(if beside && self.list_at_right() { 2 } else { 0 })
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
@@ -189,7 +192,7 @@ impl Shell {
         let signs = guests.as_ref().map(|sign| sign.width).or(marker.as_ref().map(|marker| marker.width));
         let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
-        let nothing = self.side_width(window) == 0.;
+        let nothing = !self.list_is_seen(window);
         let show = nothing.then(|| {
             let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
                 .debug_selector(|| "show column".into())
@@ -265,8 +268,11 @@ impl Shell {
     /// front unless a teammate is there; the weave and the words give way first.
     fn bar_parts(&self, signs: f32, window: &Window) -> Bar {
         let room = self.bar_room(window) - signs;
-        let beside = self.side_width(window) > 0.;
-        let bars = if beside { 0. } else { ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor() };
+        let bars = if self.list_is_seen(window) {
+            0.
+        } else {
+            ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor()
+        };
         let tabs = room - bars * BAR;
         // Only for the sign of a teammate do they give way altogether.
         Bar { bars: bars as usize, tabs: if self.guests().is_empty() { tabs.max(LEAST_ROOM) } else { tabs } }
@@ -275,18 +281,19 @@ impl Shell {
     /// What the title bar has for tabs, the weave and signs.
     fn bar_room(&self, window: &Window) -> f32 {
         let new = if self.open.is_some() { NEW } else { 0. };
-        let show = match self.side_width(window) {
-            0. => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
-            _ => self.beside_strip(window),
+        let show = match self.list_is_seen(window) {
+            false => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
+            true => self.beside_strip(window),
         };
         self.main_width(window) - self.beside_controls() - DRAG - new - show
     }
 
-    /// On a Mac the window's own buttons are wider than a strip.
+    /// On a Mac the window's own buttons are wider than a strip, and all of them are in the title
+    /// bar where the list is at the right.
     fn beside_strip(&self, window: &Window) -> f32 {
-        match self.side_width(window) {
-            0. => 0.,
-            side => beside_strip(MAC, window.is_fullscreen(), side),
+        match self.list_is_seen(window) {
+            false => 0.,
+            true => beside_strip(MAC, window.is_fullscreen(), self.side_width(window)),
         }
     }
 
@@ -814,11 +821,12 @@ impl Shell {
         // In a very low window it lies over the band rather than below what is seen.
         let top = top.min((Self::height(window) - 192.).max(TITLE_HEIGHT));
         // The answer buttons are at the foot of the questions: beside them, or above in a small window.
-        let beside = Self::width(window) - QUESTIONS;
+        let list = self.list_from_right(window);
+        let beside = Self::width(window) - QUESTIONS - list;
         let out = match self.over_the_terminals() {
-            None => div().right(u(12.)).top(u(top)),
+            None => div().right(u(self.beside_list(MESSAGE, window) + 12.)).top(u(top)),
             Some(Overlay::Questions(_) | Overlay::Team(_)) if beside >= MESSAGE + 24. => {
-                div().right(u(QUESTIONS + 12.)).bottom(u(12.))
+                div().right(u(list + QUESTIONS + 12.)).bottom(u(12.))
             }
             Some(Overlay::Questions(_) | Overlay::Team(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
             Some(_) => div().right(u(12.)).bottom(u(12.)),
@@ -856,6 +864,13 @@ impl Shell {
         }
         let left = left.map(|note| div().absolute().left(u(12.)).bottom(u(12.)).child(note));
         Some(div().absolute().inset_0().child(out).children(left))
+    }
+
+    /// So far from the right edge something this wide stands: beside a list there, or over it where
+    /// there is no room for that.
+    fn beside_list(&self, width: f32, window: &Window) -> f32 {
+        let list = self.list_from_right(window);
+        if Self::width(window) - list >= width + 24. { list } else { 0. }
     }
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1021,7 +1036,9 @@ impl Shell {
                     _ => div().into_any_element(),
                 };
                 let panel = named(over(panel, cx)).size_full().rounded(u(0.));
-                div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)
+                let beside = self.list_from_right(window);
+                let place = div().absolute().right(u(beside)).top(u(TITLE_HEIGHT)).bottom_0();
+                place.w(u(QUESTIONS.min(Self::width(window) - beside))).child(panel)
             }
         };
         let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);

@@ -21,6 +21,7 @@ use weavr_app::ui::keyboard::Offer;
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::pasting::Lines;
+use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::stops::go_to;
@@ -35,6 +36,7 @@ use weavr_app_model::mods::Source;
 use weavr_app_model::parts::Part as Shown;
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::{Form, May};
+use weavr_app_model::sides;
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
@@ -323,10 +325,13 @@ fn look_after_a_restart(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &m
 fn the_narrowest_column_has_room_for_its_words() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
-    for (lang, scale) in [(Lang::En, 1.), (Lang::Tr, 1.), (Lang::Tr, 1.5)] {
+    let left = [(Lang::En, 1.), (Lang::Tr, 1.), (Lang::Tr, 1.5)].map(|(lang, scale)| (lang, scale, sides::Side::Left));
+    let right = left.map(|(lang, scale, _)| (lang, scale, sides::Side::Right));
+    for (lang, scale, list_side) in left.into_iter().chain(right) {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
         let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
-        let (mut fake, shell, cx) = at_work_in(lang, &mut cx);
+        let settings = Settings { language: Some(lang), list_side, ..Settings::default() };
+        let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
         cx.simulate_resize(size(px(1400.), px(700.)));
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         shell.update(cx, |s, _| s.settings.column_width = Some(1));
@@ -341,6 +346,66 @@ fn the_narrowest_column_has_room_for_its_words() {
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// AC-15 of `arrange-4`: the list and a panel at each side, open and small, with their menus: every
+/// word has its room and every row a name, in both languages and with the largest text of Windows.
+#[test]
+fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    let home = std::env::temp_dir().join(format!("weavr-fit-parts-{}", std::process::id()));
+    let sides = [(sides::Side::Left, "left"), (sides::Side::Right, "right")];
+    for (lang, scale, width) in [(Lang::En, 1., 1400.), (Lang::Tr, 1., 900.), (Lang::En, 2.25, 1400.), (Lang::Tr, 2.25, 1700.)] {
+        for ((list_side, side), small) in sides.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+            let _ = std::fs::remove_dir_all(&home);
+            let folder = home.join("mods/first");
+            std::fs::create_dir_all(&folder).unwrap();
+            let name = "Everything the shop still has to do";
+            let manifest = json!({"format": 1, "id": "first", "name": name, "panel": {"side": side, "size": 160}});
+            std::fs::write(folder.join("mod.json"), manifest.to_string()).unwrap();
+            std::fs::write(folder.join("main.js"), "weavr.view(() => ui.text(\"here\"));").unwrap();
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            let settings = Settings { language: Some(lang), column: !small, list_side, ..Settings::default() };
+            let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
+            cx.simulate_resize(size(px(width), px(900.)));
+            cx.simulate_accessibility_activation();
+            shell.update_in(cx, |s, window, cx| {
+                s.follow_text_scale(scale, window, cx);
+                s.open_mods(&home, window, cx);
+                let kept = s.mods.decided.mods.entry("first".into()).or_default();
+                (kept.on, kept.small) = (true, small);
+                s.mods.all.iter_mut().for_each(|m| m.view = Some(Shown::Line));
+            });
+            fake.run(cx);
+            let place = format!("{side}, small {small}");
+            room.look(&place, cx);
+            for part in [Peeked::Column, Peeked::Panel("first".into())] {
+                let at = if side == "left" { point(px(20.), px(70.)) } else { point(px(width - 20.), px(70.)) };
+                shell.update_in(cx, |s, window, cx| s.open_part_menu(&part, at, window, cx));
+                room.look(&format!("{place}, the menu of {part:?}"), cx);
+                let menu = cx.debug_bounds("over").unwrap();
+                if menu.left() < px(0.) || menu.right() > px(width) || menu.bottom() > px(900.) {
+                    room.tell(&place, &format!("{menu:?} is not in the window"));
+                }
+                let tree = cx.update(|window, _| window.debug_a11y_tree_json()).unwrap();
+                let tree: Value = serde_json::from_str(&tree).unwrap();
+                let nodes: Vec<_> = tree["nodes"].as_object().unwrap().values().map(|node| &node["aria"]).collect();
+                let places: Vec<_> = nodes.iter().filter(|aria| aria["role"] == "MenuItemRadio").collect();
+                let texts = Texts::new(lang);
+                let named = |key: &str| places.iter().any(|aria| aria["label"] == texts.get(key));
+                if places.len() != 2 || !named("part.left") || !named("part.right") {
+                    room.tell(&place, &format!("the places are not named: {places:?}"));
+                }
+                shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+            }
+            problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
+            cx.quit();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
 /// AC-10 of `arrange-1`: what is left of the words while the column is small has the room it needs.

@@ -24,11 +24,13 @@ struct MenuWords {
     /// What it does not do, where one might fear it.
     hint: Option<SharedString>,
     keys: SharedString,
+    /// One of several of which one is so, and whether it is this one.
+    is_so: Option<bool>,
 }
 
 impl From<SharedString> for MenuWords {
     fn from(label: SharedString) -> Self {
-        Self { label, hint: None, keys: SharedString::default() }
+        Self { label, hint: None, keys: SharedString::default(), is_so: None }
     }
 }
 
@@ -224,18 +226,20 @@ impl Shell {
         let scroll = cx.global::<Stops>().scroll.clone();
         let mut rows = div().id("menu-rows").min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
-            let MenuWords { label, hint, keys } = self.menu_words(item, cx);
+            let MenuWords { label, hint, keys, is_so } = self.menu_words(item, cx);
             let ends = matches!(item, MenuItem::For(Command::EndProgram, _));
             let first = i > 0 && items[i - 1].group() != item.group();
             let item = item.clone();
             let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
             let words = words.child(cut(label.clone())).children(hint.clone().map(|hint| small(cx).child(cut(hint))));
             let line = row(("row", i), i == chosen, cx)
-                .role(Role::MenuItem)
+                .role(if is_so.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
+                .when_some(is_so, |d, is_so| d.aria_toggled(is_so.into()))
                 .aria_label(label)
                 .when_some(hint.clone(), |d, hint| d.aria_description(hint))
                 .h(u(if hint.is_some() { ROW_WITH_HINT } else { ROW }))
                 .child(words)
+                .when(is_so == Some(true), |d| d.child(icon("check", 14., c(theme(cx).accent))))
                 // On every row they are more to read than the menu itself.
                 .when(i == chosen && !keys.is_empty(), |d| d.child(small(cx).flex_none().child(wrap(keys))))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at_item(i, cx)))
@@ -261,6 +265,10 @@ impl Shell {
                 let ways = self.ways_on(id);
                 let key = ways.iter().find(|(_, how)| how == going_on).map_or("pane.start_again", |(key, _)| key);
                 return t(cx, key).into();
+            }
+            MenuItem::OfPart(part, deed) => {
+                let (label, is_so) = self.deed_words(part, *deed, cx);
+                return MenuWords { is_so, ..label.into() };
             }
             MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
             MenuItem::Prompts(..) => return t(cx, "menu.prompts").into(),
@@ -291,7 +299,7 @@ impl Shell {
             Command::CloseTab => ("menu.close_tab", None),
             _ => return MenuWords { keys: command.shortcut().into(), ..self.command_words(command, about, cx).into() },
         };
-        MenuWords { label: t(cx, key), hint: hint.map(|key| t(cx, key)), keys: command.shortcut().into() }
+        MenuWords { hint: hint.map(|key| t(cx, key)), keys: command.shortcut().into(), ..t(cx, key).into() }
     }
 
     pub fn draw_end(&self, id: &str, name: &str, cx: &mut Context<Self>) -> Div {

@@ -12,7 +12,9 @@ use weavr_app_model::watch::Mark;
 use super::closing::Spot;
 use super::field::Field;
 use super::overlay::{Overlay, Page};
+use super::part_menu::Deed;
 use super::parts::{cut, icon, line, said_chosen, sign, small, wrap};
+use super::peek::Peeked;
 use super::settings_view::PAGES;
 use super::shell::Shell;
 use super::style::{c, t, theme, u};
@@ -54,6 +56,8 @@ pub enum Act {
     Panel(String, bool),
     /// Makes that panel small, or gives it room of its own.
     Shrink(String, bool),
+    /// Puts the list or a panel somewhere else.
+    OfPart(Peeked, Deed),
     /// A command of a mod: the mod and the command.
     OfMod(String, String),
     /// Closes the window; what runs goes on.
@@ -149,7 +153,7 @@ impl Shell {
                 words: entry.command.words().map(|words| t(cx, words)).unwrap_or_default(),
             });
         }
-        for (label, detail, words, act) in self.mod_commands(cx).into_iter().chain(elsewhere(cx)) {
+        for (label, detail, words, act) in self.mod_commands(cx).into_iter().chain(self.part_commands(cx)).chain(elsewhere(cx)) {
             let (keys, mark) = (String::new(), None);
             items.push(Item { group: "palette.do", text: format!("{label} {detail}"), label, detail, keys, mark, act, words });
         }
@@ -190,6 +194,7 @@ impl Shell {
             Act::Ask(id) => self.choose_team_share(&id, window, cx),
             Act::Panel(id, show) => self.show_panel(&id, show, window, cx),
             Act::Shrink(id, small) => self.shrink_panel(&id, small, window, cx),
+            Act::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
             Act::OfMod(id, command) => self.command_mod(&id, &command, cx),
             Act::Leave => self.leave(window, cx),
             Act::Open(path) => {
@@ -247,6 +252,7 @@ impl Shell {
                 (_, Some(mark)) => sign(mark, 14., cx),
                 (Act::Run(command), _) => icon(picture(*command), 14., c(t_.muted)),
                 (Act::Ask(_), _) => icon("people", 14., c(t_.muted)),
+                (Act::OfPart(..), _) => icon("column", 14., c(t_.muted)),
                 (Act::Panel(..) | Act::Shrink(..) | Act::OfMod(..), _) => icon("right", 14., c(t_.muted)),
                 (Act::Page(_), _) => icon("settings", 14., c(t_.muted)),
                 (Act::Leave, _) => icon("close", 14., c(t_.muted)),

@@ -11,7 +11,6 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
 use weavr_app_model::settings::Strip;
-use weavr_app_model::sides;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
@@ -25,6 +24,7 @@ use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wr
 use super::peek::Peeked;
 use super::pulling::Line;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
+use super::sides::lined;
 use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
@@ -123,7 +123,8 @@ impl Shell {
             _ => ("hide column", "column", "column.shrink"),
         };
         let no_use = id == "no room column";
-        div()
+        let list = Peeked::Column;
+        lined(div(), self.settings.list_side)
             .debug_selector(|| "column".into())
             .relative()
             .w(u(width))
@@ -132,10 +133,9 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(c(t_.base))
-            .border_r_1()
             .border_color(c(if peeks { t_.border } else { t_.line }))
             .child(
-                mac::moves_window(div())
+                self.opens_part_menu(mac::moves_window(div()), &list, cx)
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
                     // On a Mac the window's own buttons are there, wherever it begins.
@@ -147,6 +147,8 @@ impl Shell {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .h_full()
                             .flex()
                             .items_center()
@@ -155,6 +157,7 @@ impl Shell {
                             .child(logo(26., cx))
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
+                    .child(mac::keeps_press(self.part_menu_button(&list, cx)))
                     .child(
                         mac::keeps_press(icon_button(id, picture, t(cx, label), cx))
                             .debug_selector(|| id.into())
@@ -244,12 +247,13 @@ impl Shell {
     /// The right edge: pulled to make the column wider, twice pressed to have it as at first.
     /// `beside`: it is the edge of its side, and what shares that goes along.
     fn draw_edge(&self, beside: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0().right(px(-3.));
+        let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0();
+        let edge = if self.list_at_right() { edge.left(px(-3.)) } else { edge.right(px(-3.)) };
         edge.w(px(7.)).occlude().cursor_col_resize().hover(|d| d.bg(c(theme(cx).accent).opacity(0.5))).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                let line = if beside { Line::Side(sides::Side::Left) } else { Line::Column };
+                let line = if beside { Line::Side(this.settings.list_side) } else { Line::Column };
                 if ev.click_count == 2 {
                     this.forget_size(&line, window, cx);
                 } else {
@@ -289,7 +293,7 @@ impl Shell {
                         this.settings.shares_height = None;
                         this.save_settings(cx);
                     } else {
-                        let line = this.list_bottom(window) - this.shares_height(window);
+                        let line = this.list_end(window) - this.shares_height(window);
                         let beside = f32::from(ev.position.y) / Self::scale(window) - line;
                         this.drag = Some(Grip::Shares(this.settings.shares_height, beside));
                     }

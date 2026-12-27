@@ -92,8 +92,9 @@ impl Shell {
         // While it lies there because it was asked for, there is nothing to look at.
         if peeks || self.strip(window).is_some() && !self.column_covers(window) {
             let list = self.column_room(window);
-            let wide = list.width + if peeks { EDGE } else { 0. };
-            if (list.x..list.x + wide).contains(&x) && (list.y..list.y + list.height).contains(&y) {
+            let edge = if peeks { EDGE } else { 0. };
+            let (before, after) = if self.list_at_right() { (edge, 0.) } else { (0., edge) };
+            if (list.x - before..list.x + list.width + after).contains(&x) && (list.y..list.y + list.height).contains(&y) {
                 return Some(Peeked::Column);
             }
         }

@@ -356,7 +356,7 @@ fn what_teammates_share_is_a_part_of_its_own_at_the_bottom(cx: &mut TestAppConte
     cx.simulate_resize(size(px(1400.), px(800.)));
     let heading = bounds(cx, "cut Team shares");
     // It has all that the workspaces leave, down to the foot, and these are not cut.
-    let (foot, cut) = shell.update_in(cx, |s, window, _| (s.list_bottom(window), s.tree_scroll.max_offset().y));
+    let (foot, cut) = shell.update_in(cx, |s, window, _| (s.list_end(window), s.tree_scroll.max_offset().y));
     assert_eq!((shell.read_with(cx, |s, _| s.team_scroll.bounds().bottom()), cut), (px(foot), px(0.)));
     let edge = bounds(cx, "shares edge").center();
     press_at(cx, edge);

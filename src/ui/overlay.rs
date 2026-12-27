@@ -20,6 +20,8 @@ use super::field::{Field, FieldEvent};
 use super::going_on::GOES_ON;
 use super::keys::with_cmd;
 use super::palette::Palette;
+use super::part_menu::Deed;
+use super::peek::Peeked;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
@@ -60,6 +62,8 @@ pub enum MenuItem {
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
     Continue(String),
+    /// What is done with the list or the panel of a mod as a whole.
+    OfPart(Peeked, Deed),
 }
 
 impl MenuItem {
@@ -73,6 +77,8 @@ impl MenuItem {
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
             MenuItem::MoveProject(..) => return 4,
             MenuItem::ForgetProject(_) => return 5,
+            MenuItem::OfPart(_, Deed::Put(_)) => return 0,
+            MenuItem::OfPart(..) => return 5,
         };
         match command {
             Command::Paste | Command::Find => 1,
@@ -676,12 +682,12 @@ impl Shell {
             return false;
         }
         let rows = if in_tree { self.tree_rows() } else { Vec::new() };
+        let list = self.column_room(window);
+        let in_list = point(px(40.), px(TITLE_HEIGHT * 2.)) + point(px(list.x), px(list.y)) * Self::scale(window);
         if let Some(Row::Project { project, .. }) = rows.get(self.tree_place(&rows)) {
-            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_menu(self.project_menu(&project.folder), at, window, cx);
+            self.open_menu(self.project_menu(&project.folder), in_list, window, cx);
         } else if let Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. })) = rows.get(self.tree_place(&rows)) {
-            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_terminal_menu(id, false, at, window, cx);
+            self.open_terminal_menu(id, false, in_list, window, cx);
         } else if in_terminal && let Some(id) = self.current() {
             let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
             self.open_terminal_menu(&id, true, at, window, cx);
@@ -839,6 +845,7 @@ impl Shell {
                     view.update(cx, |view, cx| view.go_to_prompt(row, cx));
                 }
             }
+            MenuItem::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
             MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),

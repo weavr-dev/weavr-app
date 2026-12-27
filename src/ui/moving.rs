@@ -239,7 +239,7 @@ impl Shell {
             Some(Grip::Line(pulled)) => pulled.at = ev.position,
             Some(Grip::Shares(before, beside)) => {
                 let (before, beside) = (*before, *beside);
-                let asked = self.list_bottom(window) - f32::from(ev.position.y) / scale + beside;
+                let asked = self.list_end(window) - f32::from(ev.position.y) / scale + beside;
                 let (needs, room) = (self.column_needs(), self.list_room(window));
                 self.settings.shares_height = shares_pulled(before, asked, &needs, room);
             }
@@ -427,8 +427,12 @@ impl Shell {
         let scale = Self::scale(window);
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let list = self.column_room(window);
+        let near = match self.list_at_right() {
+            true => x >= (list.x - BESIDE) * scale,
+            false => x <= (list.x + list.width + BESIDE) * scale,
+        };
         let along = match thing {
-            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (list.x + list.width + BESIDE) * scale => y,
+            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if near => y,
             _ => return None,
         };
         let middles: Vec<f32> = slots.iter().map(|slot| (slot.from + slot.to) / 2.).collect();
@@ -761,9 +765,14 @@ impl Shell {
                     let place = drop_mark(cx).top(px(along - 1.5 * Self::scale(window))).left(u(list.x + left));
                     place.h(u(3.)).w(u(list.width - left - 8.))
                 });
+                // From a list at the right it is on the other side of the pointer: there is room.
+                let beside = window.viewport_size().width - carry.at.x;
                 let name = held_name(cx)
                     .absolute()
-                    .left(carry.at.x + px(12.))
+                    .map(|d| match self.list_at_right() {
+                        true => d.right(beside + px(12.)),
+                        false => d.left(carry.at.x + px(12.)),
+                    })
                     .top(carry.at.y + px(14.))
                     .max_w(u(240.))
                     .child(cut(carry.name.clone()))

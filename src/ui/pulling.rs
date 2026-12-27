@@ -132,9 +132,13 @@ impl Shell {
         let (scale, list) = (Self::scale(window), self.column_room(window));
         let over = !self.has_room(&Peeked::Column, window);
         let whole = |length: f32| length.round().clamp(1., 60_000.) as u16;
-        let pulled = |to: Point<Pixels>| column_width(Some(whole(f32::from(to.x) / scale - list.x)), Self::width(window), over);
+        // How wide it is with its edge there. The other one stays.
+        let to_edge = |x: f32| if self.list_at_right() { list.x + list.width - x } else { x - list.x };
+        let pulled = |to: Point<Pixels>| column_width(Some(whole(to_edge(f32::from(to.x) / scale))), Self::width(window), over);
         let after = to.map_or(list.width, pulled);
-        let edge = Room { x: list.x + after - 1. / scale, width: 1. / scale, ..list };
+        let one = 1. / scale;
+        let x = if self.list_at_right() { list.x + list.width - after } else { list.x + after - one };
+        let edge = Room { x, width: one, ..list };
         let change = (after != list.width).then(|| Change::Sizes(vec![(Peeked::Column, whole(after))]));
         Some(Outcome { line: in_window(edge, scale), change })
     }

@@ -22,6 +22,7 @@ use weavr_app_model::keymap::Command;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Side, Source};
 use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::sides;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
 use weavr_client::{PairState, RemoteShared, RemoteStatus, Request, WentOn};
@@ -2465,24 +2466,189 @@ fn letters_at_the_left_stand_beside_the_open_list(cx: &mut TestAppContext) {
     assert_eq!(four(place(cx, "panel first").unwrap()), (0., 44., 300., 856.));
 }
 
+fn right_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn is_offered(cx: &mut VisualTestContext, words: &str) -> bool {
+    place(cx, &format!("cut {words}")).is_some()
+}
+
+/// AC-3: a panel is put at the left and at the right from its menu, open and small, as wide as it was,
+/// and is there when the app is started again. By the same menu it goes back.
+#[gpui::test]
+fn ac_3_a_panel_is_put_at_each_side_from_its_menu(cx: &mut TestAppContext) {
+    let home = Home::new("put");
+    let mut first = cx.clone();
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "right", 260)], cx);
+    let room = |cx: &mut VisualTestContext| four(place(cx, "panel first").unwrap());
+    let before = room(cx);
+    assert_eq!(before, (1240., 44., 260., 856.));
+    press_on(cx, "menu of first");
+    let offered = ["Put it at the left", "Put it at the right", "Put it at the bottom", "Make it small", "Hide it"];
+    assert_eq!(offered.map(|words| is_offered(cx, words)), [true, true, false, true, true]);
+    press_on(cx, "cut Put it at the left");
+    let at_left = room(cx);
+    // Below the list, whose side is as wide as the wider of the two.
+    assert_eq!(at_left, (0., 540., 268., 360.));
+    shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "The first was moved: Left side of the window."));
+    let (_other, again, other) = at_work_with(Settings::default(), &mut first, |_| {});
+    other.simulate_resize(size(px(1500.), px(900.)));
+    open(&again, &home.0, other);
+    assert_eq!(room(other), at_left, "after a restart");
+
+    // Its header with the other button, and its sign in the strip.
+    press_on(cx, "menu of first");
+    press_on(cx, "cut Make it small");
+    let letters = place(cx, "small first").unwrap();
+    assert_eq!(letters.left(), px(0.));
+    right_click(cx, letters.center());
+    assert!(is_offered(cx, "Keep it open") && !is_offered(cx, "Make it small"));
+    press_on(cx, "cut Put it at the right");
+    let letters = place(cx, "small first").unwrap();
+    assert_eq!(letters.right(), px(1500.), "it stays small");
+    right_click(cx, letters.center());
+    press_on(cx, "cut Keep it open");
+    assert_eq!(room(cx), before);
+    right_click(cx, point(px(1300.), px(44. + 14.)));
+    press_on(cx, "cut Hide it");
+    assert!(place(cx, "panel first").is_none() && place(cx, "mod first hidden").is_some());
+    fake.run(cx);
+}
+
+/// 3.3 and D-9: a panel above or below the terminals stays there until its owner puts it at a side;
+/// its height is no width. In the command list are the places where a part is not.
+#[gpui::test]
+fn ac_3_a_panel_is_put_at_a_side_from_the_command_list(cx: &mut TestAppContext) {
+    let home = Home::new("put-commands");
+    let panels = [("first", "top", 100), ("second", "bottom", 160)];
+    let (_fake, shell, cx) = at_sides(&home, Settings::default(), &panels, cx);
+    let buttons = place(cx, "hide first").unwrap().center();
+    right_click(cx, buttons);
+    assert!(is_offered(cx, "Put it at the left") && !is_offered(cx, "Make it small"));
+    press(cx, "escape");
+    let labels = |query: &str, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, cx| s.palette_items(query, cx).into_iter().map(|item| item.label.to_string()).collect::<Vec<_>>())
+    };
+    let at = |part: &str, side: &str| format!("{part}: Put it at the {side}");
+    let mut all = labels("put it at the", cx);
+    all.sort();
+    let list = "List of terminals";
+    let both = |part: &str| [at(part, "left"), at(part, "right")];
+    assert_eq!(all, [vec![at(list, "right")], both("The first").into(), both("The second").into()].concat());
+    for (typed, id, x) in [("the first right", "first", 1500. - 320.), ("the second left", "second", 0.)] {
+        shell.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx));
+        cx.simulate_input(typed);
+        press(cx, "enter");
+        let now = place(cx, &format!("panel {id}")).unwrap();
+        assert_eq!((now.left(), now.size.width), (px(x), px(320.)), "{typed}");
+    }
+    // Hidden it is only shown again, where it was.
+    shell.update_in(cx, |s, window, cx| s.show_panel("first", false, window, cx));
+    assert!(!labels("put it at the", cx).iter().any(|label| label.contains("first")));
+}
+
+/// AC-6: the letters at the right stand below the signs of a small list there, and beside an open one.
+/// Each is looked at from its place, and the terminals stay as they are.
+#[gpui::test]
+fn ac_6_a_small_panel_is_looked_at_beside_a_list_at_the_right(cx: &mut TestAppContext) {
+    for column in [false, true] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("look-right-{column}"));
+        let settings = Settings { column, list_side: sides::Side::Right, ..Settings::default() };
+        let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", "right", 300)], &mut cx);
+        press_on(cx, "shrink first");
+        let list = place(cx, if column { "column" } else { "strip" }).unwrap();
+        let letters = place(cx, "small first").unwrap();
+        assert_eq!(letters.right(), px(1500.));
+        if column {
+            assert_eq!(four(list), (1500. - 46. - 268., 44., 268., 856.));
+        } else {
+            assert_eq!((list.right(), list.top()), (px(1500.), px(44.)));
+            assert!(letters.top() >= list.bottom() && letters.bottom() <= px(900.));
+        }
+        let left = terminals(&shell, cx);
+        assert_eq!(left, (0., 44., if column { 1186. } else { 1454. }, 856.));
+        fake.run(cx);
+        let sizes = [1, 2].map(|n| fake.sizes_of(n));
+        cx.simulate_mouse_move(letters.center(), None, Modifiers::default());
+        wait(cx, 160);
+        assert!(place(cx, "panel first").is_none(), "too early");
+        wait(cx, 20);
+        // Beside the signs of the list, or over the open one.
+        let right = if column { 1500. } else { 1454. };
+        assert_eq!(four(place(cx, "panel first").unwrap()), (right - 300., 44., 300., 856.));
+        cx.simulate_mouse_move(point(px(500.), px(400.)), None, Modifiers::default());
+        wait(cx, 300);
+        assert!(place(cx, "panel first").is_none());
+        assert_eq!(terminals(&shell, cx), left);
+        fake.run(cx);
+        assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes);
+    }
+}
+
+/// AC-16: what was pulled together keeps its size when one of the two goes to the other side, is
+/// hidden or small, and after a restart.
+#[gpui::test]
+fn ac_16_both_keep_the_size_of_their_edge_when_they_part(cx: &mut TestAppContext) {
+    let home = Home::new("part");
+    let mut again = cx.clone();
+    let settings = Settings { list_side: sides::Side::Right, ..Settings::default() };
+    let (mut fake, _, cx) = at_sides(&home, settings, &[("first", "right", 320)], cx);
+    let edge = place(cx, "edge of first").unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(edge - point(px(80.), px(0.)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(edge - point(px(80.), px(0.)), MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+    let wide = |cx: &mut VisualTestContext, name: &str| f32::from(place(cx, name).unwrap().size.width);
+    let size = wide(cx, "panel first");
+    assert!((size - 400.).abs() <= 4. && wide(cx, "column") == size, "{size}");
+    let sizes = |cx: &mut VisualTestContext| (wide(cx, "column"), wide(cx, "panel first"));
+    for (menu, row) in [("first", "left"), ("the list", "left"), ("first", "right"), ("the list", "right")] {
+        press_on(cx, &format!("menu of {menu}"));
+        press_on(cx, &format!("cut Put it at the {row}"));
+        assert_eq!(sizes(cx), (size, size), "{menu} at the {row}");
+    }
+    press_on(cx, "menu of the list");
+    press_on(cx, "cut Put it at the left");
+    press_on(cx, "hide first");
+    assert_eq!(wide(cx, "column"), size);
+    press_on(cx, "mod first hidden");
+    press_on(cx, "shrink first");
+    press_on(cx, "small first");
+    press_on(cx, "pin first");
+    assert_eq!(sizes(cx), (size, size));
+    let (_other, new, other) = at_work_with(fake.kept(), &mut again, |_| {});
+    other.simulate_resize(gpui::size(px(1500.), px(900.)));
+    open(&new, &home.0, other);
+    assert_eq!(sizes(other), (size, size), "after a restart");
+}
+
 /// 3.1: every open part at a side gets the size that its edge is pulled to, within what it can be.
 #[gpui::test]
 fn ac_16_the_edge_of_a_side_is_pulled_for_all_of_it(cx: &mut TestAppContext) {
-    for grip in ["edge of first", "column edge"] {
+    for (grip, side) in ["edge of first", "column edge"].into_iter().flat_map(|grip| [(grip, "left"), (grip, "right")]) {
         let mut cx = cx.clone();
-        let home = Home::new(&format!("shared-{}", &grip[..4]));
-        let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "left", 320)], &mut cx);
+        let home = Home::new(&format!("shared-{}-{side}", &grip[..4]));
+        let at_right = side == "right";
+        let list_side = if at_right { sides::Side::Right } else { sides::Side::Left };
+        let settings = Settings { list_side, ..Settings::default() };
+        let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", side, 320)], &mut cx);
+        // Where the side begins, and which way it grows.
+        let (top, grows) = if at_right { (44., -1.) } else { (0., 1.) };
         let sizes = |fake: &Fake| [1, 2].map(|n| fake.sizes_of(n).len());
         let pull = |fake: &mut Fake, cx: &mut VisualTestContext, by: f32| {
             let before = sizes(fake);
             let edge = place(cx, grip).unwrap().center();
             cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
-            let to = edge + point(px(by), px(0.));
+            let to = edge + point(px(by * grows), px(0.));
             cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
             fake.run(cx);
             let line = place(cx, "held line").unwrap();
             assert!((line.center().x - to.x).abs() < px(4.) || by.abs() > 200., "{grip}: {line:?}");
-            assert_eq!((line.top(), line.size.height >= px(900.)), (px(0.), true), "{grip}: it is the whole side");
+            assert_eq!((line.top(), line.size.height >= px(900. - top)), (px(top), true), "{grip}: it is the whole side");
             assert_eq!(sizes(fake), before);
             cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
             fake.run(cx);
@@ -2525,7 +2691,13 @@ fn a_change_at_a_side_gives_each_terminal_one_size(cx: &mut TestAppContext) {
     };
     let wide = |width: f32| move |cx: &mut VisualTestContext| cx.simulate_resize(size(px(width), px(900.)));
     type Change = Box<dyn Fn(&mut VisualTestContext)>;
-    let changes: [(&str, Change); 9] = [
+    let put = |id: &'static str, side: Side| {
+        let shell = shell.clone();
+        move |cx: &mut VisualTestContext| shell.update_in(cx, |s, window, cx| s.put_panel(id, side, window, cx))
+    };
+    let changes: [(&str, Change); 11] = [
+        ("both at one side", Box::new(put("first", Side::Left))),
+        ("one at each", Box::new(put("first", Side::Right))),
         ("small", Box::new(kept("first", |k| k.small = true))),
         ("open", Box::new(kept("first", |k| k.small = false))),
         ("hidden", Box::new(kept("second", |k| k.hidden = true))),
@@ -2551,7 +2723,9 @@ fn a_change_at_a_side_gives_each_terminal_one_size(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ac_5_a_landing_is_where_it_is_painted_beside_each_side(cx: &mut TestAppContext) {
     let small = |strip| Settings { column: false, strip, ..Settings::default() };
-    let lists = [Settings::default(), small(Strip::Icons), small(Strip::Hidden)];
+    let right = Settings { list_side: sides::Side::Right, ..Settings::default() };
+    let lists =
+        [Settings::default(), small(Strip::Icons), small(Strip::Hidden), right.clone(), Settings { column: false, ..right }];
     let widths = [1500., 1160., 1052., 1006.];
     for (n, (list, width)) in lists.iter().flat_map(|list| widths.map(|width| (list, width))).enumerate() {
         let mut cx = cx.clone();
@@ -2560,8 +2734,10 @@ fn ac_5_a_landing_is_where_it_is_painted_beside_each_side(cx: &mut TestAppContex
         let (mut fake, shell, cx) = at_sides(&home, list.clone(), &panels, &mut cx);
         cx.simulate_resize(size(px(width), px(900.)));
         fake.run(cx);
-        let place_in = format!("{} {:?} {width}", list.column, list.strip);
-        assert!(place(cx, "panel first").is_some() && place(cx, "panel second").is_some(), "{place_in}");
+        let place_in = format!("{} {:?} {:?} {width}", list.column, list.strip, list.list_side);
+        // An open list at the right needs more than the panel that shares its side.
+        let gives_way = list.column && list.list_side == sides::Side::Right && width < 1052.;
+        assert!(place(cx, "panel first").is_some() && place(cx, "panel second").is_some() != gives_way, "{place_in}");
         let carry = |to: gpui::Point<gpui::Pixels>, fake: &mut Fake, cx: &mut VisualTestContext| {
             let api = place_of_header(1, cx);
             let from = api.origin + point(px(60.), api.size.height / 2.);

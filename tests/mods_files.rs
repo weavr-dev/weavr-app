@@ -9,7 +9,7 @@ use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
 use weavr_app::mods::store::{Came, Decided, Kept, Store, files_in, print};
 use weavr_app::program::version;
 use weavr_app_model::design::Design;
-use weavr_app_model::mods::{Manifest, Source, Version, Wrong};
+use weavr_app_model::mods::{Manifest, Side, Source, Version, Wrong};
 
 struct Place(PathBuf);
 
@@ -268,6 +268,38 @@ fn decisions_are_kept_and_a_broken_file_starts_anew() {
     assert_eq!(store.decided(), decided);
     place.write("home/mods.json", "{");
     assert_eq!(store.decided(), Decided::default());
+}
+
+/// `arrange-4` AC-3: a place that is broken, or that only a later app knows, is the usual one, and
+/// what was agreed to stays.
+#[test]
+fn a_broken_place_of_a_panel_loses_no_other_decision() {
+    let place = Place::new("places");
+    let store = Store::new(&place.home());
+    let mut decided = Decided { design: Some("calm".into()), always_ask: true, ..Default::default() };
+    let agreed: weavr_app_model::mods::Permissions = serde_json::from_value(serde_json::json!({"send": true})).unwrap();
+    let kept = Kept { on: true, agreed, from: "elif/notes".into(), ..Default::default() };
+    decided.mods.insert("notes".into(), kept.clone());
+    decided.mods.insert("board".into(), Kept { side: Some(Side::Left), size: Some(300), small: true, ..kept });
+    store.decide(&decided).unwrap();
+    assert_eq!(store.decided(), decided);
+    let file = place.home().join("mods.json");
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for (what, broken) in [
+        ("side", serde_json::json!("inside")),
+        ("side", serde_json::json!(4)),
+        ("size", serde_json::json!(-3)),
+        ("size", serde_json::json!("wide")),
+        ("small", serde_json::json!("yes")),
+        ("hidden", serde_json::json!(null)),
+    ] {
+        let mut now = written.clone();
+        now["mods"]["notes"][what] = broken.clone();
+        // A field that a later app adds is passed over too.
+        now["mods"]["notes"]["corner"] = "upper".into();
+        std::fs::write(&file, now.to_string()).unwrap();
+        assert_eq!(store.decided(), decided, "{what}: {broken}");
+    }
 }
 
 /// `mods-3` AC-11: an earlier app knows no `act` and stops at a permission that it does not know.

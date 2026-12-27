@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::sides::Side;
 use crate::talk::TeamCommand;
 use crate::text::Lang;
 
@@ -20,7 +21,7 @@ pub enum Look {
     Light,
 }
 
-/// What is left of the column while it is small.
+/// What is left of the list of terminals while it is small.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Strip {
@@ -37,10 +38,12 @@ pub struct Settings {
     /// `None`: as Windows.
     pub language: Option<Lang>,
     pub text_size: u8,
-    /// Whether the left column is open, with room of its own.
+    /// Whether the list of terminals is open, with room of its own.
     pub column: bool,
     /// What it is otherwise.
     pub strip: Strip,
+    /// Where it stands: left or right.
+    pub list_side: Side,
     /// How wide it is and how high the team's part of it, where a person chose that (`places`).
     pub column_width: Option<u16>,
     pub shares_height: Option<u16>,
@@ -86,6 +89,7 @@ impl Default for Settings {
             text_size: 13,
             column: true,
             strip: Strip::Icons,
+            list_side: Side::Left,
             column_width: None,
             shares_height: None,
             f1: true,
@@ -129,6 +133,11 @@ impl Settings {
             s.strip = Strip::Hidden;
         }
         take(&mut from, "strip", &mut s.strip);
+        take(&mut from, "list_side", &mut s.list_side);
+        // A later app puts it there; this one cannot draw it so.
+        if s.list_side == Side::Bottom {
+            s.list_side = Side::Left;
+        }
         take(&mut from, "column_width", &mut s.column_width);
         take(&mut from, "shares_height", &mut s.shares_height);
         take(&mut from, "f1", &mut s.f1);
