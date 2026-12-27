@@ -5,7 +5,7 @@ use weavr_app_model::launch::Choice;
 
 use super::closing::Leaving;
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
-use super::palette::{hints, row};
+use super::palette::{hints, row, still_row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
 use super::shell::{Place, Shell};
 use super::stops::{Stops, into_sight, stop};
@@ -26,11 +26,13 @@ struct MenuWords {
     keys: SharedString,
     /// One of several of which one is so, and whether it is this one.
     is_so: Option<bool>,
+    /// It is seen and cannot be chosen; the hint says why.
+    is_off: bool,
 }
 
 impl From<SharedString> for MenuWords {
     fn from(label: SharedString) -> Self {
-        Self { label, hint: None, keys: SharedString::default(), is_so: None }
+        Self { label, hint: None, keys: SharedString::default(), is_so: None, is_off: false }
     }
 }
 
@@ -232,13 +234,15 @@ impl Shell {
         let scroll = cx.global::<Stops>().scroll.clone();
         let mut rows = div().id("menu-rows").min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
-            let MenuWords { label, hint, keys, is_so } = self.menu_words(item, cx);
+            let MenuWords { label, hint, keys, is_so, is_off } = self.menu_words(item, cx);
             let ends = matches!(item, MenuItem::For(Command::EndProgram, _) | MenuItem::EndSharing { .. });
             let first = i > 0 && items[i - 1].group() != item.group();
             let item = item.clone();
             let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
             let words = words.child(cut(label.clone())).children(hint.clone().map(|hint| small(cx).child(cut(hint))));
-            let line = row(("row", i), i == chosen, cx)
+            let words = words.when(is_off, |d| d.text_color(c(theme(cx).muted)));
+            let line = if is_off { still_row(("row", i), false, cx).cursor_default() } else { row(("row", i), i == chosen, cx) };
+            let line = line
                 .role(if is_so.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
                 .when_some(is_so, |d, is_so| d.aria_toggled(is_so.into()))
                 .aria_label(label)
@@ -263,6 +267,18 @@ impl Shell {
 
     /// Shorter than in the list of commands: whose menu it is stands above the rows.
     fn menu_words(&self, item: &MenuItem, cx: &gpui::App) -> MenuWords {
+        let words = self.words_of(item, cx);
+        if !self.is_off(item) {
+            return words;
+        }
+        MenuWords { hint: Some(t(cx, "menu.unpin_first")), keys: SharedString::default(), is_off: true, ..words }
+    }
+
+    fn words_of(&self, item: &MenuItem, cx: &gpui::App) -> MenuWords {
+        if let MenuItem::ForTab(Command::PinTab, spot) = item {
+            let pinned = self.tab_at(spot).is_some_and(|tab| self.open.as_ref().is_some_and(|o| o.layout.tabs[tab].pinned));
+            return t(cx, if pinned { "cmd.unpin_tab" } else { "cmd.pin_tab" }).into();
+        }
         let (command, about) = match item {
             MenuItem::Run(command) | MenuItem::ForTab(command, _) => (*command, None),
             MenuItem::For(command, id) => (*command, Some(id.as_str())),

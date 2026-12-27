@@ -15,6 +15,7 @@ use weavr_app::link::End;
 use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::part_menu::Deed;
 use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Shell, at as in_pixels};
 use weavr_app::ui::stops::{Stops, go_to};
@@ -1453,6 +1454,66 @@ fn a_newer_one_keeps_what_its_owner_decided(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.turn_mod("notes", false, window, cx));
     install(&shell, "weavr-dev/mod-notes", 'd', cx);
     assert!(!kept(&shell, cx).on && !state(cx).0);
+}
+
+/// Gives the files of a folder this time. Windows keeps it when it copies them.
+fn at_the_moment(moment: std::time::SystemTime, folder: &Path) {
+    for file in std::fs::read_dir(folder).unwrap() {
+        std::fs::File::options().write(true).open(file.unwrap().path()).unwrap().set_modified(moment).unwrap();
+    }
+}
+
+/// Two versions can be of the same length and the same moment: nothing about the files says then
+/// that there is another one.
+#[gpui::test]
+fn an_installed_mod_starts_even_if_its_files_look_the_same(cx: &mut TestAppContext) {
+    let home = Home::new("same-look");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let version = |n: u8| json!({"panel": {"side": "right"}, "version": n.to_string()});
+    let script = |n: u8| format!("console.log('begun'); weavr.view(() => ui.text(`number {n}`));");
+    let moment = std::time::SystemTime::now();
+    let github = home.publish("weavr-dev/mod-notes", "notes", version(2), &script(2));
+    at_the_moment(moment, &github.join("weavr-dev/mod-notes"));
+    home.a_mod("notes", version(1), &script(1));
+    at_the_moment(moment, &home.0.join("mods/notes"));
+    let decided = json!({"mods": {"notes": {"on": true, "from": "weavr"}}});
+    std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1"));
+
+    install(&shell, "weavr-dev/mod-notes", 'a', cx);
+    assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+    until(&mut fake, &shell, cx, "the new one", |cx| seen(cx, "number 2"));
+    let now = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            let m = s.mods.get("notes").unwrap();
+            (m.manifest().unwrap().version.clone(), m.said.len())
+        })
+    };
+    assert_eq!(now(cx), ("2".to_owned(), 2));
+
+    // The same one installed again begins again.
+    install(&shell, "weavr-dev/mod-notes", 'b', cx);
+    until(&mut fake, &shell, cx, "the same one again", |cx| now(cx).1 == 3);
+}
+
+#[gpui::test]
+fn an_installed_design_is_the_new_one_even_if_its_files_look_the_same(cx: &mut TestAppContext) {
+    let home = Home::new("same-design");
+    let (_, shell, cx) = at_work(cx);
+    let moment = std::time::SystemTime::now();
+    home.write("github/weavr-dev", "dusk", json!({"name": "Dusk 2"}), &[]);
+    at_the_moment(moment, &home.0.join("github/weavr-dev/dusk"));
+    home.write("designs", "dusk", json!({"name": "Dusk 1"}), &[]);
+    at_the_moment(moment, &home.0.join("designs/dusk"));
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(home.0.join("github")));
+    let source = Source::read("weavr-dev/dusk").unwrap();
+    shell.update_in(cx, |s, window, cx| s.bring_in(Wish { source, is_design: Some(true), sure: true }, window, cx));
+    cx.run_until_parked();
+    assert_eq!(shell.read_with(cx, |s, cx| s.name_of_design("dusk", cx)), "Dusk 2");
 }
 
 /// U-1, U-5 (AC-8, AC-9).
@@ -3426,6 +3487,37 @@ fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
     assert!(!held_by_keys(&shell, cx) && place(cx, "carried").is_none());
     cx.simulate_input("y");
     assert_eq!(fake.typed(1), "y");
+}
+
+/// "Undo" is where it was when a small panel or the list that is looked at closes at the press.
+#[gpui::test]
+fn a_move_is_undone_while_something_is_looked_at(cx: &mut TestAppContext) {
+    let sides = [sides::Side::Left, sides::Side::Right, sides::Side::Bottom];
+    for (part, side) in [("list", 0), ("list", 1), ("first", 0), ("first", 1), ("first", 2)] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("undo-{part}-{side}"));
+        let (from, to) = (sides[(side + 1) % 2], sides[side]);
+        let wide = if from == sides::Side::Left { "left" } else { "right" };
+        let settings = Settings { list_side: from, column: false, ..Settings::default() };
+        let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", wide, 260)], &mut cx);
+        shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
+        let (what, sign) = match part {
+            "list" => (Peeked::Column, "strip"),
+            _ => (Peeked::Panel("first".into()), "small first"),
+        };
+        shell.update_in(cx, |s, window, cx| s.do_with_part(&what, Deed::Put(to), window, cx));
+        let at = place(cx, sign).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        wait(cx, 200);
+        assert!(shell.read_with(cx, |s, _| s.peeks_at(&what)), "{part} {to:?}");
+        let undo = place(cx, "button Undo").unwrap().center();
+        cx.simulate_mouse_move(undo, None, Modifiers::default());
+        cx.simulate_mouse_down(undo, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(undo, MouseButton::Left, Modifiers::default());
+        fake.run(cx);
+        assert_eq!(shell.read_with(cx, |s, _| s.side_of_part(&what)), Some(from), "{part} {to:?}");
+    }
 }
 
 /// AC-4: who types in the list or in a field of a panel goes on there after it was moved.

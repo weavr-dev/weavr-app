@@ -342,7 +342,7 @@ fn picture(command: Command) -> &'static str {
         | Command::OwnTab
         | Command::MovePane(_) => "split",
         Command::Share => "shared",
-        Command::Pin => "pin",
+        Command::Pin | Command::PinTab => "pin",
         Command::OpenProject => "folder",
         Command::Questions => "question",
         Command::Team => "people",
@@ -356,6 +356,12 @@ fn picture(command: Command) -> &'static str {
 
 /// A row of a list that can be chosen.
 pub fn row(id: impl Into<gpui::ElementId>, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let select = c(theme(cx).select);
+    still_row(id, chosen, cx).cursor_pointer().hover(move |d| d.bg(select))
+}
+
+/// The same for one that cannot be chosen now, if it is not `chosen`.
+pub fn still_row(id: impl Into<gpui::ElementId>, chosen: bool, cx: &gpui::App) -> gpui::Stateful<Div> {
     let t_ = theme(cx);
     div()
         .id(id)
@@ -369,8 +375,6 @@ pub fn row(id: impl Into<gpui::ElementId>, chosen: bool, cx: &gpui::App) -> gpui
         .items_center()
         .gap(u(10.))
         .rounded(u(4.))
-        .cursor_pointer()
-        .hover(|d| d.bg(c(t_.select)))
         .when(chosen, |d| {
             d.aria_active_descendant()
                 .bg(c(t_.select))

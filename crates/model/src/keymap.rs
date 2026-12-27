@@ -61,6 +61,8 @@ pub enum Command {
     /// Takes the pane in hand, to be carried with the arrows; and the whole tab.
     CarryPane,
     CarryTab,
+    /// To the pinned tabs, or away from them. Not [`Command::Pin`]: that is about the list.
+    PinTab,
     /// A pane out of its tab, into one of its own.
     OwnTab,
     /// A pane beside the next one at that side, or beside all where there is none.
@@ -142,6 +144,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::CarryTab, &[], "cmd.carry_tab", Needs::Project),
     entry(Command::MoveTab(Side::Left), &["Ctrl+Shift+PageUp"], "cmd.move_tab_left", Needs::Project),
     entry(Command::MoveTab(Side::Right), &["Ctrl+Shift+PageDown"], "cmd.move_tab_right", Needs::Project),
+    entry(Command::PinTab, &[], "cmd.pin_tab", Needs::Project),
     entry(Command::MoveProject(Side::Up), &[], "cmd.move_project_up", Needs::Project),
     entry(Command::MoveProject(Side::Down), &[], "cmd.move_project_down", Needs::Project),
     entry(Command::Questions, &["Ctrl+Shift+Q"], "cmd.questions", Needs::Nothing),
@@ -253,7 +256,7 @@ impl Command {
     }
 
     pub fn is_for_tab(self) -> bool {
-        matches!(self, Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::MoveTab(_))
+        matches!(self, Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::PinTab | Command::MoveTab(_))
     }
 
     /// Other words for it, as people type them into the command list: a text of the catalog.
@@ -270,6 +273,7 @@ impl Command {
             Describe => "words.describe",
             Share => "words.share",
             Pin => "words.pin",
+            PinTab => "words.pin_tab",
             ToBackground => "words.background",
             TakeBack => "words.take_back",
             ClosePane | CloseTab => "words.close",
@@ -326,6 +330,7 @@ impl Command {
         Command::CarryTab,
         Command::MoveTab(Side::Left),
         Command::MoveTab(Side::Right),
+        Command::PinTab,
         Command::MoveProject(Side::Up),
         Command::MoveProject(Side::Down),
         Command::Focus(Side::Left),

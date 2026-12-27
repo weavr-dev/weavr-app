@@ -9,6 +9,7 @@ use gpui::{
 };
 use support::*;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::part_menu::Deed;
 use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Place, Shell, TITLE_HEIGHT};
 use weavr_app_model::keymap::Command;
@@ -834,8 +835,6 @@ fn ac_3_they_are_carried_with_the_mouse(cx: &mut TestAppContext) {
             // A press that does not move still brings them up.
             press_on(cx, "small messages");
             assert!(there(cx, "messages beside") && !there(cx, "carried"));
-            point_at(cx, point(px(700.), px(400.)));
-            wait(cx, 300);
         }
         press_on(cx, "button Undo");
         assert_ne!(settings(&shell, cx).talk_side, Some(if way == "small" { Side::Right } else { Side::Left }), "{way}");
@@ -989,4 +988,66 @@ fn ac_4_carrying_them_takes_no_keyboard(cx: &mut TestAppContext) {
             assert_eq!(fake.typed(1), "ls");
         }
     }
+}
+
+/// While small ones at the right are looked at, a line stands beside them, where it is over the
+/// terminals. They stay as long as somebody is at that line, so it does not go from under a press.
+#[gpui::test]
+fn a_line_beside_them_stays_where_it_is_pressed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Left, true), cx);
+    let look_at = |cx: &mut VisualTestContext| {
+        let sign = place(cx, "small messages").unwrap().center();
+        point_at(cx, sign);
+        wait(cx, 200);
+        assert!(there(cx, "messages beside"));
+    };
+    let put = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.do_with_part(&Peeked::Messages, Deed::Put(Side::Right), window, cx));
+        cx.run_until_parked();
+        assert_eq!(settings(&shell, cx).talk_side, Some(Side::Right));
+    };
+    for rests in [0, 1_000] {
+        put(cx);
+        look_at(cx);
+        let undo = place(cx, "button Undo").unwrap();
+        point_at(cx, undo.center());
+        wait(cx, rests);
+        assert_eq!(place(cx, "button Undo"), Some(undo), "after {rests}");
+        cx.simulate_mouse_down(undo.center(), MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(undo.center(), MouseButton::Left, Modifiers::default());
+        fake.run(cx);
+        assert_eq!(settings(&shell, cx).talk_side, Some(Side::Left), "after {rests}");
+        assert!(!there(cx, "messages beside") && told(&shell, cx).is_empty());
+    }
+    // Beside the line, and when it is gone, they close as ever.
+    for gone in [false, true] {
+        put(cx);
+        look_at(cx);
+        let undo = place(cx, "button Undo").unwrap().center();
+        point_at(cx, undo);
+        if gone {
+            shell.update(cx, |s, cx| {
+                s.messages.clear();
+                cx.notify();
+            });
+        } else {
+            point_at(cx, point(px(500.), px(600.)));
+        }
+        cx.run_until_parked();
+        wait(cx, 300);
+        assert!(!there(cx, "messages beside"), "{gone}");
+        shell.update_in(cx, |s, window, cx| s.undo_placement(window, cx));
+        cx.run_until_parked();
+        assert_eq!(settings(&shell, cx).talk_side, Some(Side::Left));
+    }
+    // At the other side no line moves by them.
+    put(cx);
+    shell.update_in(cx, |s, window, cx| s.do_with_part(&Peeked::Messages, Deed::Put(Side::Left), window, cx));
+    cx.run_until_parked();
+    look_at(cx);
+    let undo = place(cx, "button Undo").unwrap().center();
+    point_at(cx, undo);
+    wait(cx, 300);
+    assert!(!there(cx, "messages beside") && there(cx, "button Undo"));
 }

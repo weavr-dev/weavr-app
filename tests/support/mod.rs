@@ -184,9 +184,13 @@ impl Fake {
             Request::SaveLayout { revision, .. } if *revision != Some(self.revision) => {
                 Response::Error { code: "layout_changed".into() }
             }
-            Request::SaveLayout { path, layout, .. } => {
+            Request::SaveLayout { path, layout, knows_pins, .. } => {
                 let at = self.layouts.iter().position(|(p, _)| find(p) == find(path)).unwrap();
-                self.layouts[at].1 = layout.clone();
+                let mut layout = layout.clone();
+                if !knows_pins {
+                    layout.keep_pins_of(&self.layouts[at].1);
+                }
+                self.layouts[at].1 = layout;
                 self.revision += 1;
                 Response::LayoutSaved { revision: self.revision }
             }
