@@ -587,7 +587,7 @@ impl Shell {
 
     /// Every key press, before the terminal gets it.
     pub fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape" && self.drop_it(cx) {
+        if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }
         // AltGr makes a character: that is text, never a command.

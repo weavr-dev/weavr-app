@@ -39,6 +39,12 @@ pub struct Held {
     keys: Keys,
 }
 
+impl Held {
+    pub fn by_terminal(&self) -> bool {
+        self.keys == Keys::Terminal
+    }
+}
+
 /// What a message offers besides going to a terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Offer {

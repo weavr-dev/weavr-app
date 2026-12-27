@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, ScrollHandle,
-    SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Role,
+    ScrollHandle, SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -67,6 +67,7 @@ impl Render for Shell {
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);
         self.mind_line(window);
+        self.mind_carry(window, cx);
         self.tell_sizes_held(cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
@@ -131,8 +132,8 @@ impl Render for Shell {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.put_down(window, cx);
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.put_down(ev.position, window, cx);
                 }),
             )
             .child(self.follow_pointer(cx))
@@ -522,8 +523,13 @@ impl Shell {
             .flex()
             .flex_col()
             .rounded(u(cx.global::<Style>().radius))
-            .bg(c(t_.screen));
+            .bg(c(t_.screen))
+            .when(self.is_carried_pane(pane), |d| d.opacity(0.4));
         let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
+        if let (Some(id), None, true) = (&id, &view, self.carries_panes()) {
+            // It is attached as soon as nothing is carried any more.
+            return frame.child(self.draw_header(id, pane, focused, cx));
+        }
         let (Some(id), Some(view)) = (id, view) else {
             // The keyboard goes where the mouse was pressed; only that list shows a chosen row.
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
@@ -686,10 +692,12 @@ impl Shell {
             .border_color(c(edge))
             .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
             .text_color(c(if focused { t_.text } else { t_.muted }))
+            .cursor_grab()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.focus_pane(pane, window, cx);
+                    this.press_header(pane, ev, cx);
                     let before = this.pressed.replace(pane);
                     if ev.click_count == 2 && before == Some(pane) {
                         this.run(Command::Alone, window, cx);

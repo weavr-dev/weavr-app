@@ -3,8 +3,10 @@
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, ClickEvent, Context, Div, Role, SharedString, Stateful, Window, div, prelude::*};
+use gpui::{Animation, AnimationExt, ClickEvent, Context, Div, Role, SharedString, Stateful, Svg, Window, div, prelude::*};
+use weavr_app_model::panes;
 use weavr_app_model::questions::State;
+use weavr_types::Tab;
 
 use super::parts::{icon, small, tip, wrap};
 use super::shell::Shell;
@@ -48,6 +50,16 @@ impl Shell {
             return Some(Eye::Reads { from: q.from.clone(), question: q.id.clone() });
         }
         self.terminal(id).is_some_and(|terminal| terminal.shared).then_some(Eye::Open)
+    }
+
+    /// Of a tab: that of the pane which needs its owner most.
+    pub fn eye_of_tab(&self, tab: &Tab) -> Option<Eye> {
+        let needs = |eye: &Eye| match eye {
+            Eye::Open => 0,
+            Eye::Reads { .. } => 1,
+            Eye::Asks { .. } => 2,
+        };
+        panes::terminals_in(tab).iter().filter_map(|id| self.eye_of(id)).max_by_key(needs)
     }
 
     pub fn eye_words(&self, eye: &Eye, cx: &gpui::App) -> SharedString {
@@ -116,23 +128,30 @@ fn state_of(eye: &Eye) -> &'static str {
 
 /// Told apart without colour too: it moves or has a line below it, or it has a mark.
 fn drawn(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
+    if matches!(eye, Eye::Reads { .. }) && !cx.reduce_motion() {
+        let looks = Animation::new(LOOKS).repeat();
+        let (whole, lid, pupil) = parts(size, cx);
+        let moved = pupil.with_animation("looks", looks, move |pupil, at| pupil.left(u(size * FAR * (at * TAU).sin())));
+        return whole.child(lid).child(moved);
+    }
+    still(eye, size, cx)
+}
+
+fn parts(size: f32, cx: &gpui::App) -> (Div, Svg, Svg) {
+    let part = |name| icon(name, size, c(theme(cx).danger));
+    (div().relative().flex_none().size(u(size)), part("eye"), part("pupil").absolute().top_0().left_0())
+}
+
+/// The same without a movement, which would draw all of the window again and again.
+pub fn still(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
     let t_ = theme(cx);
-    let whole = div().relative().flex_none().size(u(size));
-    let lid = icon("eye", size, c(t_.danger));
-    let pupil = || icon("pupil", size, c(t_.danger)).absolute().top_0().left_0();
+    let (whole, lid, pupil) = parts(size, cx);
     match eye {
-        Eye::Reads { .. } if cx.reduce_motion() => {
-            whole.debug_selector(|| "still eye".into()).child(icon("eye-reads", size, c(t_.danger)))
-        }
-        Eye::Reads { .. } => {
-            let looks = Animation::new(LOOKS).repeat();
-            let moved = pupil().with_animation("looks", looks, move |pupil, at| pupil.left(u(size * FAR * (at * TAU).sin())));
-            whole.child(lid).child(moved)
-        }
+        Eye::Reads { .. } => whole.debug_selector(|| "still eye".into()).child(icon("eye-reads", size, c(t_.danger))),
         Eye::Asks { .. } => {
             let mark = div().absolute().top(u(-size * 0.1)).right(u(-size * 0.1)).size(u(size * 0.5)).rounded_full();
-            whole.child(lid).child(pupil()).child(mark.bg(c(t_.warning)).border_1().border_color(c(t_.raised)))
+            whole.child(lid).child(pupil).child(mark.bg(c(t_.warning)).border_1().border_color(c(t_.raised)))
         }
-        Eye::Open => whole.child(lid).child(pupil()),
+        Eye::Open => whole.child(lid).child(pupil),
     }
 }
