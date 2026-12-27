@@ -8,9 +8,10 @@ use gpui::{
 };
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
-use weavr_app_model::places::{BEYOND, LEAST_BETWEEN, Piece, Ribbon, TabRow, goes_by, ribbon, tab_width, time_to_go_by};
+use weavr_app_model::pinned;
+use weavr_app_model::places::{BETWEEN, BEYOND, LEAST_BETWEEN, Piece, Ribbon, TabRow, goes_by, ribbon, time_to_go_by};
 use weavr_app_model::watch::Mark;
-use weavr_types::{Panes, Tab};
+use weavr_types::{Layout, Panes, Tab};
 
 use super::agents::badge;
 use super::closing::Spot;
@@ -22,8 +23,6 @@ use super::shell::Shell;
 use super::stops::stop;
 use super::style::{c, t, tf, theme, u};
 
-/// Between two tabs.
-const BETWEEN: f32 = 3.;
 const BESIDE_TITLE: f32 = 12.;
 /// In a tab with hardly any room its name needs it more.
 const BESIDE_SHORT: f32 = 8.;
@@ -50,16 +49,19 @@ impl Shell {
     /// Many tabs are scrolled, with the one in front in sight.
     pub fn draw_tabs(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let layout = &self.open.as_ref()?.layout;
-        let mut row = self.tab_row(room, layout.tabs.len(), window);
+        let mut row = self.tab_row(room, layout, window);
         let sought = self.tab_beside_gap().unwrap_or(layout.active_tab);
         if self.tab_in_sight.replace(Some(sought)) != Some(sought) {
             row.at = row.with_in_sight(sought);
             self.scroll_tabs(row.at, window);
         }
-        let width = row.width;
         let front = self.tab_in_view().unwrap_or(layout.active_tab);
-        let tabs: Vec<_> =
-            layout.tabs.iter().enumerate().map(|(i, tab)| self.draw_tab(i, tab, i == front, width, window, cx)).collect();
+        let tabs: Vec<_> = layout
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| self.draw_tab(i, tab, i == front, row.width_of(i), window, cx))
+            .collect();
         let strip = div().id("tabs").role(Role::TabList).h_full().max_w(u(room)).flex();
         let strip = strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs);
         let ends = [Side::Left, Side::Right].map(|side| self.draw_hidden_tabs(side, row, cx));
@@ -67,11 +69,9 @@ impl Shell {
     }
 
     /// As it is drawn next. Of what is scrolled only the offset is known before.
-    fn tab_row(&self, room: f32, count: usize, window: &Window) -> TabRow {
-        // Whole pixels: else each tab would be a little beside the place it is counted at.
-        let dots = Self::scale(window) * window.scale_factor();
-        let width = (tab_width(room, count) * dots).floor() / dots;
-        TabRow { room, width, count, at: -f32::from(self.tabs.offset().x) / Self::scale(window) }
+    fn tab_row(&self, room: f32, layout: &Layout, window: &Window) -> TabRow {
+        let (scale, at) = (Self::scale(window), -f32::from(self.tabs.offset().x));
+        TabRow::new(room, pinned::count(layout), layout.tabs.len(), at / scale, scale * window.scale_factor())
     }
 
     fn scroll_tabs(&self, at: f32, window: &Window) {

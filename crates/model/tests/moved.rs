@@ -44,6 +44,37 @@ fn everything_is_as_before() {
     }
 }
 
+/// `arrange-3` AC-7: the place and the pin come back, also where only the pin was changed.
+#[test]
+fn ac_7_the_pin_is_as_before() {
+    let (plain, [a, b, c]) = three();
+    let mut pinned = plain.clone();
+    assert!(pinned.pin_tab(c, true));
+    type Move = fn(&mut Layout, [PaneId; 3]) -> (Panes, bool);
+    let moves: [(&Layout, Move); 6] = [
+        (&plain, |l, [_, _, c]| (Panes::Tab(c), l.pin_tab(c, true))),
+        // It stands first already.
+        (&plain, |l, [a, _, _]| (Panes::Tab(a), l.pin_tab(a, true))),
+        (&pinned, |l, [_, _, c]| (Panes::Tab(c), l.pin_tab(c, false))),
+        (&pinned, |l, [_, _, c]| (Panes::Tab(c), l.move_to_row(Panes::Tab(c), 2))),
+        (&pinned, |l, [a, _, _]| (Panes::One(a), l.move_to_row(Panes::One(a), 0))),
+        (&pinned, |l, [a, _, c]| (Panes::Tab(c), l.move_beside(Panes::Tab(c), Direction::Up, Panes::One(a)))),
+    ];
+    for (at, (before, one)) in moves.into_iter().enumerate() {
+        let mut after = before.clone();
+        let (what, changed) = one(&mut after, [a, b, c]);
+        assert!(changed, "{at}");
+        let moved = Moved::new(what, before.clone(), after.clone());
+        assert!(moved.stands(&after) && !moved.stands(before), "{at}");
+        assert_eq!(moved.taken_back(&after), *before, "{at}");
+    }
+    // Pinned since, where it stood: taking back the move before would undo that too.
+    let mut after = plain.clone();
+    assert!(after.move_to_row(Panes::One(a), 0));
+    let moved = Moved::new(Panes::One(a), plain, after.clone());
+    assert!(after.pin_tab(a, true) && !moved.stands(&after));
+}
+
 /// Which pane is chosen, what runs in it and what a tab is called is no other place. A size is.
 #[test]
 fn only_places_and_sizes_count() {

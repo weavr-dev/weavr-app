@@ -4,6 +4,7 @@ use weavr_types::{Layout, PaneId, Panes, Rect, Tab};
 
 use crate::keymap::Side;
 use crate::panes::places;
+use crate::pinned;
 use crate::places::gap;
 
 /// No pane is made smaller than this by a move, times the text size of the system.
@@ -33,6 +34,26 @@ pub struct Landing {
     pub tab: usize,
     /// What that takes of the room of the panes, to be painted. `None` in the row of tabs.
     pub room: Option<Rect>,
+    /// What becomes of its pin (`arrange-3`). It is said with the place.
+    pub pin: Option<Pin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin {
+    /// It has a pinned tab then, and had none of its own.
+    Set,
+    /// It is all of a pinned tab, and has none then.
+    Gone,
+}
+
+impl Pin {
+    /// Its words in the catalog.
+    pub fn text(self) -> &'static str {
+        match self {
+            Pin::Set => "move.pins",
+            Pin::Gone => "move.unpins",
+        }
+    }
 }
 
 /// Why something cannot land.
@@ -144,7 +165,15 @@ impl Held<'_> {
             return Err(Refusal::Here);
         }
         let tab = tab_of(&layout, held).ok_or(Refusal::Nothing)?;
-        let Some(into) = into else { return Ok(Landing { layout, tab, room: None }) };
+        let was = self.is_whole() && self.layout.tabs[home].pinned;
+        let Some(into) = into else {
+            let pin = match (was, layout.tabs[tab].pinned) {
+                (false, true) => Some(Pin::Set),
+                (true, false) => Some(Pin::Gone),
+                _ => None,
+            };
+            return Ok(Landing { layout, tab, room: None, pin });
+        };
 
         let taken = |pane: PaneId| match self.what {
             Panes::One(one) => one == pane,
@@ -159,7 +188,11 @@ impl Held<'_> {
         let small = |r: Rect| f32::from(r.width) < LEAST_PANE.0 * self.scale || f32::from(r.height) < LEAST_PANE.1 * self.scale;
         let tight = after.iter().any(|(pane, now)| small(*now) && !as_before(*pane, *now));
         let room = around(after.iter().filter(|(pane, _)| taken(*pane)).map(|(_, r)| *r)).ok_or(Refusal::Nothing)?;
-        if tight { Err(Refusal::NoRoom(room)) } else { Ok(Landing { layout, tab, room: Some(room) }) }
+        if tight {
+            Err(Refusal::NoRoom(room))
+        } else {
+            Ok(Landing { layout, tab, room: Some(room), pin: was.then_some(Pin::Gone) })
+        }
     }
 
     // ---- with the mouse ----
@@ -209,9 +242,11 @@ impl Held<'_> {
         })
     }
 
-    /// In the row, right after the tab that it is in.
+    /// In the row, right after the tab that it is in. Out of a pinned one it goes behind all that
+    /// are pinned: nobody asked for one more of them.
     pub fn own_tab(&self) -> Option<Place> {
-        Some(Place::Row(self.home()? + 1))
+        let after = self.home()? + 1;
+        Some(Place::Row(if self.is_whole() { after } else { after.max(pinned::count(self.layout)) }))
     }
 
     // ---- with the keyboard ----
