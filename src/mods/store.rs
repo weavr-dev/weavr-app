@@ -232,7 +232,7 @@ impl Store {
         self.root.join("mods.json")
     }
 
-    fn data_file(&self, id: &str) -> PathBuf {
+    pub(super) fn data_file(&self, id: &str) -> PathBuf {
         self.root.join("mods-data").join(format!("{id}.json"))
     }
 

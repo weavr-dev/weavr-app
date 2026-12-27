@@ -562,6 +562,24 @@ fn a_missing_folder_or_program_is_said_in_words(cx: &mut TestAppContext) {
     }
 }
 
+/// The server's own word for a reason is not shown; without words of ours it is said that we do not know it.
+#[gpui::test]
+fn a_refusal_of_the_server_is_said_in_our_words(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    let mut said = |code: &str| {
+        shell.update(cx, |s, cx| {
+            s.say_refusal(code, cx);
+            s.messages[0].text.to_string()
+        })
+    };
+    for code in ["server:later", "server:", "server:one\ntwo\u{202e}", "server:team_required"] {
+        assert_eq!(said(code), "The server did not do it, and this app does not know why.", "{code:?}");
+    }
+    let unanswered = "The server did not answer in time. It may have been done all the same: look before you try again.";
+    assert_eq!(said("server:unanswered"), unanswered);
+    assert_eq!(said("server:team_full"), "This team is full. Ask an owner to make room.");
+}
+
 /// Nobody should press what lies behind an open window.
 #[gpui::test]
 fn the_keyboard_stays_in_the_open_window(cx: &mut TestAppContext) {

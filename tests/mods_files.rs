@@ -5,13 +5,17 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::json;
-use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
+use weavr_app::mods::bring::{Brought, InTheWay, Trouble, Wish, prepare};
 use weavr_app::mods::store::{Came, Decided, Kept, Store, files_in, print};
 use weavr_app::program::version;
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::{Manifest, Side, Source, Version, Wrong};
 
 struct Place(PathBuf);
+
+fn bring(wish: &Wish, root: &Path, here: &Decided) -> Result<Brought, Trouble> {
+    prepare(wish, root, here, None)?.place().map_err(|not| not.why)
+}
 
 impl Place {
     fn new(name: &str) -> Place {
@@ -46,7 +50,7 @@ impl Place {
     }
 
     fn bring_as(&self, folder: &str, is_design: Option<bool>, here: &Decided) -> Result<Brought, Trouble> {
-        bring(&Wish { source: self.from(folder), is_design, sure: false, listed: false }, &self.home(), here, None)
+        bring(&Wish { source: self.from(folder), is_design, sure: false, listed: false }, &self.home(), here)
     }
 
     /// What the app notes about the mod that is here now.
@@ -145,6 +149,29 @@ fn a_file_that_stays_held_leaves_the_old_one_as_it_was() {
     assert_eq!(names(&place.home().join("mods/agent-board")), ["main.js", "mod.json"]);
 }
 
+/// The old one is out of the way already when the new one does not get its place.
+#[test]
+fn the_old_one_comes_back_with_what_it_kept() {
+    let place = Place::new("back");
+    place.a_mod("board", "agent-board");
+    place.a_mod("theirs", "agent-board");
+    place.write("theirs/main.js", "theirs");
+    place.bring("board").unwrap();
+    place.write("home/mods-data/agent-board.json", r#"{"seen": 1}"#);
+    let sure = Wish { source: place.from("theirs"), is_design: None, sure: true, listed: false };
+    let mut ready = prepare(&sure, &place.home(), &place.noted("agent-board", "board"), None).unwrap();
+    ready.anew = vec!["agent-board".to_owned()];
+    let workshop = std::fs::read_dir(place.home()).unwrap().flatten().map(|entry| entry.path());
+    let workshop = workshop.into_iter().find(|path| path.file_name().unwrap().to_string_lossy().starts_with("mods-new")).unwrap();
+    std::fs::remove_dir_all(workshop.join("mods-agent-board")).unwrap();
+    let not = ready.place().unwrap_err();
+    assert!(matches!(not.why, Trouble::NotSaved(_)));
+    assert_eq!(not.still_there.as_deref(), Some("agent-board"));
+    assert_ne!(std::fs::read_to_string(place.home().join("mods/agent-board/main.js")).unwrap(), "theirs");
+    assert_eq!(Store::new(&place.home()).data("agent-board")["seen"], 1);
+    assert!(!workshop.exists());
+}
+
 /// U-4, U-5 (AC-8).
 #[test]
 fn a_copy_that_is_not_known_to_be_as_it_came_is_not_replaced() {
@@ -177,7 +204,7 @@ fn a_copy_that_is_not_known_to_be_as_it_came_is_not_replaced() {
     assert_eq!(refused("board", &noted), Some(InTheWay::Changed));
     // Somebody said yes.
     let sure = Wish { source: place.from("theirs"), is_design: None, sure: true, listed: false };
-    assert_eq!(bring(&sure, &place.home(), &noted, None), Ok(Brought::Mod("agent-board".into())));
+    assert_eq!(bring(&sure, &place.home(), &noted), Ok(Brought::Mod("agent-board".into())));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
 }
 
