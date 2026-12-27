@@ -3316,6 +3316,9 @@ fn ac_3_a_part_is_moved_with_the_arrows(cx: &mut TestAppContext) {
     for (key, words) in ways {
         press(cx, key);
         cx.simulate_input("x");
+        // The mouse that chose "Move…" is still over the window.
+        cx.simulate_mouse_move(point(px(500.), px(500.)), None, Modifiers::default());
+        assert!(held_by_keys(&shell, cx), "{key}");
         assert!(told(cx).iter().any(|one| one == words), "{key}: {words}");
         assert_eq!((sizes(&fake), terminals(&shell, cx)), before, "{key}");
     }
@@ -3485,16 +3488,18 @@ fn ac_17_no_terminal_moves_until_a_part_is_let_go(cx: &mut TestAppContext) {
                 fake.run(cx);
                 assert_eq!(places(cx), before, "{what}, still {still}");
             }
+            before
         };
         let to = point(px(700.), px(880.));
         let from = hold_of("first", cx);
         take_at(from, cx);
         pull_to(to, cx);
-        steps("carried", &mut fake, cx);
+        let carried = steps("carried", &mut fake, cx);
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-        steps("let go", &mut fake, cx);
+        let there = steps("let go", &mut fake, cx);
+        assert!(carried[0].is_some() && there[0].is_none() && carried[1..] != there[1..], "it was put there");
         press_on(cx, "small second");
-        steps("looked at", &mut fake, cx);
+        assert_eq!(steps("looked at", &mut fake, cx), there);
     }
 }
 
