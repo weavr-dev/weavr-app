@@ -14,6 +14,7 @@ use weavr_types::Tab;
 
 use super::agents::badge;
 use super::closing::Spot;
+use super::eye::{state_of, still as still_eye};
 use super::moving::Thing;
 use super::overlay::{About, MenuItem};
 use super::parts::{cut, icon, icon_button, sign, small, tip};
@@ -28,6 +29,10 @@ const BESIDE_TITLE: f32 = 12.;
 const BESIDE_SHORT: f32 = 8.;
 /// The icon of the program in a tab, with the gap after it.
 const ICON: f32 = 25.;
+/// The sign of a shared terminal in it.
+const EYE: f32 = 13.;
+/// The gap after either.
+const AFTER: f32 = 7.;
 /// What the button that closes a tab covers of its title.
 const COVERED: f32 = 13.;
 /// Beside the button for hidden tabs the row fades out over this length.
@@ -51,12 +56,9 @@ impl Shell {
             self.scroll_tabs(row.at, window);
         }
         let width = row.width;
-        let tabs: Vec<_> = layout
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, tab)| self.draw_tab(i, tab, i == layout.active_tab, width, window, cx))
-            .collect();
+        let front = self.tab_in_view().unwrap_or(layout.active_tab);
+        let tabs: Vec<_> =
+            layout.tabs.iter().enumerate().map(|(i, tab)| self.draw_tab(i, tab, i == front, width, window, cx)).collect();
         let strip = div().id("tabs").role(Role::TabList).h_full().max_w(u(room)).flex();
         let strip = strip.overflow_x_scroll().track_scroll(&self.tabs).children(tabs);
         let ends = [Side::Left, Side::Right].map(|side| self.draw_hidden_tabs(side, row, cx));
@@ -140,10 +142,15 @@ impl Shell {
         let t_ = theme(cx);
         let mark = self.tab_mark(tab);
         let name = panes::shown_name(tab, |id| self.shown_name(id));
-        let said = match mark {
+        let mut said = match mark {
             Some(mark) => format!("{name}, {}", t(cx, mark.text())),
             None => name.clone(),
         };
+        // Always on the screen while teammates may reach something in it.
+        let eye = self.eye_of_tab(tab);
+        if let Some(eye) = &eye {
+            said = format!("{said}, {}", self.eye_words(eye, cx));
+        }
         // The tab itself, wherever it is when it is clicked.
         let number = panes::panes(tab).first().map_or(i, |(pane, _)| pane.0 as usize);
         let Some(spot) = self.spot_of_tab(i) else { return div().id(("tab", number)) };
@@ -155,7 +162,7 @@ impl Shell {
         // How much of the title has no room, in pixels, with the button over its end.
         let scale = Self::scale(window);
         let beside = if width < LEAST_BETWEEN { BESIDE_SHORT } else { BESIDE_TITLE };
-        let has = width - BETWEEN - 2. * beside - 2. - ICON;
+        let has = width - BETWEEN - 2. * beside - 2. - ICON - if eye.is_some() { EYE + AFTER } else { 0. };
         let over = (Self::text_width(&name, weight, window) - has) * scale;
         let still = cx.reduce_motion();
         let field = self.draw_in_place(|about| matches!(about, About::RenameTab(spot) if self.tab_at(spot) == Some(i)), cx);
@@ -219,13 +226,17 @@ impl Shell {
             .px(u(beside))
             .flex()
             .items_center()
-            .gap(u(7.))
+            .gap(u(AFTER))
             .bg(c(back))
             .border_1()
             .border_b_0()
             .border_color(c(if active { t_.border } else { t_.line }))
             .rounded_t(u(ROUND))
             .child(program.child(badge(terminal, agent, cx)))
+            .children(eye.map(|eye| {
+                let place = div().flex_none().debug_selector(|| format!("tab eye {i} {}", state_of(&eye)));
+                place.child(still_eye(&eye, EYE, cx))
+            }))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().debug_selector(|| format!("tab {i}")).child(title))
             .children(ribbon)
             .children(corners.into_iter().flatten())

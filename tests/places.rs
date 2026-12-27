@@ -617,24 +617,33 @@ fn a_tab_has_the_icon_of_its_program(cx: &mut TestAppContext) {
     assert_eq!(icons(cx), [agent, terminal, terminal, terminal]);
 }
 
-/// The icon takes its part of every tab, whether something goes on in it or not.
+/// The icon takes its part of every tab, whether something goes on in it or not, and the sign of a
+/// shared terminal takes more.
 #[gpui::test]
 fn a_title_goes_by_as_soon_as_it_is_cut(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four_tabs(cx);
-    let has = f32::from(bounds(cx, "tab 1").size.width);
-    let at = bounds(cx, "tab 1").center();
-    cx.simulate_mouse_move(at, None, Modifiers::default());
-    let mut cut = 0;
-    for long in 5..40 {
-        let title = "m".repeat(long);
-        shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
-        fake.layouts[0].1.tabs[1].title = Some(title.clone());
+    fake.log_in();
+    let mut rooms = Vec::new();
+    for shares in [Vec::new(), vec![shared_out(4, "logs")]] {
+        fake.look.shares = shares;
         fake.show(cx);
-        let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
-        assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
-        cut += usize::from(needs > has);
+        let has = f32::from(bounds(cx, "tab 1").size.width);
+        let at = bounds(cx, "tab 1").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        let mut cut = 0;
+        for long in 5..40 {
+            let title = "m".repeat(long);
+            shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
+            fake.layouts[0].1.tabs[1].title = Some(title.clone());
+            fake.show(cx);
+            let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
+            assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
+            cut += usize::from(needs > has);
+        }
+        assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
+        rooms.push(has);
     }
-    assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
+    assert!(there(cx, "tab eye 1 open") && rooms[1] < rooms[0], "{rooms:?}");
 }
 
 #[gpui::test]
@@ -778,6 +787,25 @@ fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
         }
         assert_eq!(hidden(cx)[1], 0, "the end");
     }
+}
+
+/// The tabs go by below a pointer that rests: the one that is there at last comes to the front.
+#[gpui::test]
+fn the_tab_that_the_row_stops_at_comes_to_the_front(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 9);
+    let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+    let from = bounds(cx, &format!("header {}", id(1)));
+    press_at(cx, from.origin + point(px(12.), from.size.height / 2.));
+    pull_to(cx, from.center());
+    pull_to(cx, point(row.right() - px(4.), row.center().y));
+    for _ in 0..200 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    assert!(there(cx, &format!("header {}", id(19))));
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, &format!("header {}", id(19))));
 }
 
 /// The row goes on while something is held at its end, and not while that is below it.
