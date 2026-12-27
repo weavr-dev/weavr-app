@@ -1144,6 +1144,57 @@ fn a_panel_is_pulled_wider_and_the_terminals_keep_what_they_need(cx: &mut TestAp
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Mod(_)))) && seen(cx, "here"));
 }
 
+/// `arrange-4` AC-4: at each side, also with larger text. Only a line moves before it is let go, and
+/// Escape and a lost focus put it back.
+#[gpui::test]
+fn ac_4_the_edge_of_a_panel_sends_new_sizes_once(cx: &mut TestAppContext) {
+    let sides = [("left", (90., 0.)), ("right", (-90., 0.)), ("top", (0., 90.)), ("bottom", (0., -90.))];
+    for (side, way, scale) in sides.into_iter().flat_map(|(side, way)| [(side, way, 1.), (side, way, 1.25)]) {
+        let home = Home::new(&format!("once-{side}"));
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = at_work(&mut cx);
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        home.a_mod("wide", json!({"panel": {"side": side, "size": 200}}), r#"weavr.view(() => ui.text("here"));"#);
+        open(&shell, &home.0, cx);
+        turn_on(&shell, "wide", cx);
+        until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "here"));
+        let sizes = |fake: &Fake| [1, 2].map(|n| fake.sizes_of(n).len());
+        let (before, place) = (sizes(&fake), cx.debug_bounds("panel wide").unwrap());
+        let edge = cx.debug_bounds("edge of wide").unwrap().center();
+        let way = point(px(way.0), px(way.1));
+        for ends in ["escape", "focus", "let go"] {
+            cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+            for part in [0.3, 0.6, 1.] {
+                cx.simulate_mouse_move(edge + way * part, MouseButton::Left, Modifiers::default());
+                fake.run(cx);
+                assert_eq!((sizes(&fake), cx.debug_bounds("panel wide")), (before, Some(place)), "{side}");
+                let line = cx.debug_bounds("held line").unwrap().center() - (edge + way * part);
+                let beside = if way.x == px(0.) { line.y } else { line.x };
+                assert!(beside.abs() < px(4.), "{side}: {beside:?}");
+            }
+            match ends {
+                "escape" => press(cx, "escape"),
+                "focus" => cx.deactivate_window(),
+                _ => {}
+            }
+            cx.simulate_mouse_up(edge + way, MouseButton::Left, Modifiers::default());
+            cx.update(|window, _| window.activate_window());
+            fake.run(cx);
+            if ends != "let go" {
+                assert_eq!((sizes(&fake), cx.debug_bounds("panel wide")), (before, Some(place)), "{side}");
+                assert_eq!(shell.read_with(cx, |s, _| s.mods.kept("wide").size), None);
+            }
+        }
+        let after = sizes(&fake);
+        assert!(after[0] <= before[0] + 1 && after[1] <= before[1] + 1 && after != before, "{side}: {before:?} {after:?}");
+        assert_eq!(fake.count(|r| matches!(r, Request::SaveLayout { .. })), 0);
+        let now = cx.debug_bounds("panel wide").unwrap();
+        let grown = (now.size.width - place.size.width) + (now.size.height - place.size.height);
+        assert!((grown - px(90.)).abs() < px(4.), "{side}: {grown:?}");
+    }
+}
+
 /// With `many` choices beside a button that says how often it was drawn.
 const CHOOSER: &str = r#"let is = "shop-2"; let gone = false;
 weavr.on("command", () => { gone = true; });

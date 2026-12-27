@@ -22,6 +22,7 @@ use super::moving::{Grip, Thing};
 use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::peek::Peeked;
+use super::pulling::Line;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
@@ -223,27 +224,21 @@ impl Shell {
 
     /// The right edge: pulled to make the column wider, twice pressed to have it as at first.
     fn draw_edge(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let held = matches!(self.drag, Some(Grip::Column(_)));
         let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0().right(px(-3.));
-        edge.w(px(7.))
-            .occlude()
-            .cursor_col_resize()
-            .hover(|d| d.bg(c(theme(cx).accent).opacity(0.5)))
-            .when(held, |d| d.bg(c(theme(cx).accent)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    if ev.click_count == 2 {
-                        this.settings.column_width = None;
-                        this.save_settings(cx);
-                    } else {
-                        this.drag = Some(Grip::Column(this.settings.column_width));
-                    }
-                    window.prevent_default();
-                    cx.notify();
-                }),
-            )
+        edge.w(px(7.)).occlude().cursor_col_resize().hover(|d| d.bg(c(theme(cx).accent).opacity(0.5))).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if ev.click_count == 2 {
+                    this.settings.column_width = None;
+                    this.save_settings(cx);
+                } else {
+                    this.hold_line(Line::Column, ev.position, cx);
+                }
+                window.prevent_default();
+                cx.notify();
+            }),
+        )
     }
 
     /// What teammates share: below the workspaces, as high as its rows or as a person made it.

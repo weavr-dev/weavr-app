@@ -12,10 +12,11 @@ use weavr_app_model::keymap::Side;
 use weavr_app_model::places::{gap, landing, moved, shares_pulled};
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_client::Request;
-use weavr_types::{SplitHandle, workspace_key};
+use weavr_types::workspace_key;
 
 use super::closing::Spot;
 use super::parts::{cut, small};
+use super::pulling::Pulled;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{c, t, theme, u};
 
@@ -33,15 +34,11 @@ const STEP: Duration = Duration::from_millis(16);
 const NEAR: f32 = 24.;
 
 pub enum Grip {
-    /// Between two panes.
-    Border(SplitHandle),
-    /// The edge of the column, and the width that was chosen before.
-    Column(Option<u16>),
+    /// A line that gives terminals another size once it is let go.
+    Line(Pulled),
     /// The line over the team's part, the height that was chosen before, and how far below the line
     /// it was taken.
     Shares(Option<u16>, f32),
-    /// The edge of a mod's panel, and the size that was chosen before.
-    Panel(String, Option<u16>),
     Thing(Carry),
 }
 
@@ -92,6 +89,23 @@ enum Goal {
 }
 
 impl Shell {
+    // ---- the sizes of terminals ----
+
+    /// Whether something is held that no terminal may notice before it is let go. Whatever else
+    /// moves meanwhile, also the window's own edge, every program keeps the size it has.
+    pub fn holds_sizes(&self) -> bool {
+        matches!(self.drag, Some(Grip::Line(_)))
+    }
+
+    /// With every frame, before the terminals get their places. It follows from what is in hand at
+    /// that moment, so no way of letting go can forget to end it.
+    pub fn tell_sizes_held(&self, cx: &mut Context<Self>) {
+        let held = self.holds_sizes();
+        for (view, _) in self.views.values() {
+            view.update(cx, |view, _| view.sizes_held = held);
+        }
+    }
+
     // ---- with the mouse ----
 
     /// A press on the name of a tab or a workspace. It is taken with it, if it `moves`, but not
@@ -146,22 +160,13 @@ impl Shell {
             return;
         }
         let scale = Self::scale(window);
-        let whole = |length: f32| length.round().clamp(1., 60_000.) as u16;
         match &mut self.drag {
-            Some(Grip::Border(_)) => return self.drag_to(ev.position, window, cx),
-            Some(Grip::Column(_)) => {
-                self.settings.column_width = Some(whole(f32::from(ev.position.x) / scale));
-                self.settings.column_width = Some(whole(self.column_width(window)));
-            }
+            Some(Grip::Line(pulled)) => pulled.at = ev.position,
             Some(Grip::Shares(before, beside)) => {
                 let (before, beside) = (*before, *beside);
                 let asked = self.list_bottom(window) - f32::from(ev.position.y) / scale + beside;
                 let (needs, room) = (self.column_needs(), self.list_room(window));
                 self.settings.shares_height = shares_pulled(before, asked, &needs, room);
-            }
-            Some(Grip::Panel(id, _)) => {
-                let id = id.clone();
-                self.pull_panel(&id, ev.position, window);
             }
             Some(Grip::Thing(carry)) => {
                 carry.at = ev.position;
@@ -179,9 +184,8 @@ impl Shell {
     /// The button was let go.
     pub fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag.take() {
-            Some(Grip::Border(_)) => self.save_layout(window, cx),
-            Some(Grip::Column(_) | Grip::Shares(..)) => self.save_settings(cx),
-            Some(Grip::Panel(..)) => self.keep_decisions(cx),
+            Some(Grip::Line(pulled)) => self.put_line(&pulled, window, cx),
+            Some(Grip::Shares(..)) => self.save_settings(cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 let goal = self.goes_to(&carry, window);
                 match (goal, &carry.thing, &carry.terminal) {
@@ -201,11 +205,8 @@ impl Shell {
     /// this is for.
     pub fn drop_it(&mut self, cx: &mut Context<Self>) -> bool {
         match self.drag.take() {
-            Some(Grip::Column(before)) => self.settings.column_width = before,
             Some(Grip::Shares(before, _)) => self.settings.shares_height = before,
-            Some(Grip::Panel(id, before)) => {
-                self.mods.decided.mods.entry(id).or_default().size = before;
-            }
+            Some(Grip::Line(_)) => {}
             Some(Grip::Thing(carry)) if carry.going => {}
             other => {
                 self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_)));
@@ -358,7 +359,10 @@ impl Shell {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.put_down(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.put_down(window, cx)));
         let layer = match self.drag.as_ref()? {
-            Grip::Column(_) => layer.cursor_col_resize(),
+            Grip::Line(pulled) => match self.draw_line(pulled, &t_, window)? {
+                (line, true) => layer.cursor_col_resize().child(line),
+                (line, false) => layer.cursor_row_resize().child(line),
+            },
             Grip::Shares(..) => layer.cursor_row_resize(),
             Grip::Thing(carry) if carry.going => {
                 let goal = self.goes_to(carry, window);

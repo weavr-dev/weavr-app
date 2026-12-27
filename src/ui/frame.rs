@@ -15,13 +15,12 @@ use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB, strip_width};
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
-use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
+use weavr_types::{Continues, PaneId, Rect, SplitDir};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
 use super::keys::opens_links;
 use super::mac;
-use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
@@ -66,6 +65,8 @@ impl Render for Shell {
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);
+        self.mind_line(window);
+        self.tell_sizes_held(cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));
@@ -467,15 +468,14 @@ impl Shell {
         }
         if self.alone.is_none() {
             for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
-                out = out.child(self.draw_border(i, dir, line, tab.clone(), cx));
+                out = out.child(self.draw_border(i, dir, line, cx));
             }
         }
         out
     }
 
     /// A line of one pixel, with more room to take hold of it.
-    fn draw_border(&self, i: usize, dir: SplitDir, line: Rect, tab: Tab, cx: &mut Context<Self>) -> Stateful<Div> {
-        let middle = (line.x + line.width / 2, line.y + line.height / 2);
+    fn draw_border(&self, i: usize, dir: SplitDir, line: Rect, cx: &mut Context<Self>) -> Stateful<Div> {
         let place = at(line);
         let grip = div().id(("border", i)).absolute().occlude().flex().items_center().justify_center();
         let (grip, thin) = match dir {
@@ -490,8 +490,10 @@ impl Shell {
         };
         grip.child(thin.bg(c(theme(cx).line))).on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                this.drag = panes::border_near(&tab, this.panes_area(window), middle.0, middle.1, 2).map(Grip::Border);
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                if let Some(line) = this.border_at(i) {
+                    this.hold_line(line, ev.position, cx);
+                }
                 cx.stop_propagation();
             }),
         )

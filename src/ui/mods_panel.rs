@@ -8,7 +8,7 @@ use gpui::{
 };
 use serde_json::Value;
 use weavr_app_model::design::{Room, dock, strips};
-use weavr_app_model::mods::Side;
+use weavr_app_model::mods::{Panel, Side};
 use weavr_app_model::parts::{Align, Colour, Group, Part, Spread, Text};
 use weavr_app_model::places::LEAST_BESIDE;
 use weavr_app_model::theme::Theme;
@@ -18,10 +18,10 @@ use weavr_app_mods::Why;
 use super::mods::Mod;
 use super::mods_list::sign_of;
 use super::mods_pictures::{draw_bars, draw_ring};
-use super::moving::Grip;
 use super::overlay::Page;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
 use super::peek::Peeked;
+use super::pulling::Line;
 use super::settings_view::switch;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{Style, c, known_icon, mono_font, t, theme, u};
@@ -86,14 +86,20 @@ impl Drawing<'_> {
 impl Shell {
     /// Where the panels stand and what is left for the terminals.
     pub fn dock(&self, window: &Window) -> (Vec<Docked>, Room) {
+        self.dock_as(None, window)
+    }
+
+    /// The same if one of them had another size.
+    pub fn dock_as(&self, other: Option<(&str, u16)>, window: &Window) -> (Vec<Docked>, Room) {
         let height = Self::height(window) - TITLE_HEIGHT - self.band_height(window);
-        let panels: Vec<_> = self.mods.docked().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).collect();
+        let size_of = |id: &str, size| other.filter(|(of, _)| *of == id).map_or(size, |(_, size)| size);
+        let sized = |(m, p): (&Mod, Panel)| (m.id().to_owned(), Panel { size: size_of(m.id(), p.size), ..p });
+        let panels: Vec<_> = self.mods.docked().into_iter().map(sized).collect();
         let sizes: Vec<_> = panels.iter().map(|(_, panel)| (panel.side, f32::from(panel.size))).collect();
         let between = self.panel_strips(window).1;
         let (rooms, mut left) = dock(&sizes, between.width, height);
         left.x += between.x;
-        let one = |((id, panel), room): ((String, _), Option<Room>)| {
-            let panel: weavr_app_model::mods::Panel = panel;
+        let one = |((id, panel), room): ((String, Panel), Option<Room>)| {
             let room = room?;
             Some(Docked { id, side: panel.side, room: Room { x: room.x + between.x, ..room } })
         };
@@ -195,7 +201,6 @@ impl Shell {
                 Side::Top => d.border_b_1(),
                 Side::Bottom | Side::Window => d.border_t_1(),
             });
-            let held = matches!(&self.drag, Some(Grip::Panel(held, _)) if *held == id);
             let grip = div().id(SharedString::from(format!("edge of {id}"))).absolute().occlude();
             let grip = match side {
                 Side::Left => grip.top_0().bottom_0().right(px(-3.)).w(px(7.)).cursor_col_resize(),
@@ -204,42 +209,22 @@ impl Shell {
                 Side::Bottom | Side::Window => grip.left_0().right_0().top(px(-3.)).h(px(7.)).cursor_row_resize(),
             };
             let of = id.clone();
-            let grip = grip
-                .debug_selector(|| format!("edge of {id}"))
-                .hover(|d| d.bg(c(t_.accent).opacity(0.5)))
-                .when(held, |d| d.bg(c(t_.accent)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                        if ev.click_count == 2 {
-                            this.change_kept(&of, cx, |kept| kept.size = None);
-                        } else {
-                            this.drag = Some(Grip::Panel(of.clone(), this.mods.kept(&of).size));
-                        }
-                    }),
-                );
+            let grip = grip.debug_selector(|| format!("edge of {id}")).hover(|d| d.bg(c(t_.accent).opacity(0.5))).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    if ev.click_count == 2 {
+                        this.change_kept(&of, cx, |kept| kept.size = None);
+                    } else {
+                        this.hold_line(Line::Panel(of.clone()), ev.position, cx);
+                    }
+                }),
+            );
             let panel = self.draw_panel(m, !side.is_beside(), side.is_beside().then_some(false), cx).size_full();
             out.push(place.debug_selector(|| format!("panel {id}")).child(panel).child(grip).into_any_element());
         }
         out
-    }
-
-    /// The edge of a panel was pulled to here, in pixels of the window.
-    pub fn pull_panel(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &Window) {
-        let Some(docked) = self.dock(window).0.into_iter().find(|docked| docked.id == id) else { return };
-        let left = self.side_width(window);
-        let top = TITLE_HEIGHT + self.band_height(window);
-        let (x, y) = (f32::from(at.x) / Self::scale(window) - left, f32::from(at.y) / Self::scale(window) - top);
-        let Room { x: from_x, y: from_y, width, height } = docked.room;
-        let size = match docked.side {
-            Side::Left => x - from_x,
-            Side::Right => from_x + width - x,
-            Side::Top => y - from_y,
-            Side::Bottom | Side::Window => from_y + height - y,
-        };
-        self.mods.decided.mods.entry(id.to_owned()).or_default().size = Some(docked.side.within(size.max(0.) as u32));
     }
 
     /// One panel with its name, for a side of the window or over the terminals. A `flat` one lies

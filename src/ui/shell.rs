@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, FocusHandle, FontWeight, Point, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun,
-    Window, WindowBounds, prelude::*, px,
+    Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun, Window,
+    WindowBounds, prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
@@ -1233,6 +1233,9 @@ impl Shell {
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         notify_if_seen(window, cx);
         self.keep_pace(window);
+        if !window.is_window_active() && self.holds_sizes() {
+            self.drop_it(cx);
+        }
         if !in_front(window) {
             return self.forget_enter();
         }
@@ -1691,19 +1694,6 @@ impl Shell {
     /// Between two panes, in pixels, as the chosen design says.
     pub fn gap(&self) -> f32 {
         self.mods.design().map_or(0., |design| design.panes.gap)
-    }
-
-    pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Grip::Border(handle)) = &self.drag else { return };
-        let room = self.dock(window).1;
-        let left = (self.side_width(window) + room.x) * Self::scale(window);
-        let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
-        let whole = |v: f32| v.clamp(0., 60_000.) as u16;
-        let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
-        if let Some(open) = &mut self.open {
-            open.layout.drag_split(handle, x, y);
-        }
-        cx.notify();
     }
 
     // ---- commands ----
