@@ -227,7 +227,8 @@ fn escape_and_a_place_far_away_leave_everything_as_it_was(cx: &mut TestAppContex
     press(cx, "escape");
     assert!(!there(cx, "drop mark"));
     let_go(&mut fake, cx, to);
-    drag(&mut fake, cx, from, point(px(800.), px(500.)));
+    // Over the list: among the terminals it would go beside a pane.
+    drag(&mut fake, cx, from, point(px(100.), px(500.)));
     assert_eq!(tabs(&fake), ["api", "one", "two", "three"]);
     shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().unwrap().layout.active_tab, 0));
     assert_eq!(fake.typed(1), "", "Escape was not for the program");
@@ -776,6 +777,38 @@ fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
             assert_eq!(hidden(cx), out_of_sight(&shell, cx), "{width} x{scale}, by {by}");
         }
         assert_eq!(hidden(cx)[1], 0, "the end");
+    }
+}
+
+/// The row goes on while something is held at its end, and not while that is below it.
+#[gpui::test]
+fn a_long_row_goes_on_only_under_what_is_held_there(cx: &mut TestAppContext) {
+    // At some widths a tab that is cut by the end of the row is the last one that is seen.
+    for (header, width) in [(false, 1000.), (true, 1000.), (false, 1040.), (false, 1080.), (false, 1120.), (true, 1160.)] {
+        let (mut fake, shell, cx) = many_tabs(cx, 9);
+        cx.simulate_resize(size(px(width), px(700.)));
+        let hidden = out_of_sight(&shell, cx);
+        let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+        let from = if header { bounds(cx, &format!("header {}", id(1))) } else { bounds(cx, "tab 0") };
+        press_at(cx, from.origin + point(px(12.), from.size.height / 2.));
+        let wait = |cx: &mut VisualTestContext| {
+            for _ in 0..30 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(16));
+                cx.run_until_parked();
+            }
+        };
+        pull_to(cx, point(row.right() - px(4.), px(300.)));
+        wait(cx);
+        assert_eq!(out_of_sight(&shell, cx), hidden, "beside a pane");
+        pull_to(cx, point(row.right() - px(4.), row.center().y));
+        wait(cx);
+        assert!(out_of_sight(&shell, cx)[0] > hidden[0], "at the end of the row");
+        // In the empty part of the title bar it is still the last place that is seen.
+        pull_to(cx, point(row.right() + px(20.), row.center().y));
+        let mark = bounds(cx, "drop mark");
+        assert!(mark.left() >= row.left() && mark.right() <= row.right() + px(3.), "{width}: {mark:?} in {row:?}");
+        press(cx, "escape");
+        fake.run(cx);
     }
 }
 

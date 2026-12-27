@@ -95,9 +95,16 @@ impl Shell {
 
     /// The tab that has the first of its panes that is still there.
     pub fn tab_at(&self, spot: &Spot) -> Option<usize> {
+        self.pane_at(spot).map(|(tab, _)| tab)
+    }
+
+    /// The first of its panes that is still there, and the tab that has it.
+    pub fn pane_at(&self, spot: &Spot) -> Option<(usize, PaneId)> {
         let open = self.open.as_ref().filter(|open| open.key == spot.project)?;
-        let has = |pane: &PaneId| open.layout.tabs.iter().position(|tab| panes::panes(tab).iter().any(|(p, _)| p == pane));
-        spot.panes.iter().find_map(has)
+        spot.panes.iter().find_map(|pane| {
+            let tab = open.layout.tabs.iter().position(|tab| panes::panes(tab).iter().any(|(p, _)| p == pane))?;
+            Some((tab, *pane))
+        })
     }
 
     pub fn spot_of_focus(&self) -> Option<Spot> {

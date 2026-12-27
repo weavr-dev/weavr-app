@@ -180,6 +180,8 @@ pub struct Shell {
     pub peek: super::peek::Peek,
     /// What the mouse holds.
     pub drag: Option<Grip>,
+    /// Told to a screen reader after a carrying that changed nothing.
+    pub put_back: SharedString,
     /// The tab or the workspace that was pressed last, if nothing else was since.
     pub clicked: Option<Thing>,
     /// Places of workspaces that were changed here a moment ago.
@@ -460,6 +462,7 @@ impl Shell {
             column_over: false,
             peek: Default::default(),
             drag: None,
+            put_back: SharedString::default(),
             clicked: None,
             order: None,
             tree_scroll: ScrollHandle::new(),
@@ -1166,7 +1169,8 @@ impl Shell {
             return;
         }
         for id in self.shown_terminals() {
-            if self.views.contains_key(&id) {
+            // Letting go comes back here.
+            if self.views.contains_key(&id) || self.carries_panes() {
                 continue;
             }
             let attachment = self.link.attach(&id);
@@ -1238,7 +1242,7 @@ impl Shell {
         notify_if_seen(window, cx);
         self.keep_pace(window);
         if !window.is_window_active() && self.holds_sizes() {
-            self.drop_it(cx);
+            self.drop_it(window, cx);
         }
         if !in_front(window) {
             return self.forget_enter();

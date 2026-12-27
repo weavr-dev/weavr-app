@@ -1,13 +1,14 @@
-//! Panes that go to another place from the menus and the list of commands, and back again.
+//! Panes and tabs that go to another place, from the menus, the list of commands and with the
+//! mouse, and back again.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use support::*;
 use weavr_app::ui::closing::TAKE_BACK;
 use weavr_app::ui::overlay::{MenuItem, Overlay};
 use weavr_app::ui::palette::Act;
-use weavr_app::ui::shell::Shell;
+use weavr_app::ui::shell::{Shell, TITLE_HEIGHT};
 use weavr_app_model::drop_place::LEAST_PANE;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
@@ -530,4 +531,577 @@ fn another_workspace_ends_it(cx: &mut TestAppContext) {
     assert!(!possible(&shell, cx, Command::TakeBack) && cx.debug_bounds("button Undo").is_none());
     go_to(1, &shell, &mut fake, cx);
     assert!(!possible(&shell, cx, Command::TakeBack));
+}
+
+// ---- with the mouse ----
+
+/// What the pointer goes to.
+#[derive(Debug, Clone, Copy)]
+enum At {
+    /// A part of the way through a pane, from its left and from its top.
+    Pane(u8, f32, f32),
+    /// So many pixels inside the edge of all panes, in the middle of it.
+    Edge(Side, f32),
+    /// Before the middle of a tab, or behind it.
+    Tab(usize, f32),
+    /// The header of a pane.
+    Header(u8),
+    List(u8),
+}
+
+/// As `four`, in a window that will not change by itself.
+fn wide(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = four(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    fake.run(cx);
+    (fake, shell, cx)
+}
+
+fn seen(cx: &mut VisualTestContext, what: &str) -> Option<Bounds<Pixels>> {
+    cx.run_until_parked();
+    cx.debug_bounds(what.to_owned().leak())
+}
+
+fn corner(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    shell.update_in(cx, |s, window, _| point(px(s.side_width(window)), px(TITLE_HEIGHT + s.band_height(window))))
+}
+
+fn in_window(room: Rect, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    weavr_app::ui::shell::at(room) + corner(shell, cx)
+}
+
+fn point_of(at: At, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    match at {
+        At::Pane(n, x, y) => {
+            let room = room(n, shell, cx);
+            let room = in_window(room, shell, cx);
+            room.origin + point(room.size.width * x, room.size.height * y)
+        }
+        At::Edge(side, inside) => {
+            let area = shell.update_in(cx, |s, window, _| s.panes_area(window));
+            let area = in_window(area, shell, cx);
+            let middle = area.center() + point(px(3.), px(3.));
+            match side {
+                Side::Left => point(area.left() + px(inside), middle.y),
+                Side::Right => point(area.right() - px(inside), middle.y),
+                Side::Up => point(middle.x, area.top() + px(inside)),
+                Side::Down => point(middle.x, area.bottom() - px(inside)),
+            }
+        }
+        At::Tab(i, beside) => seen(cx, &format!("tab {i}")).unwrap().center() + point(px(beside), px(0.)),
+        At::Header(n) => {
+            let header = seen(cx, &format!("header {}", id(n))).unwrap();
+            header.origin + point(px(60.), header.size.height / 2.)
+        }
+        At::List(n) => seen(cx, &format!("row {}", id(n))).unwrap().center(),
+    }
+}
+
+fn press_on(from: At, shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let at = point_of(from, shell, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+    at
+}
+
+fn pull(at: Point<Pixels>, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+}
+
+fn pull_to(to: At, shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let at = point_of(to, shell, cx);
+    pull(at, fake, cx);
+    at
+}
+
+fn let_go(at: Point<Pixels>, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+}
+
+/// Layouts that were saved, terminals that were attached, and all sizes of all terminals.
+fn sent(fake: &Fake) -> (usize, usize, [usize; 5]) {
+    (saves(fake), fake.attached.len(), [1, 2, 3, 4, 5].map(|n| fake.sizes_of(n).len()))
+}
+
+/// What is said at the pointer about the place.
+fn says(cx: &mut VisualTestContext, words: &str) -> bool {
+    seen(cx, "carried").is_some() && seen(cx, &format!("words {words}")).is_some()
+}
+
+/// From taking hold to letting go, whatever else happens in the window.
+#[gpui::test]
+fn ac_2_no_size_and_no_layout_is_sent_while_a_pane_is_carried(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let (before, layout) = (sent(&fake), shown(&shell, cx));
+    for to in [At::Pane(1, 0.5, 0.5), At::Pane(2, 0.9, 0.5), At::Edge(Side::Down, 5.), At::Tab(1, 30.), At::List(3)] {
+        pull_to(to, &shell, &mut fake, cx);
+        assert!(seen(cx, "carried").is_some(), "{to:?}");
+        cx.simulate_input("x");
+        assert_eq!((fake.typed(1).as_str(), sent(&fake)), ("x", before), "{to:?}");
+    }
+    // A line comes above the terminals, and the window gets another size.
+    let top = room(2, &shell, cx).height;
+    shell.update(cx, |s, cx| {
+        s.start_again = Some(std::rc::Rc::new(|| false));
+        s.app_replaced("9.9.9+bbbbbbb".into(), cx);
+    });
+    fake.run(cx);
+    assert!(room(2, &shell, cx).height < top, "the line is there");
+    cx.simulate_resize(size(px(1300.), px(760.)));
+    fake.run(cx);
+    assert_eq!((sent(&fake), &shown(&shell, cx)), (before, &layout));
+    let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(1), id(4)], vec![id(5)]]);
+    let (saved, attached, sizes) = sent(&fake);
+    assert_eq!((saved, attached), (before.0 + 1, before.1));
+    assert_eq!(sizes, [before.2[0] + 1, before.2[1] + 1, before.2[2], before.2[3] + 1, before.2[4]]);
+}
+
+/// Each kind of place, for a pane and for a tab: the painted room is the one that it gets.
+#[gpui::test]
+fn ac_1_what_is_painted_is_what_is_saved(cx: &mut TestAppContext) {
+    let two = |a: &[u8], b: &[u8]| vec![a.iter().map(|n| id(*n)).collect::<Vec<_>>(), b.iter().map(|n| id(*n)).collect()];
+    let one = |a: &[u8]| vec![a.iter().map(|n| id(*n)).collect::<Vec<_>>()];
+    let (pane, tab) = (At::Header(1), At::Tab(1, 0.));
+    let ways = [
+        (pane, At::Pane(2, 0.1, 0.5), two(&[1, 2, 4], &[5]), "Left of the pane “tests”"),
+        (pane, At::Pane(2, 0.9, 0.5), two(&[2, 1, 4], &[5]), "Right of the pane “tests”"),
+        (pane, At::Pane(4, 0.5, 0.2), two(&[2, 1, 4], &[5]), "Above the pane “logs”"),
+        (pane, At::Pane(4, 0.5, 0.8), two(&[2, 4, 1], &[5]), "Below the pane “logs”"),
+        (pane, At::Edge(Side::Right, 5.), two(&[2, 4, 1], &[5]), "Right of all panes"),
+        (pane, At::Edge(Side::Up, 5.), two(&[1, 2, 4], &[5]), "Above all panes"),
+        (pane, At::Edge(Side::Down, 5.), two(&[2, 4, 1], &[5]), "Below all panes"),
+        (At::Header(4), At::Edge(Side::Left, 5.), two(&[4, 1, 2], &[5]), "Left of all panes"),
+        (tab, At::Pane(1, 0.1, 0.5), one(&[5, 1, 2, 4]), "Left of the pane “api”"),
+        (tab, At::Pane(1, 0.5, 0.9), one(&[1, 5, 2, 4]), "Below the pane “api”"),
+        (tab, At::Edge(Side::Right, 5.), one(&[1, 2, 4, 5]), "Right of all panes"),
+    ];
+    for (from, to, after, words) in ways {
+        let (mut fake, shell, cx) = wide(cx);
+        press_on(from, &shell, &mut fake, cx);
+        let at = pull_to(to, &shell, &mut fake, cx);
+        assert!(says(cx, words), "{from:?} to {to:?}: {words}");
+        let painted = seen(cx, "landing").unwrap_or_else(|| panic!("{to:?}"));
+        assert!(seen(cx, "drop mark").is_none());
+        let before = sent(&fake);
+        let_go(at, &mut fake, cx);
+        assert_eq!(tabs(fake.layout(API)), after, "{from:?} to {to:?}");
+        // `AC-3`: once each.
+        let now = sent(&fake);
+        assert_eq!(now.0, before.0 + 1);
+        assert!(now.2.iter().zip(before.2).all(|(now, before)| *now <= before + 1), "{before:?}, {now:?}");
+        assert_eq!(told(&shell, cx).len(), 1);
+        let moved = match from {
+            At::Header(n) => n,
+            _ => 5,
+        };
+        let now = room(moved, &shell, cx);
+        assert_eq!(in_window(now, &shell, cx), painted, "{from:?} to {to:?}");
+        assert!(seen(cx, "landing").is_none() && seen(cx, "carried").is_none());
+        cx.simulate_input("x");
+        assert_eq!(fake.typed(moved), "x", "the moved one has the keyboard");
+    }
+}
+
+/// A tab with several panes goes as it is, and all of its room is painted.
+#[gpui::test]
+fn ac_1_a_tab_with_several_panes_goes_as_it_is(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(5, &shell, &mut fake, cx);
+    press_on(At::Tab(0, 0.), &shell, &mut fake, cx);
+    let at = pull_to(At::Pane(5, 0.9, 0.5), &shell, &mut fake, cx);
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [[id(5), id(1), id(2), id(4)]]);
+    let rooms = [1, 2, 4].map(|n| room(n, &shell, cx));
+    let rooms = rooms.map(|room| in_window(room, &shell, cx));
+    assert_eq!(rooms[0].union(&rooms[1]).union(&rooms[2]), painted);
+}
+
+/// The row takes a pane as a tab of its own, and a tab at another place.
+#[gpui::test]
+fn ac_1_a_pane_becomes_a_tab_where_the_line_is(cx: &mut TestAppContext) {
+    let gaps = [
+        (At::Tab(0, -20.), vec![vec![id(1)], vec![id(2), id(4)], vec![id(5)]], 0),
+        (At::Tab(1, -20.), vec![vec![id(2), id(4)], vec![id(1)], vec![id(5)]], 1),
+        (At::Tab(1, 20.), vec![vec![id(2), id(4)], vec![id(5)], vec![id(1)]], 2),
+    ];
+    for (to, after, front) in gaps {
+        let (mut fake, shell, cx) = wide(cx);
+        press_on(At::Header(1), &shell, &mut fake, cx);
+        let at = pull_to(to, &shell, &mut fake, cx);
+        assert!(says(cx, &format!("A tab of its own, at place {}", front + 1)), "{to:?}");
+        assert!(seen(cx, "drop mark").is_some() && seen(cx, "landing").is_none());
+        let saved = saves(&fake);
+        let_go(at, &mut fake, cx);
+        assert_eq!((tabs(fake.layout(API)), fake.layout(API).active_tab, saves(&fake)), (after, front, saved + 1));
+        cx.simulate_input("x");
+        assert_eq!(fake.typed(1), "x");
+    }
+}
+
+/// A tab that only changed its place leaves the one in front and the keyboard.
+#[gpui::test]
+fn a_tab_that_moves_in_the_row_leaves_the_front_and_the_keyboard(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Tab(1, 0.), &shell, &mut fake, cx);
+    let at = pull_to(At::Tab(0, -20.), &shell, &mut fake, cx);
+    assert!(says(cx, "Place 1 in the tab row"));
+    let (_, attached, sizes) = sent(&fake);
+    let_go(at, &mut fake, cx);
+    assert_eq!((tabs(fake.layout(API))[0].clone(), fake.layout(API).active_tab), (vec![id(5)], 1));
+    assert_eq!((fake.attached.len(), sent(&fake).2), (attached, sizes));
+    cx.simulate_input("x");
+    assert_eq!((fake.typed(1).as_str(), fake.typed(5).as_str()), ("x", ""));
+}
+
+/// Somebody who looks for something goes on in that field.
+#[gpui::test]
+fn a_field_that_has_the_keyboard_keeps_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    run(&shell, &mut fake, cx, Command::Find);
+    cx.simulate_input("re");
+    press_on(At::Tab(1, 0.), &shell, &mut fake, cx);
+    let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [[id(1), id(2), id(5), id(4)]]);
+    cx.simulate_input("ady");
+    assert_eq!([1, 2, 4, 5].map(|n| fake.typed(n)).concat(), "");
+}
+
+/// Each way of leaving it, after a place was painted.
+#[gpui::test]
+fn ac_4_everything_stays_as_it_was(cx: &mut TestAppContext) {
+    #[derive(Debug, Clone, Copy)]
+    enum End {
+        Escape,
+        Focus,
+        /// The button came up where the window did not see it.
+        Unseen,
+        Outside,
+        Nowhere,
+        Home,
+    }
+    let ends = [End::Escape, End::Focus, End::Unseen, End::Outside, End::Nowhere, End::Home];
+    for from in [At::Header(4), At::Tab(1, 0.)] {
+        for end in ends {
+            let (mut fake, shell, cx) = wide(cx);
+            press_on(from, &shell, &mut fake, cx);
+            let (before, layout) = (sent(&fake), shown(&shell, cx));
+            let at = pull_to(At::Pane(1, 0.1, 0.5), &shell, &mut fake, cx);
+            assert!(seen(cx, "landing").is_some());
+            match end {
+                End::Escape => press(cx, "escape"),
+                End::Focus => cx.deactivate_window(),
+                End::Unseen => cx.simulate_mouse_move(at, None, Modifiers::default()),
+                End::Outside => let_go(point(px(-40.), px(300.)), &mut fake, cx),
+                End::Nowhere => {
+                    let list = pull_to(At::List(1), &shell, &mut fake, cx);
+                    assert!(says(cx, "It cannot be put here") && seen(cx, "landing").is_none());
+                    let_go(list, &mut fake, cx);
+                }
+                End::Home => {
+                    let home = if matches!(from, At::Tab(..)) { At::Tab(1, 5.) } else { At::Pane(4, 0.5, 0.7) };
+                    let home = pull_to(home, &shell, &mut fake, cx);
+                    assert!(says(cx, "It is here already") && seen(cx, "landing").is_none());
+                    assert!(seen(cx, "drop mark").is_none());
+                    let_go(home, &mut fake, cx);
+                }
+            }
+            fake.run(cx);
+            assert!(seen(cx, "landing").is_none() && seen(cx, "carried").is_none(), "{from:?}, {end:?}");
+            // What the mouse does afterwards means nothing any more.
+            pull(at + point(px(9.), px(9.)), &mut fake, cx);
+            let_go(at, &mut fake, cx);
+            assert_eq!((sent(&fake), shown(&shell, cx)), (before, layout), "{from:?}, {end:?}");
+            assert_eq!(told(&shell, cx), Vec::<String>::new());
+            let name = if matches!(from, At::Tab(..)) { "notes" } else { "logs" };
+            assert_eq!(shell.read_with(cx, |s, _| s.put_back.to_string()), format!("{name} is back in its place."));
+        }
+    }
+}
+
+/// Just below, at and just above the least height. Refused, it is outlined and said, without a colour too.
+#[gpui::test]
+fn ac_5_without_room_it_is_refused_and_said(cx: &mut TestAppContext) {
+    for (least, fits) in [(LEAST_PANE.1 - 1., false), (LEAST_PANE.1, true), (LEAST_PANE.1 + 1., true)] {
+        // The line between the two is taken off the upper one.
+        let height = 2. * (least + 1.);
+        let (mut fake, shell, cx) = at_work(cx);
+        let above = corner(&shell, cx).y;
+        cx.simulate_resize(size(px(1400.), above + px(height)));
+        fake.run(cx);
+        press_on(At::Header(1), &shell, &mut fake, cx);
+        let (before, layout) = (sent(&fake), shown(&shell, cx));
+        let at = pull_to(At::Pane(2, 0.5, 0.8), &shell, &mut fake, cx);
+        assert_eq!((seen(cx, "landing").is_some(), seen(cx, "no room").is_some()), (fits, !fits), "{height}");
+        assert_eq!(says(cx, "Not enough room here"), !fits);
+        let_go(at, &mut fake, cx);
+        assert_eq!(saves(&fake), before.0 + usize::from(fits));
+        if fits {
+            let heights = [1, 2].map(|n| f32::from(room(n, &shell, cx).height));
+            assert_eq!(heights[0].min(heights[1]), least);
+        } else {
+            assert_eq!((sent(&fake), shown(&shell, cx)), (before, layout));
+        }
+    }
+}
+
+/// Another window closes one of them on the way. No terminal is lost, and none is there twice.
+#[gpui::test]
+fn ac_7_what_is_gone_is_not_landed_on_and_not_carried(cx: &mut TestAppContext) {
+    for (closed, carried_on) in [(2, true), (1, false)] {
+        let (mut fake, shell, cx) = wide(cx);
+        press_on(At::Header(1), &shell, &mut fake, cx);
+        let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+        assert!(says(cx, "Right of the pane “tests”"));
+        let sizes = fake.sizes_of(4).len();
+        let mut stored = shown(&shell, cx);
+        let gone = panes::tab_of(&stored, &id(closed)).unwrap().1;
+        stored.close(gone);
+        stored_elsewhere(&shell, &mut fake, cx, stored.clone());
+        assert_eq!(seen(cx, "carried").is_some(), carried_on);
+        assert!(!says(cx, "Right of the pane “tests”"));
+        // Nothing holds back the sizes of the others for something that is gone.
+        assert_eq!(fake.sizes_of(4).len() > sizes, !carried_on);
+        let saved = saves(&fake);
+        let_go(at, &mut fake, cx);
+        let mut all = tabs(fake.layout(API)).concat();
+        all.sort();
+        let left: Vec<_> = [1, 2, 4, 5].into_iter().filter(|n| *n != closed).map(id).collect();
+        assert_eq!(all, left);
+        assert_eq!(saves(&fake), saved + usize::from(carried_on), "it is beside the one that has the place now");
+        assert!(same(&shown(&shell, cx), fake.layout(API)));
+    }
+}
+
+/// Another layout was stored before this one was saved: that one is shown.
+#[gpui::test]
+fn ac_7_a_refused_save_shows_the_stored_layout(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    let mut stored = shown(&shell, cx);
+    let gone = panes::tab_of(&stored, &id(5)).unwrap().1;
+    stored.close(gone);
+    fake.layouts[0].1 = stored;
+    fake.revision += 1;
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    let save = fake.hold(|r| matches!(r, Request::SaveLayout { .. }), cx);
+    assert_eq!(save.len(), 1);
+    for one in save {
+        one.answer(weavr_client::Response::Error { code: "layout_changed".into() }, cx);
+    }
+    fake.run(cx);
+    assert!(same(&shown(&shell, cx), fake.layout(API)));
+    let mut all = tabs(fake.layout(API)).concat();
+    all.sort();
+    assert_eq!(all, [id(1), id(2), id(4)]);
+}
+
+/// It is attached after letting go, and until then its sign and its name are there.
+#[gpui::test]
+fn a_terminal_that_was_not_shown_yet_is_not_attached_meanwhile(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    let before = fake.attached.len();
+    let mut stored = shown(&shell, cx);
+    let beside = panes::tab_of(&stored, &id(1)).unwrap().1;
+    let new = stored.split(beside, SplitDir::Stacked).unwrap();
+    stored.assign(new, SessionId::parse(&id(6)).unwrap());
+    fake.look.sessions.push(session(6, "build", API));
+    fake.show(cx);
+    stored_elsewhere(&shell, &mut fake, cx, stored);
+    assert!(seen(cx, "carried").is_some() && seen(cx, &format!("header {}", id(6))).is_some());
+    assert_eq!(fake.attached.len(), before);
+    press(cx, "escape");
+    fake.run(cx);
+    assert_eq!((fake.attached.len(), fake.sizes_of(6).len()), (before + 1, 1));
+}
+
+/// Nothing blinks and nothing slides, whatever somebody has chosen about movements.
+#[gpui::test]
+fn ac_16_no_terminal_moves_until_it_is_let_go_and_then_once(cx: &mut TestAppContext) {
+    for still in [false, true] {
+        let (mut fake, shell, cx) = wide(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(still));
+        let places = |cx: &mut VisualTestContext| [1, 2, 4].map(|n| seen(cx, &format!("header {}", id(n))).unwrap());
+        let before = places(cx);
+        press_on(At::Header(1), &shell, &mut fake, cx);
+        let at = pull_to(At::Pane(4, 0.5, 0.9), &shell, &mut fake, cx);
+        let landing = seen(cx, "landing").unwrap();
+        for _ in 0..40 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            fake.run(cx);
+            assert_eq!((places(cx), seen(cx, "landing")), (before, Some(landing)));
+        }
+        let_go(at, &mut fake, cx);
+        let after = places(cx);
+        assert!(after != before && after[0].top() == landing.top());
+        for _ in 0..40 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            fake.run(cx);
+            assert_eq!(places(cx), after);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_pane_that_is_shown_alone_goes_only_into_the_row(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    run(&shell, &mut fake, cx, Command::Alone);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Pane(1, 0.9, 0.5), &shell, &mut fake, cx);
+    assert!(says(cx, "It cannot be put here") && seen(cx, "landing").is_none());
+    let at = pull_to(At::Tab(1, 20.), &shell, &mut fake, cx);
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(5)], vec![id(1)]]);
+}
+
+/// Its own words: a share follows the folder (`D-3`).
+#[gpui::test]
+fn it_does_not_go_to_another_workspace(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let before = sent(&fake);
+    pull_to(At::List(2), &shell, &mut fake, cx);
+    assert!(says(cx, "It cannot be put here"));
+    let at = pull_to(At::List(3), &shell, &mut fake, cx);
+    assert!(says(cx, "It cannot go to another workspace"));
+    let_go(at, &mut fake, cx);
+    assert_eq!(sent(&fake), before);
+}
+
+/// A press on a header does what it did: focus, alone with two clicks, the menu. So does a hand
+/// that shakes, and a button in it.
+#[gpui::test]
+fn a_press_on_a_header_is_still_one(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    let saved = saves(&fake);
+    let at = press_on(At::Header(4), &shell, &mut fake, cx);
+    pull(at + point(px(3.), px(3.)), &mut fake, cx);
+    assert!(seen(cx, "carried").is_none());
+    let_go(at + point(px(3.), px(3.)), &mut fake, cx);
+    cx.simulate_input("x");
+    assert_eq!((fake.typed(4).as_str(), shell.read_with(cx, |s, _| s.alone)), ("x", None));
+    for click_count in [1, 2] {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.simulate_event(gpui::MouseDownEvent { button, position: at, modifiers, click_count, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { button, position: at, modifiers, click_count });
+        fake.run(cx);
+    }
+    assert!(shell.read_with(cx, |s, _| s.alone).is_some(), "two clicks show it alone");
+    run(&shell, &mut fake, cx, Command::Alone);
+    // The second of two presses takes nothing, and a button is no place to take it at.
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent { button, position: at, modifiers, click_count: 2, first_mouse: false });
+    pull(at + point(px(-300.), px(60.)), &mut fake, cx);
+    assert!(seen(cx, "carried").is_none());
+    let_go(at, &mut fake, cx);
+    run(&shell, &mut fake, cx, Command::Alone);
+    let header = seen(cx, &format!("header {}", id(4))).unwrap();
+    let close = point(header.right() - px(16.), header.center().y);
+    cx.simulate_mouse_move(close, None, Modifiers::default());
+    cx.simulate_mouse_down(close, MouseButton::Left, Modifiers::default());
+    pull(close + point(px(-300.), px(60.)), &mut fake, cx);
+    assert!(seen(cx, "carried").is_none());
+    let_go(close + point(px(-300.), px(60.)), &mut fake, cx);
+    assert!(!offered(4, &shell, cx).is_empty(), "the menu opens");
+    assert_eq!(tabs(fake.layout(API)), [vec![id(1), id(2), id(4)], vec![id(5)]]);
+    assert!(saves(&fake) >= saved);
+}
+
+/// Programs that ask for every movement of the mouse hear nothing of what began on a header.
+#[gpui::test]
+fn a_program_that_uses_the_mouse_does_not_notice(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    for n in [1, 2, 4] {
+        piece(&fake, n, "\x1b[?1003h\x1b[?1006h");
+    }
+    fake.run(cx);
+    // The first movement goes straight from the header into a terminal.
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    for to in [At::Pane(1, 0.5, 0.5), At::Pane(2, 0.5, 0.6), At::Pane(4, 0.5, 0.5)] {
+        pull_to(to, &shell, &mut fake, cx);
+    }
+    let at = pull_to(At::Pane(4, 0.5, 0.9), &shell, &mut fake, cx);
+    let_go(at, &mut fake, cx);
+    assert_eq!([1, 2, 4].map(|n| fake.typed(n)).concat(), "");
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4), id(1)], vec![id(5)]]);
+    // They still have the mouse for themselves.
+    let at = point_of(At::Pane(1, 0.5, 0.5), &shell, cx);
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    assert!(fake.typed(1).starts_with("\x1b[<0;"));
+}
+
+fn share(n: u8, name: &str) -> weavr_client::Held {
+    let ends = weavr_types::iso8601_utc(weavr_app::ui::shell::now_ms() + 600_000);
+    let share = serde_json::json!({"id": "grt_1", "session_id": id(n), "session_alias": name, "grantee": "elif", "team": "Shop",
+        "capabilities": ["discover", "status", "ask"], "mode": "manual", "unlimited": false, "expires_at": ends});
+    serde_json::from_value(share).unwrap()
+}
+
+/// Counted: a move sends nothing about a share.
+#[gpui::test]
+fn ac_10_the_sign_of_a_share_goes_along(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    fake.log_in();
+    fake.look.shares = vec![share(4, "logs")];
+    fake.show(cx);
+    for (from, to, has) in [
+        (At::Header(1), At::Pane(2, 0.9, 0.5), false),
+        (At::Header(4), At::Pane(2, 0.1, 0.5), true),
+        (At::Tab(0, 0.), At::Tab(1, 20.), true),
+    ] {
+        press_on(from, &shell, &mut fake, cx);
+        let asked = fake.asked.len();
+        let at = pull_to(to, &shell, &mut fake, cx);
+        assert_eq!(seen(cx, "carried eye").is_some(), has, "{from:?}");
+        assert!(seen(cx, &format!("head eye {} open", id(4))).is_some());
+        let_go(at, &mut fake, cx);
+        assert!(fake.asked[asked..].iter().all(|r| matches!(r, Request::SaveLayout { .. })), "{:?}", &fake.asked[asked..]);
+        assert_eq!(fake.asked.len(), asked + 1);
+    }
+}
+
+/// What is taken, each place, the reason and the result.
+#[gpui::test]
+fn ac_14_a_screen_reader_hears_all_of_it(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    cx.simulate_accessibility_activation();
+    let hears = |cx: &mut VisualTestContext, words: &str| {
+        for _ in 0..2 {
+            shell.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap().values().map(|node| node["aria"].to_string());
+        nodes.filter(|aria| aria.contains("Status")).any(|aria| aria.contains(words))
+    };
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    assert!(!hears(cx, "Moving api"));
+    for (to, words) in [
+        (At::Pane(2, 0.9, 0.5), "Right of the pane “tests”"),
+        (At::Tab(1, 20.), "A tab of its own, at place 3"),
+        (At::Pane(1, 0.5, 0.5), "It is here already"),
+        (At::List(3), "It cannot go to another workspace"),
+    ] {
+        pull_to(to, &shell, &mut fake, cx);
+        assert!(hears(cx, "Moving api") && hears(cx, words), "{words}");
+    }
+    press(cx, "escape");
+    assert!(hears(cx, "api is back in its place.") && !hears(cx, "Moving api"));
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    assert!(!hears(cx, "api is back in its place."));
+    let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    let_go(at, &mut fake, cx);
+    assert!(hears(cx, "api was moved: Right of the pane “tests”."));
 }

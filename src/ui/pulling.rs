@@ -113,8 +113,7 @@ impl Shell {
         let line_in = |tab: &Tab| panes::borders(tab, area).get(border.place).copied();
         let tab = open.layout.active().filter(|tab| panes::divided(tab) == border.divided)?;
         let (dir, before) = line_in(tab)?;
-        let room = self.dock(window).1;
-        let corner = self.corner(window) + point(px(room.x), px(room.y)) * Self::scale(window);
+        let corner = self.panes_corner(window);
         let mut layout = open.layout.clone();
         if let Some(to) = to {
             let whole = |length: Pixels| f32::from(length).clamp(0., 60_000.) as u16;
@@ -180,6 +179,12 @@ impl Shell {
     fn corner(&self, window: &Window) -> Point<Pixels> {
         let top = TITLE_HEIGHT + self.band_height(window);
         point(px(self.side_width(window)), px(top)) * Self::scale(window)
+    }
+
+    /// From where the places of the panes are measured, in the window.
+    pub fn panes_corner(&self, window: &Window) -> Point<Pixels> {
+        let room = self.dock(window).1;
+        self.corner(window) + point(px(room.x), px(room.y)) * Self::scale(window)
     }
 
     /// The line itself, and whether it stands upright.

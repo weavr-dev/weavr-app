@@ -453,6 +453,82 @@ fn look_below_an_agent(room: &mut Room, column: Option<u16>, cx: &mut TestAppCon
     }
 }
 
+/// The words at the pointer and in the painted room, with a name that is too long, over every kind of
+/// place, also in the corners of the narrowest window.
+#[test]
+fn what_is_carried_has_room_for_its_words() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale) in [(Lang::En, 1.), (Lang::En, 1.5), (Lang::Tr, 1.), (Lang::Tr, 1.5), (Lang::En, 2.25), (Lang::Tr, 2.25)] {
+        for width in [640., 1400.] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_at_what_is_carried(&mut room, width, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("width {width}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_at_what_is_carried(room: &mut Room, width: f32, cx: &mut TestAppContext) {
+    let (lang, scale) = (room.lang, room.scale);
+    let long = "refunds-of-last-year-and-the-years-before";
+    let (mut fake, shell, cx) = at_work_as(lang, cx, |fake| {
+        fake.look.sessions.iter_mut().for_each(|s| s.alias = long.into());
+        let layout = &mut fake.layouts[0].1;
+        let pane = layout.new_tab("2");
+        layout.assign(pane, SessionId::parse(&id(4)).unwrap());
+        layout.active_tab = 0;
+        fake.look.sessions.push(session(4, long, API));
+    });
+    cx.simulate_resize(size(px(width), px(600.)));
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+    fake.run(cx);
+    let header = cx.debug_bounds(format!("header {}", id(1)).leak()).unwrap();
+    let from = header.origin + point(px(20.), header.size.height / 2.);
+    let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_down(from, button, modifiers);
+    let texts = Texts::new(lang);
+    // Only the name is cut.
+    let name = format!("{}…", long.chars().take(24).collect::<String>());
+    let fill = |key: &str| (1..4).map(|n| texts.with(key, &[("name", &name), ("n", &n.to_string())])).collect::<Vec<_>>();
+    let known: Vec<String> = texts.keys().filter(|key| key.starts_with("move.")).flat_map(fill).collect();
+    let whole = Bounds { origin: Default::default(), size: size(px(width), px(600.)) };
+    let mut kinds = std::collections::HashSet::new();
+    for x in [2., width * 0.3, width * 0.6, width * 0.75, width * 0.9, width - 2.] {
+        for y in [20., 120., 200., 400., 560., 598.] {
+            cx.simulate_mouse_move(point(px(x), px(y)), button, modifiers);
+            cx.run_until_parked();
+            let place = format!("at {x}, {y}");
+            let label = cx.debug_bounds("carried").expect("something is carried");
+            if !whole.contains(&label.origin) || label.right() > whole.right() || label.bottom() > whole.bottom() {
+                room.tell(&place, &format!("the name leaves the window: {label:?}"));
+            }
+            let around = cx.debug_bounds("landing").or(cx.debug_bounds("no room"));
+            // The same words can stand in the painted room and at the pointer: one of the two is found.
+            let holds = |a: Bounds<Pixels>, b: Bounds<Pixels>| {
+                a.contains(&b.origin) && b.right() <= a.right() && b.bottom() <= a.bottom()
+            };
+            let mut said = 0;
+            for words in &known {
+                let Some(b) = cx.debug_bounds(format!("words {words}").leak()) else { continue };
+                said += 1;
+                if !holds(label, b) && !around.is_some_and(|room| holds(room, b)) {
+                    room.tell(&place, &format!("`{words}` has {b:?} in {label:?} or {around:?}"));
+                }
+            }
+            if said == 0 {
+                room.tell(&place, "it says nothing");
+            }
+            kinds.insert((around.is_some(), cx.debug_bounds("no room").is_some(), cx.debug_bounds("drop mark").is_some()));
+        }
+    }
+    if width > 1000. && scale == 1. {
+        assert_eq!(kinds.len(), 3, "a room, a line in the row, and nothing: {kinds:?}");
+    }
+}
+
 /// The window that says why there is no other: its size is fixed, so all of it is seen at once.
 fn look_at_shut(room: &mut Room, cx: &mut TestAppContext) {
     let folder = std::path::PathBuf::from("C:/Users/Elif Yildirim/AppData/Local/weavr/weavr/data".replace('/', "\\"));
