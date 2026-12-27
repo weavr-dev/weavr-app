@@ -339,6 +339,7 @@ fn a_browser_is_forgotten_once_and_no_other_one(cx: &mut TestAppContext) {
         label: format!("browser {n}"),
         paired_at_ms: 1,
         last_used_at_ms: 1,
+        remote_approval: None,
     };
     let (mut fake, shell, cx) = at_work_after(cx, |fake| {
         fake.log_in();

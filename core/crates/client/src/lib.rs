@@ -72,8 +72,8 @@ pub use connection::{
 };
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
 pub use messages::{
-    AccountView, AgentAnswer, AgentView, Asker, CONTRACT, DaemonFile, FeatureView, GoingOnView,
-    LinkState, OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
+    AccountView, AgentAnswer, AgentView, Asker, CONTRACT, CountView, DaemonFile, FeatureView,
+    GoingOnView, LinkState, OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser,
     RemoteConnected, RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response,
     SessionView, ShareWhat, ShownCommands, TalkList, TalkState, TalkView, UpdateView, WentOn,
     WorkspaceView,
@@ -85,7 +85,7 @@ pub use search::{find, installed, search_path};
 pub use start::{
     UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone,
 };
-pub use watched::{QuestionView, QuestionWait, QuestionWay, StageView};
+pub use watched::{Decided, QuestionView, QuestionWait, QuestionWay, StageView};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the
 /// service waits longer than that, to hear what came of it.
