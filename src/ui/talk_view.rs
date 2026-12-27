@@ -72,14 +72,14 @@ impl Shell {
         }
         let list = div().id("rooms").role(Role::ListBox).aria_label(t(cx, "talk.rooms")).flex_none();
         // Where they share a side the messages need the room more.
-        let list = list.max_h(u(if over { 164. } else { (self.talk_size(window).1 * 0.3).clamp(64., 164.) }));
+        let list = list.max_h(u(if over { 164. } else { (self.talk_size(window).1 * 0.2).clamp(64., 164.) }));
         let mut list = list.overflow_y_scroll().track_scroll(&self.talks.rooms_scroll);
         for room in &rooms {
             list = list.child(self.draw_room(room, panel.room.as_ref() == Some(&room.id), cx));
         }
         let out = out.child(list).child(line(cx).my(u(10.)));
         let out = match rooms.iter().find(|room| Some(&room.id) == panel.room.as_ref()) {
-            Some(room) => out.child(self.draw_messages_of(room, panel, cx)).child(self.draw_composer(room, window, cx)),
+            Some(room) => out.child(self.draw_messages_of(room, panel, over, cx)).child(self.draw_composer(room, window, cx)),
             None => out.child(wrap(t(cx, "talk.choose")).text_color(c(theme(cx).muted))),
         };
         out.into_any_element()
@@ -111,7 +111,7 @@ impl Shell {
         stop_in(part, SharedString::from(format!("room {}", room.id)).into(), Some(self.talks.rooms_scroll.clone()), cx)
     }
 
-    fn draw_messages_of(&self, room: &Room, panel: &TeamPanel, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_messages_of(&self, room: &Room, panel: &TeamPanel, over: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let all: Vec<&Message> = self.talks.messages.iter().filter(|m| m.room == room.id).collect();
         let shown = &all[all.len().saturating_sub(DRAWN)..];
         let scroll = &self.talks.scroll;
@@ -119,7 +119,7 @@ impl Shell {
         if scroll.offset().y <= px(1.) - scroll.max_offset().y {
             scroll.scroll_to_bottom();
         }
-        let list = div().id("messages").flex_1().min_h(u(110.)).overflow_y_scroll().track_scroll(scroll);
+        let list = div().id("messages").flex_1().min_h(u(if over { 110. } else { 60. })).overflow_y_scroll().track_scroll(scroll);
         if shown.is_empty() {
             let none = tf(cx, if room.to_all { "talk.none_team" } else { "talk.none" }, &[("who", &room.name)]);
             return list.child(wrap(none).line_height(u(19.)).text_color(c(theme(cx).muted)));

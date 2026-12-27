@@ -653,3 +653,32 @@ fn ac_14_a_question_does_not_lie_over_them(cx: &mut TestAppContext) {
         assert!(!card.intersects(&part), "looked at, {list_side:?}: {card:?} {part:?}");
     }
 }
+
+/// With two of five shares of a side the field is still whole, without scrolling to it.
+#[gpui::test]
+fn the_field_is_whole_where_they_share_a_side(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, _, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        cx.simulate_resize(size(px(1500.), px(950.)));
+        for text in ["Good morning", "Who has time?", "Then let us keep both columns until Friday."] {
+            comes(&mut fake, true, text, cx);
+        }
+        let (field, part) = (place(cx, "field Your message").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(field.top() > part.top() && field.bottom() + px(40.) <= part.bottom(), "{side:?}: {field:?} {part:?}");
+    }
+}
+
+/// Hidden from their menu while they lie over the terminals they are only closed.
+#[gpui::test]
+fn hidden_over_the_terminals_they_are_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    let before = settings(&shell, cx);
+    run(&shell, Command::Team, cx);
+    press_on(cx, "menu of the messages");
+    press_on(cx, "cut Hide it");
+    assert!(!is_over(&shell, cx) && settings(&shell, cx) == before);
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+}
