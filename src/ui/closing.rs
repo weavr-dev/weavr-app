@@ -443,16 +443,12 @@ impl Shell {
     }
 
     /// After every change of the tabs: a move is over once a pane was opened, closed or moved
-    /// since. Only a closing that can be taken back itself lets it wait.
+    /// since, also when that is taken back.
     pub fn mind_move(&mut self) {
-        let Some(number) = self.closings.moved.as_ref().map(|last| last.number) else { return };
-        if self.last_move().is_some() {
-            return;
-        }
-        self.forget_offer(&Offer::TakeBack(number));
-        let here = self.open.as_ref().map(|open| &open.key) == self.closings.moved.as_ref().map(|last| &last.project);
-        if !here || self.closings.closed.iter().all(|closed| closed.number < number) {
-            self.closings.moved = None;
+        if self.last_move().is_none()
+            && let Some(last) = self.closings.moved.take()
+        {
+            self.forget_offer(&Offer::TakeBack(last.number));
         }
     }
 
@@ -463,9 +459,8 @@ impl Shell {
     /// Takes back this one, or whichever was closed or moved last, or else brings back the helper
     /// that left last.
     pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        let last_closed = self.closings.closed.last().map_or(0, |closed| closed.number);
-        let meant = |last: &&LastMove| number.map_or(last.number > last_closed, |number| number == last.number);
-        if self.last_move().filter(meant).is_some() {
+        // Closing ends a move: one that is still there came after everything that was closed.
+        if self.last_move().is_some_and(|last| number.is_none_or(|number| number == last.number)) {
             return self.undo_move(window, cx);
         }
         let closed = &mut self.closings.closed;

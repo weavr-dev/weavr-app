@@ -446,7 +446,8 @@ fn ac_11_the_second_move_takes_the_place_of_the_first(cx: &mut TestAppContext) {
     assert!(!possible(&shell, cx, Command::TakeBack));
 }
 
-/// A move and then a closing go back one after the other, the last one first, and so again.
+/// The closing after a move is taken back, and the move is not: a pane was closed since. The
+/// second time nothing happens, and so again.
 #[gpui::test]
 fn ac_11_a_move_and_then_a_closing_twice(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four(cx);
@@ -458,19 +459,20 @@ fn ac_11_a_move_and_then_a_closing_twice(cx: &mut TestAppContext) {
         assert_eq!(told(&shell, cx), ["api was closed."], "round {round}: the move is not offered any more");
         run(&shell, &mut fake, cx, Command::TakeBack);
         assert!(same(&moved, fake.layout(API)), "round {round}");
-        run(&shell, &mut fake, cx, Command::TakeBack);
-        assert!(same(&before, fake.layout(API)), "round {round}");
         assert!(!possible(&shell, cx, Command::TakeBack), "round {round}");
+        let saved = saves(&fake);
+        run(&shell, &mut fake, cx, Command::TakeBack);
+        assert!(same(&moved, fake.layout(API)) && saves(&fake) == saved, "round {round}");
+        stored_elsewhere(&shell, &mut fake, cx, before.clone());
     }
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
 }
 
-/// Another window still shows what was closed here after a move, so all stands as moved. The
-/// closing came last: it is taken back first, and its program does not end.
+/// Another window still shows what was closed here after a move, so all stands as moved. It is
+/// the closing that is taken back, and its program does not end.
 #[gpui::test]
-fn ac_11_the_closing_is_first_also_when_the_panes_came_back(cx: &mut TestAppContext) {
+fn ac_11_only_the_closing_goes_back_when_the_panes_came_back(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four(cx);
-    let before = fake.layout(API).clone();
     moves(&shell, &mut fake, cx, RIGHT);
     let moved = fake.layout(API).clone();
     run(&shell, &mut fake, cx, Command::ClosePane);
@@ -479,8 +481,7 @@ fn ac_11_the_closing_is_first_also_when_the_panes_came_back(cx: &mut TestAppCont
     assert!(panes::stand_alike(&moved, fake.layout(API)));
     later(&mut fake, cx);
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
-    run(&shell, &mut fake, cx, Command::TakeBack);
-    assert!(panes::stand_alike(&before, fake.layout(API)));
+    assert!(!possible(&shell, cx, Command::TakeBack));
 }
 
 /// The other way round.
