@@ -348,8 +348,8 @@ impl Shell {
                     (Side::Window, "mods.window"),
                 ];
                 let sides = sides.map(|(side, key)| (t(cx, key), panel.side == side, (id.clone(), side))).to_vec();
-                let sides = segments("mod side", sides, cx, |this, (of, side), _, cx| {
-                    this.change_kept(&of, cx, |kept| (kept.side, kept.size, kept.hidden) = (Some(side), None, false));
+                let sides = segments("mod side", sides, cx, |this, (of, side), window, cx| {
+                    this.put_panel(&of, side, window, cx);
                 });
                 out = out.child(setting_said(t(cx, "mods.side"), "".into(), sides, cx));
             }

@@ -1609,9 +1609,14 @@ impl Shell {
         f32::from(window.viewport_size().height) / Self::scale(window)
     }
 
-    /// Where the lists of the column end, from the top of the window.
-    pub fn list_bottom(&self, window: &Window) -> f32 {
+    /// Where the lists of the column end, from the top of the column.
+    fn list_bottom(&self, window: &Window) -> f32 {
         self.column_room(window).height - self.foot_height() - 1. - self.mods_height(window)
+    }
+
+    /// The same from the top of the window.
+    pub fn list_end(&self, window: &Window) -> f32 {
+        self.column_room(window).y + self.list_bottom(window)
     }
 
     /// The height of the team's part, with its heading.

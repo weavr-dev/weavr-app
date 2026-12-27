@@ -15,6 +15,7 @@ use super::mac;
 use super::parts::{cut, icon, line, logo, sign, tip};
 use super::peek::Peeked;
 use super::shell::{Shell, TITLE_HEIGHT};
+use super::sides::lined;
 use super::style::{c, t, tf, theme, u};
 
 /// The state in the corner of a sign.
@@ -85,8 +86,9 @@ impl Shell {
         let top = mac::moves_window(div()).h(u(TITLE_HEIGHT)).flex_none().flex().items_center().justify_center();
         // On a Mac the window's own buttons are there.
         let top = top.window_control_area(WindowControlArea::Drag);
-        let top = top.when(!MAC || window.is_fullscreen(), |d| d.child(logo(24., cx)));
-        div()
+        let top = top.when(!MAC || window.is_fullscreen() || self.list_at_right(), |d| d.child(logo(24., cx)));
+        let top = self.opens_part_menu(top, &Peeked::Column, cx);
+        lined(div(), self.settings.list_side)
             .id("strip")
             .debug_selector(|| "strip".into())
             .w(u(strip_width(strip)))
@@ -95,7 +97,6 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(c(t_.base))
-            .border_r_1()
             .border_color(c(t_.line))
             // For who has no pointer that can rest: what is pressed for itself opens nothing.
             .on_click(cx.listener(|this, _, _, cx| {

@@ -4,14 +4,17 @@
 use crate::design::{LEAST_HIGH, PANEL_STRIP, Room};
 use crate::places::{LEAST_MAIN, strip_width};
 use crate::settings::Strip;
+use serde::{Deserialize, Serialize};
 
 /// A window below this width shows one pane, and none of the parts.
 pub const NARROW: f32 = 560.;
 /// How high the strip with the signs of small parts is at the bottom.
 pub const LOW_STRIP: f32 = 38.;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Side {
+    #[default]
     Left,
     Right,
     Bottom,

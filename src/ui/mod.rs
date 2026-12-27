@@ -33,6 +33,7 @@ pub mod moving;
 pub mod overlay;
 pub mod pair_picture;
 pub mod palette;
+pub mod part_menu;
 pub mod parts;
 pub mod pasting;
 pub mod peek;

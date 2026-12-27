@@ -1,4 +1,6 @@
+#![allow(clippy::unwrap_used)]
 use weavr_app_model::settings::{Look, Settings, Strip};
+use weavr_app_model::sides::Side;
 use weavr_app_model::text::Lang;
 
 #[test]
@@ -43,6 +45,31 @@ fn ac_7_what_was_chosen_for_the_column_before_stays() {
         let chosen = Settings { column: false, strip, ..Settings::default() };
         assert_eq!(Settings::read(&chosen.write()), chosen);
     }
+}
+
+/// `arrange-4` AC-3. Whatever is not a side for the list, also the bottom until that is there, is
+/// the usual one.
+#[test]
+fn ac_3_the_side_of_the_list_is_kept() {
+    for list_side in [Side::Left, Side::Right] {
+        let chosen = Settings { list_side, ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
+    assert_eq!(Settings::read("{}").list_side, Side::Left, "in a file of before");
+    for broken in [r#""bottom""#, r#""top""#, r#""Right""#, "7", "null", r#"{"side": "right"}"#] {
+        let read = Settings::read(&format!(r#"{{"list_side": {broken}, "column": false, "strip": "names", "text_size": 15}}"#));
+        assert_eq!(read, Settings { column: false, strip: Strip::Names, text_size: 15, ..Settings::default() }, "{broken}");
+    }
+}
+
+/// The release before does not know the side of the list: it reads every other choice.
+#[test]
+fn ac_3_an_older_app_passes_over_the_side_of_the_list() {
+    let chosen = Settings { list_side: Side::Right, column_width: Some(311), look: Look::Light, ..Settings::default() };
+    let mut file: serde_json::Value = serde_json::from_str(&chosen.write()).unwrap();
+    // A name of its own, and no name of before with a value that is new.
+    assert_eq!(file.as_object_mut().unwrap().remove("list_side"), Some("right".into()));
+    assert_eq!(Settings::read(&file.to_string()), Settings { list_side: Side::Left, ..chosen });
 }
 
 #[test]

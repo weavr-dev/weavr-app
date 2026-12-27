@@ -27,7 +27,7 @@ use super::peek::Peeked;
 use super::pulling::Line;
 use super::settings_view::switch;
 use super::shell::Shell;
-use super::sides::{LETTERS, placed, side_of};
+use super::sides::{LETTERS, lined, placed, side_of};
 use super::style::{Style, c, known_icon, mono_font, t, theme, u};
 
 const HEADER: f32 = 32.;
@@ -162,7 +162,7 @@ impl Shell {
             let height = size.min(main.height - LEAST_BESIDE);
             return Some((small.side, Room { y: strip.y - height, height, ..strip }));
         }
-        let width = size.min(self.main_width(window) - LEAST_BESIDE);
+        let width = size.min(self.main_width(window) - self.list_from_right(window) - LEAST_BESIDE);
         let beside = if small.below_list { strip.width } else { 0. };
         let x = if small.side == sides::Side::Left { strip.x + beside } else { strip.x + strip.width - beside - width };
         let height = strip.y + strip.height - main.y;
@@ -185,11 +185,6 @@ impl Shell {
 
     fn draw_small_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t_ = theme(cx);
-        let edge = |d: Div, side: sides::Side| match side {
-            sides::Side::Left => d.border_r_1(),
-            sides::Side::Right => d.border_l_1(),
-            sides::Side::Bottom => d.border_t_1(),
-        };
         let mut out = Vec::new();
         for Small { side, above, letters, below_list, ids } in self.small_panels(window) {
             let low = side == sides::Side::Bottom;
@@ -208,15 +203,16 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(c(t_.select)))
                     .child(sign_of(&name, cx))
+                    .map(|d| self.opens_part_menu(d, &Peeked::Panel(id.clone()), cx))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_peek(Peeked::Panel(id.clone()), cx)))
             });
             // Where it goes up to the top of the window, that part of it moves the window.
             if !below_list && above.height > 0. {
-                let top = edge(placed(above).bg(c(t_.base)).border_color(c(t_.line)), side);
+                let top = lined(placed(above).bg(c(t_.base)).border_color(c(t_.line)), side);
                 out.push(mac::moves_window(top).window_control_area(WindowControlArea::Drag).into_any_element());
             }
             out.push(
-                edge(placed(letters).bg(c(t_.base)).border_color(c(t_.line)), side)
+                lined(placed(letters).bg(c(t_.base)).border_color(c(t_.line)), side)
                     .when(below_list, |d| d.border_t_1())
                     .flex()
                     .when(!low, |d| d.flex_col())
@@ -230,7 +226,7 @@ impl Shell {
             let has_room = self.has_room(&Peeked::Panel(m.id().to_owned()), window);
             let form = if has_room { Form::Small } else { Form::NoRoom };
             let panel = self.draw_panel(m, side == sides::Side::Bottom, Some(form), 0., cx).size_full();
-            let place = edge(placed(room).bg(c(t_.base)).border_color(c(t_.border)), side).occlude().shadow_lg();
+            let place = lined(placed(room).bg(c(t_.base)).border_color(c(t_.border)), side).occlude().shadow_lg();
             out.push(deferred(place.debug_selector(|| format!("panel {}", m.id())).child(panel)).into_any_element());
         }
         out
@@ -317,12 +313,19 @@ impl Shell {
                 })
         });
         let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(4.));
-        let tools = tools.children(shrink).child(menu).child(close);
+        let part = Peeked::Panel(id.clone());
+        // One over the terminals stands nowhere.
+        let beside = self.mods.panel(&id).is_some_and(|panel| panel.side != Side::Window);
+        // Low ones need what a third button would take: there the menu opens from the two they have.
+        let more = (beside && !flat).then(|| self.part_menu_button(&part, cx));
+        let tools = tools.children(more).children(shrink).child(menu).child(close);
+        let tools = if beside && flat { self.opens_part_menu(tools, &part, cx) } else { tools };
         let drawing = Drawing { of: m, count: Cell::new(0) };
         let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
         let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
         let title = cut(name.clone()).flex_1().pl(u(12. + from)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
         let header = div().flex_none().flex().items_center().border_b_1().border_color(c(t_.line)).child(title);
+        let header = if beside { self.opens_part_menu(header, &part, cx) } else { header };
         let trouble = m.trouble().filter(|_| m.stopped.is_none()).map(|why| {
             let words = div().flex_1().min_w_0().child(wrap(t(cx, "mods.has_error")).text_color(c(t_.danger)));
             let why = words.child(small(cx).font(mono_font(false, false, cx)).child(wrap(why)));

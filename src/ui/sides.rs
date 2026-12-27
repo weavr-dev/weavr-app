@@ -97,6 +97,15 @@ pub fn placed(room: Room) -> Div {
     div().absolute().left(u(room.x)).top(u(room.y)).w(u(room.width)).h(u(room.height))
 }
 
+/// The line of something at a side towards the terminals.
+pub fn lined<D: Styled>(d: D, side: Side) -> D {
+    match side {
+        Side::Left => d.border_r_1(),
+        Side::Right => d.border_l_1(),
+        Side::Bottom => d.border_t_1(),
+    }
+}
+
 impl Shell {
     pub fn sides(&self, window: &Window) -> Sides {
         self.sides_if(|_, _| (), window)
@@ -107,7 +116,7 @@ impl Shell {
         let (width, height) = (Self::width(window), Self::height(window));
         let list = Part {
             what: What::List(self.settings.strip),
-            side: Side::Left,
+            side: self.settings.list_side,
             small: !self.settings.column,
             size: places::column_width(self.settings.column_width, width, false),
             least: LEAST_COLUMN,
@@ -146,6 +155,25 @@ impl Shell {
 
     // ---- the list ----
 
+    /// Whether anything of the list is seen beside the terminals.
+    pub fn list_is_seen(&self, window: &Window) -> bool {
+        let sides = self.sides(window);
+        sides.open(&Peeked::Column).is_some() || sides.strip_of(&Peeked::Column).is_some()
+    }
+
+    pub fn list_at_right(&self) -> bool {
+        self.settings.list_side == Side::Right
+    }
+
+    /// Where a list at the right begins, from the right edge of the window: what lies over the
+    /// terminals from that side stands beside it.
+    pub fn list_from_right(&self, window: &Window) -> f32 {
+        let sides = self.sides(window);
+        let strip = || sides.strip_of(&Peeked::Column).map(|signs| signs.room);
+        let room = sides.open(&Peeked::Column).or_else(strip).filter(|_| self.list_at_right());
+        room.map_or(0., |room| Self::width(window) - room.x)
+    }
+
     /// Whether the list has a place of its own beside the terminals.
     pub fn column_beside(&self, window: &Window) -> bool {
         self.sides(window).open(&Peeked::Column).is_some()
@@ -177,11 +205,18 @@ impl Shell {
         if let Some(room) = sides.open(&Peeked::Column) {
             return room;
         }
-        let over = Room { x: 0., y: 0., width: self.column_width(window), height: Self::height(window) };
+        let width = self.column_width(window);
+        // It widens towards the terminals.
+        let over = |from: Room| if self.list_at_right() { from.x + from.width - width } else { from.x };
         match sides.strip_of(&Peeked::Column).map(|signs| sides.split(signs).0) {
-            Some(strip) if self.column_covers(window) => Room { width: over.width, ..strip },
+            Some(strip) if self.column_covers(window) => Room { x: over(strip), width, ..strip },
             Some(strip) => strip,
-            None => over,
+            None => {
+                // At the right the title bar goes on above it.
+                let y = if self.list_at_right() { sides.rooms.main.y } else { 0. };
+                let window = Room { x: 0., y, width: Self::width(window), height: Self::height(window) - y };
+                Room { x: over(window), width, ..window }
+            }
         }
     }
 

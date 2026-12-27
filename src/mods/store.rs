@@ -37,12 +37,21 @@ pub struct Kept {
     /// The same for agents that it starts.
     pub starts_unasked: bool,
     /// Its panel was closed.
+    #[serde(deserialize_with = "or_usual")]
     pub hidden: bool,
     /// At the left or right two letters stand for it.
+    #[serde(deserialize_with = "or_usual")]
     pub small: bool,
+    #[serde(deserialize_with = "or_usual")]
     pub side: Option<Side>,
+    #[serde(deserialize_with = "or_usual")]
     pub size: Option<u16>,
     pub settings: Map<String, Value>,
+}
+
+/// A place that is broken, or that only a later app knows, is the usual one. The other choices stay.
+fn or_usual<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
