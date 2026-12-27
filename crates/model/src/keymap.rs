@@ -5,6 +5,8 @@
 //! `Ctrl` with a digit, Tab, comma, plus or minus, `Ctrl+Alt` with an arrow, `Ctrl+Shift` with a
 //! page key, and F1, which can be given back.
 
+use weavr_types::Direction;
+
 use crate::mac::MAC;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,6 +15,17 @@ pub enum Side {
     Right,
     Up,
     Down,
+}
+
+impl From<Side> for Direction {
+    fn from(side: Side) -> Direction {
+        match side {
+            Side::Left => Direction::Left,
+            Side::Right => Direction::Right,
+            Side::Up => Direction::Up,
+            Side::Down => Direction::Down,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
