@@ -292,7 +292,7 @@ impl Shell {
         let t_ = theme(cx);
         let id = m.id().to_owned();
         let lang = cx.global::<Style>().texts.lang;
-        let name = m.manifest().map_or(id.clone(), |manifest| manifest.name.get(lang).to_owned());
+        let name = m.now().map_or(id.clone(), |manifest| manifest.name.get(lang).to_owned());
         let (hide, settings) = (id.clone(), id.clone());
         let menu = icon_button(SharedString::from(format!("set {id}")), "settings", t(cx, "mods.settings"), cx)
             .tooltip(tip(t(cx, "mods.settings")))
@@ -340,17 +340,23 @@ impl Shell {
             let why = words.child(small(cx).font(mono_font(false, false, cx)).child(wrap(why)));
             note_below(t_.danger, &t_).child(icon("sign-waiting", 14., c(t_.danger))).child(why)
         });
-        let stopped = m.stopped.map(|why| {
-            let words = match why {
-                Why::Slow => "mods.stopped_slow",
-                Why::Memory => "mods.stopped_memory",
-                Why::Failed => "mods.stopped_failed",
-            };
+        let words = |why, is_newer| match (why, is_newer) {
+            (Why::Slow, false) => "mods.stopped_slow",
+            (Why::Memory, false) => "mods.stopped_memory",
+            (Why::Slow, true) => "mods.not_started_slow",
+            (Why::Memory, true) => "mods.not_started_memory",
+            (Why::Failed, _) => "mods.stopped_failed",
+        };
+        let stopped = m.stopped.map(|why| words(why, false)).or(m.not_started.map(|why| words(why, true)));
+        let stopped = stopped.map(|words| {
             let again = id.clone();
             let again = button(SharedString::from(format!("again {id}")), t(cx, "mods.start_again"), Kind::Plain, cx)
                 .h(u(26.))
                 .on_click(cx.listener(move |this, _, _, cx| this.restart_mod(&again, cx)));
-            let why = m.trouble().map(|why| small(cx).font(mono_font(false, false, cx)).child(wrap(why)));
+            let why = m
+                .trouble()
+                .filter(|_| m.stopped.is_some())
+                .map(|why| small(cx).font(mono_font(false, false, cx)).child(wrap(why)));
             let words = div().flex_1().min_w(u(130.)).child(wrap(t(cx, words))).children(why);
             note_below(t_.warning, &t_).child(words).child(again)
         });

@@ -88,7 +88,14 @@ fn until(
         }
         let trouble = || {
             shell.read_with(cx, |s, _| {
-                (s.mods.outcome.clone(), s.mods.all.iter().map(|m| (m.trouble(), m.view.clone())).collect::<Vec<_>>())
+                (
+                    s.mods.outcome.clone(),
+                    s.mods
+                        .all
+                        .iter()
+                        .map(|m| (m.manifest().map(|of| of.version.clone()), m.trouble(), m.view.clone()))
+                        .collect::<Vec<_>>(),
+                )
             })
         };
         assert!(begun.elapsed() < Duration::from_secs(10), "it never came: {what}: {:?}", trouble());
@@ -1512,6 +1519,134 @@ fn an_installed_design_is_the_new_one_even_if_its_files_look_the_same(cx: &mut T
     shell.update_in(cx, |s, window, cx| s.bring_in(Wish { source, is_design: Some(true), sure: true }, window, cx));
     cx.run_until_parked();
     assert_eq!(shell.read_with(cx, |s, cx| s.name_of_design("dusk", cx)), "Dusk 2");
+}
+
+/// The old one goes on, everything that is said of it is what it says itself, and its owner knows
+/// that the new one is not there.
+#[gpui::test]
+fn a_new_version_that_does_not_start_is_told(cx: &mut TestAppContext) {
+    let never = "while (true) {}";
+    let greedy = "const all = []; while (true) { all.push(new Array(10000).fill(1)); }";
+    let words = [("did not answer in time", never), ("used too much memory", greedy)];
+    for (n, (why, script)) in words.into_iter().enumerate() {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("not-started-{n}"));
+        let (mut fake, shell, cx) = at_work(&mut cx);
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        let version = |n: u8| {
+            json!({
+                "name": format!("Notes {n}"), "version": format!("{n}.0.0"), "panel": {"side": if n == 1 { "right" } else { "left" }},
+                "commands": [{"id": "do", "title": format!("Do {n}")}],
+                "settings": [{"id": if n == 1 { "large" } else { "wide" }, "title": format!("Large {n}"), "kind": "switch"}, {"id": if n == 1 { "from" } else { "name" }, "title": format!("Text {n}"), "kind": "text"}],
+            })
+        };
+        let view = |n: u8| {
+            format!(
+                "weavr.view(() => {{ const s = weavr.settings(); return ui.text(`number {n} ${{Object.keys(s).sort()}} ${{s.large}}`); }});"
+            )
+        };
+        let github = home.publish("weavr-dev/mod-notes", "notes", version(2), script);
+        home.a_mod("notes", version(1), &view(1));
+        let decided = json!({"mods": {"notes": {"on": true, "from": "weavr"}}});
+        std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+        open(&shell, &home.0, cx);
+        shell.update(cx, |s, _| s.mods.nearby = Some(github));
+        until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1 from,large false"));
+
+        install(&shell, "weavr-dev/mod-notes", 'a', cx);
+        assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+        let told = format!("The new version {why} and was stopped. The version before it still runs.");
+        until(&mut fake, &shell, cx, "that it did not start", |cx| seen(cx, &told));
+        assert!(seen(cx, "number 1 from,large false"));
+        assert_eq!(shell.read_with(cx, |s, _| s.mods.outcome.clone()).unwrap().0, "Notes 2 is installed.");
+        let now = |cx: &mut VisualTestContext| {
+            shell.read_with(cx, |s, cx| {
+                let commands: Vec<_> = s.mod_commands(cx).into_iter().map(|(label, ..)| label.to_string()).collect();
+                let panel = s.mods.panel("notes").unwrap().side;
+                (s.name_of_mod("notes", cx), panel, commands.contains(&"Do 1".into()), commands.contains(&"Do 2".into()))
+            })
+        };
+        assert_eq!(now(cx), ("Notes 1".to_owned(), Side::Right, true, false));
+
+        // Its place in the settings says the same, and what is set there reaches the one that runs.
+        shell.update_in(cx, |s, window, cx| {
+            s.open_mods_page(window, cx);
+            s.choose_mod(Some("notes"), cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            seen(cx, "The new version did not start") && seen(cx, "1.0.0 · by weavr-dev") && !seen(cx, "2.0.0 · by weavr-dev")
+        );
+        assert!(seen(cx, "Large 1") && !seen(cx, "Large 2"));
+        shell.update(cx, |s, cx| s.set_of_mod("notes", "large", true.into(), cx));
+        shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+        until(&mut fake, &shell, cx, "the setting", |cx| seen(cx, "number 1 from,large true"));
+
+        // Trying again ends nothing that runs.
+        assert!(click(cx, "Start again"));
+        assert!(!seen(cx, &told) && seen(cx, "number 1 from,large true"));
+        until(&mut fake, &shell, cx, "that it did not start again", |cx| seen(cx, &told));
+        std::fs::write(home.0.join("mods/notes/main.js"), view(2)).unwrap();
+        shell.update_in(cx, |s, window, cx| {
+            s.open_mods_page(window, cx);
+            s.choose_mod(Some("notes"), cx);
+        });
+        cx.run_until_parked();
+        assert!(click(cx, "Start again"));
+        until(&mut fake, &shell, cx, "the new one in the settings", |cx| seen(cx, "2.0.0 · by weavr-dev"));
+        assert!(there(cx, "field Text 2"));
+        shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+        until(&mut fake, &shell, cx, "the new one", |cx| seen(cx, "number 2 name,wide undefined"));
+        assert!(!seen(cx, &told));
+        assert_eq!(now(cx), ("Notes 2".to_owned(), Side::Left, false, true));
+    }
+}
+
+/// Its owner sees all that they agreed to as long as the folder says something else than what runs.
+#[gpui::test]
+fn what_an_older_one_may_do_is_what_was_agreed_to(cx: &mut TestAppContext) {
+    let home = Home::new("older-may");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let version = |may: Value| json!({"panel": {"side": "right"}, "permissions": may});
+    home.a_mod("notes", version(json!({"notify": true})), "weavr.view(() => ui.text('number 1'));");
+    let agreed = json!({"notify": true, "terminals": true, "send": true});
+    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true, "agreed": agreed}}}).to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1"));
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods_page(window, cx);
+        s.choose_mod(Some("notes"), cx);
+    });
+    cx.run_until_parked();
+    let all = ["Show you notices, always with its own name", "Give a line to an agent. You see every line first."];
+    assert_eq!(all.map(|words| seen(cx, words)), [true, false]);
+    home.a_mod("notes", version(json!({"terminals": true})), "while (true) {}");
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    until(&mut fake, &shell, cx, "that it did not start", |cx| seen(cx, "The new version did not start"));
+    assert_eq!(all.map(|words| seen(cx, words)), [true, true]);
+    assert!(seen(cx, "See the names of your workspaces and terminals and what the agents there are doing"));
+}
+
+/// What is wrong in its script is said as that, and the old one goes on as well.
+#[gpui::test]
+fn a_new_version_with_an_error_says_the_error(cx: &mut TestAppContext) {
+    let home = Home::new("new-error");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("notes", json!({"panel": {"side": "right"}}), "weavr.view(() => ui.text('number 1'));");
+    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true}}}).to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1"));
+    std::fs::write(home.0.join("mods/notes/main.js"), "throw new Error('not this way');").unwrap();
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    until(&mut fake, &shell, cx, "the error", |cx| seen(cx, "There is an error in this mod."));
+    for _ in 0..20 {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    assert!(seen(cx, "number 1") && cx.debug_bounds("button Start again").is_none());
 }
 
 /// U-1, U-5 (AC-8, AC-9).
