@@ -58,3 +58,16 @@ fn every_licence_can_be_combined_with_ours() {
         assert!(choices.iter().any(|l| !copyleft(l)), "{}: {licence}", package["name"]);
     }
 }
+
+/// Without this part of the toolkit the window on a Mac opens and holds no words.
+#[test]
+fn a_mac_can_draw_text() {
+    let out = Command::new(env!("CARGO"))
+        .args(["tree", "--offline", "--locked", "--target", "aarch64-apple-darwin", "--edges", "normal", "--prefix", "none"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo tree");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let fonts = String::from_utf8_lossy(&out.stdout).lines().any(|line| line.starts_with("zed-font-kit "));
+    assert!(fonts, "gpui_platform needs its feature font-kit");
+}

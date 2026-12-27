@@ -112,6 +112,20 @@ fn the_code_and_the_catalog_agree() {
         .collect();
     let missing: Vec<_> = asked.difference(&known).collect();
     assert!(missing.is_empty(), "not in the catalog: {missing:?}");
-    let unused: Vec<_> = known.difference(&asked).collect();
+    // Those of a Mac are found by the name of the usual one.
+    let shown = |key: &str| asked.contains(key.strip_suffix("_mac").unwrap_or(key));
+    let unused: Vec<_> = known.iter().filter(|key| !shown(key)).collect();
     assert!(unused.is_empty(), "never shown: {unused:?}");
+}
+
+/// `update-4`: a text that names Windows has another one for a Mac, under its name with `_mac`.
+#[test]
+fn on_a_mac_no_text_speaks_of_windows() {
+    for lang in [Lang::En, Lang::Tr] {
+        let (mac, windows) = (Texts::on(lang, true), Texts::on(lang, false));
+        let wrong: Vec<_> = mac.keys().filter(|k| mac.get(k).contains("Windows") || mac.get(k).contains("Ctrl+click")).collect();
+        assert!(wrong.is_empty(), "{lang:?}: {wrong:?}");
+        assert!(windows.get("about.version").contains("Windows"));
+        assert!(mac.with("about.version", &[("version", "1.0.0")]).contains("Mac"));
+    }
 }

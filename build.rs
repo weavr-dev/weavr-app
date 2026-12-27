@@ -1,7 +1,8 @@
 //! Notes which build this is, takes in the licences of its parts, and puts assets/weavr.ico
 //! and the version into the program. A Windows resource
 //! file is a plain list of records, so it is written here and handed to the linker: no resource
-//! compiler and no extra crate.
+//! compiler and no extra crate. A Mac's program takes in packaging/macos/Info.plist: it lies outside
+//! of Weavr.app (`update-4`), and without a name of its own macOS shows no notification of it.
 
 use std::error::Error;
 use std::path::Path;
@@ -34,6 +35,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     std::fs::write(Path::new(&std::env::var("OUT_DIR")?).join("notices.txt"), notices)?;
     // The target, not the machine this runs on.
+    if std::env::var("CARGO_CFG_TARGET_OS")? == "macos" {
+        let about = Path::new(&std::env::var("CARGO_MANIFEST_DIR")?).join("packaging/macos/Info.plist");
+        println!("cargo:rerun-if-changed={}", about.display());
+        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", about.display());
+    }
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows" || std::env::var("CARGO_CFG_TARGET_ENV")? != "msvc" {
         return Ok(());
     }

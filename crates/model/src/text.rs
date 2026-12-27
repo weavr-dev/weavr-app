@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::mac::MAC;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
@@ -19,17 +21,24 @@ impl Lang {
 
 pub struct Texts {
     pub lang: Lang,
+    mac: bool,
     texts: BTreeMap<String, String>,
 }
 
 impl Texts {
     pub fn new(lang: Lang) -> Texts {
+        Texts::on(lang, MAC)
+    }
+
+    /// As they are on a Mac or elsewhere: `<key>_mac` is there where a text names a key or a part
+    /// of the system that a Mac calls something else.
+    pub fn on(lang: Lang, mac: bool) -> Texts {
         let json = match lang {
             Lang::En => include_str!("../../../locales/en.json"),
             Lang::Tr => include_str!("../../../locales/tr.json"),
         };
         // A broken catalog fails the tests; people would see the names of the texts.
-        Texts { lang, texts: serde_json::from_str(json).unwrap_or_default() }
+        Texts { lang, mac, texts: serde_json::from_str(json).unwrap_or_default() }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
@@ -41,7 +50,8 @@ impl Texts {
     }
 
     pub fn get(&self, key: &str) -> String {
-        self.texts.get(key).map_or(key, String::as_str).to_owned()
+        let of_a_mac = self.mac.then(|| self.texts.get(&format!("{key}_mac"))).flatten();
+        of_a_mac.or_else(|| self.texts.get(key)).map_or(key, String::as_str).to_owned()
     }
 
     /// The text with its `{places}` filled in.
