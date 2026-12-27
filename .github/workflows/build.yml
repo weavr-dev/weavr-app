@@ -142,7 +142,7 @@ jobs:
         include:
           # By their exact names: another machine behind the same name must not turn a pull request red.
           # Two machines share the tests of the slow systems (packaging/part.py). The first also has the
-          # lints and the documentation, the second the program and the installer.
+          # lints and the documentation.
           - { name: windows 1 of 2, system: windows, machine: windows-2025, part: 1 }
           - { name: windows 2 of 2, system: windows, machine: windows-2025, part: 2 }
           - { name: macos 1 of 2, system: macos, machine: macos-15-intel, part: 1 }
@@ -190,7 +190,7 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           which=
-          if [ -n "$PART" ]; then which=$("$PYTHON" packaging/part.py "$PART" of 2 | tr -d '\r'); fi
+          if [ -n "$PART" ]; then which=$("$PYTHON" packaging/part.py "$PART" of 2 ${{ matrix.system }} | tr -d '\r'); fi
           echo "${which:-all of them}"
           cargo test --workspace --locked --no-fail-fast $which 2>&1 | tee tests.log
 
@@ -210,10 +210,10 @@ jobs:
             grep -E '^test .* \.\.\. (FAILED|ignored)|^SKIPPED:' tests.log | sed 's/^/- /' || true
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # As a person builds it, without what only the tests need. On Windows the release below is that.
+      # As a person builds it, without what only the tests need. For Windows and the Mac that is below.
       # The commit is the one GitHub made of main and the pull request together.
       - name: The program starts and names its build
-        if: matrix.system == 'linux' || (matrix.system == 'macos' && matrix.part == 2)
+        if: matrix.system == 'linux'
         run: |
           cargo build --locked
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -221,13 +221,45 @@ jobs:
           echo "$said"
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
+  # The program and the installer for a Mac, beside the tests: they need nothing of each other.
+  mac:
+    name: program for a mac
+    needs: what
+    if: needs.what.outputs.program == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust, in the version of rust-toolchain.toml
+        timeout-minutes: 5
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: program-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Download the packages
+        timeout-minutes: 5
+        run: cargo fetch --locked
+
       # The one for Macs, with small stand-ins. mac.yml tries it again with what is released.
-      - name: Installer for a Mac
-        if: matrix.system == 'macos' && matrix.part == 2
+      - name: Installer
         timeout-minutes: 5
         run: |
           curl -fsSL --retry 5 https://raw.githubusercontent.com/weavr-dev/weavr/main/install/install.sh -o install.sh
           sh packaging/macos/test-app.sh install.sh
+
+      - name: The program starts and names its build
+        run: |
+          cargo build --locked
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          said=$(target/debug/weavr-app --version | tr -d '\r')
+          echo "$said"
+          [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
   # The installer and the release for Windows, beside the tests: they need nothing of each other. The zip
   # is there before the tests are done, but nobody takes it from a run that is not green (release.yml).
@@ -333,7 +365,7 @@ jobs:
   # change of documents may leave the systems out.
   checks:
     if: always()
-    needs: [what, quick, dependencies, test, package]
+    needs: [what, quick, dependencies, test, mac, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -348,4 +380,4 @@ jobs:
           jq -e '
             (.what.outputs.program == "false") as $documents
             | all(to_entries[]; .value.result == "success"
-                or ((.key == "test" or .key == "package") and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null
+                or ((.key == "test" or .key == "mac" or .key == "package") and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null

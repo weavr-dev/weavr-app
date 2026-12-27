@@ -33,6 +33,12 @@ class Part(unittest.TestCase):
         both = part.arguments(self.shop, 1, 2) + part.arguments(self.shop, 2, 2)
         self.assertEqual(both.count("gallery"), 1)
 
+    def test_what_is_long_on_one_system_only_counts_there(self):
+        shop = {"packages": [package("shop", "fit", "keyboard", "moving", "cart")]}
+        self.assertEqual(part.names(shop, 1, 2, "windows"), ["fit"])
+        self.assertEqual(sorted(part.names(shop, 1, 2, "macos") + part.names(shop, 2, 2, "macos")), ["cart", "fit", "keyboard", "moving"])
+        self.assertNotIn("moving", next(p for p in (part.names(shop, n, 2, "macos") for n in (1, 2)) if "keyboard" in p))
+
     def test_a_kind_of_target_that_no_part_would_run_is_an_error(self):
         for kind in ("example", "bench"):
             odd = {"packages": [{"name": "shop", "targets": [{"name": "demo", "kind": [kind]}]}]}
@@ -47,9 +53,12 @@ class Part(unittest.TestCase):
     def test_here_no_part_is_empty_and_the_slow_ones_exist(self):
         said = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], check=True, capture_output=True)
         here = json.loads(said.stdout)
-        one, two = part.names(here, 1, 2), part.names(here, 2, 2)
-        self.assertTrue(len(one) > 10 and len(two) > 10, (one, two))
-        self.assertEqual(set(part.SECONDS) - set(one + two), set(), "part.SECONDS names a test that is gone")
+        for system in ("windows", "macos"):
+            one, two = part.names(here, 1, 2, system), part.names(here, 2, 2, system)
+            self.assertTrue(len(one) > 10 and len(two) > 10, (one, two))
+            self.assertEqual(len(one + two), len(set(one + two)), "a test is in both parts")
+            named = set(part.SECONDS) | set(part.ON.get(system, {}))
+            self.assertEqual(named - set(one + two), set(), "part.py names a test that is gone")
 
 
 if __name__ == "__main__":
