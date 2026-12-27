@@ -52,6 +52,8 @@ struct One {
     manifest: Manifest,
     /// The world as it was told of it last.
     told: Value,
+    /// When its owner pressed something in it last.
+    pressed: Option<Instant>,
 }
 
 struct Typed {
@@ -73,7 +75,6 @@ pub struct Mod {
     pub not_started: Option<Why>,
     fields: HashMap<String, Typed>,
     data: Map<String, Value>,
-    pressed: Option<Instant>,
     noticed: Option<Instant>,
     pub said: VecDeque<String>,
     outside: usize,
@@ -91,7 +92,6 @@ impl Mod {
             not_started: None,
             fields: HashMap::new(),
             data: Map::new(),
-            pressed: None,
             noticed: None,
             said: VecDeque::new(),
             outside: 0,
@@ -140,8 +140,13 @@ impl Mod {
         self.each().find(|one| one.run == run)
     }
 
-    fn tell(&self, what: &Say) {
-        self.each().for_each(|one| one.engine.say(what.clone()));
+    /// What its owner does in it is for the one that runs, and for one that loads only while there is
+    /// no other. Only that one may do what needs a press.
+    fn press(&mut self, what: Say) {
+        if let Some(one) = self.running.as_mut().or(self.coming.as_mut()) {
+            one.pressed = Some(Instant::now());
+            one.engine.say(what);
+        }
     }
 
     fn end(&mut self) {
@@ -465,7 +470,7 @@ impl Shell {
         let of = id.to_owned();
         let told = move |told| drop(tell.send((of.clone(), run, told)));
         match start(id, script, begin, Limits::default(), told) {
-            Ok(engine) => m.coming = Some(One { run, engine, manifest, told: world }),
+            Ok(engine) => m.coming = Some(One { run, engine, manifest, told: world, pressed: None }),
             Err(e) => m.fault = Some((run, Fault { text: e.to_string(), file: None, line: None })),
         }
     }
@@ -788,8 +793,7 @@ impl Shell {
     /// Something in the panel of a mod was pressed.
     pub fn press_mod(&mut self, id: &str, what: u32, value: Value, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Press { what, value });
+            m.press(Say::Press { what, value });
         }
         cx.notify();
     }
@@ -797,8 +801,7 @@ impl Shell {
     /// A command of a mod, from the command list.
     pub fn command_mod(&mut self, id: &str, command: &str, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Command(command.to_owned()));
+            m.press(Say::Command(command.to_owned()));
         }
         cx.notify();
     }
@@ -910,8 +913,8 @@ impl Shell {
 
     #[allow(clippy::too_many_arguments)]
     fn on_call(&mut self, id: &str, run: u64, call: u32, name: &str, about: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.mods.get(id) else { return };
-        let pressed = m.pressed.is_some_and(|at| at.elapsed() < PRESSED);
+        let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) else { return };
+        let pressed = one.pressed.is_some_and(|at| at.elapsed() < PRESSED);
         let may = self.mods.may_run(id, run);
         let asked = match calls::read(name, about, &may, pressed) {
             Ok(asked) => asked,

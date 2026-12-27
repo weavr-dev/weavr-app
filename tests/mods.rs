@@ -1696,6 +1696,70 @@ weavr.view(() => ui.column(ui.text(`large ${weavr.settings().large}`), ui.text(s
     until(&mut fake, &shell, cx, "the answers again", |cx| seen(cx, &nothing));
 }
 
+/// A version that takes a while to load, and says whatever it does.
+fn slow_one(n: u8) -> String {
+    let script = r#"console.log("vN begins");
+const until = Date.now() + 1000;
+while (Date.now() < until) {}
+const copies = (what) => weavr.copy(what).then(() => console.log(`vN copied ${what}`), (e) => console.log(`vN: ${e.message}`));
+copies("at its start");
+weavr.on("command", () => { console.log("vN command"); copies("by a command"); });
+weavr.view(() => ui.button("Do it", () => console.log("vN press")));"#;
+    script.replace("vN", &format!("v{n}"))
+}
+
+fn has_said(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |s, _| s.mods.get("notes").unwrap().said.iter().cloned().collect())
+}
+
+fn slow_ones(home: &Home, n: u8) {
+    let more = json!({"panel": {"side": "right"}, "commands": [{"id": "do", "title": "Do it"}]});
+    home.a_mod("notes", more, &slow_one(n));
+    let decided = json!({"mods": {"notes": {"on": true}}});
+    std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+}
+
+const NO_PRESS: &str = "this works only right after the person pressed something in the mod";
+
+/// One press is one deed, though a newer version is loading. That one may do nothing that needs a
+/// press, for nobody pressed in it.
+#[gpui::test]
+fn a_press_is_for_the_version_that_runs(cx: &mut TestAppContext) {
+    let home = Home::new("one-press");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    slow_ones(&home, 1);
+    open(&shell, &home.0, cx);
+    let refused = |n: u8| format!("v{n}: {NO_PRESS}");
+    until(&mut fake, &shell, cx, "the old one", |cx| has_said(&shell, cx) == ["v1 begins".to_owned(), refused(1)]);
+    assert!(there(cx, "button Do it"));
+
+    slow_ones(&home, 2);
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    until(&mut fake, &shell, cx, "the newer one that loads", |cx| has_said(&shell, cx).len() == 3);
+    assert!(click(cx, "Do it"));
+    shell.update(cx, |s, cx| s.command_mod("notes", "do", cx));
+    until(&mut fake, &shell, cx, "the newer one", |cx| has_said(&shell, cx).contains(&refused(2)));
+    // What it does now comes after all that it heard before.
+    shell.update(cx, |s, cx| s.command_mod("notes", "do", cx));
+    until(&mut fake, &shell, cx, "its command", |cx| has_said(&shell, cx).contains(&"v2 copied by a command".to_owned()));
+    let all =
+        ["v2 begins", "v1 press", "v1 command", "v1 copied by a command", &refused(2), "v2 command", "v2 copied by a command"];
+    assert_eq!(has_said(&shell, cx)[2..], all);
+}
+
+/// While there is no other one, a command waits until it has loaded, and is its press.
+#[gpui::test]
+fn a_command_waits_for_the_first_version(cx: &mut TestAppContext) {
+    let home = Home::new("first-command");
+    let (mut fake, shell, cx) = at_work(cx);
+    slow_ones(&home, 1);
+    open(&shell, &home.0, cx);
+    until(&mut fake, &shell, cx, "that it loads", |cx| has_said(&shell, cx) == ["v1 begins"]);
+    shell.update(cx, |s, cx| s.command_mod("notes", "do", cx));
+    until(&mut fake, &shell, cx, "its command", |cx| has_said(&shell, cx).contains(&"v1 copied by a command".to_owned()));
+}
+
 /// Its owner reads in the settings what the one that runs may do, and not what it could be let do.
 #[gpui::test]
 fn what_an_older_one_may_do_is_what_it_asks_for_itself(cx: &mut TestAppContext) {
