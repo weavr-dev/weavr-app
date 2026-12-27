@@ -465,6 +465,24 @@ fn ac_11_a_move_and_then_a_closing_twice(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
 }
 
+/// Another window still shows what was closed here after a move, so all stands as moved. The
+/// closing came last: it is taken back first, and its program does not end.
+#[gpui::test]
+fn ac_11_the_closing_is_first_also_when_the_panes_came_back(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = four(cx);
+    let before = fake.layout(API).clone();
+    moves(&shell, &mut fake, cx, RIGHT);
+    let moved = fake.layout(API).clone();
+    run(&shell, &mut fake, cx, Command::ClosePane);
+    stored_elsewhere(&shell, &mut fake, cx, moved.clone());
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert!(panes::stand_alike(&moved, fake.layout(API)));
+    later(&mut fake, cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::Terminate { .. })), 0);
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert!(panes::stand_alike(&before, fake.layout(API)));
+}
+
 /// The other way round.
 #[gpui::test]
 fn ac_11_a_closing_and_then_a_move(cx: &mut TestAppContext) {
