@@ -306,6 +306,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("not_linked", "refused.not_linked"),
     ("cannot_answer", "questions.cannot_answer"),
     ("server:unreachable", "refused.relay_unreachable"),
+    ("server:unanswered", "refused.relay_unanswered"),
     ("server:unauthenticated", "refused.relay_unauthorized"),
     ("server:device_only", "refused.relay_unauthorized"),
     ("server:unsupported", "refused.server_old"),
@@ -2000,7 +2001,8 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
     }
     match REFUSALS.iter().find(|(known, _)| code.starts_with(known)) {
         Some((_, key)) => t(cx, key),
-        None if code.starts_with("server:") => tf(cx, "refused.relay", &[("code", &code["server:".len()..])]),
+        // Its word is the server's, not ours: it is not shown.
+        None if code.starts_with("server:") => t(cx, "refused.relay"),
         None => tf(cx, "refused.other", &[("code", code)]),
     }
 }
