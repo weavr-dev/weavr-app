@@ -54,8 +54,8 @@ function tell(event) {
   if (!agent || !event.write) return;
   const name = event.repository.split("/")[1].toLowerCase();
   const there = weavr.terminals().find((t) => t.agent && t.workspace?.toLowerCase() === name);
-  // Only what happened. What a stranger wrote never becomes a line for an agent.
-  if (there) weavr.send(there, sentence(event, "en")).catch(() => {});
+  // Only what happened, as in the mod's own repository: no word in the line is chosen by somebody else.
+  if (there) weavr.send(there, sentence({ ...event, by: null }, "en")).catch(() => {});
 }
 
 const CHECKS = { SUCCESS: ["passed", "working"], FAILURE: ["failed", "danger"], ERROR: ["failed", "danger"], PENDING: ["running", "warning"], EXPECTED: ["running", "warning"] };
