@@ -154,7 +154,8 @@ fn share(grant: &str, n: Option<u8>, who: &str, project: &str) -> weavr_client::
 #[gpui::test]
 fn ac_10_the_menu_of_a_shared_terminal_ends_the_sharing(cx: &mut TestAppContext) {
     let (header, tab) = (format!("header {}", id(1)), "tab 0".to_owned());
-    for (place, words) in [(header, "End sharing"), (tab, "End sharing: api")] {
+    let list = format!("row {}", id(1));
+    for (place, words) in [(header, "End sharing"), (list, "End sharing"), (tab, "End sharing: api")] {
         let mut cx = cx.clone();
         let (mut fake, shell, cx) = shared(&mut cx);
         menu_of(cx, &place);
