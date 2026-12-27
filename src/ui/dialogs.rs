@@ -277,7 +277,7 @@ impl Shell {
     fn words_of(&self, item: &MenuItem, cx: &gpui::App) -> MenuWords {
         if let MenuItem::ForTab(Command::PinTab, spot) = item {
             let pinned = self.tab_at(spot).is_some_and(|tab| self.open.as_ref().is_some_and(|o| o.layout.tabs[tab].pinned));
-            return t(cx, if pinned { "menu.unpin_tab" } else { "cmd.pin_tab" }).into();
+            return t(cx, if pinned { "cmd.unpin_tab" } else { "cmd.pin_tab" }).into();
         }
         let (command, about) = match item {
             MenuItem::Run(command) | MenuItem::ForTab(command, _) => (*command, None),

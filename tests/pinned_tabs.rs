@@ -15,6 +15,8 @@ use weavr_app::ui::palette::Act;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::panes;
+use weavr_app_model::settings::Settings;
+use weavr_app_model::text::Lang;
 use weavr_app_model::tree::Row;
 use weavr_client::{Request, SessionView};
 use weavr_types::{Continues, HELPER_STAYS, Layout, SessionId, SessionState};
@@ -725,4 +727,20 @@ fn the_menu_of_a_pinned_tab_that_is_shared_has_both_rows(cx: &mut TestAppContext
     let share = seen(cx, "cut Share…").expect("no row to share").top();
     let ends = seen(cx, "cut End sharing").expect("no row that ends it").top();
     assert!(ends > share && ends < seen(cx, "cut Unpin the tab").unwrap().top());
+}
+
+/// A terminal can stand at the top of the list and in a pinned tab: the two rows that take a pin
+/// away do not read the same.
+#[gpui::test]
+fn the_two_pins_have_different_words(cx: &mut TestAppContext) {
+    for (lang, of_the_list, of_the_tab) in
+        [(Lang::En, "Unpin", "Unpin the tab"), (Lang::Tr, "Sabitlemeyi kaldır", "Sekmenin sabitlemesini kaldır")]
+    {
+        let settings = Settings { language: Some(lang), pinned: vec![id(1)], ..Settings::default() };
+        let (_, _, cx) = at_work_with(settings, cx, |fake| row(&["server", "tests"], 1, fake));
+        right_click(&format!("header {}", id(1)), cx);
+        for words in [of_the_list, of_the_tab] {
+            assert!(seen(cx, &format!("cut {words}")).is_some(), "no {words}");
+        }
+    }
 }
