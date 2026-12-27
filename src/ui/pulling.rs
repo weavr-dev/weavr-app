@@ -209,6 +209,7 @@ impl Shell {
         for (part, size) in sizes {
             match part {
                 Peeked::Column => (self.settings.column_width, list) = (size, true),
+                Peeked::Messages => (self.settings.talk_width, list) = (size, true),
                 Peeked::Panel(id) => (self.mods.decided.mods.entry(id).or_default().size, panels) = (size, true),
             }
         }

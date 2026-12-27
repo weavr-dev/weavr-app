@@ -55,6 +55,7 @@ pub mod strip;
 pub mod style;
 pub mod tabs;
 pub mod talk;
+pub mod talk_side;
 pub mod talk_view;
 pub mod teaching;
 pub mod team_shares;

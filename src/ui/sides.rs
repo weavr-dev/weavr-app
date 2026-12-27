@@ -62,25 +62,32 @@ impl Sides {
     pub fn letters_in<'a>(&'a self, signs: &'a Signs) -> impl Iterator<Item = &'a str> {
         signs.parts.iter().filter_map(|at| match &self.parts[*at].0 {
             Peeked::Panel(id) => Some(id.as_str()),
-            Peeked::Column => None,
+            Peeked::Column | Peeked::Messages => None,
         })
     }
 
     /// The two parts of a strip: that of the list, or what is left free beside the title bar, and
-    /// the letters of panels.
+    /// the letters of panels. The sign of the messages stands between them.
     pub fn split(&self, signs: &Signs) -> (Room, Room) {
         let strip = signs.room;
-        let letters = match self.letters_in(signs).count() {
-            0 => 0.,
-            // With the line above them.
-            n => n as f32 * LETTERS + 1.,
-        };
+        // With the line above them.
+        let high = |count: usize| if count == 0 { 0. } else { count as f32 * LETTERS + 1. };
+        let sign = high(usize::from(self.strip_of(&Peeked::Messages) == Some(signs)));
+        let letters = high(self.letters_in(signs).count()) + sign;
         let above = match signs.side {
             Side::Bottom => 0.,
             _ if self.strip_of(&Peeked::Column) == Some(signs) => strip.height - letters.min(strip.height / 2.),
             _ => self.rooms.main.y - strip.y,
         };
-        (Room { height: above, ..strip }, Room { y: strip.y + above, height: strip.height - above, ..strip })
+        let below = (above + sign).min(strip.height);
+        (Room { height: above, ..strip }, Room { y: strip.y + below, height: strip.height - below, ..strip })
+    }
+
+    /// Where the sign of the messages is, while they are small.
+    pub fn sign_of_messages(&self) -> Option<Room> {
+        let (above, letters) = self.split(self.strip_of(&Peeked::Messages)?);
+        let y = above.y + above.height;
+        Some(Room { y, height: letters.y - y, ..above })
     }
 }
 
@@ -127,7 +134,8 @@ impl Shell {
             Some((Peeked::Panel(id), Part { what: What::Other, side, small, size, least }))
         };
         let panels = self.mods.shown().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).filter_map(panel);
-        let mut parts: Vec<_> = std::iter::once((Peeked::Column, list)).chain(panels).collect();
+        let messages = self.talk_part().map(|part| (Peeked::Messages, part));
+        let mut parts: Vec<_> = std::iter::once((Peeked::Column, list)).chain(messages).chain(panels).collect();
         parts.iter_mut().for_each(|(one, part)| change(one, part));
         let all: Vec<Part> = parts.iter().map(|(_, part)| *part).collect();
         // How wide everything is does not depend on the line over the terminals, whose height does
@@ -146,6 +154,7 @@ impl Shell {
     pub fn within(&self, part: &Peeked, size: f32) -> u16 {
         match part {
             Peeked::Column => size.round().clamp(LEAST_COLUMN, MOST_COLUMN) as u16,
+            Peeked::Messages => Self::talk_within(size),
             Peeked::Panel(id) => {
                 let side = self.mods.panel(id).map_or(mods::Side::Right, |panel| panel.side);
                 side.within(size.round().max(0.) as u32)

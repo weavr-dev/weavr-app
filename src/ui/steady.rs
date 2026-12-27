@@ -89,9 +89,9 @@ impl Shell {
             now.insert("line", line);
         }
         // Which message a button is about, where its line would go, and what stands above it.
-        let panel = match &self.overlay {
-            Some(Overlay::Team(panel)) => format!("{:?} {:?} {}", panel.room, panel.chosen, panel.all_terminals),
-            _ => String::new(),
+        let panel = match self.open_panel() {
+            Some(panel) => format!("{:?} {:?} {}", panel.room, panel.chosen, panel.all_terminals),
+            None => String::new(),
         };
         let called = self.called_card().map(|(m, command)| (m.id.clone(), self.target_of(command)));
         let last = self.talks.messages.last().map(|m| &m.id);

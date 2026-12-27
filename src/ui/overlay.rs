@@ -77,7 +77,7 @@ impl MenuItem {
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
             MenuItem::MoveProject(..) => return 4,
             MenuItem::ForgetProject(_) => return 5,
-            MenuItem::OfPart(_, Deed::Put(_)) => return 0,
+            MenuItem::OfPart(_, Deed::Put(_) | Deed::PutOver) => return 0,
             MenuItem::OfPart(..) => return 5,
         };
         match command {
@@ -175,8 +175,9 @@ pub enum Overlay {
         name: String,
     },
     Questions(QuestionsPanel),
-    /// The people of the team and what they write.
-    Team(super::talk::TeamPanel),
+    /// The people of the team and what they write: that this lies over the terminals. What is open in
+    /// it is in `Talks`.
+    Team,
     Share(Form),
     /// The code of a terminal that was just shared live.
     LiveCode,
@@ -245,6 +246,10 @@ impl Shell {
             self.open_settings_page(Page::Updates, window, cx);
         } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_) | Overlay::Replace(_))) {
             self.open_mods_page(window, cx);
+        } else if self.lies_below_menu(window) {
+            // Their menu is left, they are not.
+            self.show_messages(window, cx);
+            self.go_to_field(window, cx);
         } else {
             self.close_overlay(window, cx);
         }
@@ -640,6 +645,8 @@ impl Shell {
         } else if self.tree_focus.is_focused(window) {
             // With Alt a row is moved.
             (plain || m.alt && !m.control && !m.platform) && self.tree_key(ev, window, cx)
+        } else if self.in_messages(window, cx) {
+            plain && self.messages_key(ev, window, cx)
         } else if !terminal_has_it {
             plain && !self.goes_nowhere(window, cx) && self.empty_key(ev, window, cx)
         } else {
@@ -668,7 +675,8 @@ impl Shell {
         }
         let Some(command) = command else { return };
         // While something is typed into a field these belong to it.
-        if (self.overlay.is_some() || self.in_a_mod_field(window, cx)) && matches!(command, Command::Copy | Command::Paste) {
+        let in_field = self.overlay.is_some() || self.in_a_mod_field(window, cx) || self.in_messages(window, cx);
+        if in_field && matches!(command, Command::Copy | Command::Paste) {
             return;
         }
         cx.stop_propagation();
@@ -731,12 +739,11 @@ impl Shell {
             }
             return true;
         }
-        if matches!(self.overlay, Some(Overlay::Team(_))) && self.writing_key(ev, window, cx) {
-            return true;
+        if matches!(self.overlay, Some(Overlay::Team)) {
+            return self.messages_key(ev, window, cx);
         }
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
-            let messages = self.open_room().map(|_| &self.talks.scroll);
-            page(messages.unwrap_or(&cx.global::<Stops>().scroll), key == "pagedown");
+            page(&cx.global::<Stops>().scroll, key == "pagedown");
             cx.notify();
             return true;
         }
@@ -756,7 +763,6 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
-            Some(Overlay::Team(_)) => self.team_key(ev, window, cx),
             Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
@@ -887,6 +893,7 @@ impl Shell {
             }
             // The code is nowhere else.
             Some(Overlay::LiveCode) => window.focus(&self.panel.clone(), cx),
+            Some(Overlay::Menu { .. }) => self.leave_overlay(window, cx),
             _ => self.close_overlay(window, cx),
         }
     }
