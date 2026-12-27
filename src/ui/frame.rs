@@ -19,6 +19,7 @@ use weavr_types::{Continues, PaneId, Rect, SplitDir};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::keyboard::Offer;
 use super::keys::opens_links;
 use super::mac;
 use super::overlay::Overlay;
@@ -835,7 +836,7 @@ impl Shell {
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let (id, about, offer) = (m.serial(), m.about.clone(), m.offer.clone());
+        let (id, about, mut offer) = (m.serial(), m.about.clone(), m.offer.clone());
         let picture = match (&about, m.failure) {
             (_, true) => Some(icon("sign-waiting", 14., c(t_.danger))),
             (Some(about), _) => self.terminal(about).map(|x| sign(x.mark, 14., cx)),
@@ -847,6 +848,15 @@ impl Shell {
                 this.dismiss(id, cx);
             },
         ));
+        // Said for itself: a click beside it takes nothing back.
+        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_))).map(|offer| {
+            button(("undo", id as usize), t(cx, "button.undo"), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.dismiss(id, cx);
+                    this.take_offer(offer.clone(), window, cx);
+                },
+            ))
+        });
         telling(div().id(("message", id as usize)), m.text.clone())
             .occlude()
             .max_w(u(MESSAGE.min(Self::width(window) - 24.)))
@@ -863,6 +873,7 @@ impl Shell {
             .rounded(u(8.))
             .children(picture)
             .child(wrap(m.text.clone()))
+            .children(undo)
             .child(away)
             .child(self.note_cover())
             .when_some(offer, |d, offer| {

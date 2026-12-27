@@ -16,7 +16,8 @@ use weavr_app::door::Shut;
 use weavr_app::link::End;
 use weavr_app::mods::bring::{InTheWay, Wish};
 use weavr_app::shares::Shares;
-use weavr_app::ui::closing::{Leaving, Part};
+use weavr_app::ui::closing::{Leaving, Part, TAKE_BACK};
+use weavr_app::ui::keyboard::Offer;
 use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::pasting::Lines;
@@ -605,6 +606,15 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         room.look(&format!("menu of a terminal, row {row}"), cx);
         press(cx, "down");
     }
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    shell.update(cx, |s, cx| {
+        let at = Texts::new(room.lang).with("move.right_of", &[("name", "importer-for-the-old-orders")]);
+        let text = Texts::new(room.lang).with("told.moved", &[("name", "importer-for-the-old-orders"), ("where", &at)]);
+        s.say_and_offer(text.into(), Offer::TakeBack(99), TAKE_BACK, cx);
+    });
+    room.look("what was moved", cx);
+    assert!(cx.debug_bounds(format!("button {}", Texts::new(room.lang).get("button.undo")).leak()).is_some());
+    shell.update(cx, |s, _| s.messages.clear());
     shell.update_in(cx, |s, window, cx| {
         let of_a_tab = [
             Command::RenameTab,

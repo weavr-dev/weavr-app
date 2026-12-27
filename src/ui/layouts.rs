@@ -104,6 +104,7 @@ impl Shell {
 
     /// Stores the open project's tabs and panes as they are on the screen.
     pub fn save_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mind_move();
         if let Some(open) = &self.open {
             let (path, layout) = (open.path.clone(), open.layout.clone());
             match self.stored.get_mut(&open.key) {
@@ -214,6 +215,7 @@ impl Shell {
             held.terminal = Some(new);
         }
         self.closings.forget_places();
+        self.mind_move();
         self.alone = None;
         let there = self.keep_pane(&held);
         self.arrange(window, cx);

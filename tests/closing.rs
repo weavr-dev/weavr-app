@@ -80,7 +80,7 @@ fn what_is_idle_ends_with_its_tab(cx: &mut TestAppContext) {
     run(&shell, &mut fake, cx, Command::CloseTab);
     assert_eq!(tabs(fake.layout(API)), [[id(4)]]);
     assert_eq!(listed(&shell, cx), ["logs", "cart"], "nothing of it is left in the list");
-    assert_eq!(told(&shell, cx), ["api, tests was closed. Click to undo."]);
+    assert_eq!(told(&shell, cx), ["api, tests was closed."]);
     assert!(ended(&fake).is_empty() && !asks(&shell, cx), "until it cannot be taken back");
     fake.show(cx);
     assert_eq!(listed(&shell, cx), ["logs", "cart"], "a look at the service does not bring it back");
@@ -96,8 +96,7 @@ fn what_was_closed_comes_back_as_it_was(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_once(cx);
     let before = fake.layout(API).tabs.clone();
     run(&shell, &mut fake, cx, Command::CloseTab);
-    let at = cx.debug_bounds("words api, tests was closed. Click to undo.").unwrap().center();
-    cx.simulate_click(at, Modifiers::default());
+    assert!(click(cx, "Undo"));
     fake.run(cx);
     assert_eq!((fake.layout(API).tabs.clone(), fake.layout(API).active_tab), (before.clone(), 0));
     cx.simulate_input("x");

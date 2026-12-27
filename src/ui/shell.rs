@@ -156,6 +156,8 @@ pub struct Shell {
     agent_names: HashMap<String, String>,
     pub round: Round,
     pub alone: Option<PaneId>,
+    /// The room of all panes and the text size of the system when they were drawn last.
+    pub drawn_in: Cell<(Rect, f32)>,
     pub overlay: Option<Overlay>,
     pub messages: Vec<Message>,
     next_message: u64,
@@ -443,6 +445,7 @@ impl Shell {
             agent_names: HashMap::new(),
             round: Round::default(),
             alone: None,
+            drawn_in: Cell::new((Rect { x: 0, y: 0, width: 0, height: 0 }, 1.)),
             overlay: None,
             messages: Vec::new(),
             next_message: 0,
@@ -1135,6 +1138,7 @@ impl Shell {
             self.end_what_was_closed(window, cx);
         }
         self.open = Some(Open { path, key, layout });
+        self.mind_move();
         let there = goes || self.keep_pane(&held);
         if let Some(id) = going_to.filter(|_| goes) {
             // What ended may have lost its tab in the terminal interface; it gets no new one.
@@ -1684,6 +1688,7 @@ impl Shell {
     /// The panes on the screen and where they are.
     pub fn places(&self, window: &Window) -> Vec<(PaneId, Rect)> {
         let area = self.panes_area(window);
+        self.drawn_in.set((area, Self::scale(window)));
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else { return Vec::new() };
         match self.alone {
             Some(pane) => vec![(pane, area)],
@@ -1711,6 +1716,9 @@ impl Shell {
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
+                (Command::OwnTab | Command::MovePane(_), Some(open)) => {
+                    open.layout.active().is_some_and(|tab| self.can_move(command, tab.focus))
+                }
                 (Command::MoveProject(side), Some(open)) => self.beside_project(&open.key, side).is_some(),
                 _ => true,
             },
@@ -1758,6 +1766,11 @@ impl Shell {
             Command::NewShellTab => self.start(shell_choice(), Place::Tab, window, cx),
             // In a pane without a terminal.
             Command::ClosePane => self.close_pane(window, cx),
+            Command::OwnTab | Command::MovePane(_) => {
+                if let Some(pane) = self.spot_of_focus().and_then(|spot| spot.pane()) {
+                    self.move_pane(command, pane, window, cx);
+                }
+            }
             Command::Find => {
                 self.say(t(cx, "find.no_terminal"), None, false, cx);
                 self.focus_terminal(window, cx);
@@ -1820,7 +1833,10 @@ impl Shell {
 
     /// Does something to one terminal: that one, whatever has the keyboard or is in front by now.
     pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy | Command::Pin);
+        let needs_it_running = !matches!(
+            command,
+            Command::ClosePane | Command::Find | Command::Copy | Command::Pin | Command::OwnTab | Command::MovePane(_)
+        );
         if needs_it_running && self.terminal(id).is_none() {
             self.say(t(cx, "told.gone"), None, true, cx);
             return self.focus_terminal(window, cx);
@@ -1832,6 +1848,11 @@ impl Shell {
             Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::OwnTab | Command::MovePane(_) => {
+                if let Some(pane) = self.spot_of(id).and_then(|spot| spot.pane()) {
+                    self.move_pane(command, pane, window, cx);
+                }
+            }
             Command::ToBackground => {
                 if let Some(spot) = self.spot_of(id) {
                     self.close_now(&spot, Part::Pane, window, cx);

@@ -1,5 +1,5 @@
 //! Reading a project's saved layout, which the terminal interface uses too. Areas are in pixels.
-use weavr_types::{Alias, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab, pane_rects, split_border_at};
+use weavr_types::{Alias, Layout, PaneId, PaneNode, Rect, SplitDir, SplitHandle, Tab, pane_rects, split_border_at};
 
 fn leaves<'a>(node: &'a PaneNode, out: &mut Vec<(PaneId, Option<&'a str>)>) {
     match node {
@@ -96,6 +96,12 @@ pub fn divided(tab: &Tab) -> PaneNode {
         }
     }
     walk(&tab.root)
+}
+
+/// Whether the tabs and their panes stand in the same places in the same sizes, whatever runs in
+/// them and whichever is in front.
+pub fn stand_alike(a: &Layout, b: &Layout) -> bool {
+    a.tabs.iter().map(divided).eq(b.tabs.iter().map(divided))
 }
 
 /// The split of the line at this place in `borders`. Where another line meets it, the layout names

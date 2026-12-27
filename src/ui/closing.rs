@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::{Context, SharedString, Window};
 use weavr_app_model::keymap::Command;
+use weavr_app_model::moved::Moved;
 use weavr_app_model::panes;
 use weavr_client::{GoingOnView, Request, Response, SessionView};
 use weavr_types::{Layout, PaneId, Stage, Tab};
@@ -57,10 +58,18 @@ struct Closed {
     place: Option<(usize, Tab)>,
 }
 
+/// The last move, numbered like what was closed: whichever came last is taken back first.
+struct LastMove {
+    number: u64,
+    project: String,
+    moved: Moved,
+}
+
 #[derive(Default)]
 pub struct Closings {
     last: u64,
     closed: Vec<Closed>,
+    moved: Option<LastMove>,
     /// Asked to end. The service may still list them for a moment.
     ended: HashSet<String>,
 }
@@ -417,12 +426,43 @@ impl Shell {
         }
     }
 
-    pub fn can_take_back(&self) -> bool {
-        !self.closings.closed.is_empty() || self.can_bring_back()
+    /// Something was moved: it can be put back until the panes change again.
+    pub fn remember_move(&mut self, moved: Moved, text: SharedString, cx: &mut Context<Self>) {
+        let Some(project) = self.open.as_ref().map(|open| open.key.clone()) else { return };
+        self.closings.last += 1;
+        let number = self.closings.last;
+        self.closings.moved = Some(LastMove { number, project, moved });
+        self.say_and_offer(text, Offer::TakeBack(number), TAKE_BACK, cx);
     }
 
-    /// Brings back this one, or what was closed last, or else the helper that left last.
+    /// The last move, if everything stands as it left it.
+    fn last_move(&self) -> Option<&LastMove> {
+        let stands =
+            |last: &&LastMove| self.open.as_ref().is_some_and(|open| open.key == last.project && last.moved.stands(&open.layout));
+        self.closings.moved.as_ref().filter(stands)
+    }
+
+    /// After every change of the tabs: a move is over once a pane was opened, closed or moved
+    /// since, also when that is taken back.
+    pub fn mind_move(&mut self) {
+        if self.last_move().is_none()
+            && let Some(last) = self.closings.moved.take()
+        {
+            self.forget_offer(&Offer::TakeBack(last.number));
+        }
+    }
+
+    pub fn can_take_back(&self) -> bool {
+        !self.closings.closed.is_empty() || self.last_move().is_some() || self.can_bring_back()
+    }
+
+    /// Takes back this one, or whichever was closed or moved last, or else brings back the helper
+    /// that left last.
     pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        // Closing ends a move: one that is still there came after everything that was closed.
+        if self.last_move().is_some_and(|last| number.is_none_or(|number| number == last.number)) {
+            return self.undo_move(window, cx);
+        }
         let closed = &mut self.closings.closed;
         let at = match number {
             Some(number) => closed.iter().position(|closed| closed.number == number),
@@ -450,6 +490,18 @@ impl Shell {
         }
         self.alone = None;
         self.learn(self.look.sessions.clone());
+        self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.focus_terminal(window, cx);
+    }
+
+    /// The last move, taken back.
+    fn undo_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(last), Some(open)) = (self.closings.moved.take(), &mut self.open) else { return };
+        open.layout = last.moved.taken_back(&open.layout);
+        self.forget_offer(&Offer::TakeBack(last.number));
+        self.alone = None;
+        self.tab_in_sight.set(None);
         self.save_layout(window, cx);
         self.arrange(window, cx);
         self.focus_terminal(window, cx);
