@@ -127,7 +127,7 @@ check "and to what an update puts there" leads 1.0.2
 check "whose signature still holds" codesign --verify --strict "$bundle"
 clean() { [ -z "$(find "$dir" "$applications" -name '*.new' -o -name '.weavr*')" ]; }
 check "nothing half done is left" clean
-app 1.0.3 "" "$base/gone.tar.gz"; cp "$releases/app/files/weavr-app-1.0.3-$target.tar.gz" "$releases/app/files/gone.tar.gz"
+app 1.0.3 "" "$base/releases/gone.tar.gz"; cp "$releases/app/files/weavr-app-1.0.3-$target.tar.gz" "$releases/app/files/gone.tar.gz"
 run app.sh
 check "where the file cannot be had, the copy beside the list is taken" installed 1.0.3 1.0.0
 speak=tr_TR.UTF-8 run app.sh
