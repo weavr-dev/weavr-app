@@ -44,8 +44,17 @@ struct Known {
 impl Shell {
     /// Over the terminals, with a title, or beside them, where their part has one.
     pub fn draw_team_panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let panel = &self.talks.panel;
         let over = matches!(self.overlay, Some(Overlay::Team)) || self.lies_below_menu(window);
+        let inside = self.draw_in_team_panel(over, window, cx);
+        // Beside them the whole part fades.
+        match self.faded(&Peeked::Messages, cx).filter(|_| over) {
+            Some(veil) => div().relative().size_full().child(inside).child(veil).into_any_element(),
+            None => inside,
+        }
+    }
+
+    fn draw_in_team_panel(&self, over: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let panel = &self.talks.panel;
         let (beside, above) = if over { (20., 16.) } else { (12., 10.) };
         let out = div().size_full().px(u(beside)).py(u(above)).flex().flex_col();
         if let Some(form) = &panel.commands {
@@ -60,7 +69,10 @@ impl Shell {
         let scroll = if over { cx.global::<Stops>().scroll.clone() } else { self.talks.beside.clone() };
         let title = over.then(|| {
             let menu = self.part_menu_button(&Peeked::Messages, cx);
-            self.draw_title_with(t(cx, "talk.title"), Some(menu), cx).flex_none()
+            // They are taken by their title, up to its two buttons.
+            let hold = self.takes_part(div(), &Peeked::Messages, cx).debug_selector(|| "hold of the messages".into());
+            let hold = hold.absolute().left_0().top_0().bottom_0().right(u(76.)).cursor_grab();
+            self.draw_title_with(t(cx, "talk.title"), Some(menu), cx).flex_none().relative().child(hold)
         });
         let out = out.id("team").overflow_y_scroll().track_scroll(&scroll);
         let out =

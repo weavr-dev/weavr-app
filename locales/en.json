@@ -700,6 +700,7 @@
   "told.layout_changed": "The tabs were changed in another window. This is how they are now.",
   "told.moved": "{name} was moved: {where}.",
   "told.moved_messages": "The team messages were moved: {where}.",
+  "told.messages_back": "The team messages are back in their place.",
   "told.messages_over": "The team messages were moved: Over the terminals.",
   "told.design": "{name} is in use now.",
   "told.usual": "The sides are as usual. Tabs and panes stayed as they were.",

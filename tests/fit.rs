@@ -408,6 +408,21 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
                     room.tell(&place, &format!("the places are not named: {places:?}"));
                 }
                 shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+                // "Move…": what is said at each side is whole in the window.
+                shell.update_in(cx, |s, window, cx| s.carry_part(&part, window, cx));
+                for key in ["", "left", "right", "down", "enter"] {
+                    if !key.is_empty() {
+                        press(cx, key);
+                    }
+                    cx.run_until_parked();
+                    // Enter puts it at the last side, or keeps it where it is already.
+                    let Some(words) = cx.debug_bounds("carried") else { continue };
+                    room.look(&format!("{place}, {part:?} carried {key}"), cx);
+                    if words.left() < px(0.) || words.right() > px(width) || words.bottom() > px(900.) {
+                        room.tell(&place, &format!("{words:?} is not in the window"));
+                    }
+                }
+                press(cx, "escape");
             }
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
@@ -448,6 +463,11 @@ fn ac_15_the_messages_have_room_at_each_side() {
                 shell.update_in(cx, |s, window, cx| s.open_part_menu(&part, at, window, cx));
                 room.look(&format!("the menu of {part:?}"), cx);
                 shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+            }
+            shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Messages, window, cx));
+            for key in ["left", "right", "escape"] {
+                press(cx, key);
+                room.look(&format!("the messages carried, {key}"), cx);
             }
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {place} {p}")));
             cx.quit();

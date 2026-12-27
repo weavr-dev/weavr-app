@@ -1,6 +1,7 @@
 pub mod accounts_view;
 pub mod agents;
 pub mod asked_view;
+pub mod carried_part;
 pub mod closing;
 pub mod column;
 pub mod dialogs;
