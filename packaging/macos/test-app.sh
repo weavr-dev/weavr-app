@@ -154,8 +154,11 @@ if [ -n "$archive" ]; then
     run app.sh
     check "the build is installed with the service people have" [ "$status" = 0 ]
     home="$root/home"; mkdir "$home"
+    # A folder that only the person's shell knows, as those of many agents.
+    mkdir "$root/zsh" "$root/agents"; echo "export PATH=\"\$PATH:$root/agents\"" > "$root/zsh/.zprofile"
     # With the few folders on the PATH that the Finder gives it.
-    env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin open -n --env WEAVR_HOME="$home" "$bundle"
+    env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+        open -n --env WEAVR_HOME="$home" --env SHELL=/bin/zsh --env ZDOTDIR="$root/zsh" "$bundle"
     window() { [ -S "$home/app.door" ] && [ -f "$home/daemon.json" ]; }
     tries=0; until window || [ $tries -ge 60 ]; do tries=$((tries + 1)); sleep 1; done
     check "opened from Weavr.app it runs and has started the service" window
@@ -164,6 +167,8 @@ if [ -n "$archive" ]; then
     lsappinfo info -only bundleid,name "$ours" > "$root/said" 2>&1 || true
     check "macOS takes it for Weavr, so its messages and its icon are Weavr's" holds 'dev.weavr.app' "$root/said"
     service="$(pgrep -f "^$dir/weavr-core" | tr '\n' ' ')"
+    ps eww -o command= -p "${service%% *}" > "$root/said" 2>&1 || true
+    check "the service looks for agents where the person's shell does" holds "$root/agents" "$root/said"
     # What is in the window, seen from outside. Off by default: it takes a picture of the whole screen.
     if [ -n "${WEAVR_PICTURE:-}" ]; then
         words() { screencapture -x "$WEAVR_PICTURE" && swift "$here/words.swift" "$WEAVR_PICTURE" > "$root/said" 2>&1 && holds "Settings" "$root/said"; }
