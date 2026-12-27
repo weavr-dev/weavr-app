@@ -18,6 +18,7 @@ use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
 use super::style::{c, mono_font, t, tf, theme, u, ui_font};
 use super::talk::{Carried, CommandForm, TELLS_NAMES, TeamPanel};
+use super::writing::INSET;
 use crate::clock::{local, time_of_day};
 
 /// More of a room is not drawn: whoever looks for older ones asks their author.
@@ -366,15 +367,18 @@ impl Shell {
             .tooltip(tip(t(cx, "talk.enter_sends")))
             .on_click(cx.listener(|this, _, window, cx| this.send_message(window, cx)));
         let below = div().mt(u(6.)).flex().items_center().justify_between().child(self.draw_signs(cx)).child(send);
-        // Where they stand open at a side it may reach over their header and what is above them.
-        let open = self.overlay.is_none() && self.sides(window).open(&Peeked::Messages).is_some();
         let offered = self.draw_offered(window, cx);
-        let offered = offered.map(|part| if open { deferred(part).into_any_element() } else { part });
+        let is_below = offered.is_some() && self.place_at_field(window, cx).below.is_some();
+        if is_below {
+            // All that follows the field is seen then, and so there is room for it.
+            self.talks.beside.scroll_to_bottom();
+        }
+        let offered = offered.map(|part| if is_below { deferred(part).into_any_element() } else { part });
         let frame = div()
             .relative()
             .pl(u(10.))
             .pr(u(6.))
-            .pt(u(8.))
+            .pt(u(INSET))
             .pb(u(6.))
             .bg(c(t_.screen))
             .border_1()
