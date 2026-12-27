@@ -108,7 +108,7 @@ impl Shell {
         let sides = self.sides(window);
         let open = |(part, room): (&Peeked, Room)| match part {
             Peeked::Panel(id) => Some(Docked { id: id.clone(), side: self.mods.panel(id)?.side, room }),
-            Peeked::Column => None,
+            Peeked::Column | Peeked::Messages => None,
         };
         let mut docked: Vec<_> = SIDES.into_iter().flat_map(|side| sides.open_at(side)).filter_map(open).collect();
         let (tops, left) = self.tops(None, window);

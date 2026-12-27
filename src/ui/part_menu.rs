@@ -1,6 +1,6 @@
-//! What is done with a whole part at a side of the window, the list of terminals or the panel of a
-//! mod: where it stands and how much of it is seen (`arrange-4`, 3.3). Its menu and the command list
-//! have the same rows.
+//! What is done with a whole part at a side of the window, the list of terminals, the team's messages
+//! or the panel of a mod: where it stands and how much of it is seen (`arrange-4`, 3.3). Its menu
+//! and the command list have the same rows.
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window,
     prelude::*,
@@ -31,11 +31,11 @@ pub enum Deed {
 /// what stands there is drawn for it.
 fn offered(part: &Peeked) -> &'static [Side] {
     match part {
-        Peeked::Column | Peeked::Panel(_) => &[Side::Left, Side::Right],
+        Peeked::Column | Peeked::Messages | Peeked::Panel(_) => &[Side::Left, Side::Right],
     }
 }
 
-fn side_of_panel(side: Side) -> mods::Side {
+pub fn side_of_panel(side: Side) -> mods::Side {
     match side {
         Side::Left => mods::Side::Left,
         Side::Right => mods::Side::Right,
@@ -49,6 +49,7 @@ impl Shell {
     pub fn part_name(&self, part: &Peeked, cx: &gpui::App) -> SharedString {
         match part {
             Peeked::Column => t(cx, "part.list"),
+            Peeked::Messages => t(cx, "cmd.team"),
             Peeked::Panel(id) => self.name_of_mod(id, cx).into(),
         }
     }
@@ -57,6 +58,7 @@ impl Shell {
     pub fn side_of_part(&self, part: &Peeked) -> Option<Side> {
         match part {
             Peeked::Column => Some(self.settings.list_side),
+            Peeked::Messages => self.talk_part().map(|part| part.side),
             Peeked::Panel(id) => side_of(self.mods.panel(id)?.side),
         }
     }
@@ -65,6 +67,7 @@ impl Shell {
     fn is_left_small(&self, part: &Peeked) -> bool {
         match part {
             Peeked::Column => !self.settings.column,
+            Peeked::Messages => self.settings.talk_small,
             Peeked::Panel(id) => self.mods.is_small(id),
         }
     }
@@ -95,8 +98,9 @@ impl Shell {
     /// The button for it, in the header of the part.
     pub fn part_menu_button(&self, part: &Peeked, cx: &Context<Self>) -> Stateful<Div> {
         let which = match part {
-            // No mod can have this name.
+            // No mod can have these names.
             Peeked::Column => "the list",
+            Peeked::Messages => "the messages",
             Peeked::Panel(id) => id,
         };
         let id = SharedString::from(format!("menu of {which}"));
@@ -137,15 +141,16 @@ impl Shell {
     }
 
     /// The rows of the command list that put a part somewhere else. Those that make it small or hide
-    /// it are there without this.
+    /// it are there without this, but for the messages.
     pub fn part_commands(&self, cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
         let panels = self.mods.shown().into_iter().map(|(m, _)| Peeked::Panel(m.id().to_owned()));
         let mut all = Vec::new();
-        for part in std::iter::once(Peeked::Column).chain(panels) {
+        let messages = self.logged_in().then_some(Peeked::Messages);
+        for part in std::iter::once(Peeked::Column).chain(messages).chain(panels) {
             let name = self.part_name(&part, cx);
-            for deed in self.deeds_for(&part).into_iter().filter(|deed| matches!(deed, Deed::Put(_))) {
+            for deed in self.deeds_for(&part) {
                 let (what, is_so) = self.deed_words(&part, deed, cx);
-                if is_so == Some(false) {
+                if is_so.map_or(part == Peeked::Messages && self.talk_part().is_some(), |is_so| !is_so) {
                     let label = tf(cx, "part.does", &[("name", &name), ("what", &what)]);
                     all.push((label, SharedString::default(), t(cx, "words.column"), Act::OfPart(part.clone(), deed)));
                 }
@@ -162,6 +167,11 @@ impl Shell {
             (Deed::Small(small), Peeked::Column) if small == self.settings.column => {
                 self.run(Command::ToggleColumn, window, cx);
             }
+            (Deed::Small(_), Peeked::Messages) if !self.has_room(part, window) => {
+                self.say(t(cx, "column.no_room"), None, false, cx)
+            }
+            (Deed::Small(small), Peeked::Messages) => self.shrink_messages(small, window, cx),
+            (Deed::Hide, Peeked::Messages) => self.hide_messages(window, cx),
             (Deed::Small(small), Peeked::Panel(id)) => self.shrink_panel(id, small, window, cx),
             (Deed::Hide, Peeked::Panel(id)) => self.show_panel(id, false, window, cx),
             (Deed::Small(_) | Deed::Hide, Peeked::Column) => {}
@@ -172,6 +182,7 @@ impl Shell {
     fn put_part(&mut self, part: &Peeked, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         match part {
             Peeked::Panel(id) => self.put_panel(id, side_of_panel(side), window, cx),
+            Peeked::Messages => self.put_messages(side, window, cx),
             Peeked::Column if self.settings.list_side != side => {
                 let text = self.words_of_move(part, side_of_panel(side), cx);
                 self.change_places(text, window, cx, |this, window, cx| this.set(window, cx, |s| s.list_side = side));
@@ -201,7 +212,7 @@ impl Shell {
         });
     }
 
-    fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
+    pub fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
         let place = match to {
             mods::Side::Left => "part.at_left",
             mods::Side::Right => "part.at_right",
@@ -209,6 +220,7 @@ impl Shell {
             mods::Side::Top => "part.at_top",
             mods::Side::Window => "part.at_window",
         };
-        tf(cx, "told.moved", &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))])
+        let moved = if *part == Peeked::Messages { "told.moved_messages" } else { "told.moved" };
+        tf(cx, moved, &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))])
     }
 }

@@ -35,7 +35,7 @@ use super::work_view::FROM_TOP;
 use crate::link::{End, Trouble};
 
 /// How wide the questions are, at the right side of the window.
-const QUESTIONS: f32 = 420.;
+pub const QUESTIONS: f32 = 420.;
 /// The widest message.
 const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
@@ -66,6 +66,7 @@ impl Render for Shell {
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);
+        self.mind_messages(window, cx);
         self.mind_line(window);
         self.mind_carry(window, cx);
         self.tell_sizes_held(cx);
@@ -96,9 +97,11 @@ impl Render for Shell {
         let main = placed(left).overflow_hidden().child(main);
         let head = placed(self.sides(window).rooms.head).flex().flex_col().child(bar).children(band);
         let panels = self.draw_docked(window, cx);
+        let talk = self.draw_talk_beside(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
+        let below = self.draw_below_menu(window, cx).map(|d| deferred(d).with_priority(1));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
         let choosing = self.draw_choosing(window, cx);
         let visits = self.draw_visits(window, cx);
@@ -143,9 +146,11 @@ impl Render for Shell {
             .children(strip)
             .child(head)
             .child(main)
+            .children(talk)
             .children(panels)
             .children(over)
             .children(messages)
+            .children(below)
             .children(overlay)
             .children(choosing)
             .children(visits)
@@ -866,11 +871,25 @@ impl Shell {
         Some(div().absolute().inset_0().child(out).children(left))
     }
 
-    /// So far from the right edge something this wide stands: beside a list there, or over it where
-    /// there is no room for that.
+    /// The messages, while their menu lies over them.
+    fn draw_below_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let below = self.lies_below_menu(window);
+        let panel = below.then(|| over(self.draw_team_panel(window, cx), cx).aria_label(t(cx, "talk.title")));
+        Some(self.from_the_right(panel?, window))
+    }
+
+    /// The questions and the messages over the terminals: all the height below the title bar.
+    fn from_the_right(&self, panel: Stateful<Div>, window: &Window) -> Div {
+        let beside = self.list_from_right(window);
+        let place = div().absolute().right(u(beside)).top(u(TITLE_HEIGHT)).bottom_0();
+        place.w(u(QUESTIONS.min(Self::width(window) - beside))).child(panel.size_full().rounded(u(0.)))
+    }
+
+    /// So far from the right edge something this wide stands: beside the messages and a list there, or
+    /// over them where there is no room for that.
     fn beside_list(&self, width: f32, window: &Window) -> f32 {
-        let list = self.list_from_right(window);
-        if Self::width(window) - list >= width + 24. { list } else { 0. }
+        let has_room = |from: &f32| Self::width(window) - from >= width + 24.;
+        [self.messages_from_right(window), self.list_from_right(window)].into_iter().find(has_room).unwrap_or(0.)
     }
 
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1031,14 +1050,11 @@ impl Shell {
             Overlay::Questions(_) | Overlay::Team => {
                 scrim = false;
                 let panel = match overlay {
-                    Overlay::Team => self.draw_team_panel(&self.talks.panel, window, cx),
+                    Overlay::Team => self.draw_team_panel(window, cx),
                     Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
                     _ => div().into_any_element(),
                 };
-                let panel = named(over(panel, cx)).size_full().rounded(u(0.));
-                let beside = self.list_from_right(window);
-                let place = div().absolute().right(u(beside)).top(u(TITLE_HEIGHT)).bottom_0();
-                place.w(u(QUESTIONS.min(Self::width(window) - beside))).child(panel)
+                self.from_the_right(named(over(panel, cx)), window)
             }
         };
         let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);

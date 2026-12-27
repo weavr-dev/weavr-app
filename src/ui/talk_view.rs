@@ -9,9 +9,10 @@ use weavr_app_model::talk::{Message, Room, TeamCommand};
 use weavr_app_model::time::DAY;
 use weavr_client::TalkState;
 
-use super::overlay::Page;
+use super::overlay::{Overlay, Page};
 use super::palette::row;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
+use super::peek::Peeked;
 use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
@@ -41,10 +42,14 @@ struct Known {
 }
 
 impl Shell {
-    pub fn draw_team_panel(&self, panel: &TeamPanel, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let out = div().size_full().px(u(20.)).py(u(16.)).flex().flex_col();
+    /// Over the terminals, with a title, or beside them, where their part has one.
+    pub fn draw_team_panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let panel = &self.talks.panel;
+        let over = matches!(self.overlay, Some(Overlay::Team)) || self.lies_below_menu(window);
+        let (beside, above) = if over { (20., 16.) } else { (12., 10.) };
+        let out = div().size_full().px(u(beside)).py(u(above)).flex().flex_col();
         if let Some(form) = &panel.commands {
-            return out.child(self.draw_commands(form, cx)).into_any_element();
+            return out.child(self.draw_commands(form, over, cx)).into_any_element();
         }
         let rooms = self.rooms();
         let commands = button("team-commands", t(cx, "talk.commands"), Kind::Plain, cx)
@@ -52,17 +57,22 @@ impl Shell {
         let manage = button("team-manage", t(cx, "talk.manage"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Page::Team, window, cx)));
         // In a low window all of it scrolls: the field is always within reach.
-        let scroll = cx.global::<Stops>().scroll.clone();
+        let scroll = if over { cx.global::<Stops>().scroll.clone() } else { self.talks.beside.clone() };
+        let title = over.then(|| {
+            let menu = self.part_menu_button(&Peeked::Messages, cx);
+            self.draw_title_with(t(cx, "talk.title"), Some(menu), cx).flex_none()
+        });
         let out = out.id("team").overflow_y_scroll().track_scroll(&scroll);
-        let out = out
-            .child(self.draw_title(t(cx, "talk.title"), cx).flex_none())
-            .child(div().flex_none().flex().flex_wrap().gap(u(8.)).mb(u(12.)).child(commands).child(manage));
+        let out =
+            out.children(title).child(div().flex_none().flex().flex_wrap().gap(u(8.)).mb(u(12.)).child(commands).child(manage));
         if rooms.is_empty() {
             let key = if self.desk.loading { "team.loading" } else { "talk.no_team" };
             let none = wrap(t(cx, key)).flex_1().line_height(u(19.)).text_color(c(theme(cx).muted));
             return out.child(none).into_any_element();
         }
-        let list = div().id("rooms").role(Role::ListBox).aria_label(t(cx, "talk.rooms")).max_h(u(164.)).flex_none();
+        let list = div().id("rooms").role(Role::ListBox).aria_label(t(cx, "talk.rooms")).flex_none();
+        // Where they share a side the messages need the room more.
+        let list = list.max_h(u(if over { 164. } else { (self.talk_size(window).1 * 0.3).clamp(64., 164.) }));
         let mut list = list.overflow_y_scroll().track_scroll(&self.talks.rooms_scroll);
         for room in &rooms {
             list = list.child(self.draw_room(room, panel.room.as_ref() == Some(&room.id), cx));
@@ -385,14 +395,16 @@ impl Shell {
 
     // ---- the commands ----
 
-    fn draw_commands(&self, form: &CommandForm, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_commands(&self, form: &CommandForm, over: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let room = self.open_panel().and_then(|panel| panel.room.clone());
         let back = button("commands-back", t(cx, "talk.back"), Kind::Plain, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.show_room(room.clone(), window, cx)));
         let about = wrap(t(cx, "talk.commands_what")).line_height(u(19.)).text_color(c(t_.muted));
         let mut out = div().id("commands").size_full().overflow_y_scroll();
-        out = out.child(self.draw_title(t(cx, "talk.commands"), cx)).child(div().flex().mb(u(12.)).child(back)).child(about);
+        let title = t(cx, "talk.commands");
+        let title = if over { self.draw_title(title, cx) } else { wrap(title).mb(u(8.)).font_weight(FontWeight::SEMIBOLD) };
+        out = out.child(title).child(div().flex().mb(u(12.)).child(back)).child(about);
         let older = self.look.contract < TELLS_NAMES;
         out = out.children(older.then(|| wrap(t(cx, "talk.commands_older")).mt(u(8.)).line_height(u(19.))));
         for command in &self.settings.commands {

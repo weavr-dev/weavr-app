@@ -27,8 +27,8 @@ const CELL: f32 = 36.;
 const COLUMNS: usize = 10;
 /// What the panel and the picker need at their sides.
 const SIDES: f32 = 60.;
-/// The title of the window, and of the panel what stands below the messages without the field.
-const BELOW: f32 = 164.;
+/// Of the panel what stands below the messages without the field.
+const BELOW: f32 = 164. - super::shell::TITLE_HEIGHT;
 
 /// In the panel for the team.
 #[derive(Default)]
@@ -157,6 +157,8 @@ impl Shell {
 
     /// Another word may have been begun, and the first row fits best.
     pub fn on_written(&mut self, field: &Entity<Field>, cx: &mut Context<Self>) {
+        // Beside the terminals nothing else keeps the keyboard here, as when one of them has started.
+        self.note_typed();
         let field = field.read(cx);
         let word = begun(field.text(), field.cursor()).map(|b| b.at);
         if let Some(panel) = self.team_panel() {
@@ -285,8 +287,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn columns(window: &Window) -> usize {
-        (((Self::width(window) - SIDES) / CELL) as usize).clamp(4, COLUMNS)
+    fn columns(&self, window: &Window) -> usize {
+        (((self.talk_size(window).0 - SIDES) / CELL) as usize).clamp(4, COLUMNS)
     }
 
     fn shelves(&self, picker: &Picker, cx: &gpui::App) -> Vec<Shelf> {
@@ -314,7 +316,7 @@ impl Shell {
             }
             _ => return false,
         };
-        let at = step(&shelves, Self::columns(window), picker.at, how);
+        let at = step(&shelves, self.columns(window), picker.at, how);
         if let Some(picker) = self.team_panel().and_then(|panel| panel.writing.picker.as_mut()) {
             picker.at = at;
             picker.moved.set(true);
@@ -336,7 +338,7 @@ impl Shell {
     /// How high it may be over the field, and whether that is enough to say its keys, too.
     fn above(&self, window: &Window, cx: &gpui::App) -> (f32, bool) {
         let field = self.room_field().map_or(0., |field| f32::from(field.read(cx).height()) / Self::scale(window));
-        let height = (Self::height(window) - BELOW - field).max(84.);
+        let height = (self.talk_size(window).1 - BELOW - field).max(84.);
         (height, height > 170.)
     }
 
@@ -415,7 +417,7 @@ impl Shell {
         let mut n = 0;
         for shelf in &shelves {
             let heading = shelf.heading.map(|key| small(cx).px(u(4.)).pt(u(8.)).pb(u(4.)).child(wrap(t(cx, key))));
-            let mut cells = div().flex().flex_wrap().w(u(CELL * Self::columns(window) as f32));
+            let mut cells = div().flex().flex_wrap().w(u(CELL * self.columns(window) as f32));
             for emoji in &shelf.emojis {
                 let (sign, name, is) = (emoji.sign, emoji.name(lang), n == picker.at);
                 let cell = div()

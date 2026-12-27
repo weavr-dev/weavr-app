@@ -32,6 +32,8 @@ struct Places {
     list_side: Side,
     column: bool,
     column_width: Option<u16>,
+    /// The team's messages: their side, their width, small, hidden.
+    talk: (Option<Side>, Option<u16>, bool, bool),
     /// Those that are not the default.
     panels: BTreeMap<String, Place>,
 }
@@ -56,6 +58,7 @@ impl Shell {
             list_side: s.list_side,
             column: s.column,
             column_width: s.column_width,
+            talk: (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden),
             panels: panels.filter(|(_, place)| *place != Place::default()).collect(),
         }
     }
@@ -111,6 +114,7 @@ impl Shell {
         self.keep_places(cx);
         self.set(window, cx, |s| {
             (s.look, s.list_side, s.column, s.column_width) = (before.look, before.list_side, before.column, before.column_width);
+            (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden) = before.talk;
         });
         self.after_places(window, cx);
     }
@@ -164,8 +168,9 @@ impl Shell {
 
     // ---- as usual ----
 
-    /// No design says where the list is: it goes to the left. What is left of it while it is small
-    /// and the height of the team's part in it are no sides, and stay.
+    /// No design says where the list and the messages are: it goes to the left, they lie over the
+    /// terminals again. What is left of the list while it is small and the height of the team's part
+    /// in it are no sides, and stay.
     pub fn usual_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let design = self.mods.design().cloned().unwrap_or_default();
         self.change_places(t(cx, "told.usual"), window, cx, |this, window, cx| {
@@ -174,6 +179,7 @@ impl Shell {
             this.set(window, cx, |s| {
                 (s.list_side, s.column) = (Side::Left, design.column.shown.unwrap_or(true));
                 s.column_width = design.column.width;
+                (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden) = Default::default();
             });
         });
         self.after_places(window, cx);

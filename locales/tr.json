@@ -693,6 +693,7 @@
   "told.keeps_running_hidden": "{name} çalışmaya devam ediyor. {keys} onun da olduğu listeyi gösterir.",
   "told.layout_changed": "Sekmeler başka bir pencerede değiştirildi. Şimdi böyleler.",
   "told.moved": "{name} taşındı: {where}.",
+  "told.moved_messages": "Ekip mesajları taşındı: {where}.",
   "told.design": "Artık {name} kullanılıyor.",
   "told.usual": "Kenarlar alışılmış yerlerinde. Sekmeler ve terminaller olduğu gibi kaldı.",
   "told.no_answer": "{target} yanıt vermedi. Nedeni için tıkla.",

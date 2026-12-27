@@ -143,6 +143,8 @@ impl Shell {
         accounts.now_active(self.look.account.as_ref());
         self.desk = Desk { server: desk.server, login: desk.login, accounts, waits: desk.waits, ..Desk::default() };
         self.talks.forget_account();
+        // Its rooms are those of another person.
+        (self.talks.panel.room, self.talks.panel.chosen) = (None, None);
         self.heard = false;
     }
 
@@ -200,7 +202,7 @@ impl Shell {
 
     /// Who is in the team, while somebody looks at it or a link waits to be used.
     pub fn look_at_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team) | Overlay::Team));
+        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team) | Overlay::Team)) || self.in_messages(window, cx);
         let wanted = self.logged_in() && (looks || self.desk.invite.is_some()) && !self.desk.loading;
         let Some(team) = self.desk.team().map(|t| t.id.clone()).filter(|_| wanted) else { return };
         if std::mem::replace(&mut self.desk.asking_members, true) {

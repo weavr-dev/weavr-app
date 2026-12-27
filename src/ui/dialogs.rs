@@ -46,12 +46,18 @@ pub fn buttons() -> Div {
 impl Shell {
     /// The first line of a small window: its title and the cross.
     pub fn draw_title(&self, title: SharedString, cx: &mut Context<Self>) -> Div {
+        self.draw_title_with(title, None, cx)
+    }
+
+    /// With one more button before the cross.
+    pub fn draw_title_with(&self, title: SharedString, more: Option<Stateful<Div>>, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .items_center()
             .gap(u(12.))
             .mb(u(12.))
             .child(wrap(title).flex_1().text_size(u(16.)).line_height(u(22.)).font_weight(FontWeight::SEMIBOLD))
+            .children(more)
             .child(icon_button("close-overlay", "close", t(cx, "button.close"), cx).on_click(cx.listener(
                 |this, _, window, cx| match &this.overlay {
                     Some(Overlay::LiveCode) => this.leave_code(window, cx),

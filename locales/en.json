@@ -693,6 +693,7 @@
   "told.keeps_running_hidden": "{name} keeps running. {keys} shows the list with it.",
   "told.layout_changed": "The tabs were changed in another window. This is how they are now.",
   "told.moved": "{name} was moved: {where}.",
+  "told.moved_messages": "The team messages were moved: {where}.",
   "told.design": "{name} is in use now.",
   "told.usual": "The sides are as usual. Tabs and panes stayed as they were.",
   "told.no_answer": "No answer from {target}. Click to see why.",
