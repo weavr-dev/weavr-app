@@ -1,8 +1,13 @@
 //! A look at what is small at a side of the window: all of it, over the terminals, for as long as
 //! the pointer or the keyboard is there. No terminal gets another size by it.
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*};
+use gpui::{
+    Bounds, Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*,
+};
+use weavr_app_model::sides::Side;
 
 use super::overlay::Overlay;
 use super::shell::Shell;
@@ -49,6 +54,8 @@ pub struct Peek {
     soon: Option<(Option<Peeked>, Task<()>)>,
     /// The window told that the pointer is in it.
     hovered: bool,
+    /// Where the lines over the terminals were drawn; `None`: there are none.
+    lines: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Peek {
@@ -126,9 +133,28 @@ impl Shell {
     fn press_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.point_at(Some(at), false, window, cx);
         self.peek.done = false;
-        if self.peek.open.is_some() && self.peek.over != self.peek.open && !self.is_in_hand() {
+        let stays = self.peek.over == self.peek.open || self.is_in_hand() || self.is_at_line_beside();
+        if self.peek.open.is_some() && !stays {
             self.end_peek(window, cx);
         }
+    }
+
+    /// Whether the pointer is at a line that stands beside the messages looked at. It would move if
+    /// they closed, from under a press on its button.
+    fn is_at_line_beside(&self) -> bool {
+        let beside = self.peeks_at(&Peeked::Messages) && self.settings.talk_side == Some(Side::Right);
+        let lines = self.peek.lines.get().filter(|_| beside);
+        lines.zip(self.peek.at).is_some_and(|(lines, at)| lines.contains(&at))
+    }
+
+    /// Put into what holds the lines, it notes where they are.
+    pub fn note_lines(&self) -> Canvas<()> {
+        let lines = self.peek.lines.clone();
+        canvas(move |part, _, _| lines.set(Some(part)), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    pub fn has_no_lines(&self) {
+        self.peek.lines.set(None);
     }
 
     /// Something that belongs to it is not finished.
@@ -159,7 +185,7 @@ impl Shell {
             None => false,
         };
         let opens = over.is_some() && over != open && !held && !done && !typing && free && self.drag.is_none();
-        let stays = over == open || typing || self.is_in_hand();
+        let stays = over == open || typing || self.is_in_hand() || self.is_at_line_beside();
         let wanted = match opens {
             true => Some((over.clone(), RESTS)),
             false => (open.is_some() && !stays).then_some((None, LEAVES)),

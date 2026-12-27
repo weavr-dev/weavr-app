@@ -102,6 +102,8 @@ impl Render for Shell {
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
+        // The line somebody was at may be gone.
+        self.settle_peek(window, cx);
         let below = self.draw_below_menu(window, cx).map(|d| deferred(d).with_priority(1));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
         let choosing = self.draw_choosing(window, cx);
@@ -816,6 +818,7 @@ impl Shell {
         let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
         let begun = self.draw_begun(window, cx);
         if card.is_none() && line.is_none() && called.is_none() && begun.is_none() && self.messages.is_empty() {
+            self.has_no_lines();
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -835,7 +838,7 @@ impl Shell {
         }
         .absolute();
         let room = Self::height(window) - top - 12.;
-        let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        let mut out = out.flex().flex_col().items_end().gap(u(8.)).child(self.note_lines());
         // Beside a question the note keeps its button; the question scrolls.
         out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
