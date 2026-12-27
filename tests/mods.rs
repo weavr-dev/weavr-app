@@ -1455,6 +1455,66 @@ fn a_newer_one_keeps_what_its_owner_decided(cx: &mut TestAppContext) {
     assert!(!kept(&shell, cx).on && !state(cx).0);
 }
 
+/// Gives the files of a folder this time. Windows keeps it when it copies them.
+fn at_the_moment(moment: std::time::SystemTime, folder: &Path) {
+    for file in std::fs::read_dir(folder).unwrap() {
+        std::fs::File::options().write(true).open(file.unwrap().path()).unwrap().set_modified(moment).unwrap();
+    }
+}
+
+/// Two versions can be of the same length and the same moment: nothing about the files says then
+/// that there is another one.
+#[gpui::test]
+fn an_installed_mod_starts_even_if_its_files_look_the_same(cx: &mut TestAppContext) {
+    let home = Home::new("same-look");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let version = |n: u8| json!({"panel": {"side": "right"}, "version": n.to_string()});
+    let script = |n: u8| format!("console.log('begun'); weavr.view(() => ui.text(`number {n}`));");
+    let moment = std::time::SystemTime::now();
+    let github = home.publish("weavr-dev/mod-notes", "notes", version(2), &script(2));
+    at_the_moment(moment, &github.join("weavr-dev/mod-notes"));
+    home.a_mod("notes", version(1), &script(1));
+    at_the_moment(moment, &home.0.join("mods/notes"));
+    let decided = json!({"mods": {"notes": {"on": true, "from": "weavr"}}});
+    std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1"));
+
+    install(&shell, "weavr-dev/mod-notes", 'a', cx);
+    assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+    until(&mut fake, &shell, cx, "the new one", |cx| seen(cx, "number 2"));
+    let now = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            let m = s.mods.get("notes").unwrap();
+            (m.manifest().unwrap().version.clone(), m.said.len())
+        })
+    };
+    assert_eq!(now(cx), ("2".to_owned(), 2));
+
+    // The same one installed again begins again.
+    install(&shell, "weavr-dev/mod-notes", 'b', cx);
+    until(&mut fake, &shell, cx, "the same one again", |cx| now(cx).1 == 3);
+}
+
+#[gpui::test]
+fn an_installed_design_is_the_new_one_even_if_its_files_look_the_same(cx: &mut TestAppContext) {
+    let home = Home::new("same-design");
+    let (_, shell, cx) = at_work(cx);
+    let moment = std::time::SystemTime::now();
+    home.write("github/weavr-dev", "dusk", json!({"name": "Dusk 2"}), &[]);
+    at_the_moment(moment, &home.0.join("github/weavr-dev/dusk"));
+    home.write("designs", "dusk", json!({"name": "Dusk 1"}), &[]);
+    at_the_moment(moment, &home.0.join("designs/dusk"));
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(home.0.join("github")));
+    let source = Source::read("weavr-dev/dusk").unwrap();
+    shell.update_in(cx, |s, window, cx| s.bring_in(Wish { source, is_design: Some(true), sure: true }, window, cx));
+    cx.run_until_parked();
+    assert_eq!(shell.read_with(cx, |s, cx| s.name_of_design("dusk", cx)), "Dusk 2");
+}
+
 /// U-1, U-5 (AC-8, AC-9).
 #[gpui::test]
 fn the_same_id_from_somebody_else_is_another_mod(cx: &mut TestAppContext) {
