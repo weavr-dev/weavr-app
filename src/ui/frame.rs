@@ -678,7 +678,7 @@ impl Shell {
         });
         let mut tools: Vec<AnyElement> = Vec::new();
         if self.alone.is_some() {
-            let alone = small(cx).id("not-alone").flex_none().cursor_pointer().child(wrap(t(cx, "pane.alone")));
+            let alone = small(cx).id("not-alone").min_w_0().cursor_pointer().child(cut(t(cx, "pane.alone")));
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
@@ -738,14 +738,24 @@ impl Shell {
                     this.open_terminal_menu(&header_of, true, ev.position, window, cx);
                 }),
             )
-            .child(sign(mark, 14., cx))
-            .child(cut(name).flex_none().max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
-            .children(stage)
-            .child(cut(rest).flex_1().text_color(c(t_.muted)))
+            // It has what the tools leave: that others reach the terminal is always on the screen.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(sign(mark, 14., cx))
+                    .child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
+                    .children(stage)
+                    .child(cut(rest).flex_1().text_color(c(t_.muted))),
+            )
             .child(
                 // Two clicks on a button are not two on the header.
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(u(8.))
