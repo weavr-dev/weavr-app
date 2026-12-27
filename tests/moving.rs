@@ -1204,6 +1204,54 @@ fn going_to_a_tab_ends_the_look_at_another_one(cx: &mut TestAppContext) {
     assert!(header(4, cx) && !header(5, cx) && seen(cx, "carried").is_some());
 }
 
+/// The window has another size since that tab was in front: its terminal hears of it once, when
+/// something was put there, and not while somebody only looks.
+#[gpui::test]
+fn ac_2_a_tab_that_was_in_front_before_notices_no_look(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(5, &shell, &mut fake, cx);
+    go_to(1, &shell, &mut fake, cx);
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    fake.run(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let (before, was) = (sent(&fake), room(1, &shell, cx));
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(header(5, cx));
+    let at = pull_to(At::Edge(Side::Left, 40.), &shell, &mut fake, cx);
+    cx.simulate_input("ls");
+    assert_eq!((fake.typed(1).as_str(), fake.typed(5).as_str()), ("ls", ""));
+    assert_eq!(sent(&fake), before);
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(1), id(5)]]);
+    let (saved, attached, sizes) = sent(&fake);
+    assert_eq!((saved, attached), (before.0 + 1, before.1));
+    // The one that is put there is half as wide as the window before and after: nothing to hear.
+    let now = room(1, &shell, cx);
+    assert_eq!((now.width, now.height), (was.width, was.height));
+    assert_eq!((sizes[0], sizes[4]), (before.2[0], before.2[4] + 1));
+}
+
+/// The tab it leaves is gone then, and the one it came to is in front.
+#[gpui::test]
+fn the_only_pane_of_a_tab_goes_into_another_one(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(5, &shell, &mut fake, cx);
+    press_on(At::Header(5), &shell, &mut fake, cx);
+    pull_to(At::Tab(0, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(header(1, cx));
+    let at = pull_to(At::Edge(Side::Left, 4.), &shell, &mut fake, cx);
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)).len(), 1);
+    assert_eq!(fake.layout(API).active_tab, 0);
+    let now = room(5, &shell, cx);
+    assert_eq!(in_window(now, &shell, cx), painted);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(5), "x");
+}
+
 /// Shown alone, a pane keeps the others away; the panes of another tab do not (`D-7`).
 #[gpui::test]
 fn another_tab_takes_something_while_a_pane_is_shown_alone(cx: &mut TestAppContext) {
@@ -1218,6 +1266,17 @@ fn another_tab_takes_something_while_a_pane_is_shown_alone(cx: &mut TestAppConte
     assert!(shell.read_with(cx, |s, _| s.alone).is_some());
     let_go(at, &mut fake, cx);
     assert!(!header(5, cx));
+
+    // Put there, it is one of two again, as it was painted.
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    let at = pull_to(At::Edge(Side::Left, 40.), &shell, &mut fake, cx);
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert!(header(1, cx) && header(5, cx) && shell.read_with(cx, |s, _| s.alone).is_none());
+    let now = room(1, &shell, cx);
+    assert_eq!(in_window(now, &shell, cx), painted);
 }
 
 /// The sign is on the tab of a terminal that a teammate can reach, whichever tab is in front.
