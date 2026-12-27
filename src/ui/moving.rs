@@ -426,8 +426,9 @@ impl Shell {
     fn gap_for(&self, thing: &Thing, at: Point<Pixels>, slots: &[Slot], window: &Window) -> Option<usize> {
         let scale = Self::scale(window);
         let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let list = self.column_room(window);
         let along = match thing {
-            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (self.list_width(window) + BESIDE) * scale => y,
+            Thing::Row(..) | Thing::Project(_) | Thing::Terminal(_) if x <= (list.x + list.width + BESIDE) * scale => y,
             _ => return None,
         };
         let middles: Vec<f32> = slots.iter().map(|slot| (slot.from + slot.to) / 2.).collect();
@@ -754,10 +755,11 @@ impl Shell {
                 };
                 let mark = place.map(|along| {
                     let among_rows = matches!(goal, Some(Goal::Pin(_))) || matches!(carry.thing, Thing::Row(..));
-                    let small = self.list_width(window) < self.column_width(window);
+                    let list = self.column_room(window);
+                    let small = list.width < self.column_width(window);
                     let left = if among_rows && !small { 26. } else { 8. };
-                    let width = self.list_width(window) - left - 8.;
-                    drop_mark(cx).top(px(along - 1.5 * Self::scale(window))).left(u(left)).h(u(3.)).w(u(width))
+                    let place = drop_mark(cx).top(px(along - 1.5 * Self::scale(window))).left(u(list.x + left));
+                    place.h(u(3.)).w(u(list.width - left - 8.))
                 });
                 let name = held_name(cx)
                     .absolute()

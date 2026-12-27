@@ -231,8 +231,11 @@ fn every_text_has_the_room_it_needs() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
+        // 860 and 692: the narrowest in which the open list has the line over the terminals beside it with
+        // its words in one row, and in two.
+        let narrow = [(1., 860., 600.), (1., 692., 420.), (1., 640., 420.), (1.5, 640., 420.)];
         for (scale, width, height) in
-            [(1., 1440., 900.), (1., 1000., 700.), (1.25, 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.), (1.5, 640., 420.)]
+            [(1., 1440., 900.), (1., 1000., 700.), (1.25, 1000., 700.), (1.5, 1000., 700.)].into_iter().chain(narrow)
         {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
@@ -882,9 +885,15 @@ fn ac_6_the_sign_of_a_teammate_has_its_room() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        for (scale, width, height) in
-            [(1., 1440., 900.), (1., 1000., 700.), (1.5, 1000., 700.), (1., 640., 420.), (1.25, 640., 420.), (1.5, 640., 420.)]
-        {
+        for (scale, width, height) in [
+            (1., 1440., 900.),
+            (1., 1000., 700.),
+            (1.5, 1000., 700.),
+            (1., 692., 420.),
+            (1., 640., 420.),
+            (1.25, 640., 420.),
+            (1.5, 640., 420.),
+        ] {
             // The last one alone has a name that no title bar has room for.
             for (tabs, people, own) in [(1, &[0][..], false), (8, &[0], true), (8, &[0, 1, 2], true), (1, &[2], true)] {
                 let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
@@ -1032,6 +1041,9 @@ fn the_tab_in_front_keeps_its_name() {
         (1., 1000., 8, None),
         (1., 1000., 24, Some("Firefox")),
         (1., 640., 8, None),
+        // The title bar is never narrower beside the open list.
+        (1., 692., 8, None),
+        (1., 692., 3, Some("Firefox")),
         (1.5, 640., 3, None),
         (1.5, 640., 3, Some("Firefox")),
         // Wide enough for all words, with tabs that take all the room there is.
@@ -1083,7 +1095,9 @@ fn mods_and_their_windows_have_the_room_they_need() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        for (scale, width, height) in [(1., 1440., 900.), (1.25, 1000., 700.), (1., 640., 420.), (1.5, 640., 420.)] {
+        for (scale, width, height) in
+            [(1., 1440., 900.), (1.25, 1000., 700.), (1., 692., 420.), (1., 640., 420.), (1.5, 640., 420.)]
+        {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
             let home = std::env::temp_dir().join(format!("weavr-fit-mods-{}", std::process::id()));
@@ -1536,7 +1550,7 @@ fn a_choice_and_the_pictures_have_their_room() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Beside open terminals there is little room below them: the calm words are cut short, and the
+/// Beside the open list there can be 480 below the terminals: the calm words are cut short, and the
 /// numbers, the button and the time stay whole on their one line.
 #[test]
 fn the_status_line_stays_one_line() {
@@ -1561,7 +1575,7 @@ fn the_status_line_stays_one_line() {
             let mut room = Room { lang, scale: 1., problems: Vec::new(), behind: HashMap::new() };
             let home = std::env::temp_dir().join(format!("weavr-fit-line-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&home);
-            let cx = show_panel(&mut room, one, 48, 480., &view, &home, &mut cx);
+            let cx = show_panel(&mut room, one, 48, 692., &view, &home, &mut cx);
             let mut words = Vec::new();
             gallery::words_of(&view, &mut words);
             for text in words.iter().filter(|text| *text != last) {

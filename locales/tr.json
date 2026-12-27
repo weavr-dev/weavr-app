@@ -154,6 +154,7 @@
   "cmd.take_back": "Son taşımayı ya da kapatmayı geri al",
   "cmd.toggle_column": "Sol sütunu küçült ya da aç",
   "column.hide": "Gizle",
+  "column.no_room": "Bu pencerede açık kalması için yer yok",
   "column.pin": "Açık kalsın",
   "column.shrink": "Küçült",
   "cmd.unpin": "Bu terminalin sabitlemesini kaldır",
