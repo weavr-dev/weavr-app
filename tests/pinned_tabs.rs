@@ -704,3 +704,25 @@ fn a_new_name_for_a_pinned_tab_is_written_in_a_window(cx: &mut TestAppContext) {
     assert_eq!(fake.layout(API).tabs[0].title.as_deref(), Some("api"));
     assert!(seen(cx, "letters 0 ap").is_some());
 }
+
+/// The row that ends a sharing stands where it does in every menu, and works for a pinned tab too.
+#[gpui::test]
+fn the_menu_of_a_pinned_tab_that_is_shared_has_both_rows(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = one_pinned(cx);
+    fake.look.shares = vec![shared_out(1, "server")];
+    fake.show(cx);
+    right_click("whole tab 0", cx);
+    let items = shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Menu { items, .. }) => items.clone(),
+        _ => panic!("no menu"),
+    });
+    assert!(matches!(items[..2], [MenuItem::ForTab(Command::RenameTab, _), MenuItem::EndSharing { .. }]), "{items:?}");
+    let pin = items.iter().position(|item| matches!(item, MenuItem::ForTab(Command::PinTab, _))).expect("no pin");
+    assert!(matches!(items[pin + 1..], [MenuItem::ForTab(Command::ToBackground, _), MenuItem::ForTab(Command::CloseTab, _)]));
+    press(cx, "escape");
+    right_click(&format!("header {}", id(1)), cx);
+    assert!(seen(cx, "cut Unpin the tab").is_some());
+    let share = seen(cx, "cut Share…").expect("no row to share").top();
+    let ends = seen(cx, "cut End sharing").expect("no row that ends it").top();
+    assert!(ends > share && ends < seen(cx, "cut Unpin the tab").unwrap().top());
+}
