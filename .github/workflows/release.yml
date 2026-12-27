@@ -69,7 +69,7 @@ jobs:
           if [ -n "$before" ]; then
             changed=$(git diff --no-renames --name-only "$before" "$COMMIT")
             printf '%s\n' "$changed"
-            if ! grep -qvE '^(docs/.*|tests/.*|tools/.*|gallery/.*|\.github/.*|\.git[a-z]*|packaging/(test-)?version\.py|.*\.md|)$' <<< "$changed"; then
+            if ! grep -qvE '^(docs/.*|tests/.*|tools/.*|gallery/.*|\.github/.*|\.git[a-z]*|packaging/(test-)?(version|part)\.py|.*\.md|)$' <<< "$changed"; then
               echo "nothing of the program or its installer changed since $before"
               release=false
             fi

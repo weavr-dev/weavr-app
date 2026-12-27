@@ -104,6 +104,10 @@ jobs:
         timeout-minutes: 5
         run: rustup toolchain install --no-self-update
 
+      - name: The two parts of the tests (packaging/part.py)
+        if: ${{ !cancelled() }}
+        run: python3 packaging/test-part.py
+
       # Every package of this workspace, also one that is added later. Not core/: that is a copy.
       - name: Format
         if: ${{ !cancelled() }}
@@ -137,20 +141,21 @@ jobs:
       matrix:
         include:
           # By their exact names: another machine behind the same name must not turn a pull request red.
-          - name: windows
-            machine: windows-2025
-            # No separate runtime to install. For every step, so that nothing is built twice.
-            rustflags: -C target-feature=+crt-static
-          - name: macos
-            machine: macos-15-intel
+          # Two machines share the tests of the slow systems (packaging/part.py). The first also has the
+          # lints and the documentation, the second the program and the installer.
+          - { name: windows 1 of 2, system: windows, machine: windows-2025, part: 1 }
+          - { name: windows 2 of 2, system: windows, machine: windows-2025, part: 2 }
+          - { name: macos 1 of 2, system: macos, machine: macos-15-intel, part: 1 }
+          - { name: macos 2 of 2, system: macos, machine: macos-15-intel, part: 2 }
           # Here the app is built without X11 and Wayland, so it has no window on Linux yet. What it
           # decides and draws is tested all the same: the tests bring a window system of their own.
-          - name: linux
-            machine: ubuntu-24.04
+          - { name: linux, system: linux, machine: ubuntu-24.04 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     env:
-      RUSTFLAGS: ${{ matrix.rustflags }}
+      # As the release is built: no separate runtime to install.
+      RUSTFLAGS: ${{ matrix.system == 'windows' && '-C target-feature=+crt-static' || '' }}
+      PYTHON: ${{ matrix.system == 'windows' && 'python' || 'python3' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,10 +165,12 @@ jobs:
         timeout-minutes: 5
         run: rustup toolchain install --no-self-update
 
-      # Only main writes the cache. One of a pull request would be seen by nobody else and push out this one.
+      # Only main writes the cache. One of a pull request would be seen by nobody else and push out this
+      # one. The first part builds all that both need, and its lints besides.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: test-${{ matrix.system }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 2 }}
 
       # By itself, so that a mirror that hangs is seen in minutes. For all systems: tests/standards.rs
       # looks at what the Windows program is made of, wherever it runs, and without the network.
@@ -173,19 +180,31 @@ jobs:
         run: cargo fetch --locked
 
       - name: Lints
+        if: matrix.part != 2
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # All of them, also after one that failed and after a lint: one run should say everything.
       - name: Tests
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee tests.log
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          which=
+          if [ -n "$PART" ]; then which=$("$PYTHON" packaging/part.py "$PART" of 2 | tr -d '\r'); fi
+          echo "${which:-all of them}"
+          cargo test --workspace --locked --no-fail-fast $which 2>&1 | tee tests.log
+
+      # Without a part they are among the tests above.
+      - name: The examples in the documentation
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && matrix.part == 1 }}
+        run: cargo test --workspace --locked --no-fail-fast --doc 2>&1 | tee -a tests.log
 
       # The tests against a real core say that they were skipped: there is no core here.
       - name: What was tested
         if: ${{ !cancelled() && hashFiles('tests.log') != '' }}
         run: |
           {
-            echo "### Tests on $RUNNER_OS"
+            echo "### Tests on ${{ matrix.name }}"
             awk '/^test result:/ { ok += $4; bad += $6; out += $8 }
                  END { printf "%d passed, %d failed, %d left out\n\n", ok, bad, out }' tests.log
             grep -E '^test .* \.\.\. (FAILED|ignored)|^SKIPPED:' tests.log | sed 's/^/- /' || true
@@ -194,7 +213,7 @@ jobs:
       # As a person builds it, without what only the tests need. On Windows the release below is that.
       # The commit is the one GitHub made of main and the pull request together.
       - name: The program starts and names its build
-        if: runner.os != 'Windows'
+        if: matrix.system == 'linux' || (matrix.system == 'macos' && matrix.part == 2)
         run: |
           cargo build --locked
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -204,20 +223,45 @@ jobs:
 
       # The one for Macs, with small stand-ins. mac.yml tries it again with what is released.
       - name: Installer for a Mac
-        if: runner.os == 'macOS'
+        if: matrix.system == 'macos' && matrix.part == 2
         timeout-minutes: 5
         run: |
           curl -fsSL --retry 5 https://raw.githubusercontent.com/weavr-dev/weavr/main/install/install.sh -o install.sh
           sh packaging/macos/test-app.sh install.sh
 
-      # From here on Windows only: the installer and the release. In one job with the tests on
-      # purpose: the zip is there only when they passed.
+  # The installer and the release for Windows, beside the tests: they need nothing of each other. The zip
+  # is there before the tests are done, but nobody takes it from a run that is not green (release.yml).
+  package:
+    name: release for windows
+    needs: what
+    if: needs.what.outputs.program == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      # No separate runtime to install.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust, in the version of rust-toolchain.toml
+        timeout-minutes: 5
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Download the packages
+        timeout-minutes: 5
+        run: cargo fetch --locked
 
       # With the install.ps1 that weavr.dev has now, as app.ps1 uses it. weavr.dev sometimes answers
       # build machines with a page for browsers, or not at all: then the one of the repository it
       # comes from.
       - name: weavr.dev's installer
-        if: runner.os == 'Windows'
         timeout-minutes: 3
         run: |
           get() { curl -fsSL --retry 2 --max-time 20 "$1" -o install.ps1 && grep -q WEAVR_INSTALL_DIR install.ps1; }
@@ -227,12 +271,10 @@ jobs:
           fi
 
       - name: Installer
-        if: runner.os == 'Windows'
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-app.ps1 -Installer install.ps1
 
       - name: Licences of what is built in
-        if: runner.os == 'Windows'
         run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
 
       # Higher than that of every release here, where weavr.dev takes the app from
@@ -240,7 +282,6 @@ jobs:
       # tags are asked, not the releases: the tag of one that was taken back stays, and a number that
       # was given out never gets a second build.
       - name: The number of this release
-        if: runner.os == 'Windows'
         env:
           GH_AUTH: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -255,13 +296,11 @@ jobs:
           fi
 
       - name: Release build
-        if: runner.os == 'Windows'
         env:
           WEAVR_NOTICES: ${{ github.workspace }}/THIRD-PARTY.txt
         run: cargo build --release --locked
 
       - name: The program names its build, through a pipe and without a window
-        if: runner.os == 'Windows'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           said=$(timeout 20 target/release/weavr-app.exe --version | tr -d '\r')
@@ -269,11 +308,9 @@ jobs:
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
       - name: The program carries the licences of its parts
-        if: runner.os == 'Windows'
         run: grep -c "Their licences are below" target/release/weavr-app.exe
 
       - name: Release zip
-        if: runner.os == 'Windows'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           name="weavr-app-$version-windows-x86_64.zip"
@@ -286,7 +323,6 @@ jobs:
           ls -l out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os == 'Windows'
         with:
           name: weavr-app-windows
           path: out/
@@ -297,7 +333,7 @@ jobs:
   # change of documents may leave the systems out.
   checks:
     if: always()
-    needs: [what, quick, dependencies, test]
+    needs: [what, quick, dependencies, test, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -312,4 +348,4 @@ jobs:
           jq -e '
             (.what.outputs.program == "false") as $documents
             | all(to_entries[]; .value.result == "success"
-                or (.key == "test" and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null
+                or ((.key == "test" or .key == "package") and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null
