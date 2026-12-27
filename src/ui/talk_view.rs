@@ -2,7 +2,7 @@
 //! A message is somebody else's text: it is shown as plain text and does nothing by itself.
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, HighlightStyle, MouseButton, Role, SharedString, Stateful, StyledText,
-    Window, div, prelude::*, px,
+    Window, deferred, div, prelude::*, px,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::talk::{Message, Room, TeamCommand};
@@ -354,6 +354,10 @@ impl Shell {
             .tooltip(tip(t(cx, "talk.enter_sends")))
             .on_click(cx.listener(|this, _, window, cx| this.send_message(window, cx)));
         let below = div().mt(u(6.)).flex().items_center().justify_between().child(self.draw_signs(cx)).child(send);
+        // Where they stand open at a side it may reach over their header and what is above them.
+        let open = self.overlay.is_none() && self.sides(window).open(&Peeked::Messages).is_some();
+        let offered = self.draw_offered(window, cx);
+        let offered = offered.map(|part| if open { deferred(part).into_any_element() } else { part });
         let frame = div()
             .relative()
             .pl(u(10.))
@@ -373,7 +377,7 @@ impl Shell {
             })
             .child(div().flex().child(field.clone()))
             .child(below)
-            .children(self.draw_offered(window, cx));
+            .children(offered);
         let passes = small(cx).mt(u(6.)).child(wrap(t(cx, "talk.passes")));
         out.child(sight).child(frame).child(passes)
     }

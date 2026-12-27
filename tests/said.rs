@@ -651,6 +651,7 @@ fn the_messages_at_a_side_say_what_they_are(cx: &mut TestAppContext) {
     }
     press(cx, "escape");
     shell.update_in(cx, |s, window, cx| s.shrink_messages(true, window, cx));
+    assert_eq!(Said::now(&shell, cx).node("small messages").as_deref(), Some("Team messages"));
     fake.wrote(&[("elif", true, "Who has time?"), ("elif", true, "Anybody?")]);
     fake.show(cx);
     let now = Said::now(&shell, cx);

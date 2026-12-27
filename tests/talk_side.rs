@@ -682,3 +682,20 @@ fn hidden_over_the_terminals_they_are_closed(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(fake.typed(1), "ls");
 }
+
+/// What comes up over the field is whole where they are low, too: its first row can be pressed.
+#[gpui::test]
+fn what_is_offered_is_not_cut_where_they_are_low(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        cx.simulate_resize(size(px(1500.), px(540.)));
+        run(&shell, Command::Team, cx);
+        fake.run(cx);
+        cx.simulate_input("@");
+        let (row, part) = (place(cx, "offered @deniz").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(row.top() < part.top() + px(32.), "this window is not low enough: {row:?} {part:?}");
+        press_on(cx, "offered @deniz");
+        assert_eq!(written(&shell, cx), "@deniz ", "{side:?}");
+    }
+}
