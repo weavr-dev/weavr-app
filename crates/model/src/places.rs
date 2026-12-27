@@ -75,6 +75,15 @@ fn pinned_width(pinned: usize, count: usize) -> f32 {
     pinned as f32 * PINNED_TAB + if (1..count).contains(&pinned) { LINE } else { 0. }
 }
 
+/// What the title bar leaves to `count` tabs before anything else there: several are several on the
+/// screen too.
+pub fn tabs_need(pinned: usize, count: usize) -> f32 {
+    match (pinned, count) {
+        (0, 0 | 1) => TAB,
+        _ => (pinned_width(pinned, count) + count.saturating_sub(pinned) as f32 * LEAST_TAB).min(2.5 * LEAST_TAB),
+    }
+}
+
 /// The width of each of `count` tabs that is not one of the `pinned`: the same for all. When they
 /// are too many for `room`, the row is scrolled.
 pub fn tab_width(room: f32, pinned: usize, count: usize) -> f32 {

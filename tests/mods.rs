@@ -15,6 +15,7 @@ use weavr_app::link::End;
 use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::part_menu::Deed;
 use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Shell, at as in_pixels};
 use weavr_app::ui::stops::{Stops, go_to};
@@ -3854,6 +3855,37 @@ fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
     assert!(!held_by_keys(&shell, cx) && place(cx, "carried").is_none());
     cx.simulate_input("y");
     assert_eq!(fake.typed(1), "y");
+}
+
+/// "Undo" is where it was when a small panel or the list that is looked at closes at the press.
+#[gpui::test]
+fn a_move_is_undone_while_something_is_looked_at(cx: &mut TestAppContext) {
+    let sides = [sides::Side::Left, sides::Side::Right, sides::Side::Bottom];
+    for (part, side) in [("list", 0), ("list", 1), ("first", 0), ("first", 1), ("first", 2)] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("undo-{part}-{side}"));
+        let (from, to) = (sides[(side + 1) % 2], sides[side]);
+        let wide = if from == sides::Side::Left { "left" } else { "right" };
+        let settings = Settings { list_side: from, column: false, ..Settings::default() };
+        let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", wide, 260)], &mut cx);
+        shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
+        let (what, sign) = match part {
+            "list" => (Peeked::Column, "strip"),
+            _ => (Peeked::Panel("first".into()), "small first"),
+        };
+        shell.update_in(cx, |s, window, cx| s.do_with_part(&what, Deed::Put(to), window, cx));
+        let at = place(cx, sign).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        wait(cx, 200);
+        assert!(shell.read_with(cx, |s, _| s.peeks_at(&what)), "{part} {to:?}");
+        let undo = place(cx, "button Undo").unwrap().center();
+        cx.simulate_mouse_move(undo, None, Modifiers::default());
+        cx.simulate_mouse_down(undo, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(undo, MouseButton::Left, Modifiers::default());
+        fake.run(cx);
+        assert_eq!(shell.read_with(cx, |s, _| s.side_of_part(&what)), Some(from), "{part} {to:?}");
+    }
 }
 
 /// AC-4: who types in the list or in a field of a panel goes on there after it was moved.

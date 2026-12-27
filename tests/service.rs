@@ -118,7 +118,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
         path: root.clone(),
         layout: (*layout).clone(),
         revision: Some(revision),
-        knows_pins: false,
+        knows_pins: true,
     };
     let Response::LayoutSaved { revision: next } = link.ask(save(revision)).await.unwrap().unwrap() else { panic!("no") };
     assert_ne!(next, revision);
@@ -129,7 +129,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     // can have a tab again. The workspace is looked at in between, as when the window comes to the front.
     let mut without = (*layout).clone();
     without.close(pane);
-    let left = Request::SaveLayout { path: root.clone(), layout: without, revision: Some(next), knows_pins: false };
+    let left = Request::SaveLayout { path: root.clone(), layout: without, revision: Some(next), knows_pins: true };
     assert!(matches!(link.ask(left).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
     let Response::Workspace { revision, layout: mut again, .. } = link.ask(open()).await.unwrap().unwrap() else {
         panic!("not opened")
@@ -138,7 +138,7 @@ async fn a_terminal_is_shown_and_the_service_can_go_and_come_back() {
     assert!(again.sessions().is_empty() && again.has(&id));
     let pane = again.new_tab("1");
     again.assign(pane, id);
-    let back = Request::SaveLayout { path: root.clone(), layout: *again, revision: Some(revision), knows_pins: false };
+    let back = Request::SaveLayout { path: root.clone(), layout: *again, revision: Some(revision), knows_pins: true };
     assert!(matches!(link.ask(back).await.unwrap().unwrap(), Response::LayoutSaved { .. }));
 
     // Its last screen is still there for a window that is opened later, in a pane of another size.
@@ -219,7 +219,7 @@ async fn places_are_kept_by_the_service() {
     }
     layout.move_tab(0, 2);
     let save =
-        Request::SaveLayout { path: folders[1].clone(), layout: (*layout).clone(), revision: Some(revision), knows_pins: false };
+        Request::SaveLayout { path: folders[1].clone(), layout: (*layout).clone(), revision: Some(revision), knows_pins: true };
     assert!(matches!(link.ask(save).await.unwrap(), Ok(Response::LayoutSaved { .. })));
     let wanted = [&folders[2], &folders[0], &folders[1]].map(Clone::clone);
     let order = Request::OrderWorkspaces { paths: wanted.to_vec() };
@@ -318,7 +318,7 @@ async fn an_agent_typed_in_a_shell_goes_on_in_its_pane() {
         path: root.clone(),
         layout: layout.clone(),
         revision: Some(revision),
-        knows_pins: false,
+        knows_pins: true,
     };
     assert!(matches!(ask(save(&layout, revision)).await, Response::LayoutSaved { .. }));
 
