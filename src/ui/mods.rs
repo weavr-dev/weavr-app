@@ -26,6 +26,7 @@ use super::mods_unseen::{Line, Unseen};
 use super::overlay::{Overlay, Page};
 use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen, now_ms};
+use super::sides::side_of;
 use super::style::{Style, t, tf, theme};
 use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
 use crate::mods::outside;
@@ -235,8 +236,9 @@ impl Mods {
         self.all.iter().filter(is_on).filter(|m| self.panel(m.id()).is_some())
     }
 
+    /// At a side of the window; above the terminals and in a window over them it is always whole.
     pub fn is_small(&self, id: &str) -> bool {
-        self.kept(id).small && self.panel(id).is_some_and(|panel| panel.side.is_beside())
+        self.kept(id).small && self.panel(id).is_some_and(|panel| side_of(panel.side).is_some())
     }
 
     /// The panels that stand beside the terminals, small or not, in their order there.
@@ -989,7 +991,7 @@ impl Shell {
                 let show = panel.side == Side::Window || self.mods.kept(&manifest.id).hidden;
                 let label = tf(cx, if show { "mods.show" } else { "mods.hide" }, &[("name", name)]);
                 all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Panel(manifest.id.clone(), show)));
-                if panel.side.is_beside() && !show {
+                if side_of(panel.side).is_some() && !show {
                     let small = !self.mods.is_small(&manifest.id);
                     let label = tf(cx, if small { "mods.shrink" } else { "mods.pin" }, &[("name", name)]);
                     all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Shrink(manifest.id.clone(), small)));

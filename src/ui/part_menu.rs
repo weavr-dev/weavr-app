@@ -27,11 +27,12 @@ pub enum Deed {
     Hide,
 }
 
-/// The sides that are offered for a part, and where it can be small. The bottom comes for each when
-/// what stands there is drawn for it.
+/// The sides that are offered for a part, and where it can be small. The list has no form for the
+/// bottom yet.
 fn offered(part: &Peeked) -> &'static [Side] {
     match part {
-        Peeked::Column | Peeked::Panel(_) => &[Side::Left, Side::Right],
+        Peeked::Column => &[Side::Left, Side::Right],
+        Peeked::Panel(_) => &[Side::Left, Side::Right, Side::Bottom],
     }
 }
 

@@ -90,6 +90,8 @@ impl Shell {
         let top = self.opens_part_menu(top, &Peeked::Column, cx);
         lined(div(), self.settings.list_side)
             .id("strip")
+            .role(Role::Group)
+            .aria_label(t(cx, "part.list"))
             .debug_selector(|| "strip".into())
             .w(u(strip_width(strip)))
             .h_full()

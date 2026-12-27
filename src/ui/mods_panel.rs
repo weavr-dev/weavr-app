@@ -50,7 +50,7 @@ struct Small {
     ids: Vec<String>,
 }
 
-/// How a panel stands, where it can be small.
+/// How a panel stands, where a button makes it small or keeps it open.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Form {
     Open,
@@ -211,8 +211,16 @@ impl Shell {
                 let top = lined(placed(above).bg(c(t_.base)).border_color(c(t_.line)), side);
                 out.push(mac::moves_window(top).window_control_area(WindowControlArea::Drag).into_any_element());
             }
+            let (id, name) = match side {
+                sides::Side::Left => ("letters at the left", "part.small_left"),
+                sides::Side::Right => ("letters at the right", "part.small_right"),
+                sides::Side::Bottom => ("letters at the bottom", "part.small_bottom"),
+            };
             out.push(
                 lined(placed(letters).bg(c(t_.base)).border_color(c(t_.line)), side)
+                    .id(id)
+                    .role(gpui::Role::Group)
+                    .aria_label(t(cx, name))
                     .when(below_list, |d| d.border_t_1())
                     .flex()
                     .when(!low, |d| d.flex_col())
@@ -277,7 +285,8 @@ impl Shell {
     }
 
     /// One panel with its name, for a side of the window or over the terminals. A `flat` one lies
-    /// along the window: its buttons are beside what it shows, and a line for its name is saved.
+    /// along the window: its buttons are beside what it shows, and a line for its name is saved. There
+    /// is room for three: to make an open one small, and to hide one that is looked at, is in its menu.
     /// Its name begins `from` further to the right.
     pub fn draw_panel(&self, m: &Mod, flat: bool, form: Option<Form>, from: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
@@ -312,13 +321,13 @@ impl Shell {
                     }
                 })
         });
-        let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(4.));
+        let tools = div().h(u(HEADER)).flex_none().pr(u(6.)).flex().items_center().gap(u(if flat { 2. } else { 4. }));
         let part = Peeked::Panel(id.clone());
         // One over the terminals stands nowhere.
         let beside = self.mods.panel(&id).is_some_and(|panel| panel.side != Side::Window);
-        // Low ones need what a third button would take: there the menu opens from the two they have.
-        let more = (beside && !flat).then(|| self.part_menu_button(&part, cx));
-        let tools = tools.children(more).children(shrink).child(menu).child(close);
+        let more = beside.then(|| self.part_menu_button(&part, cx));
+        let close = (!flat || form.is_none()).then_some(close);
+        let tools = tools.children(more).children(shrink).child(menu).children(close);
         let tools = if beside && flat { self.opens_part_menu(tools, &part, cx) } else { tools };
         let drawing = Drawing { of: m, count: Cell::new(0) };
         let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
