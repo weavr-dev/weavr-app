@@ -94,8 +94,9 @@ pub struct Found<T> {
     pub id: String,
     pub folder: PathBuf,
     pub what: Result<T, Wrong>,
-    /// Another one when a file in the folder changed.
-    pub stamp: u64,
+    /// Another one when a file in the folder changed, as far as name, length and time tell. `None`:
+    /// what is there now counts as another one in any case.
+    pub stamp: Option<u64>,
 }
 
 pub trait Kind: Sized {
@@ -281,7 +282,7 @@ impl Store {
             }
         });
         let what = if id_is_good(&id) { what } else { Err(Wrong::Broken(NAME.to_owned())) };
-        Found { id, folder, what, stamp }
+        Found { id, folder, what, stamp: Some(stamp) }
     }
 
     /// The scripts of a mod.
