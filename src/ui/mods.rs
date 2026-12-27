@@ -802,9 +802,10 @@ impl Shell {
         }
     }
 
-    /// Something in the panel of a mod was pressed.
+    /// Something in the panel of a mod was pressed. What is seen of a stopped one takes none: while a
+    /// newer one loads, the number may be that of another part there.
     pub fn press_mod(&mut self, id: &str, what: u32, value: Value, cx: &mut Context<Self>) {
-        if let Some(m) = self.mods.get_mut(id) {
+        if let Some(m) = self.mods.get_mut(id).filter(|m| m.stopped.is_none()) {
             m.press(Say::Press { what, value });
         }
         cx.notify();
