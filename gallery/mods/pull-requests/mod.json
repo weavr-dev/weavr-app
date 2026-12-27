@@ -6,7 +6,7 @@
     "en": "Your pull requests on GitHub, in all repositories. Tells you, or the agent that works there, when one is merged, reviewed or commented on.",
     "tr": "GitHub'daki bütün depolarda pull request'lerin. Biri birleşince, incelenince ya da yorum gelince sana veya orada çalışan ajana haber verir."
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Weavr",
   "home": "https://weavr.dev",
   "panel": {"side": "right", "size": 340},

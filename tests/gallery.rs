@@ -71,7 +71,7 @@ fn news_is_told_once_and_a_strangers_words_never_reach_the_agent() {
     let lines: Vec<_> = of("send").iter().map(|about| about["line"].as_str().unwrap().to_owned()).collect();
     assert_eq!(
         lines,
-        ["Pull request example/shop #7 was merged.", "Pull request example/shop #7 has a new comment (elif)."],
+        ["Pull request example/shop #7 was merged.", "Pull request example/shop #7 has a new comment."],
         "their own comment is no news"
     );
     assert_eq!(of("notify").len(), 2);
