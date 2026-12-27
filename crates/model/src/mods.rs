@@ -210,6 +210,11 @@ impl Permissions {
         *self == Permissions::default()
     }
 
+    /// What this and `other` have both.
+    pub fn within(&self, other: &Permissions) -> Permissions {
+        self.beyond(&self.beyond(other))
+    }
+
     /// What this asks for and `agreed` does not have.
     pub fn beyond(&self, agreed: &Permissions) -> Permissions {
         Permissions {

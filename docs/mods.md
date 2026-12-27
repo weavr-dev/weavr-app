@@ -65,7 +65,7 @@ A field that is not in this table is an error, so that a mistake in writing does
 
 ## Permissions
 
-Whoever turns your mod on reads each of these in words first. Ask only for what you need. If a later version asks for more, the mod stops until its owner agrees.
+Whoever turns your mod on reads each of these in words first. Ask only for what you need. If a later version asks for more, the mod stops until its owner agrees. A mod that runs has what its own `mod.json` said when it started and its owner agreed to: what a later version leaves out, it no longer has.
 
 | Permission | What becomes possible |
 | --- | --- |
@@ -116,7 +116,7 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
 | `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
 
-"A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. A mod cannot take the window from somebody who is typing.
+"A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. A mod cannot take the window from somebody who is typing.
 
 **Lines for agents, and new agents.** In the settings of your mod its owner can let its lines go, or its agents start, without seeing each one first. These are two switches, and both are off when a mod is turned on. Your mod cannot ask for them or turn them on; `weavr.may` says how they stand. Also then:
 

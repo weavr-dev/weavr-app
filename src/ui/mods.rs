@@ -48,6 +48,12 @@ type Heard = (String, u64, Told);
 struct One {
     run: u64,
     engine: Running,
+    /// What stood in its folder when it began.
+    manifest: Manifest,
+    /// The world as it was told of it last.
+    told: Value,
+    /// When its owner pressed something in it last.
+    pressed: Option<Instant>,
 }
 
 struct Typed {
@@ -65,10 +71,10 @@ pub struct Mod {
     pub view: Option<Part>,
     fault: Option<(u64, Fault)>,
     pub stopped: Option<Why>,
+    /// Why a newer one was stopped before it worked, while the one before it runs on.
+    pub not_started: Option<Why>,
     fields: HashMap<String, Typed>,
     data: Map<String, Value>,
-    told: Value,
-    pressed: Option<Instant>,
     noticed: Option<Instant>,
     pub said: VecDeque<String>,
     outside: usize,
@@ -83,10 +89,9 @@ impl Mod {
             view: None,
             fault: None,
             stopped: None,
+            not_started: None,
             fields: HashMap::new(),
             data: Map::new(),
-            told: Value::Null,
-            pressed: None,
             noticed: None,
             said: VecDeque::new(),
             outside: 0,
@@ -97,8 +102,15 @@ impl Mod {
         &self.found.id
     }
 
+    /// What is in its folder: this is what its owner is asked about, and what starts next.
     pub fn manifest(&self) -> Option<&Manifest> {
         self.found.what.as_ref().ok()
+    }
+
+    /// What is said of it: while an older one still runs, what that one says of itself.
+    pub fn now(&self) -> Option<&Manifest> {
+        let found = self.manifest()?;
+        Some(self.running.as_ref().map_or(found, |one| &one.manifest))
     }
 
     pub fn runs(&self) -> bool {
@@ -119,18 +131,27 @@ impl Mod {
         self.fields.get(id).map(|typed| &typed.entity)
     }
 
-    fn engine(&self, run: u64) -> Option<&Running> {
-        [&self.running, &self.coming].into_iter().flatten().find(|one| one.run == run).map(|one| &one.engine)
+    /// The one that runs, and the newer one beside it.
+    fn each(&self) -> impl Iterator<Item = &One> {
+        [&self.running, &self.coming].into_iter().flatten()
     }
 
-    fn tell(&self, what: &Say) {
-        for one in [&self.running, &self.coming].into_iter().flatten() {
-            one.engine.say(what.clone());
+    fn one(&self, run: u64) -> Option<&One> {
+        self.each().find(|one| one.run == run)
+    }
+
+    /// What its owner does in it is for the one that runs, and for one that loads only while there is
+    /// no other. Only that one may do what needs a press.
+    fn press(&mut self, what: Say) {
+        if let Some(one) = self.running.as_mut().or(self.coming.as_mut()) {
+            one.pressed = Some(Instant::now());
+            one.engine.say(what);
         }
     }
 
     fn end(&mut self) {
-        (self.running, self.coming, self.view, self.fault, self.stopped) = (None, None, None, None, None);
+        (self.running, self.coming, self.view, self.fault) = (None, None, None, None);
+        (self.stopped, self.not_started) = (None, None);
         self.fields.clear();
     }
 }
@@ -221,6 +242,33 @@ impl Mods {
         wants.beyond(&self.kept(id).agreed)
     }
 
+    /// What a mod gets that runs with this manifest: what it asks for and its owner agreed to. What
+    /// the folder says by now changes nothing for it.
+    fn granted(&self, id: &str, manifest: &Manifest) -> Permissions {
+        manifest.permissions.within(&self.kept(id).agreed)
+    }
+
+    /// What this run of a mod may do. One that is gone may do nothing.
+    pub fn may_run(&self, id: &str, run: u64) -> Permissions {
+        self.get(id).and_then(|m| m.one(run)).map(|one| self.granted(id, &one.manifest)).unwrap_or_default()
+    }
+
+    /// For tests: the number of the run that is there now, for a call in its name.
+    pub fn run_of(&self, id: &str) -> Option<u64> {
+        self.get(id)?.each().next().map(|one| one.run)
+    }
+
+    /// Whether one that runs may start agents.
+    pub fn any_starts(&self) -> bool {
+        self.all.iter().any(|m| m.each().any(|one| self.granted(m.id(), &one.manifest).act))
+    }
+
+    /// What is shown of a mod as what it may do, or as what it asks for while it does not run.
+    pub fn may(&self, m: &Mod) -> Permissions {
+        let Some(manifest) = m.now() else { return Permissions::default() };
+        if m.runs() { self.granted(m.id(), manifest) } else { manifest.permissions.clone() }
+    }
+
     /// Where its panel stands: as the person or the design put it, else as it says itself.
     pub fn panel(&self, id: &str) -> Option<Panel> {
         let kept = self.kept(id);
@@ -228,7 +276,7 @@ impl Mods {
     }
 
     fn panel_with(&self, id: &str, side: Option<Side>, size: Option<u16>) -> Option<Panel> {
-        let own = self.get(id)?.manifest()?.panel?;
+        let own = self.get(id)?.now()?.panel?;
         let side = side.unwrap_or(own.side);
         let size = size.map_or(if side == own.side { own.size } else { side.usual() }, |size| side.within(size.into()));
         Some(Panel { side, size })
@@ -389,7 +437,7 @@ impl Shell {
     fn start_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let kept = self.mods.kept(id);
         let new = self.mods.new_wishes(id);
-        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &m.permissions, cx));
+        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &self.mods.granted(id, m), cx));
         let (Some(tell), Some(store)) = (self.mods.heard.clone(), self.mods.store.clone()) else { return };
         self.mods.runs += 1;
         let run = self.mods.runs;
@@ -405,7 +453,7 @@ impl Shell {
             let name = manifest.name.get(lang).to_owned();
             return self.say(tf(cx, "mods.wants_more", &[("name", &name)]), None, false, cx);
         }
-        m.fault = None;
+        (m.fault, m.not_started) = (None, None);
         let script = match Store::scripts(&m.found.folder, &manifest.main) {
             Ok(script) => script,
             Err(e) => {
@@ -416,13 +464,13 @@ impl Shell {
         if !m.runs() {
             m.data = store.data(id);
         }
-        m.told = world.unwrap_or_default();
+        let world = world.unwrap_or_default();
         let settings = Value::Object(manifest.values(&kept.settings));
-        let begin = Begin { world: m.told.clone(), settings, store: Value::Object(m.data.clone()) };
+        let begin = Begin { world: world.clone(), settings, store: Value::Object(m.data.clone()) };
         let of = id.to_owned();
         let told = move |told| drop(tell.send((of.clone(), run, told)));
         match start(id, script, begin, Limits::default(), told) {
-            Ok(engine) => m.coming = Some(One { run, engine }),
+            Ok(engine) => m.coming = Some(One { run, engine, manifest, told: world, pressed: None }),
             Err(e) => m.fault = Some((run, Fault { text: e.to_string(), file: None, line: None })),
         }
     }
@@ -453,9 +501,9 @@ impl Shell {
         self.start_mod(id, cx);
     }
 
-    /// Starts one again that was stopped.
+    /// Starts one again that was stopped. One that still runs goes on until the newer one works.
     pub fn restart_mod(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(m) = self.mods.get_mut(id) {
+        if let Some(m) = self.mods.get_mut(id).filter(|m| m.not_started.is_none()) {
             m.end();
         }
         self.start_mod(id, cx);
@@ -493,10 +541,9 @@ impl Shell {
         self.kept_mut(id).settings.insert(key.to_owned(), value);
         self.keep_decisions(cx);
         let kept = self.mods.kept(id);
-        if let Some(m) = self.mods.get(id)
-            && let Some(manifest) = m.manifest()
-        {
-            m.tell(&Say::Settings(Value::Object(manifest.values(&kept.settings))));
+        // Each hears of the settings that it has itself.
+        for one in self.mods.get(id).into_iter().flat_map(Mod::each) {
+            one.engine.say(Say::Settings(Value::Object(one.manifest.values(&kept.settings))));
         }
     }
 
@@ -639,7 +686,11 @@ impl Shell {
         }
         self.look_at_mods(window, cx);
         let name = match &done {
-            Ok(Brought::Mod(id)) => self.name_of_mod(id, cx),
+            // That of the new one, which may not have started yet.
+            Ok(Brought::Mod(id)) => {
+                let new = self.mods.get(id).and_then(Mod::manifest);
+                new.map_or_else(|| printable(id), |m| m.name.get(cx.global::<Style>().texts.lang).to_owned())
+            }
             Ok(Brought::Design(id, _)) => self.name_of_design(id, cx),
             Err(_) => about,
         };
@@ -667,6 +718,7 @@ impl Shell {
         (kept.from, kept.print) = (from.to_owned(), print);
         if is_new {
             self.mods.forget_deeds(id);
+            self.mods.lines.retain(|line| line.of != id);
             if let Some(m) = self.mods.get_mut(id) {
                 m.end();
             }
@@ -721,17 +773,19 @@ impl Shell {
         world
     }
 
-    /// Tells every mod what changed; one to which nothing did hears nothing.
+    /// Tells every mod what changed; one to which nothing did hears nothing. Two versions side by side
+    /// may know different things.
     pub fn tell_mods(&mut self, cx: &mut Context<Self>) {
         self.look_for_tools(cx);
         for i in 0..self.mods.all.len() {
             let m = &self.mods.all[i];
-            let Some(may) = m.manifest().filter(|_| m.runs()).map(|m| &m.permissions) else { continue };
-            let world = self.world(m.id(), may, cx);
+            let world = |one: &One| self.world(m.id(), &self.mods.granted(m.id(), &one.manifest), cx);
+            let worlds = [m.running.as_ref().map(world), m.coming.as_ref().map(world)];
             let m = &mut self.mods.all[i];
-            if m.told != world {
-                m.told = world.clone();
-                m.tell(&Say::World(world));
+            for (one, world) in [&mut m.running, &mut m.coming].into_iter().zip(worlds) {
+                let Some((one, world)) = one.as_mut().zip(world).filter(|(one, world)| one.told != *world) else { continue };
+                one.told = world.clone();
+                one.engine.say(Say::World(world));
             }
         }
     }
@@ -739,8 +793,7 @@ impl Shell {
     /// Something in the panel of a mod was pressed.
     pub fn press_mod(&mut self, id: &str, what: u32, value: Value, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Press { what, value });
+            m.press(Say::Press { what, value });
         }
         cx.notify();
     }
@@ -748,8 +801,7 @@ impl Shell {
     /// A command of a mod, from the command list.
     pub fn command_mod(&mut self, id: &str, command: &str, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Command(command.to_owned()));
+            m.press(Say::Command(command.to_owned()));
         }
         cx.notify();
     }
@@ -787,6 +839,7 @@ impl Shell {
                 (m.view, m.fault, m.stopped) = (None, None, None);
                 // Another agent may have been installed since.
                 self.mods.tools_asked = false;
+                self.renew_fields(id, cx);
             }
             Told::Ready => {}
             Told::Shown(part) => {
@@ -809,11 +862,13 @@ impl Shell {
             Told::Stopped(why) => {
                 if comes {
                     m.coming = None;
+                    // What is wrong in its script is said as that.
+                    m.not_started = (m.running.is_some() && why != Why::Failed).then_some(why);
                 } else {
                     m.running = None;
                 }
                 if m.running.is_none() {
-                    m.stopped = Some(why);
+                    (m.stopped, m.not_started) = (Some(why), None);
                 }
             }
         }
@@ -851,17 +906,16 @@ impl Shell {
     }
 
     pub fn answer(&self, id: &str, run: u64, call: u32, result: Result<Value, String>) {
-        if let Some(engine) = self.mods.get(id).and_then(|m| m.engine(run)) {
-            engine.say(Say::Answer { call, result });
+        if let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) {
+            one.engine.say(Say::Answer { call, result });
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn on_call(&mut self, id: &str, run: u64, call: u32, name: &str, about: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.mods.get(id) else { return };
-        let pressed = m.pressed.is_some_and(|at| at.elapsed() < PRESSED);
-        // What was agreed to counts, whatever the file says by now.
-        let may = self.mods.kept(id).agreed;
+        let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) else { return };
+        let pressed = one.pressed.is_some_and(|at| at.elapsed() < PRESSED);
+        let may = self.mods.may_run(id, run);
         let asked = match calls::read(name, about, &may, pressed) {
             Ok(asked) => asked,
             Err(refused) => return self.answer(id, run, call, Err(refused.to_string())),
@@ -972,7 +1026,7 @@ impl Shell {
 
     pub fn name_of_mod(&self, id: &str, cx: &gpui::App) -> String {
         let lang = cx.global::<Style>().texts.lang;
-        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
+        self.mods.get(id).and_then(Mod::now).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
     }
 
     pub fn name_of_design(&self, id: &str, cx: &gpui::App) -> String {
@@ -1004,7 +1058,7 @@ impl Shell {
         let lang = cx.global::<Style>().texts.lang;
         let mut all = Vec::new();
         for m in self.mods.all.iter().filter(|m| m.runs()) {
-            let Some(manifest) = m.manifest() else { continue };
+            let Some(manifest) = m.now() else { continue };
             let name = manifest.name.get(lang);
             for command in &manifest.commands {
                 let act = Act::OfMod(manifest.id.clone(), command.id.clone());

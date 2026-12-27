@@ -103,6 +103,14 @@ impl Mods {
         is_let && !self.decided.always_ask
     }
 
+    /// Whether this line goes without its owner seeing it first. That is for the run that gave it: once
+    /// it is gone, its owner is asked.
+    fn goes_unseen(&self, line: &Line) -> bool {
+        let may = self.may_run(&line.of, line.run);
+        let is_its = if line.what() == What::Start { may.act } else { may.send };
+        is_its && self.may_unseen(&line.of, line.what())
+    }
+
     /// Writes down what was done.
     pub fn note_deeds(&self) -> bool {
         self.store.as_ref().is_none_or(|store| store.note(&self.unseen.deeds).is_ok())
@@ -165,7 +173,7 @@ impl Shell {
         }
         let line = line(id, &terminal, text, Word::Shown, cx.background_executor().now());
         let mut line = Line { run, call, start, ..line };
-        if self.mods.may_unseen(id, line.what()) {
+        if self.mods.goes_unseen(&line) {
             line.word = Word::Unseen;
             let is_free = self.facts_known(&line, cx).live.is_some_and(|live| live.is_empty());
             if is_free && self.mods.unseen.deeds.are_enough(line.what(), now_ms()) {
@@ -231,7 +239,7 @@ impl Shell {
     /// What is to become of a line, as far as the facts go. A teammate's message was given by the
     /// owner's own hand, and waits only for the agent.
     fn next_of(&self, line: &Line, facts: &Facts) -> Next {
-        if line.message.is_some() { Next::Go } else { next(&line.word, self.mods.may_unseen(&line.of, line.what()), facts) }
+        if line.message.is_some() { Next::Go } else { next(&line.word, self.mods.goes_unseen(line), facts) }
     }
 
     /// As the last look had it.
