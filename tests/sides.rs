@@ -298,7 +298,10 @@ fn ac_3_the_list_is_put_at_the_right_from_its_menu(cx: &mut TestAppContext) {
     let (from, to) = panes(cx);
     assert!(from <= 2. && (to - 1132.).abs() <= 2., "{from} to {to}");
     // The title bar goes on over it, with the window's own buttons, and nothing offers what is there.
-    assert_eq!(place(cx, "control close-window").unwrap().right(), px(1400.));
+    // On a Mac the system draws these buttons, at the left.
+    if !cfg!(target_os = "macos") {
+        assert_eq!(place(cx, "control close-window").unwrap().right(), px(1400.));
+    }
     assert!(!there(cx, "show column"));
 
     let kept = shell.read_with(cx, |s, _| Settings::read(&s.settings.write()));
