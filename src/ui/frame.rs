@@ -85,7 +85,7 @@ impl Render for Shell {
             let place = placed(list).occlude().child(column);
             let place = deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) });
             // The questions and the messages open from the right, and it widens over them there.
-            let beside = matches!(self.overlay, Some(Overlay::Questions(_) | Overlay::Team(_)));
+            let beside = matches!(self.overlay, Some(Overlay::Questions(_) | Overlay::Team));
             place.with_priority(if beside && self.list_at_right() { 2 } else { 0 })
         });
         let bar = self.draw_bar(window, cx);
@@ -825,10 +825,10 @@ impl Shell {
         let beside = Self::width(window) - QUESTIONS - list;
         let out = match self.over_the_terminals() {
             None => div().right(u(self.beside_list(MESSAGE, window) + 12.)).top(u(top)),
-            Some(Overlay::Questions(_) | Overlay::Team(_)) if beside >= MESSAGE + 24. => {
+            Some(Overlay::Questions(_) | Overlay::Team) if beside >= MESSAGE + 24. => {
                 div().right(u(list + QUESTIONS + 12.)).bottom(u(12.))
             }
-            Some(Overlay::Questions(_) | Overlay::Team(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
+            Some(Overlay::Questions(_) | Overlay::Team) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
             Some(_) => div().right(u(12.)).bottom(u(12.)),
         }
         .absolute();
@@ -856,7 +856,7 @@ impl Shell {
         }));
         out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
         // Over a window in the middle it stands at the other side: the buttons there are at the right.
-        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team));
         let (left, begun) = if middle { (begun, None) } else { (None, begun) };
         out = out.children(begun);
         for message in &self.messages {
@@ -963,7 +963,7 @@ impl Shell {
             Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
-            Overlay::Team(_) => title("talk.title"),
+            Overlay::Team => title("talk.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Work(looked) => self.work_words(looked, cx),
             Overlay::Share(form) => {
@@ -1028,10 +1028,10 @@ impl Shell {
                     .role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
-            Overlay::Questions(_) | Overlay::Team(_) => {
+            Overlay::Questions(_) | Overlay::Team => {
                 scrim = false;
                 let panel = match overlay {
-                    Overlay::Team(panel) => self.draw_team_panel(panel, window, cx),
+                    Overlay::Team => self.draw_team_panel(&self.talks.panel, window, cx),
                     Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
                     _ => div().into_any_element(),
                 };

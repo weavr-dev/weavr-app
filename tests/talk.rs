@@ -8,7 +8,6 @@ use std::time::Duration;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use support::*;
 use weavr_app::link::{Trouble, Update};
-use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{Place, TeamCommand};
@@ -282,8 +281,7 @@ fn a_command_is_made_changed_and_removed(cx: &mut TestAppContext) {
     assert!(seen(cx, "words A command is made of letters a–z, digits and “-”, up to 32."));
     let write = |cx: &mut VisualTestContext, name: &str, file: &str| {
         shell.update_in(cx, |s, _, cx| {
-            let Some(Overlay::Team(panel)) = &s.overlay else { panic!() };
-            let form = panel.commands.as_ref().unwrap();
+            let form = s.open_panel().unwrap().commands.as_ref().unwrap();
             form.name.clone().update(cx, |f, cx| f.set(name, cx));
             form.skill.clone().update(cx, |f, cx| f.set(file, cx));
         });

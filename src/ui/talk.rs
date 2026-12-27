@@ -22,7 +22,7 @@ use super::writing::Writing;
 /// From this contract on the service tells teammates the names of commands.
 pub const TELLS_NAMES: u32 = 15;
 
-/// The panel at the right.
+/// What is open among the messages of the team.
 #[derive(Default)]
 pub struct TeamPanel {
     /// The room that is open; `None`: the list of them.
@@ -49,6 +49,8 @@ pub struct CommandForm {
 
 #[derive(Default)]
 pub struct Talks {
+    /// What is open among them, wherever they stand. Read through `open_panel`.
+    pub panel: TeamPanel,
     pub messages: Vec<Message>,
     revision: Option<u64>,
     /// What was begun in each room.
@@ -169,10 +171,7 @@ impl Shell {
     }
 
     pub fn open_room(&self) -> Option<&str> {
-        match &self.overlay {
-            Some(Overlay::Team(panel)) if panel.commands.is_none() => panel.room.as_deref(),
-            _ => None,
-        }
+        self.open_panel().filter(|panel| panel.commands.is_none())?.room.as_deref()
     }
 
     /// What is in front of a person is read.
@@ -207,7 +206,8 @@ impl Shell {
     }
 
     pub fn show_room(&mut self, room: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_overlay(Overlay::Team(TeamPanel { room: room.clone(), ..TeamPanel::default() }), window, cx);
+        self.talks.panel = TeamPanel { room: room.clone(), ..TeamPanel::default() };
+        self.open_overlay(Overlay::Team, window, cx);
         self.talks.scroll.scroll_to_bottom();
         self.read_room(window, cx);
         if let Some(team) = self.rooms().into_iter().find(|r| Some(&r.id) == room.as_ref()).map(|r| r.team) {
@@ -219,11 +219,13 @@ impl Shell {
         }
     }
 
+    /// Nothing while the messages are closed: what was open then is not open any more.
+    pub fn open_panel(&self) -> Option<&TeamPanel> {
+        matches!(self.overlay, Some(Overlay::Team)).then_some(&self.talks.panel)
+    }
+
     pub fn team_panel(&mut self) -> Option<&mut TeamPanel> {
-        match &mut self.overlay {
-            Some(Overlay::Team(panel)) => Some(panel),
-            _ => None,
-        }
+        self.open_panel().is_some().then_some(&mut self.talks.panel)
     }
 
     pub fn message_field(&mut self, room: &str, cx: &mut Context<Self>) -> Entity<Field> {
@@ -265,7 +267,7 @@ impl Shell {
     /// Enter, while the keyboard is in one of the panel's fields. With Shift it begins a row, which
     /// is the field's to do, and a key that stays down sends nothing.
     pub fn team_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return false };
+        let Some(panel) = self.open_panel() else { return false };
         if ev.keystroke.key != "enter" || ev.keystroke.modifiers.shift {
             return false;
         }
@@ -411,14 +413,14 @@ impl Shell {
             wrong: None,
         };
         let room = self.team_panel().and_then(|panel| panel.room.clone());
-        let panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
-        self.open_overlay(Overlay::Team(panel), window, cx);
+        self.talks.panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
+        self.open_overlay(Overlay::Team, window, cx);
         window.focus(&focus, cx);
     }
 
     pub fn save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.skills_folder();
-        let Some(Overlay::Team(TeamPanel { commands: Some(form), .. })) = &self.overlay else { return };
+        let Some(TeamPanel { commands: Some(form), .. }) = self.open_panel() else { return };
         let (old, to, shown) = (form.old.clone(), form.to.clone(), form.shown);
         let file = form.skill.read(cx).text().trim().trim_matches('"').to_owned();
         let name = command_name(form.name.read(cx).text());

@@ -617,9 +617,6 @@ fn older_messages_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
     // Back from the field stands the newest message.
     press(cx, "shift-tab");
     press(cx, "enter");
-    let chosen = shell.read_with(cx, |s, _| match &s.overlay {
-        Some(Overlay::Team(panel)) => panel.chosen.clone(),
-        _ => None,
-    });
+    let chosen = shell.read_with(cx, |s, _| s.open_panel().and_then(|panel| panel.chosen.clone()));
     assert_eq!(chosen.as_deref(), Some("msg_59"));
 }

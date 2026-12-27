@@ -200,7 +200,7 @@ impl Shell {
 
     /// Who is in the team, while somebody looks at it or a link waits to be used.
     pub fn look_at_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team) | Overlay::Team(_)));
+        let looks = matches!(self.overlay, Some(Overlay::Settings(Page::Team) | Overlay::Team));
         let wanted = self.logged_in() && (looks || self.desk.invite.is_some()) && !self.desk.loading;
         let Some(team) = self.desk.team().map(|t| t.id.clone()).filter(|_| wanted) else { return };
         if std::mem::replace(&mut self.desk.asking_members, true) {

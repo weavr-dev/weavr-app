@@ -175,8 +175,9 @@ pub enum Overlay {
         name: String,
     },
     Questions(QuestionsPanel),
-    /// The people of the team and what they write.
-    Team(super::talk::TeamPanel),
+    /// The people of the team and what they write: that this lies over the terminals. What is open in
+    /// it is in `Talks`.
+    Team,
     Share(Form),
     /// The code of a terminal that was just shared live.
     LiveCode,
@@ -731,7 +732,7 @@ impl Shell {
             }
             return true;
         }
-        if matches!(self.overlay, Some(Overlay::Team(_))) && self.writing_key(ev, window, cx) {
+        if matches!(self.overlay, Some(Overlay::Team)) && self.writing_key(ev, window, cx) {
             return true;
         }
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
@@ -756,7 +757,7 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
-            Some(Overlay::Team(_)) => self.team_key(ev, window, cx),
+            Some(Overlay::Team) => self.team_key(ev, window, cx),
             Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,

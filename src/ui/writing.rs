@@ -13,7 +13,6 @@ use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, peo
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
-use super::overlay::Overlay;
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, said_chosen, small, tip, wrap};
 use super::shell::Shell;
@@ -125,8 +124,7 @@ impl Shell {
     }
 
     fn picker(&self, window: &Window, cx: &gpui::App) -> Option<&Picker> {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
-        panel.writing.picker.as_ref().filter(|picker| picker.search.read(cx).focus.is_focused(window))
+        self.open_panel()?.writing.picker.as_ref().filter(|picker| picker.search.read(cx).focus.is_focused(window))
     }
 
     pub fn search_of_emojis(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
@@ -134,7 +132,7 @@ impl Shell {
     }
 
     pub fn offered(&self, window: &Window, cx: &gpui::App) -> Option<Offered> {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
+        let panel = self.open_panel()?;
         let field = self.writes_in(window, cx)?.read(cx);
         if field.is_marked() || !field.selected().is_empty() {
             return None;
@@ -347,7 +345,7 @@ impl Shell {
             return Some(self.draw_picker(picker, window, cx).into_any_element());
         }
         let offered = Rc::new(self.offered(window, cx)?);
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
+        let panel = self.open_panel()?;
         if offered.items.is_empty() {
             let own = stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));

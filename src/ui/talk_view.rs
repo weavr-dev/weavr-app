@@ -387,7 +387,7 @@ impl Shell {
 
     fn draw_commands(&self, form: &CommandForm, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let room = self.panel_room();
+        let room = self.open_panel().and_then(|panel| panel.room.clone());
         let back = button("commands-back", t(cx, "talk.back"), Kind::Plain, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.show_room(room.clone(), window, cx)));
         let about = wrap(t(cx, "talk.commands_what")).line_height(u(19.)).text_color(c(t_.muted));
@@ -420,13 +420,6 @@ impl Shell {
         let save = button("command-save", t(cx, "talk.save"), Kind::Main, cx)
             .on_click(cx.listener(|this, _, window, cx| this.save_command(window, cx)));
         out.children(wrong).child(div().mt(u(12.)).flex().child(save))
-    }
-
-    fn panel_room(&self) -> Option<String> {
-        match &self.overlay {
-            Some(super::overlay::Overlay::Team(panel)) => panel.room.clone(),
-            _ => None,
-        }
     }
 
     fn draw_command(&self, command: &TeamCommand, cx: &mut Context<Self>) -> Div {

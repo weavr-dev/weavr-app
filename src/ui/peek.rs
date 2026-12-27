@@ -137,7 +137,7 @@ impl Shell {
         }
         let Peek { open, over, held, done, .. } = &self.peek;
         // The questions and the messages stand beside the list, all else lies over it.
-        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team));
         let free = free && !self.has_visits_open() && self.mods.choosing.is_none();
         let typing = match open {
             Some(Peeked::Column) => self.tree_focus.is_focused(window),
