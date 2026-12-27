@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::sides::Side;
 use crate::talk::TeamCommand;
 use crate::text::Lang;
 
@@ -20,7 +21,7 @@ pub enum Look {
     Light,
 }
 
-/// What is left of the column while it is small.
+/// What is left of the list of terminals while it is small.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Strip {
@@ -37,13 +38,21 @@ pub struct Settings {
     /// `None`: as Windows.
     pub language: Option<Lang>,
     pub text_size: u8,
-    /// Whether the left column is open, with room of its own.
+    /// Whether the list of terminals is open, with room of its own.
     pub column: bool,
     /// What it is otherwise.
     pub strip: Strip,
+    /// Where it stands: left or right.
+    pub list_side: Side,
     /// How wide it is and how high the team's part of it, where a person chose that (`places`).
     pub column_width: Option<u16>,
     pub shares_height: Option<u16>,
+    /// Where the team's messages stand: left or right, or `None`, over the terminals when somebody
+    /// opens them. At a side they are open, small or hidden.
+    pub talk_side: Option<Side>,
+    pub talk_small: bool,
+    pub talk_hidden: bool,
+    pub talk_width: Option<u16>,
     /// Whether F1 opens the command list; otherwise the program in the terminal gets it.
     pub f1: bool,
     /// Windows notifications while the window is not in front.
@@ -86,8 +95,13 @@ impl Default for Settings {
             text_size: 13,
             column: true,
             strip: Strip::Icons,
+            list_side: Side::Left,
             column_width: None,
             shares_height: None,
+            talk_side: None,
+            talk_small: false,
+            talk_hidden: false,
+            talk_width: None,
             f1: true,
             tell_waiting: true,
             tell_questions: true,
@@ -129,8 +143,19 @@ impl Settings {
             s.strip = Strip::Hidden;
         }
         take(&mut from, "strip", &mut s.strip);
+        take(&mut from, "list_side", &mut s.list_side);
+        // A later app puts it there; this one cannot draw it so.
+        if s.list_side == Side::Bottom {
+            s.list_side = Side::Left;
+        }
         take(&mut from, "column_width", &mut s.column_width);
         take(&mut from, "shares_height", &mut s.shares_height);
+        take(&mut from, "talk_side", &mut s.talk_side);
+        // As with the list.
+        s.talk_side = s.talk_side.filter(|side| *side != Side::Bottom);
+        take(&mut from, "talk_small", &mut s.talk_small);
+        take(&mut from, "talk_hidden", &mut s.talk_hidden);
+        take(&mut from, "talk_width", &mut s.talk_width);
         take(&mut from, "f1", &mut s.f1);
         take(&mut from, "tell_waiting", &mut s.tell_waiting);
         take(&mut from, "tell_questions", &mut s.tell_questions);

@@ -53,13 +53,11 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 16: [`Request::RemoteApproval`]; `remote_approval` in a [`RemoteBrowser`].
 ///
-/// 17: [`Request::CountStatus`] and the three below it. A service that says 16 may know them, but
-/// takes no yes: a surface shows it neither the question nor a switch.
-pub const CONTRACT: u32 = 17;
-
-/// The number of the question about the daily count that this build's surfaces have the text of
-/// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
-pub const COUNT_QUESTION: u32 = 1;
+/// 17: [`Request::DecidedInBrowser`].
+///
+/// 18: pinned tabs: `knows_pins` in [`Request::SaveLayout`]. A service from before drops the pins
+/// of a layout, so a surface offers none with it.
+pub const CONTRACT: u32 = 18;
 
 /// Written by the running service to `daemon.json`; readable only by its user (K-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +205,10 @@ pub enum Request {
         /// by now. `None`: the last one wins, and the reply is [`Response::Saved`].
         #[serde(default)]
         revision: Option<u64>,
+        /// The surface knows pinned tabs, so that a tab without a pin was unpinned by a person.
+        /// Otherwise the service keeps the pins it has stored, and puts those tabs first.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        knows_pins: bool,
     },
     /// Gives a teammate capabilities on one of this computer's sessions (`policy-1`). Refused
     /// when it comes from inside a session (OQ-19).
@@ -337,6 +339,9 @@ pub enum Request {
         #[serde(default)]
         browser: Option<String>,
     },
+    /// The questions that were decided on in a browser while no window was open
+    /// (`conversation-6` A-2). Each is told once: [`Response::DecidedInBrowser`].
+    DecidedInBrowser,
     /// Says that this interface shows its person who is connected from elsewhere (`remote-2`
     /// R-7), and turns the connection into nothing but that: [`Response::Counted`], and the
     /// window counts until the connection ends, which anything else said on it does too. An
@@ -784,7 +789,8 @@ pub enum Response {
         workspaces: Vec<WorkspaceView>,
     },
     Saved,
-    /// The layout is stored; `revision` is the one to name next time.
+    /// The layout is stored; `revision` is the one to name next time. It is that of the layout as
+    /// it is stored, which can have pins that the one sent did not.
     LayoutSaved {
         revision: u64,
     },
@@ -824,6 +830,9 @@ pub enum Response {
     RemoteOff(RemoteCut),
     /// A browser was forgotten, and cut if it was connected.
     RemoteForgotten(RemoteCut),
+    DecidedInBrowser {
+        request_ids: Vec<String>,
+    },
     /// This window counts now.
     Counted {
         /// How many do, this one among them.

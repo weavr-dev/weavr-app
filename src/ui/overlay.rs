@@ -6,20 +6,23 @@ use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Wind
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
-use weavr_app_model::panes::{names_after_tab, shown_name};
+use weavr_app_model::panes::{self, names_after_tab, shown_name};
+use weavr_app_model::pinned;
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 use weavr_app_model::unsent::Begun;
 use weavr_client::{Request, Response};
-use weavr_types::Tab;
+use weavr_types::{Panes, Tab};
 
 use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
 use super::going_on::GOES_ON;
 use super::keys::with_cmd;
 use super::palette::Palette;
+use super::part_menu::Deed;
+use super::peek::Peeked;
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
@@ -60,6 +63,15 @@ pub enum MenuItem {
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
     Continue(String),
+    /// The shares of this very terminal, as they stood when the menu was opened. `named`: the menu is
+    /// about more than this terminal.
+    EndSharing {
+        terminal: String,
+        grants: Vec<String>,
+        named: bool,
+    },
+    /// What is done with the list or the panel of a mod as a whole.
+    OfPart(Peeked, Deed),
 }
 
 impl MenuItem {
@@ -70,14 +82,23 @@ impl MenuItem {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
             MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) | MenuItem::Prompt(..) => return 0,
             MenuItem::Prompts(..) => return 1,
-            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
-            MenuItem::MoveProject(..) => return 3,
-            MenuItem::ForgetProject(_) => return 4,
+            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) | MenuItem::EndSharing { .. } => return 2,
+            MenuItem::MoveProject(..) => return 4,
+            MenuItem::ForgetProject(_) => return 5,
+            MenuItem::OfPart(_, Deed::Put(_) | Deed::PutOver) => return 0,
+            MenuItem::OfPart(..) => return 5,
         };
         match command {
             Command::Paste | Command::Find => 1,
-            Command::SplitRight | Command::SplitBelow | Command::Alone | Command::MoveTab(_) => 3,
-            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
+            Command::SplitRight | Command::SplitBelow | Command::Alone => 3,
+            Command::CarryPane
+            | Command::CarryTab
+            | Command::OwnTab
+            | Command::MovePane(_)
+            | Command::MoveTab(_)
+            | Command::PinTab => 4,
+            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 5,
+            Command::UsualPlaces => 6,
             _ => 2,
         }
     }
@@ -167,8 +188,9 @@ pub enum Overlay {
         name: String,
     },
     Questions(QuestionsPanel),
-    /// The people of the team and what they write.
-    Team(super::talk::TeamPanel),
+    /// The people of the team and what they write: that this lies over the terminals. What is open in
+    /// it is in `Talks`.
+    Team,
     Share(Form),
     /// The code of a terminal that was just shared live.
     LiveCode,
@@ -237,6 +259,10 @@ impl Shell {
             self.open_settings_page(Page::Updates, window, cx);
         } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_) | Overlay::Replace(_))) {
             self.open_mods_page(window, cx);
+        } else if self.lies_below_menu(window) {
+            // Their menu is left, they are not.
+            self.show_messages(window, cx);
+            self.go_to_field(window, cx);
         } else {
             self.close_overlay(window, cx);
         }
@@ -320,13 +346,20 @@ impl Shell {
             commands.extend([Command::Pin, Command::ClosePane]);
             commands.extend(Some(Command::CloseEndedTabs).filter(|c| self.possible(*c)));
         }
+        commands.extend(self.pane_moves(id));
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
         let ways = self.ways_on(id).into_iter().filter(|_| has_pane);
         let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
         let about = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned()));
         let mut items: Vec<_> = ways.chain(links.into_iter().map(MenuItem::Open)).chain(about).collect();
+        if let Some(share) = items.iter().position(|item| matches!(item, MenuItem::For(Command::Share, _))) {
+            items.splice(share + 1..share + 1, self.sharing_rows(&[id.to_owned()]));
+        }
         let sent = in_pane && self.views.get(id).is_some_and(|(view, _)| !view.read(cx).prompts().is_empty());
         items.extend(sent.then(|| MenuItem::Prompts(id.to_owned(), at)));
+        // Alone in its tab it is the tab.
+        let spot = self.spot_of(id).filter(|spot| spot.pane().and_then(|pane| self.turns_pin(Panes::One(pane))).is_some());
+        items.extend(spot.map(|spot| MenuItem::ForTab(Command::PinTab, spot)));
         items.sort_by_key(MenuItem::group);
         let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
@@ -462,6 +495,10 @@ impl Shell {
     pub fn rename_tab_here(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab_at(&spot).and_then(|index| self.open.as_ref()?.layout.tabs.get(index));
         let Some(tab) = tab.cloned() else { return };
+        // A name has no room in one that is small.
+        if tab.pinned {
+            return self.open_rename_tab(spot, window, cx);
+        }
         let called = |tab: &Tab| shown_name(tab, |id| self.shown_name(id));
         let (name, own) = (called(&tab), called(&Tab { title: None, ..tab.clone() }));
         self.open_rename_tab(spot, window, cx);
@@ -586,13 +623,16 @@ impl Shell {
     /// Every key press, before the terminal gets it.
     pub fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.touch();
-        if ev.keystroke.key == "escape" && self.drop_it(cx) {
+        if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }
-        // AltGr makes a character: that is text, never a command.
         if self.enter_from_elsewhere(ev, window, cx) {
             return cx.stop_propagation();
         }
+        if self.carry_key(ev, window, cx) {
+            return cx.stop_propagation();
+        }
+        // AltGr makes a character: that is text, never a command.
         if ev.prefer_character_input {
             return;
         }
@@ -629,6 +669,8 @@ impl Shell {
         } else if self.tree_focus.is_focused(window) {
             // With Alt a row is moved.
             (plain || m.alt && !m.control && !m.platform) && self.tree_key(ev, window, cx)
+        } else if self.in_messages(window, cx) {
+            plain && self.messages_key(ev, window, cx)
         } else if !terminal_has_it {
             plain && !self.goes_nowhere(window, cx) && self.empty_key(ev, window, cx)
         } else {
@@ -657,7 +699,8 @@ impl Shell {
         }
         let Some(command) = command else { return };
         // While something is typed into a field these belong to it.
-        if (self.overlay.is_some() || self.in_a_mod_field(window, cx)) && matches!(command, Command::Copy | Command::Paste) {
+        let in_field = self.overlay.is_some() || self.in_a_mod_field(window, cx) || self.in_messages(window, cx);
+        if in_field && matches!(command, Command::Copy | Command::Paste) {
             return;
         }
         cx.stop_propagation();
@@ -672,12 +715,12 @@ impl Shell {
             return false;
         }
         let rows = if in_tree { self.tree_rows() } else { Vec::new() };
+        let list = self.column_room(window);
+        let in_list = point(px(40.), px(TITLE_HEIGHT * 2.)) + point(px(list.x), px(list.y)) * Self::scale(window);
         if let Some(Row::Project { project, .. }) = rows.get(self.tree_place(&rows)) {
-            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_menu(self.project_menu(&project.folder), at, window, cx);
+            self.open_menu(self.project_menu(&project.folder), in_list, window, cx);
         } else if let Some(Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. })) = rows.get(self.tree_place(&rows)) {
-            let at = point(px(40.), px(TITLE_HEIGHT * 2.));
-            self.open_terminal_menu(id, false, at, window, cx);
+            self.open_terminal_menu(id, false, in_list, window, cx);
         } else if in_terminal && let Some(id) = self.current() {
             let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
             self.open_terminal_menu(&id, true, at, window, cx);
@@ -720,12 +763,11 @@ impl Shell {
             }
             return true;
         }
-        if matches!(self.overlay, Some(Overlay::Team(_))) && self.writing_key(ev, window, cx) {
-            return true;
+        if matches!(self.overlay, Some(Overlay::Team)) {
+            return self.messages_key(ev, window, cx);
         }
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
-            let messages = self.open_room().map(|_| &self.talks.scroll);
-            page(messages.unwrap_or(&cx.global::<Stops>().scroll), key == "pagedown");
+            page(&cx.global::<Stops>().scroll, key == "pagedown");
             cx.notify();
             return true;
         }
@@ -745,7 +787,6 @@ impl Shell {
             Some(Overlay::Menu { .. }) => self.menu_key(key, window, cx),
             Some(Overlay::Settings(_)) => self.settings_key(key, window, cx),
             Some(Overlay::Questions(_)) => self.questions_key(key, window, cx),
-            Some(Overlay::Team(_)) => self.team_key(ev, window, cx),
             Some(Overlay::Work(_)) => self.work_key(key, window, cx),
             // Buttons: Tab, Enter and Space work by themselves.
             _ => false,
@@ -793,18 +834,33 @@ impl Shell {
         self.start_chosen(choice, place, window, cx);
     }
 
+    /// Whether this row of a menu is seen and cannot be chosen: it would close a pinned tab.
+    pub fn is_off(&self, item: &MenuItem) -> bool {
+        let Some(open) = &self.open else { return false };
+        let (command, what) = match item {
+            MenuItem::For(command, id) => (*command, panes::tab_of(&open.layout, id).map(|(_, pane)| Panes::One(pane))),
+            MenuItem::ForTab(command, spot) => (*command, self.pane_at(spot).map(|(_, pane)| Panes::Tab(pane))),
+            _ => return false,
+        };
+        what.is_some_and(|what| pinned::stays(&open.layout, command, what))
+    }
+
     fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(Overlay::Menu { items, chosen, .. }) = &mut self.overlay else { return false };
-        match key {
-            "up" => *chosen = chosen.saturating_sub(1),
-            "down" => *chosen = (*chosen + 1).min(items.len() - 1),
+        let Some(Overlay::Menu { items, chosen, .. }) = &self.overlay else { return false };
+        let at = *chosen;
+        let is_on = |row: &usize| !self.is_off(&items[*row]);
+        let to = match key {
+            "up" => (0..at).rev().find(is_on),
+            "down" => (at + 1..items.len()).find(is_on),
             "enter" => {
-                let item = items[*chosen].clone();
+                let item = items[at].clone();
                 self.run_menu_item(item, window, cx);
                 return true;
             }
             _ => return false,
-        }
+        };
+        let Some(Overlay::Menu { chosen, .. }) = &mut self.overlay else { return false };
+        *chosen = to.unwrap_or(at);
         cx.global::<Stops>().scroll.scroll_to_item(*chosen);
         cx.notify();
         true
@@ -812,6 +868,9 @@ impl Shell {
 
     /// The pointer is on this row: it is the chosen one, so that only one row is marked.
     pub fn point_at_item(&mut self, row: usize, cx: &mut Context<Self>) {
+        if matches!(&self.overlay, Some(Overlay::Menu { items, .. }) if items.get(row).is_some_and(|item| self.is_off(item))) {
+            return;
+        }
         if let Some(Overlay::Menu { chosen, .. }) = &mut self.overlay
             && *chosen != row
         {
@@ -821,7 +880,14 @@ impl Shell {
     }
 
     pub fn run_menu_item(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_overlay(window, cx);
+        if self.is_off(&item) {
+            return;
+        }
+        // What is carried from over the terminals stays there meanwhile, as if its menu was left.
+        match item {
+            MenuItem::OfPart(Peeked::Messages, Deed::Carry) => self.leave_overlay(window, cx),
+            _ => self.close_overlay(window, cx),
+        }
         match item {
             MenuItem::Run(command) => self.run(command, window, cx),
             MenuItem::For(command, id) => self.run_for(command, &id, window, cx),
@@ -835,6 +901,8 @@ impl Shell {
                     view.update(cx, |view, cx| view.go_to_prompt(row, cx));
                 }
             }
+            MenuItem::EndSharing { grants, .. } => self.end_shares(&grants, window, cx),
+            MenuItem::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
             MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),
@@ -875,6 +943,7 @@ impl Shell {
             }
             // The code is nowhere else.
             Some(Overlay::LiveCode) => window.focus(&self.panel.clone(), cx),
+            Some(Overlay::Menu { .. }) => self.leave_overlay(window, cx),
             _ => self.close_overlay(window, cx),
         }
     }

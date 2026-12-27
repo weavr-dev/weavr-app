@@ -10,10 +10,11 @@ use gpui::{
 use serde_json::{Value, json};
 use support::*;
 use weavr_app::ui::overlay::Page;
-use weavr_app::ui::shell::{Shell, now_ms};
+use weavr_app::ui::shell::{Shell, TITLE_HEIGHT, now_ms};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::sides::Side;
 use weavr_client::SessionView;
 use weavr_types::{Child, Kind, SessionId, SessionState};
 
@@ -126,16 +127,21 @@ fn ac_1_after_a_restart_it_is_as_it_was(cx: &mut TestAppContext) {
     let (_fake, _shell, cx) = at_work_with(Settings::read(&small(Strip::Names).write()), cx, |_| {});
     cx.simulate_resize(size(px(1400.), px(800.)));
     assert_eq!(bounds(cx, "strip").size.width, px(112.));
-    // Too narrow for the column: nothing of it is seen, as before there were strips.
-    cx.simulate_resize(size(px(800.), px(600.)));
+    // `arrange-4` D-7: also in a window that is too narrow for the open one.
+    cx.simulate_resize(size(px(680.), px(600.)));
+    assert!(there(cx, "strip") && !there(cx, "show column"));
+    cx.simulate_resize(size(px(559.), px(600.)));
     assert!(!there(cx, "strip") && there(cx, "show column"));
 }
 
 #[gpui::test]
 fn ac_2_every_row_is_as_high_in_the_window_as_in_the_open_column(cx: &mut TestAppContext) {
-    let (_fake, shell, cx) = every_kind(Settings::default(), cx);
-    for high in [800., 330.] {
-        cx.simulate_resize(size(px(1400.), px(high)));
+    for (list_side, high) in [Side::Left, Side::Right].into_iter().flat_map(|side| [(side, 800.), (side, 330.)]) {
+        let mut cx = cx.clone();
+        let (_fake, shell, cx) = every_kind(Settings { list_side, ..Settings::default() }, &mut cx);
+        // At the right it begins below the title bar.
+        let more = if list_side == Side::Right { TITLE_HEIGHT } else { 0. };
+        cx.simulate_resize(size(px(1400.), px(high + more)));
         let scrolled = shell.read_with(cx, |s, _| s.tree_scroll.max_offset().y);
         assert_eq!(scrolled > px(20.), high < 400., "{high}: {scrolled:?}");
         shell.update(cx, |s, cx| {
@@ -147,7 +153,7 @@ fn ac_2_every_row_is_as_high_in_the_window_as_in_the_open_column(cx: &mut TestAp
             shell.update(cx, |s, _| s.settings.strip = strip);
             toggle(&shell, cx);
             assert!(there(cx, "strip"));
-            assert_eq!(heights(cx), open, "{strip:?} in {high}");
+            assert_eq!(heights(cx), open, "{strip:?} in {high}, {list_side:?}");
             toggle(&shell, cx);
             assert_eq!(heights(cx), open, "{high}");
         }

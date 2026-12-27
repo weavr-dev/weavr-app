@@ -6,17 +6,17 @@ mod support;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 use support::*;
 use weavr_app::link::{End, Trouble, Update};
 use weavr_app::program::BUILD;
 use weavr_app::ui::overlay::{Overlay, Page};
-use weavr_app::ui::shell::{Place, Service, Shell, now_ms};
+use weavr_app::ui::shell::{Place, Service, Shell, TITLE_HEIGHT, now_ms};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
-use weavr_types::{ApprovalMode, Capability, Layout, SessionState, SplitDir, workspace_key};
+use weavr_types::{ApprovalMode, Capability, Layout, SessionId, SessionState, SplitDir, workspace_key};
 
 #[gpui::test]
 fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppContext) {
@@ -895,4 +895,332 @@ fn the_tab_that_is_renamed_is_the_one_that_was_chosen(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(titles(&fake), [None]);
     assert!(cx.debug_bounds("words This tab was closed meanwhile.").is_some());
+}
+
+// ---- a line that is pulled ----
+
+/// The middle of the line right of or below the pane at this place in its tab.
+fn line_of(shell: &Entity<Shell>, cx: &mut VisualTestContext, pane: usize, dir: SplitDir) -> Point<Pixels> {
+    shell.update_in(cx, |s, window, _| {
+        let place = s.places(window)[pane].1;
+        let (left, top) = (s.side_width(window), TITLE_HEIGHT + s.band_height(window));
+        let (x, y) = match dir {
+            SplitDir::SideBySide => (place.x + place.width, place.y + place.height / 3),
+            SplitDir::Stacked => (place.x + place.width / 3, place.y + place.height),
+        };
+        point(px(left + f32::from(x) + 0.5), px(top + f32::from(y) + 0.5))
+    })
+}
+
+fn take_line(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn pull_line(fake: &mut Fake, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+}
+
+fn let_line_go(fake: &mut Fake, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+}
+
+/// How many layouts were saved, and how many sizes each of the first terminals was given.
+fn sent(fake: &Fake) -> (usize, [usize; 3]) {
+    (fake.count(|r| matches!(r, Request::SaveLayout { .. })), [1, 2, 3].map(|n| fake.sizes_of(n).len()))
+}
+
+/// api and tests side by side, in a window that will not change by itself.
+fn side_by_side(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    fake.run(cx);
+    (fake, shell, cx)
+}
+
+#[gpui::test]
+fn ac_12_a_pulled_line_sends_new_sizes_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let (saved, sizes) = sent(&fake);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    for by in [40., 90., 160.] {
+        pull_line(&mut fake, cx, line + point(px(by), px(5.)));
+        assert_eq!(sent(&fake), (saved, sizes), "at {by}");
+    }
+    let_line_go(&mut fake, cx, line + point(px(160.), px(5.)));
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+    let now = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    assert!((now.x - line.x - px(160.)).abs() < px(2.), "{now:?}");
+    // And that is all.
+    cx.update(|window, _| window.refresh());
+    fake.run(cx);
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+}
+
+/// Where the line in hand is drawn.
+fn held_line(cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
+    cx.run_until_parked();
+    cx.debug_bounds("held line").map(|line| line.center())
+}
+
+/// Between two panes, and at the edge of the list.
+#[gpui::test]
+fn ac_12_escape_and_a_lost_focus_put_a_pulled_line_back_and_send_nothing(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let before = sent(&fake);
+    let layout = fake.layout(API).clone();
+    let border = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    let edge = cx.debug_bounds("column edge").unwrap().center();
+    for line in [border, edge] {
+        for escape in [true, false] {
+            take_line(cx, line);
+            pull_line(&mut fake, cx, line + point(px(90.), px(0.)));
+            assert!((held_line(cx).unwrap().x - line.x - px(90.)).abs() < px(2.));
+            // The keyboard is where it was.
+            cx.simulate_input("ls");
+            if escape {
+                press(cx, "escape");
+            } else {
+                cx.deactivate_window();
+            }
+            fake.run(cx);
+            assert_eq!((fake.typed(1).as_str(), held_line(cx)), ("ls", None));
+            pull_line(&mut fake, cx, line + point(px(120.), px(0.)));
+            let_line_go(&mut fake, cx, line + point(px(120.), px(0.)));
+            cx.update(|window, _| window.activate_window());
+            fake.run(cx);
+            assert_eq!(sent(&fake), before);
+        }
+    }
+    shell.read_with(cx, |s, _| {
+        assert_eq!((&s.open.as_ref().unwrap().layout, s.settings.column_width), (&layout, None));
+    });
+    // The next press on Escape is for the program again.
+    press(cx, "escape");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "\x1b");
+}
+
+#[gpui::test]
+fn ac_12_a_window_that_changes_its_size_meanwhile_ends_in_the_right_sizes(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let (saved, sizes) = sent(&fake);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    pull_line(&mut fake, cx, line + point(px(60.), px(0.)));
+    for (width, height) in [(1200., 700.), (1100., 640.), (1300., 720.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        fake.run(cx);
+        assert_eq!(sent(&fake), (saved, sizes), "{width}");
+    }
+    // The line stays with the pointer, in a window of another size.
+    let to = line + point(px(100.), px(0.));
+    pull_line(&mut fake, cx, to);
+    assert!((held_line(cx).unwrap().x - to.x).abs() < px(2.));
+    let_line_go(&mut fake, cx, to);
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+    assert!((line_of(&shell, cx, 0, SplitDir::SideBySide).x - to.x).abs() < px(2.));
+    let last = |fake: &Fake| [1, 2].map(|n| *fake.sizes_of(n).last().unwrap());
+    let given = last(&fake);
+    // They are those that a window has that was never pulled in: another size and back again.
+    for size_of in [size(px(900.), px(600.)), size(px(1300.), px(720.))] {
+        cx.simulate_resize(size_of);
+        fake.run(cx);
+    }
+    assert_eq!(last(&fake), given);
+    // With Escape only the window counts.
+    let (saved, sizes) = sent(&fake);
+    take_line(cx, to);
+    pull_line(&mut fake, cx, to - point(px(200.), px(0.)));
+    cx.simulate_resize(size(px(1000.), px(500.)));
+    press(cx, "escape");
+    fake.run(cx);
+    assert_eq!(sent(&fake), (saved, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+}
+
+#[gpui::test]
+fn ac_12_a_program_that_ends_while_its_line_is_held_gets_no_size(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let (saved, sizes) = sent(&fake);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    pull_line(&mut fake, cx, line + point(px(120.), px(0.)));
+    end(&fake, 1, End::Exited(Some(1)));
+    fake.run(cx);
+    assert!(held_line(cx).is_some());
+    assert_eq!(sent(&fake), (saved, sizes));
+    let_line_go(&mut fake, cx, line + point(px(120.), px(0.)));
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0], sizes[1] + 1, sizes[2]]));
+    assert!((line_of(&shell, cx, 0, SplitDir::SideBySide).x - line.x - px(120.)).abs() < px(2.));
+}
+
+#[gpui::test]
+fn ac_12_letting_go_where_a_line_was_taken_sends_nothing(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let before = sent(&fake);
+    let border = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    let edge = cx.debug_bounds("column edge").unwrap().center();
+    // Also a little beside it, and after it was somewhere else.
+    for line in [border, border - point(px(3.), px(0.)), border + point(px(2.), px(0.)), edge, edge + point(px(2.), px(0.))] {
+        for away in [0., 150.] {
+            take_line(cx, line);
+            pull_line(&mut fake, cx, line + point(px(away), px(0.)));
+            pull_line(&mut fake, cx, line);
+            let_line_go(&mut fake, cx, line);
+            assert_eq!(sent(&fake), before, "{line:?}");
+        }
+    }
+    shell.read_with(cx, |s, _| assert_eq!(s.settings.column_width, None));
+}
+
+/// Two below each other beside a third: the lines meet in the middle of the upright one.
+#[gpui::test]
+fn ac_12_only_the_terminals_at_a_line_get_a_size(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        let api = &mut fake.layouts[0].1;
+        let below = api.split(api.tabs[0].focus, SplitDir::Stacked).unwrap();
+        api.assign(below, SessionId::parse(&id(3)).unwrap());
+        fake.look.sessions[2] = session(3, "server", API);
+    });
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    fake.run(cx);
+    let ids = |s: &Shell| weavr_app_model::panes::terminals_in(s.open.as_ref().unwrap().layout.active().unwrap());
+    assert_eq!(shell.read_with(cx, |s, _| ids(s)), [id(1), id(3), id(2)]);
+    let (saved, sizes) = sent(&fake);
+    let below = line_of(&shell, cx, 0, SplitDir::Stacked);
+    take_line(cx, below);
+    pull_line(&mut fake, cx, below + point(px(0.), px(130.)));
+    let_line_go(&mut fake, cx, below + point(px(0.), px(130.)));
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0] + 1, sizes[1], sizes[2] + 1]));
+    // The upright one goes along with the pointer wherever it is taken.
+    let (saved, sizes) = sent(&fake);
+    let upright = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    let middle = shell.update_in(cx, |s, window, _| px(TITLE_HEIGHT + f32::from(s.panes_area(window).height) / 2.));
+    take_line(cx, point(upright.x, middle));
+    pull_line(&mut fake, cx, point(upright.x - px(140.), middle));
+    let_line_go(&mut fake, cx, point(upright.x - px(140.), middle));
+    assert!((line_of(&shell, cx, 0, SplitDir::SideBySide).x - upright.x + px(140.)).abs() < px(2.));
+    assert_eq!(sent(&fake), (saved + 1, sizes.map(|n| n + 1)));
+}
+
+#[gpui::test]
+fn ac_12_what_a_program_writes_while_a_line_is_held_is_drawn(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    pull_line(&mut fake, cx, line + point(px(200.), px(0.)));
+    let view = shell.read_with(cx, |s, _| s.views[&id(2)].0.clone());
+    let drawn = Rc::new(Cell::new(0));
+    let count = drawn.clone();
+    cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)).detach());
+    let grid = view.read_with(cx, |view, _| view.grid);
+    for text in ["12 passed\r\n", "all done"] {
+        let before = drawn.get();
+        piece(&fake, 2, text);
+        cx.executor().advance_clock(weavr_app::ui::terminal::DRAW_EVERY);
+        cx.run_until_parked();
+        assert!(drawn.get() > before, "{text}");
+    }
+    view.read_with(cx, |view, _| {
+        let (rows, cols) = view.screen().screen().size();
+        assert_eq!((view.grid, (cols.get(), rows.get())), (grid, grid));
+        assert!(view.screen().screen().contents().contains("all done"));
+    });
+}
+
+/// Another surface changed the same tab: the line belongs to panes that are not there any more.
+#[gpui::test]
+fn ac_12_a_line_that_is_gone_is_not_held_any_more(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    pull_line(&mut fake, cx, line + point(px(100.), px(0.)));
+    let saved = sent(&fake).0;
+    let theirs = &mut fake.layouts[0].1;
+    let below = theirs.split(theirs.tabs[0].focus, SplitDir::Stacked).unwrap();
+    theirs.resize(below, 200);
+    let theirs = theirs.clone();
+    fake.revision += 1;
+    shell.update_in(cx, |s, window, cx| s.look_at_layout(window, cx));
+    fake.run(cx);
+    assert_eq!(held_line(cx), None);
+    let_line_go(&mut fake, cx, line + point(px(100.), px(0.)));
+    assert_eq!((sent(&fake).0, fake.layout(API)), (saved, &theirs));
+    // The keyboard stays in its own pane, whichever of them they had in front.
+    shell.read_with(cx, |s, _| {
+        assert!(s.drag.is_none());
+        assert_eq!(s.open.as_ref().unwrap().layout.tabs[0].root, theirs.tabs[0].root);
+    });
+}
+
+/// It is attached with the size it will have, and not with another one just before.
+#[gpui::test]
+fn ac_12_a_terminal_that_comes_while_a_line_is_held_gets_one_size(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let line = line_of(&shell, cx, 0, SplitDir::SideBySide);
+    take_line(cx, line);
+    pull_line(&mut fake, cx, line + point(px(100.), px(0.)));
+    let (saved, sizes) = sent(&fake);
+    // The service was started again.
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    fake.show(cx);
+    assert!(held_line(cx).is_some());
+    assert_eq!(sent(&fake), (saved, sizes));
+    let_line_go(&mut fake, cx, line + point(px(100.), px(0.)));
+    assert_eq!(sent(&fake), (saved + 1, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+}
+
+/// `arrange-4` AC-4, for the edge of the list.
+#[gpui::test]
+fn ac_4_the_edge_of_the_list_sends_new_sizes_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    let before = sent(&fake);
+    let edge = cx.debug_bounds("column edge").unwrap().center();
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("column").unwrap().size.width;
+    let at_first = width(cx);
+    take_line(cx, edge);
+    for x in [300., 350., 420.] {
+        pull_line(&mut fake, cx, point(px(x), edge.y));
+        assert_eq!((sent(&fake), width(cx)), (before, at_first));
+        assert!((held_line(cx).unwrap().x - px(x)).abs() < px(2.));
+    }
+    // Nowhere beyond its limits.
+    pull_line(&mut fake, cx, point(px(900.), edge.y));
+    assert!((held_line(cx).unwrap().x - px(480.)).abs() < px(2.));
+    pull_line(&mut fake, cx, point(px(420.), edge.y));
+    let_line_go(&mut fake, cx, point(px(420.), edge.y));
+    let (saved, sizes) = before;
+    assert_eq!(sent(&fake), (saved, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+    assert_eq!((width(cx), fake.kept().column_width), (px(420.), Some(420)));
+    shell.read_with(cx, |s, _| assert!(s.drag.is_none()));
+}
+
+/// With larger text everything is wider than the numbers of the layout say.
+#[gpui::test]
+fn ac_12_a_line_ends_where_it_was_drawn_also_with_larger_text(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(1.25, window, cx));
+    fake.run(cx);
+    // The second pane begins behind the line, the list ends at its edge.
+    let ends = |cx: &mut VisualTestContext| {
+        let second = shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).bounds.left()) - weavr_app::ui::terminal::PADDING;
+        [second, cx.debug_bounds("column").unwrap().right()]
+    };
+    for which in [0, 1] {
+        let from = point(ends(cx)[which] - px(1.), px(400.));
+        let to = from + point(px(75.), px(0.));
+        let (saved, sizes) = sent(&fake);
+        take_line(cx, from);
+        assert!((held_line(cx).unwrap().x - from.x).abs() < px(2.), "{which}");
+        pull_line(&mut fake, cx, to);
+        assert!((held_line(cx).unwrap().x - to.x).abs() < px(2.), "{which}");
+        let_line_go(&mut fake, cx, to);
+        assert!((ends(cx)[which] - to.x).abs() < px(3.), "{which}: {:?} {to:?}", ends(cx));
+        assert_eq!(sent(&fake), (saved + 1 - which, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+    }
 }

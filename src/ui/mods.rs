@@ -4,11 +4,11 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Window, prelude::*};
+use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Task, Window, prelude::*};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use weavr_app_model::calls::{self, Call, Fetch, Refused};
-use weavr_app_model::design::{Design, Placed};
+use weavr_app_model::design::Design;
 use weavr_app_model::gallery;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Manifest, Panel, Permissions, Side, Source, Wrong};
@@ -26,6 +26,7 @@ use super::mods_unseen::{Line, Unseen};
 use super::overlay::{Overlay, Page};
 use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen, now_ms};
+use super::sides::side_of;
 use super::style::{Style, t, tf, theme};
 use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
 use crate::mods::outside;
@@ -35,6 +36,7 @@ use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
 const LOOK: Duration = Duration::from_secs(1);
 /// So long after a press a mod may do what needs one.
 const PRESSED: Duration = Duration::from_secs(3);
+/// Of what a mod tells sooner than that, the last is shown when it is over.
 const BETWEEN_NOTICES: Duration = Duration::from_secs(3);
 /// Requests and programs of one mod at the same time.
 const AT_ONCE: usize = 8;
@@ -47,6 +49,12 @@ type Heard = (String, u64, Told);
 struct One {
     run: u64,
     engine: Running,
+    /// What stood in its folder when it began.
+    manifest: Manifest,
+    /// The world as it was told of it last.
+    told: Value,
+    /// When its owner pressed something in it last.
+    pressed: Option<Instant>,
 }
 
 struct Typed {
@@ -54,6 +62,14 @@ struct Typed {
     change: Option<u32>,
     enter: Option<u32>,
     _heard: Subscription,
+}
+
+/// A notice that came too soon after the one before.
+struct Waiting {
+    of: (u64, u32),
+    title: String,
+    body: String,
+    _shows: Task<()>,
 }
 
 pub struct Mod {
@@ -64,13 +80,14 @@ pub struct Mod {
     pub view: Option<Part>,
     fault: Option<(u64, Fault)>,
     pub stopped: Option<Why>,
+    /// Why a newer one was stopped before it worked, while the one before it runs on.
+    pub not_started: Option<Why>,
     fields: HashMap<String, Typed>,
     data: Map<String, Value>,
-    told: Value,
-    pressed: Option<Instant>,
     noticed: Option<Instant>,
     pub said: VecDeque<String>,
     outside: usize,
+    waiting: Option<Waiting>,
 }
 
 impl Mod {
@@ -82,13 +99,13 @@ impl Mod {
             view: None,
             fault: None,
             stopped: None,
+            not_started: None,
             fields: HashMap::new(),
             data: Map::new(),
-            told: Value::Null,
-            pressed: None,
             noticed: None,
             said: VecDeque::new(),
             outside: 0,
+            waiting: None,
         }
     }
 
@@ -96,8 +113,15 @@ impl Mod {
         &self.found.id
     }
 
+    /// What is in its folder: this is what its owner is asked about, and what starts next.
     pub fn manifest(&self) -> Option<&Manifest> {
         self.found.what.as_ref().ok()
+    }
+
+    /// What is said of it: while an older one still runs, what that one says of itself.
+    pub fn now(&self) -> Option<&Manifest> {
+        let found = self.manifest()?;
+        Some(self.running.as_ref().map_or(found, |one| &one.manifest))
     }
 
     pub fn runs(&self) -> bool {
@@ -118,19 +142,29 @@ impl Mod {
         self.fields.get(id).map(|typed| &typed.entity)
     }
 
-    fn engine(&self, run: u64) -> Option<&Running> {
-        [&self.running, &self.coming].into_iter().flatten().find(|one| one.run == run).map(|one| &one.engine)
+    /// The one that runs, and the newer one beside it.
+    fn each(&self) -> impl Iterator<Item = &One> {
+        [&self.running, &self.coming].into_iter().flatten()
     }
 
-    fn tell(&self, what: &Say) {
-        for one in [&self.running, &self.coming].into_iter().flatten() {
-            one.engine.say(what.clone());
+    fn one(&self, run: u64) -> Option<&One> {
+        self.each().find(|one| one.run == run)
+    }
+
+    /// What its owner does in it is for the one that runs, and for one that loads only while there is
+    /// no other. Only that one may do what needs a press.
+    fn press(&mut self, what: Say) {
+        if let Some(one) = self.running.as_mut().or(self.coming.as_mut()) {
+            one.pressed = Some(Instant::now());
+            one.engine.say(what);
         }
     }
 
     fn end(&mut self) {
-        (self.running, self.coming, self.view, self.fault, self.stopped) = (None, None, None, None, None);
+        (self.running, self.coming, self.view, self.fault) = (None, None, None, None);
+        (self.stopped, self.not_started) = (None, None);
         self.fields.clear();
+        self.waiting = None;
     }
 }
 
@@ -220,13 +254,55 @@ impl Mods {
         wants.beyond(&self.kept(id).agreed)
     }
 
+    /// What a mod gets that runs with this manifest: what it asks for and its owner agreed to. What
+    /// the folder says by now changes nothing for it.
+    fn granted(&self, id: &str, manifest: &Manifest) -> Permissions {
+        manifest.permissions.within(&self.kept(id).agreed)
+    }
+
+    /// What this run of a mod may do. One that is gone may do nothing.
+    pub fn may_run(&self, id: &str, run: u64) -> Permissions {
+        self.get(id).and_then(|m| m.one(run)).map(|one| self.granted(id, &one.manifest)).unwrap_or_default()
+    }
+
+    /// For tests: the number of the run that is there now, for a call in its name.
+    pub fn run_of(&self, id: &str) -> Option<u64> {
+        self.get(id)?.each().next().map(|one| one.run)
+    }
+
+    /// Whether one that runs may start agents.
+    pub fn any_starts(&self) -> bool {
+        self.all.iter().any(|m| m.each().any(|one| self.granted(m.id(), &one.manifest).act))
+    }
+
+    /// What is shown of a mod as what it may do, or as what it asks for while it does not run.
+    pub fn may(&self, m: &Mod) -> Permissions {
+        let Some(manifest) = m.now() else { return Permissions::default() };
+        if m.runs() { self.granted(m.id(), manifest) } else { manifest.permissions.clone() }
+    }
+
     /// Where its panel stands: as the person or the design put it, else as it says itself.
     pub fn panel(&self, id: &str) -> Option<Panel> {
-        let own = self.get(id)?.manifest()?.panel?;
         let kept = self.kept(id);
-        let side = kept.side.unwrap_or(own.side);
-        let size = kept.size.map_or(if side == own.side { own.size } else { side.usual() }, |size| side.within(size.into()));
+        self.panel_with(id, kept.side, kept.size)
+    }
+
+    fn panel_with(&self, id: &str, side: Option<Side>, size: Option<u16>) -> Option<Panel> {
+        let own = self.get(id)?.now()?.panel?;
+        let side = side.unwrap_or(own.side);
+        let size = size.map_or(if side == own.side { own.size } else { side.usual() }, |size| side.within(size.into()));
         Some(Panel { side, size })
+    }
+
+    /// What is kept of its size when it is put there: it stays as wide as it is, but a width is none
+    /// for a height.
+    pub fn size_there(&self, id: &str, side: Side) -> Option<u16> {
+        self.panel(id).filter(|now| now.side.is_beside() && side.is_beside()).map(|now| now.size)
+    }
+
+    /// As it would be there.
+    pub fn panel_there(&self, id: &str, side: Side) -> Option<Panel> {
+        self.panel_with(id, Some(side), self.size_there(id, side))
     }
 
     /// Those that are on and have a panel, whether it is shown or not.
@@ -235,21 +311,15 @@ impl Mods {
         self.all.iter().filter(is_on).filter(|m| self.panel(m.id()).is_some())
     }
 
+    /// At a side of the window; above the terminals and in a window over them it is always whole.
     pub fn is_small(&self, id: &str) -> bool {
-        self.kept(id).small && self.panel(id).is_some_and(|panel| panel.side.is_beside())
+        self.kept(id).small && self.panel(id).is_some_and(|panel| side_of(panel.side).is_some())
     }
 
-    /// Those whose letters stand in a strip at this side.
-    pub fn small_at(&self, side: Side) -> impl Iterator<Item = &Mod> {
-        let here = move |m: &&Mod| self.panel(m.id()).is_some_and(|panel| panel.side == side);
-        self.with_panel().filter(|m| self.is_small(m.id()) && !self.kept(m.id()).hidden).filter(here)
-    }
-
-    /// The panels beside the terminals, in the order in which they get their room.
-    pub fn docked(&self) -> Vec<(&Mod, Panel)> {
+    /// The panels that stand beside the terminals, small or not, in their order there.
+    pub fn shown(&self) -> Vec<(&Mod, Panel)> {
         let first = self.design().map(|d| d.panels.iter().map(|p| p.of.as_str()).collect::<Vec<_>>()).unwrap_or_default();
         let shown = self.with_panel().filter(|m| !self.kept(m.id()).hidden);
-        let shown = shown.filter(|m| !self.is_small(m.id()));
         let mut all: Vec<_> = shown.filter_map(|m| Some((m, self.panel(m.id())?))).collect();
         all.retain(|(_, panel)| panel.side != Side::Window);
         all.sort_by_key(|(m, _)| first.iter().position(|id| *id == m.id()).unwrap_or(usize::MAX));
@@ -337,6 +407,7 @@ impl Shell {
         let stamps = |all: &[Found<Design>]| all.iter().map(|d| (d.id.clone(), d.stamp)).collect::<Vec<_>>();
         if stamps(&designs) != stamps(&self.mods.designs) {
             self.mods.designs = designs;
+            self.mind_placement();
             self.restyle(window, cx);
         }
         let before = self.mods.all.len();
@@ -364,6 +435,7 @@ impl Shell {
         if !kept {
             self.say(t(cx, "told.not_saved"), None, true, cx);
         }
+        self.mind_placement();
         cx.notify();
     }
 
@@ -377,7 +449,7 @@ impl Shell {
     fn start_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let kept = self.mods.kept(id);
         let new = self.mods.new_wishes(id);
-        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &m.permissions, cx));
+        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &self.mods.granted(id, m), cx));
         let (Some(tell), Some(store)) = (self.mods.heard.clone(), self.mods.store.clone()) else { return };
         self.mods.runs += 1;
         let run = self.mods.runs;
@@ -393,7 +465,7 @@ impl Shell {
             let name = manifest.name.get(lang).to_owned();
             return self.say(tf(cx, "mods.wants_more", &[("name", &name)]), None, false, cx);
         }
-        m.fault = None;
+        (m.fault, m.not_started) = (None, None);
         let script = match Store::scripts(&m.found.folder, &manifest.main) {
             Ok(script) => script,
             Err(e) => {
@@ -404,13 +476,13 @@ impl Shell {
         if !m.runs() {
             m.data = store.data(id);
         }
-        m.told = world.unwrap_or_default();
+        let world = world.unwrap_or_default();
         let settings = Value::Object(manifest.values(&kept.settings));
-        let begin = Begin { world: m.told.clone(), settings, store: Value::Object(m.data.clone()) };
+        let begin = Begin { world: world.clone(), settings, store: Value::Object(m.data.clone()) };
         let of = id.to_owned();
         let told = move |told| drop(tell.send((of.clone(), run, told)));
         match start(id, script, begin, Limits::default(), told) {
-            Ok(engine) => m.coming = Some(One { run, engine }),
+            Ok(engine) => m.coming = Some(One { run, engine, manifest, told: world, pressed: None }),
             Err(e) => m.fault = Some((run, Fault { text: e.to_string(), file: None, line: None })),
         }
     }
@@ -441,9 +513,9 @@ impl Shell {
         self.start_mod(id, cx);
     }
 
-    /// Starts one again that was stopped.
+    /// Starts one again that was stopped. One that still runs goes on until the newer one works.
     pub fn restart_mod(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(m) = self.mods.get_mut(id) {
+        if let Some(m) = self.mods.get_mut(id).filter(|m| m.not_started.is_none()) {
             m.end();
         }
         self.start_mod(id, cx);
@@ -461,7 +533,7 @@ impl Shell {
 
     pub fn remove_design(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.mods.decided.design.as_deref() == Some(id) {
-            self.choose_design(None, window, cx);
+            self.use_design(None, window, cx);
         }
         self.mods.decided.designs.remove(id);
         self.keep_decisions(cx);
@@ -481,10 +553,9 @@ impl Shell {
         self.kept_mut(id).settings.insert(key.to_owned(), value);
         self.keep_decisions(cx);
         let kept = self.mods.kept(id);
-        if let Some(m) = self.mods.get(id)
-            && let Some(manifest) = m.manifest()
-        {
-            m.tell(&Say::Settings(Value::Object(manifest.values(&kept.settings))));
+        // Each hears of the settings that it has itself.
+        for one in self.mods.get(id).into_iter().flat_map(Mod::each) {
+            one.engine.say(Say::Settings(Value::Object(one.manifest.values(&kept.settings))));
         }
     }
 
@@ -531,29 +602,6 @@ impl Shell {
             }
             self.focus_terminal(window, cx);
         }
-    }
-
-    // ---- designs ----
-
-    /// Uses a design from now on. What it says about the look, the column and the panels becomes
-    /// the person's own choice, which they can change again.
-    pub fn choose_design(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let found = id.and_then(|id| self.mods.designs.iter().find(|d| d.id == id));
-        let design = found.and_then(|d| d.what.as_ref().ok()).cloned().unwrap_or_default();
-        self.mods.decided.design = id.map(str::to_owned);
-        for kept in self.mods.decided.mods.values_mut() {
-            (kept.side, kept.size) = (None, None);
-        }
-        for Placed { of, side, size } in &design.panels {
-            let kept = self.kept_mut(of);
-            (kept.side, kept.size, kept.hidden) = (Some(*side), *size, false);
-        }
-        self.keep_decisions(cx);
-        self.set(window, cx, |s| {
-            s.look = design.look.unwrap_or(s.look);
-            s.column = design.column.shown.unwrap_or(s.column);
-            s.column_width = design.column.width.or(s.column_width);
-        });
     }
 
     // ---- the public list ----
@@ -648,9 +696,21 @@ impl Shell {
             Err(trouble) => trouble_words(trouble),
         };
         self.keep_decisions(cx);
+        // Its files may look like those before. What somebody has just installed begins anew.
+        match &done {
+            Ok(Brought::Mod(id)) => self.mods.get_mut(id).into_iter().for_each(|m| m.found.stamp = None),
+            Ok(Brought::Design(id, _)) => {
+                self.mods.designs.iter_mut().filter(|d| d.id == *id).for_each(|d| d.stamp = None);
+            }
+            Err(_) => {}
+        }
         self.look_at_mods(window, cx);
         let name = match &done {
-            Ok(Brought::Mod(id)) => self.name_of_mod(id, cx),
+            // That of the new one, which may not have started yet.
+            Ok(Brought::Mod(id)) => {
+                let new = self.mods.get(id).and_then(Mod::manifest);
+                new.map_or_else(|| printable(id), |m| m.name.get(cx.global::<Style>().texts.lang).to_owned())
+            }
             Ok(Brought::Design(id, _)) => self.name_of_design(id, cx),
             Err(_) => about,
         };
@@ -678,6 +738,7 @@ impl Shell {
         (kept.from, kept.print) = (from.to_owned(), print);
         if is_new {
             self.mods.forget_deeds(id);
+            self.mods.lines.retain(|line| line.of != id);
             if let Some(m) = self.mods.get_mut(id) {
                 m.end();
             }
@@ -732,17 +793,19 @@ impl Shell {
         world
     }
 
-    /// Tells every mod what changed; one to which nothing did hears nothing.
+    /// Tells every mod what changed; one to which nothing did hears nothing. Two versions side by side
+    /// may know different things.
     pub fn tell_mods(&mut self, cx: &mut Context<Self>) {
         self.look_for_tools(cx);
         for i in 0..self.mods.all.len() {
             let m = &self.mods.all[i];
-            let Some(may) = m.manifest().filter(|_| m.runs()).map(|m| &m.permissions) else { continue };
-            let world = self.world(m.id(), may, cx);
+            let world = |one: &One| self.world(m.id(), &self.mods.granted(m.id(), &one.manifest), cx);
+            let worlds = [m.running.as_ref().map(world), m.coming.as_ref().map(world)];
             let m = &mut self.mods.all[i];
-            if m.told != world {
-                m.told = world.clone();
-                m.tell(&Say::World(world));
+            for (one, world) in [&mut m.running, &mut m.coming].into_iter().zip(worlds) {
+                let Some((one, world)) = one.as_mut().zip(world).filter(|(one, world)| one.told != *world) else { continue };
+                one.told = world.clone();
+                one.engine.say(Say::World(world));
             }
         }
     }
@@ -750,8 +813,7 @@ impl Shell {
     /// Something in the panel of a mod was pressed.
     pub fn press_mod(&mut self, id: &str, what: u32, value: Value, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Press { what, value });
+            m.press(Say::Press { what, value });
         }
         cx.notify();
     }
@@ -759,8 +821,7 @@ impl Shell {
     /// A command of a mod, from the command list.
     pub fn command_mod(&mut self, id: &str, command: &str, cx: &mut Context<Self>) {
         if let Some(m) = self.mods.get_mut(id) {
-            m.pressed = Some(Instant::now());
-            m.tell(&Say::Command(command.to_owned()));
+            m.press(Say::Command(command.to_owned()));
         }
         cx.notify();
     }
@@ -798,6 +859,7 @@ impl Shell {
                 (m.view, m.fault, m.stopped) = (None, None, None);
                 // Another agent may have been installed since.
                 self.mods.tools_asked = false;
+                self.renew_fields(id, cx);
             }
             Told::Ready => {}
             Told::Shown(part) => {
@@ -820,11 +882,13 @@ impl Shell {
             Told::Stopped(why) => {
                 if comes {
                     m.coming = None;
+                    // What is wrong in its script is said as that.
+                    m.not_started = (m.running.is_some() && why != Why::Failed).then_some(why);
                 } else {
                     m.running = None;
                 }
                 if m.running.is_none() {
-                    m.stopped = Some(why);
+                    (m.stopped, m.not_started) = (Some(why), None);
                 }
             }
         }
@@ -862,17 +926,16 @@ impl Shell {
     }
 
     pub fn answer(&self, id: &str, run: u64, call: u32, result: Result<Value, String>) {
-        if let Some(engine) = self.mods.get(id).and_then(|m| m.engine(run)) {
-            engine.say(Say::Answer { call, result });
+        if let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) {
+            one.engine.say(Say::Answer { call, result });
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn on_call(&mut self, id: &str, run: u64, call: u32, name: &str, about: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.mods.get(id) else { return };
-        let pressed = m.pressed.is_some_and(|at| at.elapsed() < PRESSED);
-        // What was agreed to counts, whatever the file says by now.
-        let may = self.mods.kept(id).agreed;
+        let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) else { return };
+        let pressed = one.pressed.is_some_and(|at| at.elapsed() < PRESSED);
+        let may = self.mods.may_run(id, run);
         let asked = match calls::read(name, about, &may, pressed) {
             Ok(asked) => asked,
             Err(refused) => return self.answer(id, run, call, Err(refused.to_string())),
@@ -908,7 +971,7 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 nothing
             }
-            Call::Notify { title, body } => self.notice_of(id, &title, body, window, cx).map(|()| Value::Null),
+            Call::Notify { title, body } => return self.take_notice(id, (run, call), title, body, window, cx),
             Call::Send { terminal, line } => match self.take_line(id, (run, call), terminal, line, cx) {
                 Ok(()) => return cx.notify(),
                 Err(why) => Err(why),
@@ -983,7 +1046,7 @@ impl Shell {
 
     pub fn name_of_mod(&self, id: &str, cx: &gpui::App) -> String {
         let lang = cx.global::<Style>().texts.lang;
-        self.mods.get(id).and_then(Mod::manifest).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
+        self.mods.get(id).and_then(Mod::now).map_or_else(|| printable(id), |m| m.name.get(lang).to_owned())
     }
 
     pub fn name_of_design(&self, id: &str, cx: &gpui::App) -> String {
@@ -992,14 +1055,43 @@ impl Shell {
         design.map_or_else(|| id.to_owned(), |design| design.name.get(lang).to_owned())
     }
 
-    /// A notice always says which mod it is from: it cannot look like one of ours.
-    fn notice_of(&mut self, id: &str, title: &str, body: String, window: &Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let text: SharedString = format!("{}: {title}", self.name_of_mod(id, cx)).into();
-        let Some(m) = self.mods.get_mut(id) else { return Ok(()) };
-        if m.noticed.is_some_and(|at| at.elapsed() < BETWEEN_NOTICES) {
-            return Err("a notice was shown a moment ago".to_owned());
+    /// Shows a notice now, or when the time since the one before is over. The mod is answered then.
+    fn take_notice(
+        &mut self,
+        id: &str,
+        of: (u64, u32),
+        title: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        let Some(m) = self.mods.get_mut(id) else { return };
+        let since = m.noticed.map_or(BETWEEN_NOTICES, |at| now.saturating_duration_since(at));
+        let left = BETWEEN_NOTICES.saturating_sub(since);
+        if left.is_zero() {
+            m.noticed = Some(now);
+            self.show_notice(id, &title, body, window, cx);
+            return self.answer(id, of.0, of.1, Ok(Value::Null));
         }
-        m.noticed = Some(Instant::now());
+        let mod_id = id.to_owned();
+        let shows = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let waiting = this.mods.get_mut(&mod_id).and_then(|m| m.waiting.take());
+                if let Some(Waiting { of, title, body, .. }) = waiting {
+                    this.take_notice(&mod_id, of, title, body, window, cx);
+                }
+            });
+        });
+        if let Some(before) = m.waiting.replace(Waiting { of, title, body, _shows: shows }) {
+            self.answer(id, before.of.0, before.of.1, Err("a later notice took its place".to_owned()));
+        }
+    }
+
+    /// A notice always says which mod it is from: it cannot look like one of ours.
+    fn show_notice(&mut self, id: &str, title: &str, body: String, window: &Window, cx: &mut Context<Self>) {
+        let text: SharedString = format!("{}: {title}", self.name_of_mod(id, cx)).into();
         if in_front(window) {
             let text = if body.is_empty() { text } else { format!("{text} — {body}").into() };
             self.say(text, None, false, cx);
@@ -1007,7 +1099,6 @@ impl Shell {
             let tag = format!("mod:{id}").into();
             cx.show_system_notification(SystemNotification { tag, title: text, body: body.into(), actions: Vec::new() });
         }
-        Ok(())
     }
 
     /// What the mods that run add to the command list.
@@ -1015,7 +1106,7 @@ impl Shell {
         let lang = cx.global::<Style>().texts.lang;
         let mut all = Vec::new();
         for m in self.mods.all.iter().filter(|m| m.runs()) {
-            let Some(manifest) = m.manifest() else { continue };
+            let Some(manifest) = m.now() else { continue };
             let name = manifest.name.get(lang);
             for command in &manifest.commands {
                 let act = Act::OfMod(manifest.id.clone(), command.id.clone());
@@ -1025,7 +1116,7 @@ impl Shell {
                 let show = panel.side == Side::Window || self.mods.kept(&manifest.id).hidden;
                 let label = tf(cx, if show { "mods.show" } else { "mods.hide" }, &[("name", name)]);
                 all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Panel(manifest.id.clone(), show)));
-                if panel.side.is_beside() && !show {
+                if side_of(panel.side).is_some() && !show {
                     let small = !self.mods.is_small(&manifest.id);
                     let label = tf(cx, if small { "mods.shrink" } else { "mods.pin" }, &[("name", name)]);
                     all.push((label, t(cx, "settings.mods"), t(cx, "words.mods"), Act::Shrink(manifest.id.clone(), small)));

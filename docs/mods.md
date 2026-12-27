@@ -56,7 +56,7 @@ Examples are in [`gallery/mods`](../gallery/mods). They use only what is describ
 | `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
 | `needs` | The lowest version of the Weavr app it works with, such as `"1.0.12"`. An earlier app says so and does not start the mod. Left out, it works with each |
 | `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
-| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A panel at the left or right can be made small by its owner: two letters of the mod's name stand for it then. A mod without a panel leaves this out |
+| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A panel at the left, right or bottom can be made small by its owner: two letters of the mod's name stand for it then. A mod without a panel leaves this out |
 | `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
 | `permissions` | What it wants to do beyond drawing; see below |
 | `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the settings page |
@@ -65,7 +65,7 @@ A field that is not in this table is an error, so that a mistake in writing does
 
 ## Permissions
 
-Whoever turns your mod on reads each of these in words first. Ask only for what you need. If a later version asks for more, the mod stops until its owner agrees.
+Whoever turns your mod on reads each of these in words first. Ask only for what you need. If a later version asks for more, the mod stops until its owner agrees. A mod that runs has what its own `mod.json` said when it started and its owner agreed to: what a later version leaves out, it no longer has.
 
 | Permission | What becomes possible |
 | --- | --- |
@@ -110,13 +110,13 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.open(address)` opens a web page | a press |
 | `weavr.copy(text)` copies | a press |
 | `weavr.show()` shows your panel; `weavr.hide()` hides it | a press for `show` |
-| `weavr.notify(title, body)`. One within three seconds of the last one fails | `notify` |
+| `weavr.notify(title, body)`. One within three seconds of the last one is shown when they are over. If more come until then, only the last is shown and the others fail | `notify` |
 | `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes. See below | `send` |
 | `weavr.start({agent, workspace, name, task})` starts an agent in a new terminal and gives `{id, name}`. The owner sees the task first. See below | `act` |
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
 | `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
 
-"A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. A mod cannot take the window from somebody who is typing.
+"A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. A mod cannot take the window from somebody who is typing.
 
 **Lines for agents, and new agents.** In the settings of your mod its owner can let its lines go, or its agents start, without seeing each one first. These are two switches, and both are off when a mod is turned on. Your mod cannot ask for them or turn them on; `weavr.may` says how they stand. Also then:
 

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use support::*;
 use weavr_app::link::End;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Place, Shell};
 use weavr_app::ui::work_view::AGAIN;
 use weavr_app_model::keymap::Command;
@@ -617,9 +618,45 @@ fn older_messages_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
     // Back from the field stands the newest message.
     press(cx, "shift-tab");
     press(cx, "enter");
-    let chosen = shell.read_with(cx, |s, _| match &s.overlay {
-        Some(Overlay::Team(panel)) => panel.chosen.clone(),
-        _ => None,
-    });
+    let chosen = shell.read_with(cx, |s, _| s.open_panel().and_then(|panel| panel.chosen.clone()));
     assert_eq!(chosen.as_deref(), Some("msg_59"));
+}
+
+/// `arrange-4` AC-15: the messages at a side, their sign and every place and result of their menu have
+/// a name. What comes in is said where it is seen, and small ones say how many are new.
+#[gpui::test]
+fn the_messages_at_a_side_say_what_they_are(cx: &mut TestAppContext) {
+    let settings = Settings { talk_side: Some(weavr_app_model::sides::Side::Right), ..Settings::default() };
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[]);
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(800.)));
+    let now = Said::now(&shell, cx);
+    assert_eq!(now.node("messages beside").as_deref(), Some("Team messages"));
+    assert_eq!(now.node("shrink messages").as_deref(), Some("Make it small"));
+    assert_eq!(now.node("hide messages").as_deref(), Some("Hide it"));
+    assert_eq!(now.node("menu of the messages").as_deref(), Some("Team messages: what can be done"));
+    fake.wrote(&[("elif", true, "Who has time?")]);
+    fake.show(cx);
+    let told = |now: &Said, words: &str| now.nodes().any(|n| n["aria"]["role"] == "Status" && Said::label(n).contains(words));
+    assert!(told(&Said::now(&shell, cx), "@elif: Who has time?"));
+
+    shell.update_in(cx, |s, window, cx| s.open_part_menu(&Peeked::Messages, Default::default(), window, cx));
+    let now = Said::now(&shell, cx);
+    let places: Vec<_> = now.nodes().filter(|n| n["aria"]["role"] == "MenuItemRadio").map(Said::label).collect();
+    assert_eq!(places.len(), 3, "{places:?}");
+    for words in ["Put it at the left", "Put it at the right", "Put them over the terminals"] {
+        assert!(places.iter().any(|place| place == words), "{places:?}");
+    }
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.shrink_messages(true, window, cx));
+    assert_eq!(Said::now(&shell, cx).node("small messages").as_deref(), Some("Team messages"));
+    fake.wrote(&[("elif", true, "Who has time?"), ("elif", true, "Anybody?")]);
+    fake.show(cx);
+    let now = Said::now(&shell, cx);
+    assert_eq!(now.node("small messages").as_deref(), Some("Team, new messages: 2"));
+    assert!(!told(&now, "Anybody?"), "nobody sees it");
+    shell.update_in(cx, |s, window, cx| s.put_messages(weavr_app_model::sides::Side::Left, window, cx));
+    assert!(told(&Said::now(&shell, cx), "The team messages were moved: Left side of the window."));
 }

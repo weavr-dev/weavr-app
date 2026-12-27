@@ -41,14 +41,23 @@ pub struct Kept {
     /// The same for agents that it starts.
     pub starts_unasked: bool,
     /// Its panel was closed.
+    #[serde(deserialize_with = "or_usual")]
     pub hidden: bool,
     /// At the left or right two letters stand for it.
+    #[serde(deserialize_with = "or_usual")]
     pub small: bool,
+    #[serde(deserialize_with = "or_usual")]
     pub side: Option<Side>,
+    #[serde(deserialize_with = "or_usual")]
     pub size: Option<u16>,
     pub settings: Map<String, Value>,
     /// Whether the public gallery had it when that was last seen here. `None`: nobody looked.
     pub listed: Option<bool>,
+}
+
+/// A place that is broken, or that only a later app knows, is the usual one. The other choices stay.
+fn or_usual<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -104,8 +113,9 @@ pub struct Found<T> {
     pub id: String,
     pub folder: PathBuf,
     pub what: Result<T, Wrong>,
-    /// Another one when a file in the folder changed.
-    pub stamp: u64,
+    /// Another one when a file in the folder changed, as far as name, length and time tell. `None`:
+    /// what is there now counts as another one in any case.
+    pub stamp: Option<u64>,
 }
 
 pub trait Kind: Sized {
@@ -291,7 +301,7 @@ impl Store {
             }
         });
         let what = if id_is_good(&id) { what } else { Err(Wrong::Broken(NAME.to_owned())) };
-        Found { id, folder, what, stamp }
+        Found { id, folder, what, stamp: Some(stamp) }
     }
 
     /// The scripts of a mod.

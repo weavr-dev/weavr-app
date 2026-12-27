@@ -1,12 +1,16 @@
 //! A look at what is small at a side of the window: all of it, over the terminals, for as long as
 //! the pointer or the keyboard is there. No terminal gets another size by it.
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*};
-use weavr_app_model::places::strip_width;
+use gpui::{
+    Bounds, Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*,
+};
+use weavr_app_model::sides::Side;
 
 use super::overlay::Overlay;
-use super::shell::{Shell, TITLE_HEIGHT};
+use super::shell::Shell;
 
 /// So long the pointer rests on it before it opens: passing over it opens nothing.
 const RESTS: Duration = Duration::from_millis(170);
@@ -19,8 +23,19 @@ const EDGE: f32 = 4.;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Peeked {
     Column,
+    /// What the team writes.
+    Messages,
     /// The panel of a mod.
     Panel(String),
+}
+
+impl Peeked {
+    pub fn panel(&self) -> Option<&str> {
+        match self {
+            Peeked::Panel(id) => Some(id),
+            Peeked::Column | Peeked::Messages => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -39,6 +54,8 @@ pub struct Peek {
     soon: Option<(Option<Peeked>, Task<()>)>,
     /// The window told that the pointer is in it.
     hovered: bool,
+    /// Where the lines over the terminals were drawn; `None`: there are none.
+    lines: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Peek {
@@ -64,6 +81,7 @@ impl Shell {
     pub fn follow_pointer(&self, cx: &mut Context<Self>) -> Canvas<()> {
         let moved = cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
             this.point_at(Some(ev.position), ev.pressed_button.is_some(), window, cx);
+            this.pull_part(ev, window, cx);
         });
         let left = cx.listener(|this, _: &MouseExitEvent, window, cx| this.point_at(None, false, window, cx));
         let pressed = cx.listener(|this, ev: &MouseDownEvent, window, cx| this.press_at(ev.position, window, cx));
@@ -88,16 +106,18 @@ impl Shell {
     }
 
     fn part_at(&self, at: Point<Pixels>, window: &Window) -> Option<Peeked> {
-        let x = f32::from(at.x) / Self::scale(window);
-        let wide = match self.peeks_at(&Peeked::Column) {
-            true => self.column_width(window) + EDGE,
-            false => self.strip(window).map_or(0., strip_width),
-        };
-        if (0. ..wide).contains(&x) {
-            return Some(Peeked::Column);
+        let (x, y) = (f32::from(at.x) / Self::scale(window), f32::from(at.y) / Self::scale(window));
+        let peeks = self.peeks_at(&Peeked::Column);
+        // While it lies there because it was asked for, there is nothing to look at.
+        if peeks || self.strip(window).is_some() && !self.column_covers(window) {
+            let list = self.column_room(window);
+            let edge = if peeks { EDGE } else { 0. };
+            let (before, after) = if self.list_at_right() { (edge, 0.) } else { (0., edge) };
+            if (list.x - before..list.x + list.width + after).contains(&x) && (list.y..list.y + list.height).contains(&y) {
+                return Some(Peeked::Column);
+            }
         }
-        let y = f32::from(at.y) / Self::scale(window) - TITLE_HEIGHT - self.band_height(window);
-        self.small_panel_at(x - self.side_width(window), y, window).map(Peeked::Panel)
+        self.small_part_at(x, y, window)
     }
 
     fn point_at(&mut self, at: Option<Point<Pixels>>, held: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -113,9 +133,34 @@ impl Shell {
     fn press_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.point_at(Some(at), false, window, cx);
         self.peek.done = false;
-        if self.peek.open.is_some() && self.peek.over != self.peek.open && !self.is_in_hand() {
+        let stays = self.peek.over == self.peek.open || self.is_in_hand() || self.is_at_line_beside();
+        if self.peek.open.is_some() && !stays {
             self.end_peek(window, cx);
         }
+    }
+
+    /// Whether the pointer is at a line that stands beside the messages looked at. It would move if
+    /// they closed, from under a press on its button.
+    fn is_at_line_beside(&self) -> bool {
+        let beside = self.peeks_at(&Peeked::Messages) && self.settings.talk_side == Some(Side::Right);
+        let lines = self.peek.lines.get().filter(|_| beside);
+        lines.zip(self.peek.at).is_some_and(|(lines, at)| lines.contains(&at))
+    }
+
+    /// Put into what holds the lines, it notes where they are. That is known only once they are drawn:
+    /// what follows from it is seen to the next time.
+    pub fn note_lines(&self, cx: &Context<Self>) -> Canvas<()> {
+        let (lines, shell) = (self.peek.lines.clone(), cx.entity());
+        let note = move |part, _: &mut Window, cx: &mut gpui::App| {
+            if lines.replace(Some(part)) != Some(part) {
+                cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+            }
+        };
+        canvas(note, |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    pub fn has_no_lines(&self) {
+        self.peek.lines.set(None);
     }
 
     /// Something that belongs to it is not finished.
@@ -127,8 +172,9 @@ impl Shell {
     /// Opens or closes it in a moment, if things stay as they are now.
     pub fn settle_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_small = match &self.peek.open {
-            Some(Peeked::Column) => !self.settings.column && !Self::narrow(window),
+            Some(Peeked::Column) => !self.column_beside(window),
             Some(Peeked::Panel(id)) => self.is_small_panel(id, window),
+            Some(Peeked::Messages) => self.sides(window).strip_of(&Peeked::Messages).is_some(),
             None => true,
         };
         if !is_small {
@@ -136,15 +182,16 @@ impl Shell {
         }
         let Peek { open, over, held, done, .. } = &self.peek;
         // The questions and the messages stand beside the list, all else lies over it.
-        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team));
         let free = free && !self.has_visits_open() && self.mods.choosing.is_none();
         let typing = match open {
             Some(Peeked::Column) => self.tree_focus.is_focused(window),
             Some(Peeked::Panel(id)) => self.types_in_mod(id, window, cx),
+            Some(Peeked::Messages) => self.in_messages(window, cx),
             None => false,
         };
         let opens = over.is_some() && over != open && !held && !done && !typing && free && self.drag.is_none();
-        let stays = over == open || typing || self.is_in_hand();
+        let stays = over == open || typing || self.is_in_hand() || self.is_at_line_beside();
         let wanted = match opens {
             true => Some((over.clone(), RESTS)),
             false => (open.is_some() && !stays).then_some((None, LEAVES)),
@@ -185,7 +232,8 @@ impl Shell {
     /// The keyboard goes back to the terminal if it was there.
     pub fn end_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.column_over = false;
-        let typing = self.peeked_panel().is_some_and(|id| self.types_in_mod(id, window, cx));
+        let typing = self.peeked_panel().is_some_and(|id| self.types_in_mod(id, window, cx))
+            || self.peeks_at(&Peeked::Messages) && self.in_messages(window, cx);
         (self.peek.open, self.peek.soon) = (None, None);
         // What is below the pointer now was not pointed at.
         self.peek.over = self.peek.at.and_then(|at| self.part_at(at, window));

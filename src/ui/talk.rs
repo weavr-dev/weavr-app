@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
     Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
@@ -15,6 +15,7 @@ use weavr_client::Request;
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
 use super::shell::{Service, Shell, in_front, refusal};
+use super::stops::{Stops, page};
 use super::style::{t, tf};
 use super::unsent::write_whole;
 use super::writing::Writing;
@@ -22,7 +23,7 @@ use super::writing::Writing;
 /// From this contract on the service tells teammates the names of commands.
 pub const TELLS_NAMES: u32 = 15;
 
-/// The panel at the right.
+/// What is open among the messages of the team.
 #[derive(Default)]
 pub struct TeamPanel {
     /// The room that is open; `None`: the list of them.
@@ -47,14 +48,20 @@ pub struct CommandForm {
     pub wrong: Option<SharedString>,
 }
 
-#[derive(Default)]
 pub struct Talks {
+    /// What is open among them, wherever they stand. Read through `open_panel`.
+    pub panel: TeamPanel,
     pub messages: Vec<Message>,
     revision: Option<u64>,
     /// What was begun in each room.
     pub begun: HashMap<String, Entity<Field>>,
     pub given: Given,
     pub scroll: ScrollHandle,
+    /// All of what is drawn while they stand beside the terminals, and their keyboard there.
+    pub beside: ScrollHandle,
+    pub place: FocusHandle,
+    /// They were among the parts of the window when it was drawn last.
+    pub is_part: bool,
     pub rooms_scroll: ScrollHandle,
     /// The people of other teams than the one that is worked with, by team.
     pub people: HashMap<String, Vec<Person>>,
@@ -75,9 +82,22 @@ impl Talks {
         self.people.clear();
     }
 
-    pub fn beside(settings: &Path) -> Talks {
+    pub fn new(settings: &Path, cx: &gpui::App) -> Talks {
         let given = std::fs::read_to_string(given_file(settings));
-        Talks { given: given.map(|text| Given::read(&text)).unwrap_or_default(), ..Talks::default() }
+        Talks {
+            panel: TeamPanel::default(),
+            messages: Vec::new(),
+            revision: None,
+            begun: HashMap::new(),
+            given: given.map(|text| Given::read(&text)).unwrap_or_default(),
+            scroll: ScrollHandle::default(),
+            beside: ScrollHandle::default(),
+            place: cx.focus_handle(),
+            is_part: false,
+            rooms_scroll: ScrollHandle::default(),
+            people: HashMap::new(),
+            told: None,
+        }
     }
 }
 
@@ -141,7 +161,7 @@ impl Shell {
         self.read_room(window, cx);
         // What came before the window did is only marked.
         for m in news.into_iter().filter(|_| !first) {
-            if in_front(window) && self.open_room() == Some(m.room.as_str()) {
+            if in_front(window) && self.sees_messages(window) && self.open_room() == Some(m.room.as_str()) {
                 self.talks.scroll.scroll_to_bottom();
                 continue;
             }
@@ -169,15 +189,15 @@ impl Shell {
     }
 
     pub fn open_room(&self) -> Option<&str> {
-        match &self.overlay {
-            Some(Overlay::Team(panel)) if panel.commands.is_none() => panel.room.as_deref(),
-            _ => None,
-        }
+        self.open_panel().filter(|panel| panel.commands.is_none())?.room.as_deref()
     }
 
     /// What is in front of a person is read.
     pub fn read_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(room) = self.open_room().map(str::to_owned).filter(|_| in_front(window)) else { return };
+        if !in_front(window) || !self.sees_messages(window) {
+            return;
+        }
+        let Some(room) = self.open_room().map(str::to_owned) else { return };
         let unread = self.talks.messages.iter_mut().filter(|m| m.room == room && m.unread);
         if unread.map(|m| m.unread = false).count() > 0 {
             self.try_ask(Request::TalkRead { room }, window, cx, |_, _, _, _| {});
@@ -190,10 +210,30 @@ impl Shell {
         if !self.logged_in() {
             return self.open_settings_page(super::overlay::Page::Team, window, cx);
         }
-        let unread = || self.talks.messages.iter().rev().find(|m| m.unread).map(|m| m.room.clone());
-        let room = room.or_else(unread).or_else(|| self.desk.team().map(|t| t.id.clone()));
+        // At a side what is open in them stays, if nothing new is elsewhere. A command that somebody
+        // is making stays in any case.
+        let stays = self.open_panel().filter(|_| room.is_none() && self.talk_part().is_some());
+        let making = stays.and_then(|panel| panel.commands.as_ref()).map(|form| form.name.read(cx).focus.clone());
+        let open = stays.and_then(|panel| panel.room.clone());
+        let room = room.or_else(|| self.new_room()).or(open).or_else(|| self.room_to_open());
         self.load_team(window, cx);
+        if self.settings.talk_side.is_some() && self.settings.talk_hidden {
+            self.set(window, cx, |s| s.talk_hidden = false);
+        }
+        if let Some(name) = making {
+            self.show_messages(window, cx);
+            return window.focus(&name, cx);
+        }
         self.show_room(room, window, cx);
+    }
+
+    pub fn new_room(&self) -> Option<String> {
+        self.talks.messages.iter().rev().find(|m| m.unread).map(|m| m.room.clone())
+    }
+
+    /// One with something new, or else that of the team.
+    pub fn room_to_open(&self) -> Option<String> {
+        self.new_room().or_else(|| self.desk.team().map(|t| t.id.clone()))
     }
 
     /// From a notification or a message to where it stands.
@@ -206,24 +246,43 @@ impl Shell {
         is
     }
 
+    /// The person goes to this room, wherever the messages stand.
     pub fn show_room(&mut self, room: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_overlay(Overlay::Team(TeamPanel { room: room.clone(), ..TeamPanel::default() }), window, cx);
-        self.talks.scroll.scroll_to_bottom();
+        self.enter_room(room.clone(), window, cx);
+        self.show_messages(window, cx);
         self.read_room(window, cx);
-        if let Some(team) = self.rooms().into_iter().find(|r| Some(&r.id) == room.as_ref()).map(|r| r.team) {
-            self.know_people_of(&team, window, cx);
-        }
+        self.go_to_field(window, cx);
+    }
+
+    /// Whoever comes to an open room writes there.
+    pub fn go_to_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let room = self.open_room().map(str::to_owned);
         if let Some(room) = room.filter(|_| matches!(self.carried(), Carried::Yes)) {
             let field = self.message_field(&room, cx);
             window.focus(&field.read(cx).focus.clone(), cx);
         }
     }
 
-    pub fn team_panel(&mut self) -> Option<&mut TeamPanel> {
-        match &mut self.overlay {
-            Some(Overlay::Team(panel)) => Some(panel),
-            _ => None,
+    /// Opens it among them. Whether they are seen, and where the keyboard is, stays.
+    pub fn enter_room(&mut self, room: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.talks.scroll.scroll_to_bottom();
+        if let Some(team) = self.rooms().into_iter().find(|r| Some(&r.id) == room.as_ref()).map(|r| r.team) {
+            self.know_people_of(&team, window, cx);
         }
+        if let Some(room) = &room {
+            self.message_field(room, cx);
+        }
+        self.talks.panel = TeamPanel { room, ..TeamPanel::default() };
+    }
+
+    /// Nothing while the messages are closed: what was open then is not open any more. At a side they
+    /// stay open, small ones too.
+    pub fn open_panel(&self) -> Option<&TeamPanel> {
+        (matches!(self.overlay, Some(Overlay::Team)) || self.talk_part().is_some()).then_some(&self.talks.panel)
+    }
+
+    pub fn team_panel(&mut self) -> Option<&mut TeamPanel> {
+        self.open_panel().is_some().then_some(&mut self.talks.panel)
     }
 
     pub fn message_field(&mut self, room: &str, cx: &mut Context<Self>) -> Entity<Field> {
@@ -262,10 +321,32 @@ impl Shell {
         });
     }
 
+    /// A key while the keyboard is in the messages, over the terminals or beside them.
+    pub fn messages_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = ev.keystroke.key.as_str();
+        if key == "escape" {
+            // Beside the terminals they stay open.
+            if !self.close_offered(window, cx) {
+                self.focus_terminal(window, cx);
+            }
+            return true;
+        }
+        if self.writing_key(ev, window, cx) {
+            return true;
+        }
+        if matches!(key, "pageup" | "pagedown") {
+            let whole = if self.overlay.is_some() { &cx.global::<Stops>().scroll } else { &self.talks.beside };
+            page(if self.open_room().is_some() { &self.talks.scroll } else { whole }, key == "pagedown");
+            cx.notify();
+            return true;
+        }
+        self.team_key(ev, window, cx)
+    }
+
     /// Enter, while the keyboard is in one of the panel's fields. With Shift it begins a row, which
     /// is the field's to do, and a key that stays down sends nothing.
-    pub fn team_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return false };
+    fn team_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.open_panel() else { return false };
         if ev.keystroke.key != "enter" || ev.keystroke.modifiers.shift {
             return false;
         }
@@ -411,14 +492,14 @@ impl Shell {
             wrong: None,
         };
         let room = self.team_panel().and_then(|panel| panel.room.clone());
-        let panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
-        self.open_overlay(Overlay::Team(panel), window, cx);
+        self.talks.panel = TeamPanel { room, commands: Some(form), ..TeamPanel::default() };
+        self.show_messages(window, cx);
         window.focus(&focus, cx);
     }
 
     pub fn save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.skills_folder();
-        let Some(Overlay::Team(TeamPanel { commands: Some(form), .. })) = &self.overlay else { return };
+        let Some(TeamPanel { commands: Some(form), .. }) = self.open_panel() else { return };
         let (old, to, shown) = (form.old.clone(), form.to.clone(), form.shown);
         let file = form.skill.read(cx).text().trim().trim_matches('"').to_owned();
         let name = command_name(form.name.read(cx).text());

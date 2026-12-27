@@ -10,6 +10,7 @@ use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
 use support::*;
 use weavr_app::link::{Trouble, Update};
 use weavr_app::mods::store::Kept;
+use weavr_app::ui::count::COUNTS;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_client::{COUNT_QUESTION, CountView, Request, Response};
@@ -554,18 +555,21 @@ fn what_is_sent_leads_to_the_lines_and_the_question_waits(cx: &mut TestAppContex
 
 // ---- other versions ----
 
+/// Those from 16 on may know the questions, but take no yes.
 #[gpui::test]
 fn ac_14_an_older_service_is_asked_nothing_and_nothing_is_drawn(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
-        fake.count = Some(open_question());
-        fake.look.contract = 16;
-    });
-    shell.update(cx, |s, _| s.count.app = Some("1.0.22".into()));
-    later(&mut fake, cx);
-    page(&mut fake, &shell, cx);
-    later(&mut fake, cx);
-    assert!(!there(cx) && !words(cx, "Daily count"));
-    assert_eq!(fake.count(about_count), 0);
+    for contract in [15, 16, 17, COUNTS - 1] {
+        let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+            fake.count = Some(open_question());
+            fake.look.contract = contract;
+        });
+        shell.update(cx, |s, _| s.count.app = Some("1.0.22".into()));
+        later(&mut fake, cx);
+        page(&mut fake, &shell, cx);
+        later(&mut fake, cx);
+        assert!(!there(cx) && !words(cx, "Daily count"), "{contract}");
+        assert_eq!(fake.count(about_count), 0, "{contract}");
+    }
 }
 
 #[gpui::test]

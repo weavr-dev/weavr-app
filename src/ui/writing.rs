@@ -13,9 +13,9 @@ use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, peo
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
-use super::overlay::Overlay;
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, said_chosen, small, tip, wrap};
+use super::peek::Peeked;
 use super::shell::Shell;
 use super::stops::{Stops, into_sight_if, page, stop};
 use super::style::{Style, c, t, theme, u, ui_font};
@@ -28,8 +28,22 @@ const CELL: f32 = 36.;
 const COLUMNS: usize = 10;
 /// What the panel and the picker need at their sides.
 const SIDES: f32 = 60.;
-/// The title of the window, and of the panel what stands below the messages without the field.
-const BELOW: f32 = 164.;
+/// The least height of what comes up at the field, and what is between them.
+const LEAST: f32 = 84.;
+const BETWEEN: f32 = 6.;
+/// From the edge around the field to its rows.
+pub const INSET: f32 = 8.;
+/// Of the panel what stands below the messages without the field.
+const BELOW: f32 = 166. - super::shell::TITLE_HEIGHT;
+
+/// Where something comes up at the field.
+pub struct AtField {
+    height: f32,
+    /// Whether that is enough to say its keys, too.
+    roomy: bool,
+    /// So far below the upper edge around the field, and not above it.
+    pub below: Option<f32>,
+}
 
 /// In the panel for the team.
 #[derive(Default)]
@@ -125,8 +139,7 @@ impl Shell {
     }
 
     fn picker(&self, window: &Window, cx: &gpui::App) -> Option<&Picker> {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
-        panel.writing.picker.as_ref().filter(|picker| picker.search.read(cx).focus.is_focused(window))
+        self.open_panel()?.writing.picker.as_ref().filter(|picker| picker.search.read(cx).focus.is_focused(window))
     }
 
     pub fn search_of_emojis(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
@@ -134,7 +147,7 @@ impl Shell {
     }
 
     pub fn offered(&self, window: &Window, cx: &gpui::App) -> Option<Offered> {
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
+        let panel = self.open_panel()?;
         let field = self.writes_in(window, cx)?.read(cx);
         if field.is_marked() || !field.selected().is_empty() {
             return None;
@@ -159,6 +172,8 @@ impl Shell {
 
     /// Another word may have been begun, and the first row fits best.
     pub fn on_written(&mut self, field: &Entity<Field>, cx: &mut Context<Self>) {
+        // Beside the terminals nothing else keeps the keyboard here, as when one of them has started.
+        self.note_typed();
         let field = field.read(cx);
         let word = begun(field.text(), field.cursor()).map(|b| b.at);
         if let Some(panel) = self.team_panel() {
@@ -287,8 +302,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn columns(window: &Window) -> usize {
-        (((Self::width(window) - SIDES) / CELL) as usize).clamp(4, COLUMNS)
+    fn columns(&self, window: &Window) -> usize {
+        (((self.talk_size(window).0 - SIDES) / CELL) as usize).clamp(4, COLUMNS)
     }
 
     fn shelves(&self, picker: &Picker, cx: &gpui::App) -> Vec<Shelf> {
@@ -316,7 +331,7 @@ impl Shell {
             }
             _ => return false,
         };
-        let at = step(&shelves, Self::columns(window), picker.at, how);
+        let at = step(&shelves, self.columns(window), picker.at, how);
         if let Some(picker) = self.team_panel().and_then(|panel| panel.writing.picker.as_mut()) {
             picker.at = at;
             picker.moved.set(true);
@@ -335,11 +350,15 @@ impl Shell {
 
     // ---- drawn above the field ----
 
-    /// How high it may be over the field, and whether that is enough to say its keys, too.
-    fn above(&self, window: &Window, cx: &gpui::App) -> (f32, bool) {
+    /// Over the field. Where the messages stand low at a side there is no room for that below their
+    /// header: then it stands below the field, over what follows there.
+    pub fn place_at_field(&self, window: &Window, cx: &gpui::App) -> AtField {
         let field = self.room_field().map_or(0., |field| f32::from(field.read(cx).height()) / Self::scale(window));
-        let height = (Self::height(window) - BELOW - field).max(84.);
-        (height, height > 170.)
+        let height = self.talk_size(window).1 - BELOW - field;
+        let beside = self.overlay.is_none() && self.sides(window).open(&Peeked::Messages).is_some();
+        let is_below = beside && height < LEAST;
+        let height = height.max(LEAST);
+        AtField { height, roomy: height > 170., below: is_below.then_some(INSET + field + BETWEEN) }
     }
 
     pub fn draw_offered(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -347,21 +366,24 @@ impl Shell {
             return Some(self.draw_picker(picker, window, cx).into_any_element());
         }
         let offered = Rc::new(self.offered(window, cx)?);
-        let Some(Overlay::Team(panel)) = &self.overlay else { return None };
+        let panel = self.open_panel()?;
+        let AtField { height, roomy, below } = self.place_at_field(window, cx);
         if offered.items.is_empty() {
             let own = stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
             let words = t(cx, if self.names_are_known() { "talk.none_shown" } else { "talk.commands_unknown" });
             let line = wrap(words.clone()).flex_1().min_w(u(140.)).line_height(u(18.)).text_color(c(theme(cx).muted));
-            let line = div().px(u(10.)).py(u(6.)).flex().flex_wrap().items_center().gap(u(10.)).child(line).child(own);
-            return Some(sheet("offered", cx).child(line).child(said_chosen(words)).into_any_element());
+            let line = div().id("none-offered").px(u(10.)).flex().flex_wrap().items_center().gap(u(10.)).child(line).child(own);
+            // With little room there is not a pixel to spare.
+            let most = if below.is_some() { height } else { height - 14. };
+            let line = line.py(u(if height < 110. { 0. } else { 6. })).max_h(u(most)).overflow_y_scroll();
+            return Some(sheet("offered", below, cx).child(line).child(said_chosen(words)).into_any_element());
         }
         let name = match offered.list {
             List::People => "talk.people",
             List::Commands => "talk.commands",
             List::Emojis => "talk.emojis",
         };
-        let (height, roomy) = self.above(window, cx);
         let mut list = div()
             .id("offered-list")
             .role(Role::ListBox)
@@ -377,7 +399,7 @@ impl Shell {
         }
         let chosen = offered.items.get(offered.chosen).map(|item| said_chosen(Self::item_words(item, cx)));
         let keys = roomy.then(|| hints(&["hint.move", "hint.pick", "hint.close"], cx));
-        Some(sheet("offered", cx).child(list).children(chosen).children(keys).into_any_element())
+        Some(sheet("offered", below, cx).child(list).children(chosen).children(keys).into_any_element())
     }
 
     fn item_words(item: &Item, cx: &gpui::App) -> SharedString {
@@ -406,7 +428,7 @@ impl Shell {
         let lang = cx.global::<Style>().texts.lang;
         let shelves = self.shelves(picker, cx);
         let chosen = shelves.iter().flat_map(|shelf| &shelf.emojis).nth(picker.at).copied();
-        let (height, roomy) = self.above(window, cx);
+        let AtField { height, roomy, below } = self.place_at_field(window, cx);
         let mut all = div()
             .id("emojis")
             .role(Role::ListBox)
@@ -417,7 +439,7 @@ impl Shell {
         let mut n = 0;
         for shelf in &shelves {
             let heading = shelf.heading.map(|key| small(cx).px(u(4.)).pt(u(8.)).pb(u(4.)).child(wrap(t(cx, key))));
-            let mut cells = div().flex().flex_wrap().w(u(CELL * Self::columns(window) as f32));
+            let mut cells = div().flex().flex_wrap().w(u(CELL * self.columns(window) as f32));
             for emoji in &shelf.emojis {
                 let (sign, name, is) = (emoji.sign, emoji.name(lang), n == picker.at);
                 let cell = div()
@@ -455,7 +477,12 @@ impl Shell {
         let foot = foot.child(hints(&["hint.pick", "hint.close"], cx).pt(u(4.)));
         let words = chosen.map(|e| said_chosen(e.name(lang)));
         let foot = roomy.then_some(foot);
-        sheet("picker", cx).child(search).child(super::parts::line(cx)).child(all.children(none)).children(foot).children(words)
+        sheet("picker", below, cx)
+            .child(search)
+            .child(super::parts::line(cx))
+            .child(all.children(none))
+            .children(foot)
+            .children(words)
     }
 
     /// Below the field: nobody has to know the signs.
@@ -502,16 +529,18 @@ fn stays<T: InteractiveElement>(part: T) -> T {
     part.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// What stands over the messages, on top of the field.
-fn sheet(id: &'static str, cx: &gpui::App) -> Div {
+/// What stands over the messages, on top of the field or so far `below` the edge around it.
+fn sheet(id: &'static str, below: Option<f32>, cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     stays(div())
         .debug_selector(|| id.to_owned())
         .absolute()
         .left_0()
         .right_0()
-        .bottom_full()
-        .mb(u(6.))
+        .map(|d| match below {
+            Some(top) => d.top(u(top)),
+            None => d.bottom_full().mb(u(BETWEEN)),
+        })
         .p(u(6.))
         .occlude()
         .bg(c(t_.raised))

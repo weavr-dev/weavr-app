@@ -13,7 +13,7 @@ use super::shell::{Service, Shell, in_front, notify_if_seen};
 use super::style::t;
 
 /// From here on the service takes an answer.
-pub const COUNTS: u32 = 17;
+pub const COUNTS: u32 = 19;
 /// How often it is looked whether something is to be asked or said.
 const STEP: Duration = Duration::from_secs(3);
 /// So long nobody may have typed or clicked before the question comes.

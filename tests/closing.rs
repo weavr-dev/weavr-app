@@ -60,6 +60,14 @@ fn run(shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext, comma
     fake.run(cx);
 }
 
+/// Another window has changed the tabs, and this one takes them over.
+fn stored_elsewhere(shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext, layout: Layout) {
+    fake.layouts[0].1 = layout;
+    fake.revision += 1;
+    shell.update_in(cx, |s, window, cx| s.look_at_layout(window, cx));
+    fake.run(cx);
+}
+
 /// Longer than the time in which it can be taken back.
 fn later(fake: &mut Fake, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(TAKE_BACK);
@@ -72,7 +80,7 @@ fn what_is_idle_ends_with_its_tab(cx: &mut TestAppContext) {
     run(&shell, &mut fake, cx, Command::CloseTab);
     assert_eq!(tabs(fake.layout(API)), [[id(4)]]);
     assert_eq!(listed(&shell, cx), ["logs", "cart"], "nothing of it is left in the list");
-    assert_eq!(told(&shell, cx), ["api, tests was closed. Click to undo."]);
+    assert_eq!(told(&shell, cx), ["api, tests was closed."]);
     assert!(ended(&fake).is_empty() && !asks(&shell, cx), "until it cannot be taken back");
     fake.show(cx);
     assert_eq!(listed(&shell, cx), ["logs", "cart"], "a look at the service does not bring it back");
@@ -88,8 +96,7 @@ fn what_was_closed_comes_back_as_it_was(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_once(cx);
     let before = fake.layout(API).tabs.clone();
     run(&shell, &mut fake, cx, Command::CloseTab);
-    let at = cx.debug_bounds("words api, tests was closed. Click to undo.").unwrap().center();
-    cx.simulate_click(at, Modifiers::default());
+    assert!(click(cx, "Undo"));
     fake.run(cx);
     assert_eq!((fake.layout(API).tabs.clone(), fake.layout(API).active_tab), (before.clone(), 0));
     cx.simulate_input("x");
@@ -115,6 +122,56 @@ fn it_comes_back_also_when_the_tabs_are_others(cx: &mut TestAppContext) {
     fake.run(cx);
     run(&shell, &mut fake, cx, Command::TakeBack);
     assert_eq!(tabs(fake.layout(API)), [[id(4)], [id(1)]]);
+}
+
+/// In the terminal interface, or in another window.
+#[gpui::test]
+fn a_tab_that_was_pinned_elsewhere_is_not_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut pinned = fake.layout(API).clone();
+    let pane = pinned.tabs[0].focus;
+    assert!(pinned.pin_tab(pane, true));
+    stored_elsewhere(&shell, &mut fake, cx, pinned.clone());
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    later(&mut fake, cx);
+    assert!(ended(&fake).is_empty());
+    // A pane beside another one is closed, and its tab stays pinned.
+    run(&shell, &mut fake, cx, Command::ClosePane);
+    assert_eq!(tabs(fake.layout(API)), [[id(2)], [id(4)]]);
+    assert!(fake.layout(API).tabs[0].pinned);
+    let mut saves = fake.asked.iter().filter(|r| matches!(r, Request::SaveLayout { .. })).peekable();
+    assert!(saves.peek().is_some());
+    assert!(saves.all(|r| matches!(r, Request::SaveLayout { knows_pins: true, .. })));
+}
+
+/// Another window has stored tabs that still show all of it.
+#[gpui::test]
+fn what_the_tabs_from_elsewhere_still_have_comes_to_the_front_and_not_twice(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut theirs = fake.layout(API).clone();
+    theirs.active_tab = 1;
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    stored_elsewhere(&shell, &mut fake, cx, theirs);
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(1), id(2)], vec![id(4)]]);
+    assert_eq!(fake.layout(API).active_tab, 0);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(1), "x");
+    later(&mut fake, cx);
+    assert!(ended(&fake).is_empty());
+}
+
+/// Of two that were closed together, the other window still shows one.
+#[gpui::test]
+fn only_the_one_that_is_missing_gets_a_tab(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut theirs = fake.layout(API).clone();
+    theirs.close(panes::tab_of(&theirs, &id(1)).unwrap().1);
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    stored_elsewhere(&shell, &mut fake, cx, theirs);
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert_eq!(tabs(fake.layout(API)), [[id(2)], [id(4)], [id(1)]]);
+    assert_eq!(fake.layout(API).active_tab, 2);
 }
 
 #[gpui::test]

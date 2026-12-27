@@ -8,7 +8,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
-use weavr_app_model::mac::{MAC, bar_left};
+use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Row, Terminal};
@@ -22,7 +22,9 @@ use super::moving::{Grip, Thing};
 use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::peek::Peeked;
+use super::pulling::Line;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
+use super::sides::lined;
 use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
@@ -40,6 +42,8 @@ pub const ABOVE_HEADING: f32 = 6.;
 pub const BELOW_HEADING: f32 = 2.;
 /// Below the last row of a list.
 const BELOW_ROWS: f32 = 6.;
+/// The team's part while it is folded.
+const TEAM_HEADING: f32 = shares_full(0) - BELOW_ROWS;
 /// The line that says that there are no workspaces.
 const NOTHING: f32 = 24.;
 /// How far a helper stands to the right of its starter, and how often at most.
@@ -75,7 +79,7 @@ impl Shell {
         let rows = self.tree_rows();
         let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
         let team = match rows.get(own) {
-            Some(Row::TeamShares { folded: true, .. }) => shares_full(0) - BELOW_ROWS,
+            Some(Row::TeamShares { folded: true, .. }) => TEAM_HEADING,
             Some(_) => shares_full(rows.len() - own - 1),
             None => 0.,
         };
@@ -109,12 +113,18 @@ impl Shell {
         let width = self.column_width(window);
         let bars = ((width - 2. * SIDE + 4.) / BAR).max(1.) as usize;
         let peeks = self.peeks_at(&Peeked::Column);
-        let (id, picture, label) = match peeks {
-            true => ("pin column", "pin", "column.pin"),
-            false if self.settings.strip == Strip::Hidden || Self::narrow(window) => ("hide column", "column", "column.hide"),
-            false => ("hide column", "column", "column.shrink"),
+        let has_room = self.has_room(&Peeked::Column, window);
+        let (id, picture, label) = match (peeks, has_room) {
+            // It was asked for and stays until something else is pressed.
+            (_, false) if self.column_over => ("hide column", "column", "column.hide"),
+            (true, false) => ("no room column", "pin", "column.no_room"),
+            (true, true) => ("pin column", "pin", "column.pin"),
+            _ if self.settings.strip == Strip::Hidden => ("hide column", "column", "column.hide"),
+            _ => ("hide column", "column", "column.shrink"),
         };
-        div()
+        let no_use = id == "no room column";
+        let list = Peeked::Column;
+        lined(div(), self.settings.list_side)
             .debug_selector(|| "column".into())
             .relative()
             .w(u(width))
@@ -123,33 +133,43 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(c(t_.base))
-            .border_r_1()
             .border_color(c(if peeks { t_.border } else { t_.line }))
             .child(
-                mac::moves_window(div())
+                self.opens_part_menu(mac::moves_window(div()), &list, cx)
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
-                    .pl(u(bar_left(MAC, window.is_fullscreen(), 14.)))
+                    // On a Mac the window's own buttons are there, wherever it begins.
+                    .pl(u(beside_strip(MAC, window.is_fullscreen(), self.column_room(window).x).max(14.)))
                     .pr(u(10.))
                     .flex()
                     .items_center()
                     .gap(u(9.))
                     .child(
-                        div()
-                            .flex_1()
+                        // The sign and the name take the list, what is beside them the window.
+                        self.takes_part(mac::keeps_press(div()), &list, cx)
+                            .debug_selector(|| "hold of the list".into())
+                            .min_w_0()
+                            .overflow_hidden()
                             .h_full()
                             .flex()
                             .items_center()
                             .gap(u(9.))
-                            .window_control_area(WindowControlArea::Drag)
+                            .cursor_grab()
                             .child(logo(26., cx))
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
+                    .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
+                    .child(mac::keeps_press(self.part_menu_button(&list, cx)))
                     .child(
                         mac::keeps_press(icon_button(id, picture, t(cx, label), cx))
                             .debug_selector(|| id.into())
                             .tooltip(tip(t(cx, label)))
-                            .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx))),
+                            .map(|d| match no_use {
+                                true => d.opacity(0.5),
+                                false => {
+                                    d.on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)))
+                                }
+                            }),
                     ),
             )
             .child(self.draw_find(width, cx))
@@ -159,7 +179,8 @@ impl Shell {
             .children(self.draw_mods_part(None, window, cx))
             .child(line(cx))
             .child(self.draw_foot(None, cx))
-            .child(self.draw_edge(cx))
+            .children(self.faded(&list, cx))
+            .child(self.draw_edge(self.column_beside(window), cx))
     }
 
     /// The rows. A strip has the same ones at the same heights, and scrolls with them: nothing moves
@@ -180,7 +201,12 @@ impl Shell {
         let mut list: Vec<_> =
             rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, strip, window, cx)).collect();
         let mut team = list.split_off(own).into_iter();
-        let team = team.next().map(|heading| self.draw_team_part(heading, team.collect(), folded, strip, window, cx));
+        // Above a panel in a low window there can be no room for so much as its heading.
+        let has_room = self.shares_height(window) >= TEAM_HEADING;
+        let team = team
+            .next()
+            .filter(|_| has_room)
+            .map(|heading| self.draw_team_part(heading, team.collect(), folded, strip, window, cx));
         let label = t(cx, "cmd.open_project");
         let open = match strip {
             None => self.foot_row("open-project", "plus", label, cx),
@@ -222,28 +248,24 @@ impl Shell {
     }
 
     /// The right edge: pulled to make the column wider, twice pressed to have it as at first.
-    fn draw_edge(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let held = matches!(self.drag, Some(Grip::Column(_)));
-        let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0().right(px(-3.));
-        edge.w(px(7.))
-            .occlude()
-            .cursor_col_resize()
-            .hover(|d| d.bg(c(theme(cx).accent).opacity(0.5)))
-            .when(held, |d| d.bg(c(theme(cx).accent)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    if ev.click_count == 2 {
-                        this.settings.column_width = None;
-                        this.save_settings(cx);
-                    } else {
-                        this.drag = Some(Grip::Column(this.settings.column_width));
-                    }
-                    window.prevent_default();
-                    cx.notify();
-                }),
-            )
+    /// `beside`: it is the edge of its side, and what shares that goes along.
+    fn draw_edge(&self, beside: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let edge = div().id("column-edge").debug_selector(|| "column edge".into()).absolute().top_0().bottom_0();
+        let edge = if self.list_at_right() { edge.left(px(-3.)) } else { edge.right(px(-3.)) };
+        edge.w(px(7.)).occlude().cursor_col_resize().hover(|d| d.bg(c(theme(cx).accent).opacity(0.5))).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let line = if beside { Line::Side(this.settings.list_side) } else { Line::Column };
+                if ev.click_count == 2 {
+                    this.forget_size(&line, window, cx);
+                } else {
+                    this.hold_line(line, ev.position, cx);
+                }
+                window.prevent_default();
+                cx.notify();
+            }),
+        )
     }
 
     /// What teammates share: below the workspaces, as high as its rows or as a person made it.
@@ -274,7 +296,7 @@ impl Shell {
                         this.settings.shares_height = None;
                         this.save_settings(cx);
                     } else {
-                        let line = this.list_bottom(window) - this.shares_height(window);
+                        let line = this.list_end(window) - this.shares_height(window);
                         let beside = f32::from(ev.position.y) / Self::scale(window) - line;
                         this.drag = Some(Grip::Shares(this.settings.shares_height, beside));
                     }

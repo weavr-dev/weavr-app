@@ -14,6 +14,8 @@ fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
 fn nothing_lies_under_the_buttons_beside_a_strip() {
     assert_eq!(beside_strip(true, false, 46.) + 46., bar_left(true, false, 0.));
     assert_eq!(beside_strip(true, false, 112.), 0.);
+    // With the list at the right nothing stands below them.
+    assert_eq!(beside_strip(true, false, 0.), bar_left(true, false, 0.));
     assert_eq!([beside_strip(true, true, 46.), beside_strip(false, false, 46.)], [0., 0.]);
 }
 

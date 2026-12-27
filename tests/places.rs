@@ -227,7 +227,8 @@ fn escape_and_a_place_far_away_leave_everything_as_it_was(cx: &mut TestAppContex
     press(cx, "escape");
     assert!(!there(cx, "drop mark"));
     let_go(&mut fake, cx, to);
-    drag(&mut fake, cx, from, point(px(800.), px(500.)));
+    // Over the list: among the terminals it would go beside a pane.
+    drag(&mut fake, cx, from, point(px(100.), px(500.)));
     assert_eq!(tabs(&fake), ["api", "one", "two", "three"]);
     shell.read_with(cx, |s, _| assert_eq!(s.open.as_ref().unwrap().layout.active_tab, 0));
     assert_eq!(fake.typed(1), "", "Escape was not for the program");
@@ -355,7 +356,7 @@ fn what_teammates_share_is_a_part_of_its_own_at_the_bottom(cx: &mut TestAppConte
     cx.simulate_resize(size(px(1400.), px(800.)));
     let heading = bounds(cx, "cut Team shares");
     // It has all that the workspaces leave, down to the foot, and these are not cut.
-    let (foot, cut) = shell.update_in(cx, |s, window, _| (s.list_bottom(window), s.tree_scroll.max_offset().y));
+    let (foot, cut) = shell.update_in(cx, |s, window, _| (s.list_end(window), s.tree_scroll.max_offset().y));
     assert_eq!((shell.read_with(cx, |s, _| s.team_scroll.bounds().bottom()), cut), (px(foot), px(0.)));
     let edge = bounds(cx, "shares edge").center();
     press_at(cx, edge);
@@ -616,24 +617,33 @@ fn a_tab_has_the_icon_of_its_program(cx: &mut TestAppContext) {
     assert_eq!(icons(cx), [agent, terminal, terminal, terminal]);
 }
 
-/// The icon takes its part of every tab, whether something goes on in it or not.
+/// The icon takes its part of every tab, whether something goes on in it or not, and the sign of a
+/// shared terminal takes more.
 #[gpui::test]
 fn a_title_goes_by_as_soon_as_it_is_cut(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four_tabs(cx);
-    let has = f32::from(bounds(cx, "tab 1").size.width);
-    let at = bounds(cx, "tab 1").center();
-    cx.simulate_mouse_move(at, None, Modifiers::default());
-    let mut cut = 0;
-    for long in 5..40 {
-        let title = "m".repeat(long);
-        shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
-        fake.layouts[0].1.tabs[1].title = Some(title.clone());
+    fake.log_in();
+    let mut rooms = Vec::new();
+    for shares in [Vec::new(), vec![shared_out(4, "logs")]] {
+        fake.look.shares = shares;
         fake.show(cx);
-        let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
-        assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
-        cut += usize::from(needs > has);
+        let has = f32::from(bounds(cx, "tab 1").size.width);
+        let at = bounds(cx, "tab 1").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        let mut cut = 0;
+        for long in 5..40 {
+            let title = "m".repeat(long);
+            shell.update_in(cx, |s, _, _| s.open.as_mut().unwrap().layout.tabs[1].title = Some(title.clone()));
+            fake.layouts[0].1.tabs[1].title = Some(title.clone());
+            fake.show(cx);
+            let needs = cx.update(|window, _| Shell::text_width(&title, gpui::FontWeight::NORMAL, window));
+            assert_eq!(there(cx, "goes by 1"), needs > has, "{needs} in {has}");
+            cut += usize::from(needs > has);
+        }
+        assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
+        rooms.push(has);
     }
-    assert!((1..35).contains(&cut), "some fit and some do not: {cut}");
+    assert!(there(cx, "tab eye 1 open") && rooms[1] < rooms[0], "{rooms:?}");
 }
 
 #[gpui::test]
@@ -758,7 +768,9 @@ fn out_of_sight(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> [usize; 2]
 #[gpui::test]
 fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
     let (_, shell, cx) = many_tabs(cx, 23);
-    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (640., 1.), (640., 1.5)] {
+    for (width, scale) in
+        [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (692., 1.), (640., 1.), (640., 1.5)]
+    {
         cx.simulate_resize(size(px(width), px(700.)));
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         for front in [0, 1, 11, 22, 23, 9] {
@@ -776,6 +788,88 @@ fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
             assert_eq!(hidden(cx), out_of_sight(&shell, cx), "{width} x{scale}, by {by}");
         }
         assert_eq!(hidden(cx)[1], 0, "the end");
+    }
+}
+
+/// The tabs go by below a pointer that rests: the one that is there at last comes to the front.
+#[gpui::test]
+fn the_tab_that_the_row_stops_at_comes_to_the_front(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 9);
+    let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+    let from = bounds(cx, &format!("header {}", id(1)));
+    press_at(cx, from.origin + point(px(12.), from.size.height / 2.));
+    pull_to(cx, from.center());
+    pull_to(cx, point(row.right() - px(4.), row.center().y));
+    for _ in 0..200 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    assert!(there(cx, &format!("header {}", id(19))));
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, &format!("header {}", id(19))));
+}
+
+/// With the keys there is no pointer at the end of the row: it goes with the line in it, and with the
+/// tab that is looked at.
+#[gpui::test]
+fn a_long_row_follows_the_keys(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = many_tabs(cx, 9);
+    // The last tab in sight ends with the row, or is cut by it.
+    for width in [700., 760., 840., 900., 1000., 1070., 1150., 1230.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        fake.run(cx);
+        let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+        // Above the pane beside it, above both, and into the row.
+        for key in ["ctrl-shift-y", "up", "up", "up"] {
+            press(cx, key);
+        }
+        for place in 0..9 {
+            let mark = bounds(cx, "drop mark");
+            assert!(row.left() <= mark.left() && mark.right() <= row.right() + px(1.), "{width}, {place}: {mark:?} in {row:?}");
+            press(cx, "right");
+        }
+        press(cx, "escape");
+        assert_eq!(shell.read_with(cx, |s, _| s.tabs.offset().x), px(0.), "{width}: the one in front is in sight again");
+        for key in ["ctrl-shift-y", "pageup"] {
+            press(cx, key);
+        }
+        let tab = bounds(cx, "whole tab 9");
+        assert!(row.left() <= tab.left() && tab.right() <= row.right() + px(1.), "{width}: {tab:?} in {row:?}");
+        press(cx, "escape");
+        assert!(shell.read_with(cx, |s, _| s.tabs.max_offset().x) > px(0.), "{width}: the row is longer than its room");
+    }
+}
+
+/// The row goes on while something is held at its end, and not while that is below it.
+#[gpui::test]
+fn a_long_row_goes_on_only_under_what_is_held_there(cx: &mut TestAppContext) {
+    // At some widths a tab that is cut by the end of the row is the last one that is seen.
+    for (header, width) in [(false, 1000.), (true, 1000.), (false, 1040.), (false, 1080.), (false, 1120.), (true, 1160.)] {
+        let (mut fake, shell, cx) = many_tabs(cx, 9);
+        cx.simulate_resize(size(px(width), px(700.)));
+        let hidden = out_of_sight(&shell, cx);
+        let row = shell.read_with(cx, |s, _| s.tabs.bounds());
+        let from = if header { bounds(cx, &format!("header {}", id(1))) } else { bounds(cx, "tab 0") };
+        press_at(cx, from.origin + point(px(12.), from.size.height / 2.));
+        let wait = |cx: &mut VisualTestContext| {
+            for _ in 0..30 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(16));
+                cx.run_until_parked();
+            }
+        };
+        pull_to(cx, point(row.right() - px(4.), px(300.)));
+        wait(cx);
+        assert_eq!(out_of_sight(&shell, cx), hidden, "beside a pane");
+        pull_to(cx, point(row.right() - px(4.), row.center().y));
+        wait(cx);
+        assert!(out_of_sight(&shell, cx)[0] > hidden[0], "at the end of the row");
+        // In the empty part of the title bar it is still the last place that is seen.
+        pull_to(cx, point(row.right() + px(20.), row.center().y));
+        let mark = bounds(cx, "drop mark");
+        assert!(mark.left() >= row.left() && mark.right() <= row.right() + px(3.), "{width}: {mark:?} in {row:?}");
+        press(cx, "escape");
+        fake.run(cx);
     }
 }
 

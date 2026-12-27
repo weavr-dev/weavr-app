@@ -190,9 +190,13 @@ impl Fake {
             Request::SaveLayout { revision, .. } if *revision != Some(self.revision) => {
                 Response::Error { code: "layout_changed".into() }
             }
-            Request::SaveLayout { path, layout, .. } => {
+            Request::SaveLayout { path, layout, knows_pins, .. } => {
                 let at = self.layouts.iter().position(|(p, _)| find(p) == find(path)).unwrap();
-                self.layouts[at].1 = layout.clone();
+                let mut layout = layout.clone();
+                if !knows_pins {
+                    layout.keep_pins_of(&self.layouts[at].1);
+                }
+                self.layouts[at].1 = layout;
                 self.revision += 1;
                 Response::LayoutSaved { revision: self.revision }
             }
@@ -750,4 +754,12 @@ pub fn had_ended(fake: &Fake, n: u8, last_screen: &str, how: End) {
 pub fn a_while_later(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.executor().advance_clock(weavr_app::ui::terminal::NOT_AGAIN);
+}
+
+/// A terminal of Can that Elif can reach for ten minutes.
+pub fn shared_out(n: u8, name: &str) -> weavr_client::Held {
+    let ends = weavr_types::iso8601_utc(weavr_app::ui::shell::now_ms() + 600_000);
+    let share = serde_json::json!({"id": "grt_1", "session_id": id(n), "session_alias": name, "grantee": "elif", "team": "Shop",
+        "capabilities": ["discover", "status", "ask"], "mode": "manual", "unlimited": false, "expires_at": ends});
+    serde_json::from_value(share).unwrap()
 }

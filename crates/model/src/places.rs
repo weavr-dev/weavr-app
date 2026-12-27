@@ -6,6 +6,12 @@ use crate::settings::Strip;
 /// No tab is wider or, while there is room, narrower.
 pub const TAB: f32 = 176.;
 pub const LEAST_TAB: f32 = 116.;
+/// Between two tabs. It counts with the one before it.
+pub const BETWEEN: f32 = 3.;
+/// A pinned tab is seen 58 wide (`arrange-3`).
+pub const PINNED_TAB: f32 = 58. + BETWEEN;
+/// So much more is free behind the last pinned one, for the line before the others.
+pub const LINE: f32 = 7.;
 /// The button at an end of the row that says how many tabs are hidden there. It lies over the row.
 pub const BEYOND: f32 = 34.;
 /// Between two of them a tab is never narrower: a short name can still be read in it.
@@ -64,35 +70,78 @@ pub fn mods_height(rows: usize) -> f32 {
     if rows == 0 { 0. } else { 1. + 4. + MODS_HEAD + rows as f32 * MODS_ROW + 6. }
 }
 
-/// The width of each of `count` tabs: the same for all. When they are too many for `room`, the
-/// row is scrolled.
-pub fn tab_width(room: f32, count: usize) -> f32 {
+/// What the pinned ones of `count` tabs take.
+fn pinned_width(pinned: usize, count: usize) -> f32 {
+    pinned as f32 * PINNED_TAB + if (1..count).contains(&pinned) { LINE } else { 0. }
+}
+
+/// What the title bar leaves to `count` tabs before anything else there: several are several on the
+/// screen too.
+pub fn tabs_need(pinned: usize, count: usize) -> f32 {
+    match (pinned, count) {
+        (0, 0 | 1) => TAB,
+        _ => (pinned_width(pinned, count) + count.saturating_sub(pinned) as f32 * LEAST_TAB).min(2.5 * LEAST_TAB),
+    }
+}
+
+/// The width of each of `count` tabs that is not one of the `pinned`: the same for all. When they
+/// are too many for `room`, the row is scrolled.
+pub fn tab_width(room: f32, pinned: usize, count: usize) -> f32 {
     let between = room - 2. * BEYOND;
     // One is whole between the buttons, where there is room for them.
     let least = LEAST_TAB.min(if count > 1 && between >= LEAST_BETWEEN { between } else { room });
-    (room / count.max(1) as f32).clamp(least, TAB.max(least))
+    let left = room - pinned_width(pinned, count);
+    (left / count.saturating_sub(pinned).max(1) as f32).clamp(least, TAB.max(least))
 }
 
 /// The tabs of the title bar in their place, and how far they are scrolled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabRow {
     pub room: f32,
-    /// Of one tab.
-    pub width: f32,
-    pub count: usize,
+    /// Of one tab that is not pinned, and of one that is.
+    width: f32,
+    small: f32,
+    /// What is free for the line behind the last pinned one.
+    line: f32,
+    /// So many are pinned: they are the first ones.
+    pinned: usize,
+    count: usize,
     /// So much of the row is beyond the left edge.
     pub at: f32,
 }
 
 impl TabRow {
+    /// `dots`: how many pixels of the screen one length has. All widths are whole pixels: else each
+    /// tab would be a little beside the place it is counted at.
+    pub fn new(room: f32, pinned: usize, count: usize, at: f32, dots: f32) -> TabRow {
+        let whole = |length: f32| (length * dots).floor() / dots;
+        let line = if (1..count).contains(&pinned) { whole(LINE) } else { 0. };
+        TabRow { room, width: whole(tab_width(room, pinned, count)), small: whole(PINNED_TAB), line, pinned, count, at }
+    }
+
+    /// Of this tab, with what is free behind it.
+    pub fn width_of(&self, tab: usize) -> f32 {
+        let line = if tab + 1 == self.pinned { self.line } else { 0. };
+        if tab < self.pinned { self.small + line } else { self.width }
+    }
+
+    /// Where this gap is in the row, from the beginning of the first tab: there the tab behind it
+    /// begins, and there its mark stands.
+    pub fn edge(&self, gap: usize) -> f32 {
+        let small = gap.min(self.pinned);
+        let line = if gap >= self.pinned { self.line } else { 0. };
+        small as f32 * self.small + line + (gap - small) as f32 * self.width
+    }
+
     /// How far it can be scrolled.
     fn end(&self) -> f32 {
-        (self.count as f32 * self.width - self.room).max(0.)
+        (self.edge(self.count) - self.room).max(0.)
     }
 
     /// In the smallest window with the largest text the tab in front needs all the room there is.
     pub fn has_buttons(&self) -> bool {
-        self.width + 2. * BEYOND <= self.room + ROUNDED
+        let widest = if self.pinned < self.count { self.width } else { self.small };
+        widest + 2. * BEYOND <= self.room + ROUNDED
     }
 
     /// What a button covers.
@@ -104,17 +153,16 @@ impl TabRow {
     pub fn hidden(&self) -> (usize, usize) {
         let (at, end) = (self.at.clamp(0., self.end()), self.end());
         let (from, to) = (at + self.covered() - ROUNDED, at + self.room - self.covered() + ROUNDED);
-        let edge = |tab: usize| tab as f32 * self.width;
-        let left = (0..self.count).filter(|tab| at > ROUNDED && edge(*tab) < from).count();
-        let right = (0..self.count).filter(|tab| at < end - ROUNDED && edge(tab + 1) > to).count();
+        let left = (0..self.count).filter(|tab| at > ROUNDED && self.edge(*tab) < from).count();
+        let right = (0..self.count).filter(|tab| at < end - ROUNDED && self.edge(tab + 1) > to).count();
         (left, right)
     }
 
     /// How far it is scrolled once this tab is wholly seen, beside the buttons.
     pub fn with_in_sight(&self, tab: usize) -> f32 {
         let beside = |more: bool| if more { self.covered() } else { 0. };
-        let most = tab as f32 * self.width - beside(tab > 0);
-        let least = (tab + 1) as f32 * self.width - self.room + beside(tab + 1 < self.count);
+        let most = self.edge(tab) - beside(tab > 0);
+        let least = self.edge(tab + 1) - self.room + beside(tab + 1 < self.count);
         self.at.max(least).min(most).clamp(0., self.end())
     }
 
@@ -123,8 +171,8 @@ impl TabRow {
     pub fn turned(&self, side: Side) -> f32 {
         let (left, right) = self.hidden();
         let to = match side {
-            Side::Left | Side::Up => left as f32 * self.width - self.room + self.covered(),
-            Side::Right | Side::Down => (self.count - right) as f32 * self.width - self.covered(),
+            Side::Left | Side::Up => self.edge(left) - self.room + self.covered(),
+            Side::Right | Side::Down => self.edge(self.count - right) - self.covered(),
         };
         to.clamp(0., self.end())
     }

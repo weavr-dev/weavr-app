@@ -39,6 +39,18 @@ pub struct Held {
     keys: Keys,
 }
 
+/// Where the keyboard was before something took it for a while.
+pub struct Away {
+    from: Option<FocusHandle>,
+    keys: Keys,
+}
+
+impl Held {
+    pub fn by_terminal(&self) -> bool {
+        self.keys == Keys::Terminal
+    }
+}
+
 /// What a message offers besides going to a terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Offer {
@@ -46,6 +58,8 @@ pub enum Offer {
     Close(Spot, Part),
     /// Closed a moment ago, by its number.
     TakeBack(u64),
+    /// The pin of a tab that was not closed.
+    Unpin(Spot),
     /// More than there is room for: a title and its lines.
     Read(SharedString, Vec<SharedString>),
 }
@@ -70,7 +84,23 @@ impl Shell {
         self.keyboard.adrift.is_some()
     }
 
+    /// Takes the keyboard to a place where nothing is typed. Keys are caught before they arrive
+    /// anywhere, but not the text of a word that is put together, as in Japanese.
+    pub fn take_keyboard(&self, to: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> Away {
+        let away = Away { from: window.focused(cx), keys: self.held(window, cx).keys };
+        window.focus(to, cx);
+        away
+    }
+
+    /// If that place went away meanwhile, the window finds out and it goes nowhere.
+    pub fn give_keyboard_back(&self, away: &Away, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(away.from.as_ref().unwrap_or(&self.focus), cx);
+    }
+
     pub fn held(&self, window: &Window, cx: &Context<Self>) -> Held {
+        if let Some(away) = self.away() {
+            return Held { terminal: self.keyboard.adrift.clone().flatten().or_else(|| self.current()), keys: away.keys };
+        }
         let adrift = self.keyboard.adrift.as_ref().filter(|_| self.focus.is_focused(window));
         let first = self.first.as_ref().is_some_and(|first| first.field.read(cx).focus.is_focused(window));
         let keys = if self.overlay.is_some() {
@@ -190,7 +220,10 @@ impl Shell {
 
     /// A message was clicked.
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
-        self.overlay = None;
+        // What a design changed is looked at in the settings, where it was chosen.
+        if !matches!(offer, Offer::TakeBack(number) if self.last_placement().is_some_and(|last| last.number == number)) {
+            self.overlay = None;
+        }
         match offer {
             Offer::Open(path) => {
                 self.round.end();
@@ -199,6 +232,7 @@ impl Shell {
             Offer::Close(spot, Part::Tab) => self.close_tab_of(spot, window, cx),
             Offer::Close(spot, Part::Pane) => self.close_pane_at(spot, window, cx),
             Offer::TakeBack(number) => self.take_back(Some(number), window, cx),
+            Offer::Unpin(spot) => self.pin_tab(&spot, false, window, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
         }
     }

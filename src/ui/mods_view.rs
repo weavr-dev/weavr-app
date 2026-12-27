@@ -68,10 +68,31 @@ impl Shell {
         self.mods.chosen = None;
         self.mods.browsing = false;
         self.mods.pages.clear();
-        let Some(manifest) = id.and_then(|id| self.mods.get(id)?.manifest()).cloned() else {
+        let Some(manifest) = id.and_then(|id| self.mods.get(id)?.now()).cloned() else {
             self.mods.chosen = id.map(|id| Chosen { id: id.to_owned(), fields: HashMap::new(), all_deeds: false });
             return cx.notify();
         };
+        let fields = self.fields_for(&manifest, cx);
+        self.mods.chosen = Some(Chosen { id: manifest.id, fields, all_deeds: false });
+        cx.notify();
+    }
+
+    /// Another version runs now: what it adds to the open settings has its fields.
+    pub fn renew_fields(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(manifest) = self.mods.get(id).and_then(Mod::now).cloned() else { return };
+        if self.mods.chosen.as_ref().is_none_or(|chosen| chosen.id != id) {
+            return;
+        }
+        let fields = self.fields_for(&manifest, cx);
+        if let Some(chosen) = &mut self.mods.chosen {
+            // Somebody may be writing in one that was there.
+            for (key, field) in fields {
+                chosen.fields.entry(key).or_insert(field);
+            }
+        }
+    }
+
+    fn fields_for(&self, manifest: &Manifest, cx: &mut Context<Self>) -> HashMap<String, Entity<Field>> {
         let values = manifest.values(&self.mods.kept(&manifest.id).settings);
         let mut fields = HashMap::new();
         for one in manifest.settings.iter().filter(|one| one.kind == Sort::Text) {
@@ -86,8 +107,7 @@ impl Shell {
             .detach();
             fields.insert(one.id.clone(), field);
         }
-        self.mods.chosen = Some(Chosen { id: manifest.id, fields, all_deeds: false });
-        cx.notify();
+        fields
     }
 
     /// Enter in the field for the place something is brought in from.
@@ -250,7 +270,7 @@ impl Shell {
 
     /// One switch over all of them, where there is something to switch.
     fn draw_unseen_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.mods.all.iter().filter_map(Mod::manifest).find(|m| m.permissions.send || m.permissions.act)?;
+        self.mods.all.iter().map(|m| self.mods.may(m)).find(|may| may.send || may.act)?;
         let on = !self.mods.decided.always_ask;
         let all = switch("mods unseen", on, t(cx, "mods.unseen_all"), cx)
             .on_click(cx.listener(move |this, _, _, cx| this.turn_unseen(!on, cx)));
@@ -268,7 +288,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_mod((!open).then_some(id.as_str()), cx)))
         };
         let manifest = match &m.found.what {
-            Ok(manifest) => manifest,
+            Ok(found) => m.now().unwrap_or(found),
             Err(wrong) => {
                 let row = row(cx).child(self.draw_wrong(&id, wrong, cx)).child(more);
                 return div().child(row).children(open.then(|| self.draw_ways(m, cx)));
@@ -280,6 +300,8 @@ impl Shell {
             Some((t(cx, "mods.asks_more"), theme(cx).warning))
         } else if m.stopped.is_some() {
             Some((t(cx, "mods.is_stopped"), theme(cx).warning))
+        } else if m.not_started.is_some() {
+            Some((t(cx, "mods.not_started"), theme(cx).warning))
         } else {
             m.trouble().map(|_| (t(cx, "mods.has_error"), theme(cx).danger))
         };
@@ -306,12 +328,9 @@ impl Shell {
         let t_ = theme(cx);
         let (id, lang, kept) = (m.id().to_owned(), lang(cx), self.mods.kept(m.id()));
         let mut out = div().pl(u(14.)).pb(u(12.)).border_l_2().border_color(c(t_.border));
-        if let Some(manifest) = m.manifest() {
-            out = out.child(small(cx).mt(u(8.)).child(wrap(t(cx, "mods.may")))).child(self.draw_wishes(
-                &manifest.permissions,
-                Some(&id),
-                cx,
-            ));
+        let may = self.mods.may(m);
+        if let Some(manifest) = m.now() {
+            out = out.child(small(cx).mt(u(8.)).child(wrap(t(cx, "mods.may")))).child(self.draw_wishes(&may, Some(&id), cx));
             for one in &manifest.settings {
                 let title: SharedString = one.title.get(lang).to_owned().into();
                 let value = one.value(kept.settings.get(&one.id));
@@ -348,18 +367,18 @@ impl Shell {
                     (Side::Window, "mods.window"),
                 ];
                 let sides = sides.map(|(side, key)| (t(cx, key), panel.side == side, (id.clone(), side))).to_vec();
-                let sides = segments("mod side", sides, cx, |this, (of, side), _, cx| {
-                    this.change_kept(&of, cx, |kept| (kept.side, kept.size, kept.hidden) = (Some(side), None, false));
+                let sides = segments("mod side", sides, cx, |this, (of, side), window, cx| {
+                    this.put_panel(&of, side, window, cx);
                 });
                 out = out.child(setting_said(t(cx, "mods.side"), "".into(), sides, cx));
             }
-            if manifest.permissions.send {
+            if may.send {
                 let (of, on) = (id.clone(), kept.unasked);
                 let unasked = switch(SharedString::from(format!("{id} unasked")), on, t(cx, "mods.unasked"), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.unasked = !on)));
                 out = out.child(setting_said(t(cx, "mods.unasked"), t(cx, "mods.unasked_hint"), unasked, cx));
             }
-            if manifest.permissions.act {
+            if may.act {
                 let (of, on) = (id.clone(), kept.starts_unasked);
                 let unasked = switch(SharedString::from(format!("{id} starts unasked")), on, t(cx, "mods.starts_unasked"), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.starts_unasked = !on)));
@@ -379,7 +398,7 @@ impl Shell {
             let from = tf(cx, "mods.came_from", &[("place", &from.short())]);
             small(cx).mt(u(8.)).child(wrap(from))
         });
-        let again = m.stopped.is_some().then(|| {
+        let again = m.stopped.or(m.not_started).is_some().then(|| {
             let id = id.clone();
             button("mod again", t(cx, "mods.start_again"), Kind::Plain, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.restart_mod(&id, cx)))
@@ -504,7 +523,7 @@ impl Shell {
         let width = self.mods.panel(id).map_or(640., |panel| f32::from(panel.size));
         let place = div().id("mod window").w(u(width.min(Self::width(window) - 32.)));
         let height = u((Self::height(window) - 120.).clamp(200., 620.));
-        place.children(self.mods.get(id).map(|m| self.draw_panel(m, false, None, cx).h(height)))
+        place.children(self.mods.get(id).map(|m| self.draw_panel(m, false, None, 0., cx).h(height)))
     }
 }
 

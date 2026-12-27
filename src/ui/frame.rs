@@ -1,10 +1,9 @@
 //! The whole window, drawn: title bar with tabs, panes with their headers, and what lies over
 //! them. The terminals keep their size whatever is opened.
-use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render, Role, ScrollHandle,
-    SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Role,
+    ScrollHandle, SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -12,16 +11,17 @@ use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
-use weavr_app_model::places::{LEAST_TAB, TAB, strip_width};
+use weavr_app_model::pinned;
+use weavr_app_model::places::tabs_need;
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
+use super::keyboard::Offer;
 use super::keys::opens_links;
 use super::mac;
-use super::moving::Grip;
 use super::overlay::Overlay;
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
@@ -29,13 +29,14 @@ use super::peek::Peeked;
 use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
+use super::sides::placed;
 use super::stops::{Stops, into_sight};
 use super::style::{Style, TITLE_FONT, c, t, tf, theme, u, ui_font};
 use super::work_view::FROM_TOP;
 use crate::link::{End, Trouble};
 
 /// How wide the questions are, at the right side of the window.
-const QUESTIONS: f32 = 420.;
+pub const QUESTIONS: f32 = 420.;
 /// The widest message.
 const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
@@ -70,34 +71,44 @@ impl Render for Shell {
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);
+        self.mind_messages(window, cx);
+        self.mind_line(window);
+        self.mind_carry(window, cx);
+        self.tell_sizes_held(cx);
         let t_ = theme(cx);
-        let beside = self.column_beside(window);
-        let column = beside.then(|| self.draw_column(window, cx));
-        let peeks = self.peeks_at(&Peeked::Column);
+        let list = self.column_room(window);
+        let column = self.column_beside(window).then(|| placed(list).child(self.draw_column(window, cx)));
+        let (peeks, covers) = (self.peeks_at(&Peeked::Column), self.column_covers(window));
         // While the column lies there it covers its strip, which has nothing to show then.
-        let strip = self.strip(window).map(|strip| match peeks {
-            true => div().flex_none().w(u(strip_width(strip))).into_any_element(),
-            false => self.draw_strip(strip, window, cx).into_any_element(),
-        });
-        let over = (peeks || Self::narrow(window) && self.column_over).then(|| {
+        let strip = self.strip(window).filter(|_| !covers);
+        let strip = strip.map(|strip| placed(list).child(self.draw_strip(strip, window, cx)));
+        let over = covers.then(|| {
             let column = self.draw_column(window, cx);
             let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
                 this.column_over = false;
                 cx.notify();
             });
-            let place = div().absolute().left_0().top_0().bottom_0().occlude().child(column);
-            deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) })
+            let place = placed(list).occlude().child(column);
+            let place = deferred(if peeks { place.shadow_lg() } else { place.on_mouse_down_out(away) });
+            // The questions and the messages open from the right, and it widens over them there.
+            let beside = matches!(self.overlay, Some(Overlay::Questions(_) | Overlay::Team));
+            place.with_priority(if beside && self.list_at_right() { 2 } else { 0 })
         });
         let bar = self.draw_bar(window, cx);
         let band = self.draw_band(window, cx);
         self.tell_mods(cx);
         let main = self.draw_main(window, cx);
         let left = self.dock(window).1;
-        let main = div().absolute().left(u(left.x)).top(u(left.y)).w(u(left.width)).h(u(left.height)).child(main);
+        let main = placed(left).overflow_hidden().child(main);
+        let head = placed(self.sides(window).rooms.head).flex().flex_col().child(bar).children(band);
         let panels = self.draw_docked(window, cx);
+        let talk = self.draw_talk_beside(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
+        // The line somebody was at may be gone.
+        self.settle_peek(window, cx);
+        let below = self.draw_below_menu(window, cx).map(|d| deferred(d).with_priority(1));
         let overlay = self.draw_overlay(window, cx).map(|d| deferred(d).with_priority(1));
         let choosing = self.draw_choosing(window, cx);
         let visits = self.draw_visits(window, cx);
@@ -137,26 +148,20 @@ impl Render for Shell {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.put_down(window, cx);
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.put_down(ev.position, window, cx);
                 }),
             )
             .child(self.follow_pointer(cx))
             .children(column)
             .children(strip)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(bar)
-                    .children(band)
-                    .child(div().flex_1().min_h_0().relative().overflow_hidden().child(main).children(panels)),
-            )
+            .child(head)
+            .child(main)
+            .children(talk)
+            .children(panels)
             .children(over)
             .children(messages)
+            .children(below)
             .children(overlay)
             .children(choosing)
             .children(visits)
@@ -203,7 +208,7 @@ impl Shell {
         let signs = guests.as_ref().map(|sign| sign.width).or(marker.as_ref().map(|marker| marker.width));
         let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
-        let nothing = self.side_width(window) == 0.;
+        let nothing = !self.list_is_seen(window);
         let show = nothing.then(|| {
             let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
                 .debug_selector(|| "show column".into())
@@ -279,8 +284,11 @@ impl Shell {
     /// front unless a teammate is there; the weave and the words give way first.
     fn bar_parts(&self, signs: f32, window: &Window) -> Bar {
         let room = self.bar_room(window) - signs;
-        let beside = self.side_width(window) > 0.;
-        let bars = if beside { 0. } else { ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor() };
+        let bars = if self.list_is_seen(window) {
+            0.
+        } else {
+            ((room - 10. - self.room_for_tabs()) / BAR).clamp(0., BARS as f32).floor()
+        };
         let tabs = room - bars * BAR;
         // Only for the sign of a teammate do they give way altogether.
         Bar { bars: bars as usize, tabs: if self.guests().is_empty() { tabs.max(LEAST_ROOM) } else { tabs } }
@@ -289,25 +297,25 @@ impl Shell {
     /// What the title bar has for tabs, the weave and signs.
     fn bar_room(&self, window: &Window) -> f32 {
         let new = if self.open.is_some() { NEW } else { 0. };
-        let show = match self.side_width(window) {
-            0. => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
-            _ => self.beside_strip(window),
+        let show = match self.list_is_seen(window) {
+            false => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
+            true => self.beside_strip(window),
         };
         self.main_width(window) - self.beside_controls() - DRAG - new - show
     }
 
-    /// On a Mac the window's own buttons are wider than the strip.
+    /// On a Mac the window's own buttons are wider than a strip, and all of them are in the title
+    /// bar where the list is at the right.
     fn beside_strip(&self, window: &Window) -> f32 {
-        self.strip(window).map_or(0., |strip| beside_strip(MAC, window.is_fullscreen(), strip_width(strip)))
+        match self.list_is_seen(window) {
+            false => 0.,
+            true => beside_strip(MAC, window.is_fullscreen(), self.side_width(window)),
+        }
     }
 
-    /// Several tabs are several on the screen too.
     fn room_for_tabs(&self) -> f32 {
-        match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
-            0 | 1 => TAB,
-            2 => 2. * LEAST_TAB,
-            _ => 2.5 * LEAST_TAB,
-        }
+        let (pinned, count) = self.open.as_ref().map_or((0, 0), |o| (pinned::count(&o.layout), o.layout.tabs.len()));
+        tabs_need(pinned, count)
     }
 
     /// The window's own buttons, at its right end.
@@ -397,8 +405,13 @@ impl Shell {
         let tight = self.is_tight(window);
         let row = || div().flex().items_center().gap(u(12.));
         let says = row().min_w_0().when(!tight, |d| d.flex_1()).child(sign).child(words.flex_1().min_w_0());
-        let band =
-            telling(div().id("band"), title).h(u(self.band_height(window))).flex_none().px(u(16.)).flex().bg(c(theme(cx).raised));
+        let band = telling(div().id("band"), title)
+            .debug_selector(|| "band".into())
+            .h(u(self.band_height(window)))
+            .flex_none()
+            .px(u(16.))
+            .flex()
+            .bg(c(theme(cx).raised));
         band.border_b_2()
             .border_color(c(edge))
             .map(|d| if tight { d.flex_col().justify_center().gap(u(8.)) } else { d.items_center().gap(u(12.)) })
@@ -467,24 +480,40 @@ impl Shell {
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else {
             return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, window, cx));
         };
-        let content: HashMap<PaneId, Option<String>> =
-            panes::panes(tab).into_iter().map(|(p, id)| (p, id.map(str::to_owned))).collect();
+        let lines = if self.alone.is_none() { panes::borders(tab, self.panes_area(window)) } else { Vec::new() };
+        let front = self.draw_places(tab, self.places(window), lines, Some(tab.focus), window, cx);
+        // It lies over the one in front, which stays there with the keyboard and all its sizes.
+        let looked_at = self.tab_in_view().and_then(|at| self.open.as_ref()?.layout.tabs.get(at)).map(|tab| {
+            let area = self.panes_area(window);
+            let panes = self.draw_places(tab, panes::places(tab, area), panes::borders(tab, area), None, window, cx);
+            div().id("looked at").absolute().inset_0().occlude().bg(c(theme(cx).base)).child(panes)
+        });
+        front.children(looked_at)
+    }
+
+    /// The panes of a tab and the lines between them.
+    fn draw_places(
+        &self,
+        tab: &Tab,
+        places: Vec<(PaneId, Rect)>,
+        lines: Vec<(SplitDir, Rect)>,
+        focus: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut out = div().size_full().relative();
-        for (pane, rect) in self.places(window) {
-            let id = content.get(&pane).cloned().flatten();
-            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, window, cx));
+        for (pane, rect) in places {
+            let id = tab.root.leaf(pane).flatten().map(ToString::to_string);
+            out = out.child(self.draw_pane(pane, rect, id, focus == Some(pane), window, cx));
         }
-        if self.alone.is_none() {
-            for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
-                out = out.child(self.draw_border(i, dir, line, tab.clone(), cx));
-            }
+        for (i, (dir, line)) in lines.into_iter().enumerate() {
+            out = out.child(self.draw_border(i, dir, line, cx));
         }
         out
     }
 
     /// A line of one pixel, with more room to take hold of it.
-    fn draw_border(&self, i: usize, dir: SplitDir, line: Rect, tab: Tab, cx: &mut Context<Self>) -> Stateful<Div> {
-        let middle = (line.x + line.width / 2, line.y + line.height / 2);
+    fn draw_border(&self, i: usize, dir: SplitDir, line: Rect, cx: &mut Context<Self>) -> Stateful<Div> {
         let place = at(line);
         let grip = div().id(("border", i)).absolute().occlude().flex().items_center().justify_center();
         let (grip, thin) = match dir {
@@ -499,8 +528,10 @@ impl Shell {
         };
         grip.child(thin.bg(c(theme(cx).line))).on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                this.drag = panes::border_near(&tab, this.panes_area(window), middle.0, middle.1, 2).map(Grip::Border);
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                if let Some(line) = this.border_at(i) {
+                    this.hold_line(line, ev.position, cx);
+                }
                 cx.stop_propagation();
             }),
         )
@@ -528,8 +559,13 @@ impl Shell {
             .flex()
             .flex_col()
             .rounded(u(cx.global::<Style>().radius))
-            .bg(c(t_.screen));
+            .bg(c(t_.screen))
+            .when(self.is_carried_pane(pane), |d| d.opacity(0.4));
         let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
+        if let (Some(id), None, true) = (&id, &view, self.carries_panes()) {
+            // It is attached as soon as nothing is carried any more.
+            return frame.child(self.draw_header(id, pane, focused, cx));
+        }
         let (Some(id), Some(view)) = (id, view) else {
             // The keyboard goes where the mouse was pressed; only that list shows a chosen row.
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
@@ -650,7 +686,7 @@ impl Shell {
         });
         let mut tools: Vec<AnyElement> = Vec::new();
         if self.alone.is_some() {
-            let alone = small(cx).id("not-alone").flex_none().cursor_pointer().child(wrap(t(cx, "pane.alone")));
+            let alone = small(cx).id("not-alone").min_w_0().cursor_pointer().child(cut(t(cx, "pane.alone")));
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
@@ -692,10 +728,12 @@ impl Shell {
             .border_color(c(edge))
             .map(|d| if waiting { d.border_b_2() } else { d.border_b_1() })
             .text_color(c(if focused { t_.text } else { t_.muted }))
+            .cursor_grab()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.focus_pane(pane, window, cx);
+                    this.press_header(pane, ev, cx);
                     let before = this.pressed.replace(pane);
                     if ev.click_count == 2 && before == Some(pane) {
                         this.run(Command::Alone, window, cx);
@@ -708,14 +746,24 @@ impl Shell {
                     this.open_terminal_menu(&header_of, true, ev.position, window, cx);
                 }),
             )
-            .child(sign(mark, 14., cx))
-            .child(cut(name).flex_none().max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
-            .children(stage)
-            .child(cut(rest).flex_1().text_color(c(t_.muted)))
+            // It has what the tools leave: that others reach the terminal is always on the screen.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(sign(mark, 14., cx))
+                    .child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
+                    .children(stage)
+                    .child(cut(rest).flex_1().text_color(c(t_.muted))),
+            )
             .child(
                 // Two clicks on a button are not two on the header.
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(u(8.))
@@ -789,6 +837,7 @@ impl Shell {
         let called = if free && card.is_none() && line.is_none() { self.draw_called_card(cx) } else { None };
         let begun = self.draw_begun(window, cx);
         if card.is_none() && line.is_none() && called.is_none() && begun.is_none() && self.messages.is_empty() {
+            self.has_no_lines();
             return None;
         }
         let top = TITLE_HEIGHT + self.band_height(window) + HEADER + 12.;
@@ -796,18 +845,19 @@ impl Shell {
         // In a very low window it lies over the band rather than below what is seen.
         let top = top.min((Self::height(window) - 192.).max(TITLE_HEIGHT));
         // The answer buttons are at the foot of the questions: beside them, or above in a small window.
-        let beside = Self::width(window) - QUESTIONS;
+        let list = self.list_from_right(window);
+        let beside = Self::width(window) - QUESTIONS - list;
         let out = match self.over_the_terminals() {
-            None => div().right(u(12.)).top(u(top)),
-            Some(Overlay::Questions(_) | Overlay::Team(_)) if beside >= MESSAGE + 24. => {
-                div().right(u(QUESTIONS + 12.)).bottom(u(12.))
+            None => div().right(u(self.beside_list(MESSAGE, window) + 12.)).top(u(top)),
+            Some(Overlay::Questions(_) | Overlay::Team) if beside >= MESSAGE + 24. => {
+                div().right(u(list + QUESTIONS + 12.)).bottom(u(12.))
             }
-            Some(Overlay::Questions(_) | Overlay::Team(_)) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
+            Some(Overlay::Questions(_) | Overlay::Team) => div().left(u(12.)).right(u(12.)).top(u(TITLE_HEIGHT + 12.)),
             Some(_) => div().right(u(12.)).bottom(u(12.)),
         }
         .absolute();
         let room = Self::height(window) - top - 12.;
-        let mut out = out.flex().flex_col().items_end().gap(u(8.));
+        let mut out = out.flex().flex_col().items_end().gap(u(8.)).child(self.note_lines(cx));
         // Beside a question the note keeps its button; the question scrolls.
         out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
@@ -830,7 +880,7 @@ impl Shell {
         }));
         out = out.children(called.map(|(card, words)| telling(over(card, cx), words).max_w(u(Self::width(window) - 24.))));
         // Over a window in the middle it stands at the other side: the buttons there are at the right.
-        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let middle = !matches!(self.over_the_terminals(), None | Some(Overlay::Questions(_) | Overlay::Team));
         let (left, begun) = if middle { (begun, None) } else { (None, begun) };
         out = out.children(begun);
         for message in &self.messages {
@@ -840,9 +890,30 @@ impl Shell {
         Some(div().absolute().inset_0().child(out).children(left))
     }
 
+    /// The messages, while their menu lies over them.
+    fn draw_below_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let below = self.lies_below_menu(window);
+        let panel = below.then(|| over(self.draw_team_panel(window, cx), cx).aria_label(t(cx, "talk.title")));
+        Some(self.at_the_right(panel?, window))
+    }
+
+    /// The questions and the messages over the terminals: all the height below the title bar.
+    fn at_the_right(&self, panel: Stateful<Div>, window: &Window) -> Div {
+        let beside = self.list_from_right(window);
+        let place = div().absolute().right(u(beside)).top(u(TITLE_HEIGHT)).bottom_0();
+        place.w(u(QUESTIONS.min(Self::width(window) - beside))).child(panel.size_full().rounded(u(0.)))
+    }
+
+    /// So far from the right edge something this wide stands: beside the messages and a list there, or
+    /// over them where there is no room for that.
+    fn beside_list(&self, width: f32, window: &Window) -> f32 {
+        let has_room = |from: &f32| Self::width(window) - from >= width + 24.;
+        [self.messages_from_right(window), self.list_from_right(window)].into_iter().find(has_room).unwrap_or(0.)
+    }
+
     fn draw_message(&self, m: &super::shell::Message, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let (id, about, offer) = (m.serial(), m.about.clone(), m.offer.clone());
+        let (id, about, mut offer) = (m.serial(), m.about.clone(), m.offer.clone());
         let picture = match (&about, m.failure) {
             (_, true) => Some(icon("sign-waiting", 14., c(t_.danger))),
             (Some(about), _) => self.terminal(about).map(|x| sign(x.mark, 14., cx)),
@@ -854,6 +925,16 @@ impl Shell {
                 this.dismiss(id, cx);
             },
         ));
+        // Said for itself: a click beside it takes nothing back.
+        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_))).map(|offer| {
+            let words = if matches!(offer, Offer::Unpin(_)) { "button.unpin" } else { "button.undo" };
+            button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.dismiss(id, cx);
+                    this.take_offer(offer.clone(), window, cx);
+                },
+            ))
+        });
         telling(div().id(("message", id as usize)), m.text.clone())
             .occlude()
             .max_w(u(MESSAGE.min(Self::width(window) - 24.)))
@@ -870,6 +951,7 @@ impl Shell {
             .rounded(u(8.))
             .children(picture)
             .child(wrap(m.text.clone()))
+            .children(undo)
             .child(away)
             .child(self.note_cover())
             .when_some(offer, |d, offer| {
@@ -920,7 +1002,7 @@ impl Shell {
             Overlay::Mod(id) => (self.name_of_mod(id, cx).into(), SharedString::default()),
             Overlay::Read(title, lines) => (title.clone(), lines.join(" ").into()),
             Overlay::Questions(_) => title("questions.title"),
-            Overlay::Team(_) => title("talk.title"),
+            Overlay::Team => title("talk.title"),
             Overlay::Settings(_) => title("cmd.settings"),
             Overlay::Work(looked) => self.work_words(looked, cx),
             Overlay::Share(form) => {
@@ -985,15 +1067,14 @@ impl Shell {
                     .role(Role::Menu);
                 div().absolute().left(left).top(top).child(menu)
             }
-            Overlay::Questions(_) | Overlay::Team(_) => {
+            Overlay::Questions(_) | Overlay::Team => {
                 scrim = false;
                 let panel = match overlay {
-                    Overlay::Team(panel) => self.draw_team_panel(panel, window, cx),
+                    Overlay::Team => self.draw_team_panel(window, cx),
                     Overlay::Questions(panel) => self.draw_questions(panel, cx).into_any_element(),
                     _ => div().into_any_element(),
                 };
-                let panel = named(over(panel, cx)).size_full().rounded(u(0.));
-                div().absolute().right_0().top(u(TITLE_HEIGHT)).bottom_0().w(u(QUESTIONS)).max_w_full().child(panel)
+                self.at_the_right(named(over(panel, cx)), window)
             }
         };
         let shade = div().absolute().inset_0().bg(c(t_.base)).opacity(0.72);

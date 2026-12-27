@@ -1,4 +1,6 @@
+#![allow(clippy::unwrap_used)]
 use weavr_app_model::settings::{Look, Settings, Strip};
+use weavr_app_model::sides::Side;
 use weavr_app_model::text::Lang;
 
 #[test]
@@ -43,6 +45,77 @@ fn ac_7_what_was_chosen_for_the_column_before_stays() {
         let chosen = Settings { column: false, strip, ..Settings::default() };
         assert_eq!(Settings::read(&chosen.write()), chosen);
     }
+}
+
+/// `arrange-4` AC-3. Whatever is not a side for the list, also the bottom until that is there, is
+/// the usual one.
+#[test]
+fn ac_3_the_side_of_the_list_is_kept() {
+    for list_side in [Side::Left, Side::Right] {
+        let chosen = Settings { list_side, ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
+    assert_eq!(Settings::read("{}").list_side, Side::Left, "in a file of before");
+    for broken in [r#""bottom""#, r#""top""#, r#""Right""#, "7", "null", r#"{"side": "right"}"#] {
+        let read = Settings::read(&format!(r#"{{"list_side": {broken}, "column": false, "strip": "names", "text_size": 15}}"#));
+        assert_eq!(read, Settings { column: false, strip: Strip::Names, text_size: 15, ..Settings::default() }, "{broken}");
+    }
+}
+
+/// The release before does not know the side of the list: it reads every other choice.
+#[test]
+fn ac_3_an_older_app_passes_over_the_side_of_the_list() {
+    let chosen = Settings { list_side: Side::Right, column_width: Some(311), look: Look::Light, ..Settings::default() };
+    let mut file: serde_json::Value = serde_json::from_str(&chosen.write()).unwrap();
+    // A name of its own, and no name of before with a value that is new.
+    assert_eq!(file.as_object_mut().unwrap().remove("list_side"), Some("right".into()));
+    assert_eq!(Settings::read(&file.to_string()), Settings { list_side: Side::Left, ..chosen });
+}
+
+/// The team's messages at a side are there again, open, small or hidden. A place that this app cannot
+/// draw, or none at all, is the usual one: over the terminals.
+#[test]
+fn ac_12_the_place_of_the_messages_is_kept() {
+    for (talk_side, talk_small, talk_hidden) in [
+        (None, false, false),
+        (Some(Side::Left), true, false),
+        (Some(Side::Right), false, true),
+        (Some(Side::Right), false, false),
+    ] {
+        let chosen = Settings { talk_side, talk_small, talk_hidden, talk_width: Some(377), ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
+    assert_eq!(Settings::read("{}").talk_side, None, "in a file of before");
+    for broken in [r#""bottom""#, r#""top""#, r#""Right""#, "7", "null", r#"{"side": "right"}"#] {
+        let read = Settings::read(&format!(r#"{{"talk_side": {broken}, "talk_width": 377, "text_size": 15}}"#));
+        assert_eq!(read, Settings { talk_width: Some(377), text_size: 15, ..Settings::default() }, "{broken}");
+    }
+    for broken in [r#""talk_small": 1"#, r#""talk_hidden": "yes""#, r#""talk_width": -3"#, r#""talk_width": 70000"#] {
+        let read = Settings::read(&format!(r#"{{"talk_side": "right", {broken}, "column": false, "strip": "names"}}"#));
+        let rest = Settings { column: false, strip: Strip::Names, ..Settings::default() };
+        assert_eq!(read, Settings { talk_side: Some(Side::Right), ..rest }, "{broken}");
+    }
+}
+
+/// The release before reads every other choice.
+#[test]
+fn ac_12_an_older_app_passes_over_the_place_of_the_messages() {
+    let chosen = Settings {
+        talk_side: Some(Side::Left),
+        talk_small: true,
+        talk_hidden: true,
+        talk_width: Some(377),
+        column_width: Some(311),
+        look: Look::Light,
+        ..Settings::default()
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&chosen.write()).unwrap();
+    // Names of their own, and no name of before with a value that is new.
+    for (name, value) in [("talk_side", r#""left""#), ("talk_small", "true"), ("talk_hidden", "true"), ("talk_width", "377")] {
+        assert_eq!(file.as_object_mut().unwrap().remove(name).unwrap().to_string(), value);
+    }
+    let before = Settings { column_width: Some(311), look: Look::Light, ..Settings::default() };
+    assert_eq!(Settings::read(&file.to_string()), before);
 }
 
 #[test]

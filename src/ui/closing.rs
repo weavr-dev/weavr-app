@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use gpui::{Context, SharedString, Window};
 use weavr_app_model::keymap::Command;
+use weavr_app_model::moved::Moved;
 use weavr_app_model::panes;
+use weavr_app_model::pinned;
 use weavr_client::{GoingOnView, Request, Response, SessionView};
-use weavr_types::{Layout, PaneId, SessionId, Stage, Tab};
+use weavr_types::{Layout, PaneId, Panes, Stage, Tab};
 
 use super::going_on::{GOES_ON, STARTS_AGAIN};
 use super::keyboard::{Held, Offer};
 use super::overlay::Overlay;
-use super::shell::Shell;
+use super::shell::{MESSAGE_SHOWN, Shell};
 use super::style::{t, tf};
 
 /// How long it can be taken back; the programs run on until then.
@@ -30,6 +32,13 @@ pub struct Spot {
 impl Spot {
     pub fn pane(&self) -> Option<PaneId> {
         self.panes.first().copied()
+    }
+
+    /// What it means in this layout, by the first of its panes that is still there.
+    fn what(&self, layout: &Layout, part: Part) -> Option<Panes> {
+        let there = |pane: &PaneId| layout.tabs.iter().any(|tab| tab.root.leaf(*pane).is_some());
+        let pane = self.panes.iter().copied().find(there)?;
+        Some(if part == Part::Tab { Panes::Tab(pane) } else { Panes::One(pane) })
     }
 }
 
@@ -52,15 +61,26 @@ pub struct Leaving {
 /// Closed a moment ago; its programs still run.
 struct Closed {
     number: u64,
+    project: String,
     sessions: Vec<String>,
     /// Where it was, unless the tabs came from somewhere else since.
     place: Option<(usize, Tab)>,
+}
+
+/// The last move, numbered like what was closed: whichever came last is taken back first.
+struct LastMove {
+    number: u64,
+    project: String,
+    moved: Moved,
 }
 
 #[derive(Default)]
 pub struct Closings {
     last: u64,
     closed: Vec<Closed>,
+    moved: Option<LastMove>,
+    /// These end as soon as the tabs of their project are stored without them.
+    to_end: Vec<(String, Vec<String>)>,
     /// Asked to end. The service may still list them for a moment.
     ended: HashSet<String>,
 }
@@ -69,6 +89,12 @@ impl Closings {
     /// Whether a terminal is gone for the person already.
     pub fn has(&self, id: &str) -> bool {
         self.ended.contains(id) || self.closed.iter().any(|closed| closed.sessions.iter().any(|one| one == id))
+    }
+
+    /// What can be taken back is numbered in the order in which it was done.
+    pub fn number(&mut self) -> u64 {
+        self.last += 1;
+        self.last
     }
 
     /// The tabs are not the ones it was closed in.
@@ -86,9 +112,16 @@ impl Shell {
 
     /// The tab that has the first of its panes that is still there.
     pub fn tab_at(&self, spot: &Spot) -> Option<usize> {
+        self.pane_at(spot).map(|(tab, _)| tab)
+    }
+
+    /// The first of its panes that is still there, and the tab that has it.
+    pub fn pane_at(&self, spot: &Spot) -> Option<(usize, PaneId)> {
         let open = self.open.as_ref().filter(|open| open.key == spot.project)?;
-        let has = |pane: &PaneId| open.layout.tabs.iter().position(|tab| panes::panes(tab).iter().any(|(p, _)| p == pane));
-        spot.panes.iter().find_map(has)
+        spot.panes.iter().find_map(|pane| {
+            let tab = open.layout.tabs.iter().position(|tab| panes::panes(tab).iter().any(|(p, _)| p == pane))?;
+            Some((tab, *pane))
+        })
     }
 
     pub fn spot_of_focus(&self) -> Option<Spot> {
@@ -157,6 +190,9 @@ impl Shell {
         let place = |(project, layout): (&String, &Layout)| Some((project.clone(), panes::tab_of(layout, id)?.1));
         let Some((project, pane)) = self.other_layouts().find_map(place) else { return };
         let spot = Spot { project, panes: vec![pane] };
+        if self.stays(&spot, Part::Pane, cx) {
+            return;
+        }
         if self.goes_on(id).is_none() {
             return self.close_elsewhere(&spot, window, cx);
         }
@@ -167,6 +203,9 @@ impl Shell {
 
     /// One that ended, in a workspace that is not open.
     fn close_elsewhere(&mut self, spot: &Spot, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stays(spot, Part::Pane, cx) {
+            return;
+        }
         let at = |pane| panes::terminal_at(self.layout_of(&spot.project)?, pane);
         let Some(id) = spot.pane().and_then(at).filter(|id| self.has_ended(id)) else { return };
         self.remember_closed(&spot.project, &id);
@@ -195,6 +234,9 @@ impl Shell {
     /// The person closes it. The service says first what it knows of those that ended, and in
     /// which of the others something goes on.
     fn close(&mut self, spot: Spot, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stays(&spot, part, cx) {
+            return;
+        }
         let unknown = |id: &String| self.known.get(id).is_some_and(|s: &SessionView| s.continues.is_none());
         let ended = self.inside(&spot, part).into_iter().filter(|id| self.has_ended(id));
         if self.look.contract >= STARTS_AGAIN && ended.into_iter().any(|id| unknown(&id)) {
@@ -236,6 +278,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stays(&spot, part, cx) {
+            return;
+        }
         let inside = self.inside(&spot, part);
         let names = self.names_of(&inside);
         // The person is in the middle of a line: nothing opens over it and nothing goes from under it.
@@ -305,7 +350,7 @@ impl Shell {
     /// Closes it and ends nothing.
     pub fn close_now(&mut self, spot: &Spot, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         // Closed by the click before this one, or elsewhere.
-        if self.tab_at(spot).is_none() {
+        if self.tab_at(spot).is_none() || self.stays(spot, part, cx) {
             return;
         }
         let inside = self.inside(spot, part);
@@ -327,9 +372,10 @@ impl Shell {
         if self.running_in(spot, *part) != *running {
             return self.close(spot.clone(), *part, window, cx);
         }
-        for id in running {
-            self.terminate(id.clone(), window, cx);
+        if self.stays(spot, *part, cx) {
+            return;
         }
+        self.will_end(&spot.project, running.clone(), window);
         self.close_now(spot, *part, window, cx);
     }
 
@@ -338,6 +384,10 @@ impl Shell {
         // Whoever is in another terminal stays there.
         let held = (self.current().as_ref() != Some(&id)).then(|| self.held(window, cx));
         self.terminate(id.clone(), window, cx);
+        if self.open.as_ref().is_some_and(|open| self.is_all_of_a_pinned_tab(&open.key, &id)) {
+            // Its tab stays and shows that.
+            return self.arrange(window, cx);
+        }
         if let Some(spot) = self.spot_of(&id) {
             self.take_away(&spot, Part::Pane);
             self.after_closing(None, Some(id), held, window, cx);
@@ -359,6 +409,126 @@ impl Shell {
         });
     }
 
+    // ---- pinned tabs ----
+
+    /// Whether it is all of a pinned tab, which is not closed (`arrange-3`, 3.3); then the person is
+    /// told. To be asked before anything ends, also after a question: it may be pinned since.
+    fn stays(&mut self, spot: &Spot, part: Part, cx: &mut Context<Self>) -> bool {
+        let Some(layout) = self.layout_of(&spot.project) else { return false };
+        let Some(what) = spot.what(layout, part).filter(|what| layout.keeps(*what)) else { return false };
+        let (Panes::One(pane) | Panes::Tab(pane)) = what;
+        let text = tf(cx, "told.stays_pinned", &[("name", &self.name_of_tab(layout, pane))]);
+        let tab = Spot { project: spot.project.clone(), panes: vec![pane] };
+        self.say_and_offer(text, Offer::Unpin(tab), MESSAGE_SHOWN, cx);
+        true
+    }
+
+    fn name_of_tab(&self, layout: &Layout, pane: PaneId) -> String {
+        let tab = layout.tabs.iter().find(|tab| tab.root.leaf(pane).is_some());
+        tab.map(|tab| panes::shown_name(tab, |id| self.shown_name(id))).unwrap_or_default()
+    }
+
+    pub fn is_all_of_a_pinned_tab(&self, project: &str, id: &str) -> bool {
+        let keeps = |layout: &Layout| Some(layout.keeps(Panes::One(panes::tab_of(layout, id)?.1)));
+        self.layout_of(project).and_then(keeps).unwrap_or(false)
+    }
+
+    fn is_in_a_pinned_tab(&self, project: &str, id: &str) -> bool {
+        let pinned = |layout: &Layout| Some(layout.tabs.get(panes::tab_of(layout, id)?.0)?.pinned);
+        self.layout_of(project).and_then(pinned).unwrap_or(false)
+    }
+
+    /// What the command about the pin does here: pins it, or takes the pin away.
+    pub fn turns_pin(&self, what: Panes) -> Option<bool> {
+        pinned::turns(&self.open.as_ref()?.layout, what, self.look.contract)
+    }
+
+    pub fn turn_tab_pin(&mut self, spot: &Spot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pin) = self.pane_at(spot).and_then(|(_, pane)| self.turns_pin(Panes::Tab(pane))) {
+            self.pin_tab(spot, pin, window, cx);
+        }
+    }
+
+    /// It is said, and can be taken back like a move.
+    pub fn pin_tab(&mut self, spot: &Spot, pin: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.layout_of(&spot.project) else { return };
+        let Some(pane) = spot.panes.iter().copied().find(|pane| before.tabs.iter().any(|tab| tab.root.leaf(*pane).is_some()))
+        else {
+            return;
+        };
+        let (before, mut after) = (before.clone(), before.clone());
+        if !after.pin_tab(pane, pin) {
+            return;
+        }
+        let name = self.name_of_tab(&after, pane);
+        let text = tf(cx, if pin { "told.pinned" } else { "told.unpinned" }, &[("name", &name)]);
+        let Some(open) = self.open.as_mut().filter(|open| open.key == spot.project) else {
+            self.store_other(&spot.project, after, window, cx);
+            return self.say(text, None, false, cx);
+        };
+        open.layout = after.clone();
+        self.tab_in_sight.set(None);
+        self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.remember_move(Moved::new(Panes::Tab(pane), before, after), text, cx);
+    }
+
+    /// Other tabs came from the service. What stands in a pinned one there does not end after all.
+    pub fn spare_the_pinned(&mut self) {
+        let mut closed = std::mem::take(&mut self.closings.closed);
+        for Closed { project, sessions, .. } in &mut closed {
+            sessions.retain(|id| !self.is_in_a_pinned_tab(project, id));
+        }
+        let (still, not): (Vec<_>, Vec<_>) = closed.into_iter().partition(|closed| !closed.sessions.is_empty());
+        self.closings.closed = still;
+        for closed in not {
+            self.forget_offer(&Offer::TakeBack(closed.number));
+        }
+    }
+
+    // ---- ending, once the tabs are stored ----
+
+    /// No list has them from now on. They end only when the tabs without them are stored: another
+    /// window may have pinned theirs, and this one learns it with the answer.
+    fn will_end(&mut self, project: &str, sessions: Vec<String>, window: &Window) {
+        self.closings.ended.extend(sessions.iter().cloned());
+        self.closings.to_end.push((project.to_owned(), sessions));
+        self.refresh(window);
+    }
+
+    fn take_to_end(&mut self, project: &str) -> Vec<String> {
+        let all = std::mem::take(&mut self.closings.to_end);
+        let (these, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(of, _)| of == project);
+        self.closings.to_end = others;
+        these.into_iter().flat_map(|(_, sessions)| sessions).collect()
+    }
+
+    /// The tabs of this project are the ones the service has.
+    pub fn end_what_waits(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for id in self.take_to_end(project) {
+            if self.is_in_a_pinned_tab(project, &id) {
+                self.closings.ended.remove(&id);
+                self.refresh(window);
+            } else {
+                self.terminate(id, window, cx);
+            }
+        }
+    }
+
+    /// Its tabs could not be stored: nothing that was closed in them ends.
+    pub fn end_nothing(&mut self, project: &str, window: &Window) {
+        for id in self.take_to_end(project) {
+            self.closings.ended.remove(&id);
+        }
+        let closed = std::mem::take(&mut self.closings.closed);
+        let (these, others): (Vec<_>, Vec<_>) = closed.into_iter().partition(|closed| closed.project == project);
+        self.closings.closed = others;
+        for closed in these {
+            self.forget_offer(&Offer::TakeBack(closed.number));
+        }
+        self.refresh(window);
+    }
+
     // ---- taking it back ----
 
     /// Closes what is idle. It ends only after a time in which it can be taken back.
@@ -375,7 +545,8 @@ impl Shell {
         let Some(tab) = self.open.as_ref().and_then(|open| open.layout.tabs.get(index)).cloned() else { return };
         self.closings.last += 1;
         let number = self.closings.last;
-        self.closings.closed.push(Closed { number, sessions: running.clone(), place: Some((index, tab)) });
+        let (project, sessions) = (spot.project.clone(), running.clone());
+        self.closings.closed.push(Closed { number, project, sessions, place: Some((index, tab)) });
         self.take_away(spot, part);
         let view = running.into_iter().next().filter(|_| part == Part::Pane);
         self.after_closing(None, view, None, window, cx);
@@ -390,16 +561,18 @@ impl Shell {
     /// Those in which something began in the last moment go on; the others end.
     fn closed_for_good(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.closings.closed.iter().position(|closed| closed.number == number) else { return };
-        let sessions = self.closings.closed.remove(at).sessions;
+        let Closed { project, sessions, .. } = self.closings.closed.remove(at);
         self.forget_offer(&Offer::TakeBack(number));
         self.closings.ended.extend(sessions.iter().cloned());
         self.try_ask(Request::GoingOn { sessions: sessions.clone() }, window, cx, move |this, reply, window, cx| {
             let going = if let Ok(Response::GoingOn { sessions }) = reply { Some(sessions) } else { None };
-            for id in sessions {
-                if going.as_ref().is_some_and(|going| going.iter().all(|one| one.session_id != id)) {
-                    this.terminate(id, window, cx);
-                    continue;
-                }
+            let idle = |id: &String| going.as_ref().is_some_and(|going| going.iter().all(|one| one.session_id != *id));
+            let (over, on): (Vec<_>, Vec<_>) = sessions.into_iter().partition(idle);
+            this.will_end(&project, over, window);
+            if !this.is_storing(&project) {
+                this.end_what_waits(&project, window, cx);
+            }
+            for id in on {
                 this.closings.ended.remove(&id);
                 this.refresh(window);
                 if let Some(name) = this.terminal(&id).map(|terminal| terminal.full_name()) {
@@ -417,12 +590,47 @@ impl Shell {
         }
     }
 
-    pub fn can_take_back(&self) -> bool {
-        !self.closings.closed.is_empty() || self.can_bring_back()
+    /// Something was moved: it can be put back until the panes change again.
+    pub fn remember_move(&mut self, moved: Moved, text: SharedString, cx: &mut Context<Self>) {
+        let Some(project) = self.open.as_ref().map(|open| open.key.clone()) else { return };
+        let number = self.closings.number();
+        self.closings.moved = Some(LastMove { number, project, moved });
+        self.say_and_offer(text, Offer::TakeBack(number), TAKE_BACK, cx);
     }
 
-    /// Brings back this one, or what was closed last, or else the helper that left last.
+    /// The last move, if everything stands as it left it.
+    fn last_move(&self) -> Option<&LastMove> {
+        let stands =
+            |last: &&LastMove| self.open.as_ref().is_some_and(|open| open.key == last.project && last.moved.stands(&open.layout));
+        self.closings.moved.as_ref().filter(stands)
+    }
+
+    /// After every change of the tabs: a move is over once a pane was opened, closed or moved
+    /// since, also when that is taken back.
+    pub fn mind_move(&mut self) {
+        if self.last_move().is_none()
+            && let Some(last) = self.closings.moved.take()
+        {
+            self.forget_offer(&Offer::TakeBack(last.number));
+        }
+    }
+
+    pub fn can_take_back(&self) -> bool {
+        !self.closings.closed.is_empty() || self.last_move().is_some() || self.last_placement().is_some() || self.can_bring_back()
+    }
+
+    /// Takes back this one, or whichever was closed or moved last, or else brings back the helper
+    /// that left last.
     pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let placed = self.last_placement().map(|last| last.number);
+        let newest = self.closings.closed.last().map(|closed| closed.number).max(self.last_move().map(|last| last.number));
+        if placed.is_some() && number.map_or(placed > newest, |number| placed == Some(number)) {
+            return self.undo_placement(window, cx);
+        }
+        // Closing ends a move: one that is still there came after everything that was closed.
+        if self.last_move().is_some_and(|last| number.is_none_or(|number| number == last.number)) {
+            return self.undo_move(window, cx);
+        }
         let closed = &mut self.closings.closed;
         let at = match number {
             Some(number) => closed.iter().position(|closed| closed.number == number),
@@ -438,15 +646,30 @@ impl Shell {
         let Some(open) = &mut self.open else { return };
         match closed.place {
             Some((index, tab)) => open.layout.put_back(index, tab),
+            // The tabs from elsewhere may still show some of them: no terminal gets a second pane.
             None => {
-                for id in closed.sessions.iter().filter_map(|id| SessionId::parse(id).ok()) {
-                    let pane = open.layout.new_tab(&(open.layout.tabs.len() + 1).to_string());
-                    open.layout.assign(pane, id);
+                let shown = |id: &String| panes::tab_of(&open.layout, id).is_some();
+                let (there, missing): (Vec<_>, Vec<_>) = closed.sessions.into_iter().partition(shown);
+                let back = if missing.is_empty() { there.into_iter().take(1).collect() } else { missing };
+                for id in back {
+                    self.show_here(&id);
                 }
             }
         }
         self.alone = None;
         self.learn(self.look.sessions.clone());
+        self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.focus_terminal(window, cx);
+    }
+
+    /// The last move, taken back.
+    fn undo_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(last), Some(open)) = (self.closings.moved.take(), &mut self.open) else { return };
+        open.layout = last.moved.taken_back(&open.layout);
+        self.forget_offer(&Offer::TakeBack(last.number));
+        self.alone = None;
+        self.tab_in_sight.set(None);
         self.save_layout(window, cx);
         self.arrange(window, cx);
         self.focus_terminal(window, cx);
@@ -467,7 +690,7 @@ impl Shell {
         }
         if let Some(name) = running {
             let keys = Command::ToggleColumn.shortcut();
-            let seen = self.side_width(window) > 0.;
+            let seen = self.list_is_seen(window);
             let key = if seen || keys.is_empty() { "told.keeps_running" } else { "told.keeps_running_hidden" };
             self.say(tf(cx, key, &[("name", &name), ("keys", &keys)]), None, false, cx);
         }

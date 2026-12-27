@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, FocusHandle, FontWeight, Point, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun,
-    Window, WindowBounds, prelude::*, px,
+    Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Subscription, SystemNotification, TextRun, Window,
+    WindowBounds, prelude::*, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use weavr_app_model::asked::{self, Asked};
@@ -20,14 +20,14 @@ use weavr_app_model::panes;
 use weavr_app_model::places;
 use weavr_app_model::questions::{self, Question};
 use weavr_app_model::round::{Candidate, Round, Step};
-use weavr_app_model::settings::{Look as Colours, Settings, Strip};
+use weavr_app_model::settings::{Look as Colours, Settings};
 use weavr_app_model::share::Read;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
 use weavr_client::{PairPicture, RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Layout, PaneId, Rect, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_types::{Direction, Layout, PaneId, Panes, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
@@ -53,9 +53,7 @@ const BAND_HEIGHT: f32 = 58.;
 const TALL_BAND_HEIGHT: f32 = 96.;
 /// Where the right part of the window is narrower than this, the words and the buttons of a band
 /// do not fit beside each other, and the title bar leaves out what can be left out.
-const TIGHT: f32 = 560.;
-/// Narrower than this the column hides by itself and opens over the terminals.
-const COLUMN_FROM: f32 = 860.;
+const TIGHT: f32 = 628.;
 pub const MESSAGE_SHOWN: Duration = Duration::from_secs(6);
 pub const FAILURE_SHOWN: Duration = Duration::from_secs(12);
 
@@ -156,6 +154,8 @@ pub struct Shell {
     agent_names: HashMap<String, String>,
     pub round: Round,
     pub alone: Option<PaneId>,
+    /// The room of all panes and the text size of the system when they were drawn last.
+    pub drawn_in: Cell<(Rect, f32)>,
     pub overlay: Option<Overlay>,
     pub messages: Vec<Message>,
     next_message: u64,
@@ -178,6 +178,8 @@ pub struct Shell {
     pub peek: super::peek::Peek,
     /// What the mouse holds.
     pub drag: Option<Grip>,
+    /// Told to a screen reader after a carrying that changed nothing.
+    pub put_back: SharedString,
     /// The tab or the workspace that was pressed last, if nothing else was since.
     pub clicked: Option<Thing>,
     /// Places of workspaces that were changed here a moment ago.
@@ -214,6 +216,7 @@ pub struct Shell {
     pub offering: bool,
     pub elsewhere: super::elsewhere::Elsewhere,
     pub closings: super::closing::Closings,
+    pub placement: Option<super::usual::Placement>,
     pub helpers: super::finished::Helpers,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
@@ -352,7 +355,7 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
-        let talks = super::talk::Talks::beside(&settings_file);
+        let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {
@@ -447,6 +450,7 @@ impl Shell {
             agent_names: HashMap::new(),
             round: Round::default(),
             alone: None,
+            drawn_in: Cell::new((Rect { x: 0, y: 0, width: 0, height: 0 }, 1.)),
             overlay: None,
             messages: Vec::new(),
             next_message: 0,
@@ -461,6 +465,7 @@ impl Shell {
             column_over: false,
             peek: Default::default(),
             drag: None,
+            put_back: SharedString::default(),
             clicked: None,
             order: None,
             tree_scroll: ScrollHandle::new(),
@@ -484,6 +489,7 @@ impl Shell {
             offering: false,
             elsewhere: Default::default(),
             closings: Default::default(),
+            placement: None,
             helpers: Default::default(),
             wanted,
             going_to: None,
@@ -764,6 +770,9 @@ impl Shell {
         if command == Command::Pin && about.is_some_and(|id| self.is_pinned(id)) {
             return t(cx, "cmd.unpin");
         }
+        if command == Command::PinTab && self.open.as_ref().and_then(|open| open.layout.active()).is_some_and(|tab| tab.pinned) {
+            return t(cx, "cmd.unpin_tab");
+        }
         t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
     }
 
@@ -1025,16 +1034,32 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
     ) {
+        self.end_or_not(id, request, window, cx, |this, ended, window, cx| {
+            if ended {
+                then(this, window, cx);
+            }
+        });
+    }
+
+    /// The same for whoever wants to know of a refusal, too, after it was said.
+    pub fn end_or_not(
+        &mut self,
+        id: &str,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, bool, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
         if !self.ending.insert(id.to_owned()) {
             return;
         }
         let id = id.to_owned();
-        self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
-            Ok(_) => then(this, window, cx),
-            Err(code) => {
+        self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            if let Err(code) = &reply {
                 this.ending.remove(&id);
-                this.say_refusal(&code, cx);
+                this.say_refusal(code, cx);
             }
+            then(this, reply.is_ok(), window, cx);
         });
         cx.notify();
     }
@@ -1142,6 +1167,8 @@ impl Shell {
             self.end_what_was_closed(window, cx);
         }
         self.open = Some(Open { path, key, layout });
+        self.spare_the_pinned();
+        self.mind_move();
         let there = goes || self.keep_pane(&held);
         if let Some(id) = going_to.filter(|_| goes) {
             // What ended may have lost its tab in the terminal interface; it gets no new one.
@@ -1169,7 +1196,8 @@ impl Shell {
             return;
         }
         for id in self.shown_terminals() {
-            if self.views.contains_key(&id) {
+            // Letting go comes back here.
+            if self.views.contains_key(&id) || self.carries_panes() {
                 continue;
             }
             let attachment = self.link.attach(&id);
@@ -1240,6 +1268,9 @@ impl Shell {
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         notify_if_seen(window, cx);
         self.keep_pace(window);
+        if !window.is_window_active() && self.holds_sizes() {
+            self.drop_it(window, cx);
+        }
         if !in_front(window) {
             return self.forget_enter();
         }
@@ -1258,9 +1289,10 @@ impl Shell {
 
     // ---- going somewhere ----
 
-    /// Gives the keyboard to the pane with the focus, but takes it from nothing that lies over it.
+    /// Gives the keyboard to the pane with the focus, but takes it from nothing that lies over it
+    /// or is carried with it.
     pub fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() {
+        if self.overlay.is_some() || self.away().is_some() {
             return;
         }
         self.found_keyboard();
@@ -1536,6 +1568,7 @@ impl Shell {
         if super::unsent::write_whole(&self.settings_file, &self.settings.write()).is_err() {
             self.say(t(cx, "told.not_saved"), None, true, cx);
         }
+        self.mind_placement();
     }
 
     /// Changes a setting; it is seen at once and kept.
@@ -1608,13 +1641,14 @@ impl Shell {
         f32::from(window.viewport_size().height) / Self::scale(window)
     }
 
-    pub fn column_width(&self, window: &Window) -> f32 {
-        places::column_width(self.settings.column_width, Self::width(window), Self::narrow(window))
+    /// Where the lists of the column end, from the top of the column.
+    fn list_bottom(&self, window: &Window) -> f32 {
+        self.column_room(window).height - self.foot_height() - 1. - self.mods_height(window)
     }
 
-    /// Where the lists of the column end, from the top of the window.
-    pub fn list_bottom(&self, window: &Window) -> f32 {
-        Self::height(window) - self.foot_height() - 1. - self.mods_height(window)
+    /// The same from the top of the window.
+    pub fn list_end(&self, window: &Window) -> f32 {
+        self.column_room(window).y + self.list_bottom(window)
     }
 
     /// The height of the team's part, with its heading.
@@ -1625,40 +1659,6 @@ impl Shell {
     /// For the terminals and what teammates share, together.
     pub fn list_room(&self, window: &Window) -> f32 {
         self.list_bottom(window) - LIST_TOP
-    }
-
-    pub fn narrow(window: &Window) -> bool {
-        Self::width(window) < COLUMN_FROM
-    }
-
-    /// Whether the column has a place of its own beside the terminals.
-    pub fn column_beside(&self, window: &Window) -> bool {
-        self.settings.column && !Self::narrow(window)
-    }
-
-    /// What is seen of the column while it is small.
-    pub fn strip(&self, window: &Window) -> Option<Strip> {
-        let small = !self.settings.column && !Self::narrow(window) && self.settings.strip != Strip::Hidden;
-        small.then_some(self.settings.strip)
-    }
-
-    /// What the column takes from the window, open or small.
-    pub fn side_width(&self, window: &Window) -> f32 {
-        match self.column_beside(window) {
-            true => self.column_width(window),
-            false => self.strip(window).map_or(0., places::strip_width),
-        }
-    }
-
-    /// How wide the list of terminals is drawn, whatever it lies over.
-    pub fn list_width(&self, window: &Window) -> f32 {
-        let strip = self.strip(window).filter(|_| !self.peeks_at(&Peeked::Column));
-        strip.map_or_else(|| self.column_width(window), places::strip_width)
-    }
-
-    /// Of the window without the column.
-    pub fn main_width(&self, window: &Window) -> f32 {
-        Self::width(window) - self.side_width(window)
     }
 
     pub fn is_tight(&self, window: &Window) -> bool {
@@ -1678,7 +1678,12 @@ impl Shell {
 
     /// The height of the line over the terminals; 0 while there is none.
     pub fn band_height(&self, window: &Window) -> f32 {
-        match (self.has_other_band(), self.is_tight(window)) {
+        self.band_in(self.main_width(window), window)
+    }
+
+    /// The same below a title bar that is this wide.
+    pub fn band_in(&self, width: f32, window: &Window) -> f32 {
+        match (self.has_other_band(), width < TIGHT) {
             (false, _) if self.has_band() => self.count_height(window),
             (false, _) => 0.,
             (true, false) => BAND_HEIGHT,
@@ -1696,6 +1701,7 @@ impl Shell {
     /// The panes on the screen and where they are.
     pub fn places(&self, window: &Window) -> Vec<(PaneId, Rect)> {
         let area = self.panes_area(window);
+        self.drawn_in.set((area, Self::scale(window)));
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else { return Vec::new() };
         match self.alone {
             Some(pane) => vec![(pane, area)],
@@ -1706,19 +1712,6 @@ impl Shell {
     /// Between two panes, in pixels, as the chosen design says.
     pub fn gap(&self) -> f32 {
         self.mods.design().map_or(0., |design| design.panes.gap)
-    }
-
-    pub fn drag_to(&mut self, at: Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Grip::Border(handle)) = &self.drag else { return };
-        let room = self.dock(window).1;
-        let left = (self.side_width(window) + room.x) * Self::scale(window);
-        let top = (TITLE_HEIGHT + self.band_height(window) + room.y) * Self::scale(window);
-        let whole = |v: f32| v.clamp(0., 60_000.) as u16;
-        let (x, y) = (whole(f32::from(at.x) - left), whole(f32::from(at.y) - top));
-        if let Some(open) = &mut self.open {
-            open.layout.drag_split(handle, x, y);
-        }
-        cx.notify();
     }
 
     // ---- commands ----
@@ -1736,6 +1729,14 @@ impl Shell {
             _ if self.open.is_none() && needs == Needs::Project => false,
             Needs::Project => match (command, &self.open) {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
+                (Command::CarryPane, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::One(tab.focus))),
+                (Command::CarryTab, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::Tab(tab.focus))),
+                (Command::PinTab, Some(open)) => {
+                    open.layout.active().is_some_and(|tab| self.turns_pin(Panes::Tab(tab.focus)).is_some())
+                }
+                (Command::OwnTab | Command::MovePane(_), Some(open)) => {
+                    open.layout.active().is_some_and(|tab| self.can_move(command, tab.focus))
+                }
                 (Command::MoveProject(side), Some(open)) => self.beside_project(&open.key, side).is_some(),
                 _ => true,
             },
@@ -1769,7 +1770,13 @@ impl Shell {
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
             self.finish_dialog(window, cx);
         }
-        self.overlay = None;
+        let was_open = self.overlay.take().is_some();
+        // Its field is gone, and what is carried gives the keyboard back to whatever had it.
+        // A pinned tab that is not closed leaves it there, too.
+        let leaves_it = matches!(command, Command::ClosePane | Command::CloseTab | Command::ToBackground | Command::PinTab);
+        if was_open && (leaves_it || matches!(command, Command::CarryPane | Command::CarryTab)) {
+            self.focus_terminal(window, cx);
+        }
         cx.notify();
         if command.is_for_terminal()
             && let Some(id) = self.current()
@@ -1783,6 +1790,16 @@ impl Shell {
             Command::NewShellTab => self.start(shell_choice(), Place::Tab, window, cx),
             // In a pane without a terminal.
             Command::ClosePane => self.close_pane(window, cx),
+            Command::CarryPane => {
+                if let Some(spot) = self.spot_of_focus() {
+                    self.carry(Thing::Pane(spot), window, cx);
+                }
+            }
+            Command::OwnTab | Command::MovePane(_) => {
+                if let Some(pane) = self.spot_of_focus().and_then(|spot| spot.pane()) {
+                    self.move_pane(command, pane, window, cx);
+                }
+            }
             Command::Find => {
                 self.say(t(cx, "find.no_terminal"), None, false, cx);
                 self.focus_terminal(window, cx);
@@ -1792,7 +1809,7 @@ impl Shell {
                     self.move_project(&path, side, window, cx);
                 }
             }
-            Command::RenameTab | Command::CloseTab | Command::MoveTab(_) => {
+            Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::PinTab | Command::MoveTab(_) => {
                 let tab = self.open.as_ref().map(|open| open.layout.active_tab);
                 if let Some(spot) = tab.and_then(|index| self.spot_of_tab(index)) {
                     self.run_for_tab(command, spot, window, cx);
@@ -1825,14 +1842,18 @@ impl Shell {
                 window.focus(&self.tree_focus.clone(), cx);
             }
             Command::ToggleColumn => {
-                if Self::narrow(window) {
-                    self.column_over = !self.column_over;
-                } else {
+                if self.has_room(&Peeked::Column, window) {
                     self.set(window, cx, |s| s.column = !s.column);
                     self.end_peek(window, cx);
+                } else {
+                    // What its owner chose stays for a larger window.
+                    let covers = self.column_covers(window);
+                    self.end_peek(window, cx);
+                    self.column_over = !covers;
                 }
                 self.focus_terminal(window, cx);
             }
+            Command::UsualPlaces => self.usual_places(window, cx),
             Command::OpenProject => self.open_project_field(window, cx),
             Command::Questions => self.open_questions(None, window, cx),
             Command::Team => self.open_team(None, window, cx),
@@ -1845,7 +1866,16 @@ impl Shell {
 
     /// Does something to one terminal: that one, whatever has the keyboard or is in front by now.
     pub fn run_for(&mut self, command: Command, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let needs_it_running = !matches!(command, Command::ClosePane | Command::Find | Command::Copy | Command::Pin);
+        let needs_it_running = !matches!(
+            command,
+            Command::ClosePane
+                | Command::Find
+                | Command::Copy
+                | Command::Pin
+                | Command::CarryPane
+                | Command::OwnTab
+                | Command::MovePane(_)
+        );
         if needs_it_running && self.terminal(id).is_none() {
             self.say(t(cx, "told.gone"), None, true, cx);
             return self.focus_terminal(window, cx);
@@ -1857,6 +1887,16 @@ impl Shell {
             Command::Pin => self.turn_pin(id, window, cx),
             Command::EndProgram => self.open_end(id, window, cx),
             Command::ClosePane => self.close_pane_of(id, window, cx),
+            Command::CarryPane => {
+                if let Some(spot) = self.spot_of(id) {
+                    self.carry(Thing::Pane(spot), window, cx);
+                }
+            }
+            Command::OwnTab | Command::MovePane(_) => {
+                if let Some(pane) = self.spot_of(id).and_then(|spot| spot.pane()) {
+                    self.move_pane(command, pane, window, cx);
+                }
+            }
             Command::ToBackground => {
                 if let Some(spot) = self.spot_of(id) {
                     self.close_now(&spot, Part::Pane, window, cx);
@@ -1900,6 +1940,8 @@ impl Shell {
     pub fn run_for_tab(&mut self, command: Command, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::RenameTab => self.open_rename_tab(spot, window, cx),
+            Command::CarryTab => self.carry(Thing::Tab(spot), window, cx),
+            Command::PinTab => self.turn_tab_pin(&spot, window, cx),
             Command::MoveTab(side) => {
                 if let Some((from, to)) = self.tab_at(&spot).and_then(|at| Some((at, self.beside_tab(at, side)?))) {
                     self.put_tab(from, to, window, cx);
@@ -1911,7 +1953,7 @@ impl Shell {
     }
 
     fn show_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::narrow(window) {
+        if !self.has_room(&Peeked::Column, window) {
             self.column_over = true;
         } else if !self.settings.column {
             self.open_peek(Peeked::Column, cx);

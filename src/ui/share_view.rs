@@ -1,6 +1,8 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -14,7 +16,7 @@ use weavr_types::Capability;
 
 use super::dialogs::{body, buttons, segments};
 use super::guests::{ago, until};
-use super::overlay::{Overlay, Page};
+use super::overlay::{MenuItem, Overlay, Page};
 use super::parts::{Kind, button, cut, icon, read, said, small, wrap};
 use super::questions_view::left;
 use super::shell::{Shell, now_ms, refusal};
@@ -157,8 +159,53 @@ impl Shell {
         if !self.steady("share") && !self.steady("team") {
             return;
         }
-        let request = Request::Revoke { grant_id: id.clone(), capability: None };
-        self.end_one(&id, request, window, cx, |this, _, cx| this.say(t(cx, "share.ended"), None, false, cx));
+        self.end_shares(&[id], window, cx);
+    }
+
+    /// Said once, when all of them were answered. A refusal is said by itself.
+    pub fn end_shares(&mut self, all: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        // What is over already, or about to be, is not asked for.
+        let stands = |id: &&String| self.shares.all().iter().any(|g| g.id == **id) && !self.ending.contains(*id);
+        let all: Vec<_> = all.iter().filter(stands).collect();
+        let count = all.len();
+        // How many were answered, and how many of these have ended.
+        let answered = Rc::new(Cell::new((0, 0)));
+        for id in all {
+            let answered = answered.clone();
+            let request = Request::Revoke { grant_id: id.clone(), capability: None };
+            self.end_or_not(id, request, window, cx, move |this, has_ended, _, cx| {
+                let (n, ended) = answered.get();
+                let (n, ended) = (n + 1, ended + usize::from(has_ended));
+                answered.set((n, ended));
+                if n < count || ended == 0 {
+                    return;
+                }
+                let text = match ended {
+                    _ if ended == count => t(cx, "share.ended"),
+                    1 => t(cx, "share.other_ended"),
+                    _ => tf(cx, "share.others_ended", &[("n", &ended.to_string())]),
+                };
+                this.say(text, None, false, cx);
+            });
+        }
+    }
+
+    /// The rows that end the sharing of these terminals, for a menu: one for each that somebody
+    /// reaches by a share of its own (`arrange-2`, 3.6).
+    pub fn sharing_rows(&self, terminals: &[String]) -> impl Iterator<Item = MenuItem> {
+        let named = terminals.len() > 1;
+        terminals.iter().filter_map(move |id| {
+            let grants: Vec<_> = self.shares.own(id).map(|g| g.id.clone()).collect();
+            (!grants.is_empty()).then(|| MenuItem::EndSharing { terminal: id.clone(), grants, named })
+        })
+    }
+
+    /// Its words, and whether the terminal is still shared by something that this does not end.
+    pub fn sharing_words(&self, id: &str, named: bool, cx: &gpui::App) -> (SharedString, Option<SharedString>) {
+        let name = || self.full_name(id).unwrap_or_default();
+        let words = if named { tf(cx, "guests.end_one", &[("about", &name())]) } else { t(cx, "guests.end") };
+        let reach = self.terminal(id).map_or(0, |terminal| self.shares.of(id, &terminal.shared_with()).len());
+        (words, (reach > self.shares.own(id).count()).then(|| t(cx, "menu.still_shared")))
     }
 
     pub fn draw_share(&self, form: &Form, cx: &mut Context<Self>) -> Div {
