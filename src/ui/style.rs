@@ -9,10 +9,11 @@ use weavr_app_model::mac::MAC;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::theme::{self, Theme};
 
-/// Words of the interface; Windows 10 has only the second.
-pub const UI_FONT: &str = "Segoe UI Variable Text";
-pub const UI_FALLBACK: &str = "Segoe UI";
-pub const TITLE_FONT: &str = "Segoe UI Variable Display";
+/// Words of the interface; Windows 10 has only the second. The toolkit knows a Mac's own font by
+/// this name.
+pub const UI_FONT: &str = if MAC { ".SystemUIFont" } else { "Segoe UI Variable Text" };
+pub const UI_FALLBACK: &str = if MAC { "Helvetica Neue" } else { "Segoe UI" };
+pub const TITLE_FONT: &str = if MAC { ".SystemUIFont" } else { "Segoe UI Variable Display" };
 /// Words in terminals. Every Mac has Menlo; without the first one the toolkit takes Helvetica.
 pub const MONO: &str = if MAC { "Menlo" } else { "Cascadia Mono" };
 pub const MONO_FALLBACK: &str = if MAC { "Monaco" } else { "Consolas" };

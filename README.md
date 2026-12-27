@@ -2,11 +2,11 @@
 
 # Weavr App
 
-The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11. It shows the terminals and coding agents of all your workspaces in one window: who works, who waits for you, who is done. Close the window and everything keeps running.
+The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11, with a preview for macOS. It shows the terminals and coding agents of all your workspaces in one window: who works, who waits for you, who is done. Close the window and everything keeps running.
 
 ![The app in dark colours: workspaces and terminals on the left, one of them waiting for you, what the team shares below, tabs above, and two terminals side by side](docs/pictures/agents.png)
 
-**Status: an early version,** for Windows on x86-64. It works, and things still change. It is not signed yet, so Windows may ask before it opens the app for the first time.
+**Status: an early version,** for Windows on x86-64. It works, and things still change. It is not signed yet, so Windows may ask before it opens the app for the first time. On a Mac it is a **preview** for macOS 11 and later, Apple silicon and Intel: every build is started and looked at on a Mac at GitHub, but few people have worked with it yet. [Tell us how it goes](https://github.com/weavr-dev/weavr-app/issues).
 
 ## What it does
 
@@ -58,11 +58,19 @@ powershell -c "irm https://weavr.dev/app.ps1 | iex"
 
 It runs weavr.dev's own installer for the core and the `weavr` command, checks the app against the SHA-256 in its release list, puts it beside them into `%LOCALAPPDATA%\Programs\weavr`, and adds Weavr to the Start menu and to the list of installed apps. After that the core renews itself and the app once a day; the settings show it and can turn it off. To install without that, set the environment variable `WEAVR_NO_AUTO_UPDATE` to `1` first. A running core is never ended, and the app says when a new one is there.
 
-`packaging/windows/test-app.ps1` tries the installer and the uninstaller with a web server, a folder and a registry key of its own. The workflow builds the release: a zip that holds only `weavr-app.exe`, with its SHA-256, and the two scripts as weavr.dev serves them (`app.ps1` and `app-uninstall.ps1`).
+On a Mac, in a terminal:
+
+```sh
+curl -fsSL https://weavr.dev/app.sh | sh
+```
+
+It does the same: the three programs go into `~/.local/bin`, and `Weavr.app`, which opens the app, into the folder Applications in your home folder. `curl -fsSL https://weavr.dev/app-uninstall.sh | sh` removes them again and keeps your workspaces. macOS may ask once whether Weavr may read your Documents, Desktop or Downloads, when a terminal in it does, and again after an update.
+
+`packaging/windows/test-app.ps1` tries the installer and the uninstaller with a web server, a folder and a registry key of its own. The workflow builds the release: a zip that holds only `weavr-app.exe`, with its SHA-256, and the two scripts as weavr.dev serves them (`app.ps1` and `app-uninstall.ps1`). For Macs `packaging/macos/test-app.sh` does it, and [`mac.yml`](.github/workflows/mac.yml) adds its builds to a release after it came out, so that Windows never waits for a Mac.
 
 ## Is this download genuine?
 
-**The app and the programs that come with it are not signed.** Windows may therefore ask before it starts one, and names no publisher.
+**The app and the programs that come with it are not signed.** Windows may therefore ask before it starts one, and names no publisher. A Mac does not open a file from here that a browser downloaded; the line above works.
 
 **The SHA-256** tells whether a file arrived as it was published. The installers compare it by themselves and change nothing if it differs. For a file you downloaded by hand:
 
@@ -72,7 +80,7 @@ certutil -hashfile file.zip SHA256
 
 The value has to be the one that GitHub shows beside the file in the releases of [the app](https://github.com/weavr-dev/weavr-app/releases) or of [the core and the command](https://github.com/weavr-dev/weavr/releases). It finds a damaged or mixed-up file. It does not prove who built it.
 
-**Proof of origin.** GitHub attests every build of the app from 1.0.13 on. With the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr-app` tells whether a workflow of this repository released that file. For the core and the command it is `--repo weavr-dev/weavr`, from 1.0.38 on. It wants you to log in to GitHub once, with `gh auth login`. It is not a signature for Windows, so Windows goes on asking.
+**Proof of origin.** GitHub attests every build of the app from 1.0.13 on. With the [GitHub CLI](https://cli.github.com), `gh attestation verify <file> --repo weavr-dev/weavr-app` tells whether a workflow of this repository released that file. For the core and the command it is `--repo weavr-dev/weavr`, from 1.0.38 on. It wants you to log in to GitHub once, with `gh auth login`. It is not a signature for Windows or from Apple, so both go on as before.
 
 **Who releases.** The [workflows](.github/workflows) of this repository build, test and publish every release of the app from the source in it, and those of [`weavr`](https://github.com/weavr-dev/weavr) do the same for the core and the command. In both, a change gets into `main` only through a pull request that a maintainer merges. Responsible for releases: [@AquaReqia](https://github.com/AquaReqia).
 

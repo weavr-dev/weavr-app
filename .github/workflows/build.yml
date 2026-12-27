@@ -6,7 +6,7 @@
 # jobs here got one. Nothing in the app asks for the processor. GPUI draws differently with Apple's
 # own graphics, but no test here draws with real graphics. What is not seen any more is a package
 # that cannot be built for an Apple processor: before the app is released for a Mac, it has to be
-# built and tested on one of those.
+# built and tested on one of those: mac.yml does that.
 name: build
 
 on:
@@ -201,6 +201,14 @@ jobs:
           said=$(target/debug/weavr-app --version | tr -d '\r')
           echo "$said"
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
+
+      # The one for Macs, with small stand-ins. mac.yml tries it again with what is released.
+      - name: Installer for a Mac
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/weavr-dev/weavr/main/install/install.sh -o install.sh
+          sh packaging/macos/test-app.sh install.sh
 
       # From here on Windows only: the installer and the release. In one job with the tests on
       # purpose: the zip is there only when they passed.

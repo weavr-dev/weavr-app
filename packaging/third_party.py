@@ -1,7 +1,8 @@
 """Writes the licences of everything that is built into Weavr's programs.
 
-    python packaging/third_party.py <out file> <Cargo.toml>[#program,program] ...
+    python packaging/third_party.py [--for <system>] <out file> <Cargo.toml>[#program,program] ...
 
+A program holds other packages on another system; without `--for` (as rustc writes them) it is Windows.
 Packages that only run while building or testing are left out, and with names after the # also
 what only the other programs of a workspace use. The texts come from the packages themselves;
 for a package that holds none, the standard text of its licence stands in.
@@ -24,8 +25,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 
-def metadata(manifest):
-    command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", TARGET, "--manifest-path", manifest]
+def metadata(manifest, target):
+    command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target, "--manifest-path", manifest]
     return json.loads(subprocess.run(command, check=True, capture_output=True).stdout)
 
 
@@ -60,11 +61,11 @@ def standard(package):
     sys.exit(f"{package['name']} holds no text for its licence ({licence})")
 
 
-def main(out, *manifests):
+def main(target, out, *manifests):
     packages = {}
     for manifest in manifests:
         path, _, programs = manifest.partition("#")
-        found = built_in(metadata(path), [n for n in programs.split(",") if n])
+        found = built_in(metadata(path, target), [n for n in programs.split(",") if n])
         packages.update({(p["name"], p["version"]): p for p in found})
     if not packages:
         sys.exit("no packages found")
@@ -82,6 +83,10 @@ def main(out, *manifests):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    words = sys.argv[1:]
+    system = TARGET
+    if words[:1] == ["--for"]:
+        system, words = words[1], words[2:]
+    if len(words) < 2:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main(system, *words)
