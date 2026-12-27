@@ -220,25 +220,25 @@ impl Held<'_> {
     /// answer: there is nothing further that way.
     pub fn arrow(&self, at: Option<Place>, side: Side) -> Option<Step> {
         let home = self.home()?;
-        let above = |seen| if side == Side::Up { self.into_row(seen) } else { None };
+        let above = |seen| if side == Side::Up { self.step_to_row(seen) } else { None };
         match at {
             Some(Place::Row(gap)) => self.along(gap, side),
             Some(Place::Beside(now, of)) if tab_of(self.layout, pane_of(of)).is_some() => {
                 let tab = tab_of(self.layout, pane_of(of))?;
-                let Some(rest) = self.rest(tab) else { return self.into_row(tab) };
+                let Some(rest) = self.rest(tab) else { return self.step_to_row(tab) };
                 let chosen = &rest.tabs[tab];
                 let pane = if chosen.root.leaf(pane_of(of)).is_some() { pane_of(of) } else { chosen.focus };
-                let place = self.from_pane(&rest, pane, (now, matches!(of, Panes::Tab(_))), side);
+                let place = self.on_from_pane(&rest, pane, (now, matches!(of, Panes::Tab(_))), side);
                 place.map(|place| Step { seen: tab, place }).or_else(|| above(tab))
             }
             _ if self.is_whole() => self.along(home, side),
             _ => match self.rest(self.seen) {
-                None => self.into_row(self.seen),
+                None => self.step_to_row(self.seen),
                 Some(_) if home == self.seen => {
                     let place = self.toward(side).filter(|place| self.is_place(*place));
                     place.map(|place| Step { seen: home, place }).or_else(|| above(home))
                 }
-                Some(rest) => self.into_pane(self.seen, rest.tabs[self.seen].focus, side),
+                Some(rest) => self.step_to_pane(self.seen, rest.tabs[self.seen].focus, side),
             },
         }
     }
@@ -252,16 +252,16 @@ impl Held<'_> {
         }
         let seen = (self.seen + if down { 1 } else { count - 1 }) % count;
         match self.rest(seen) {
-            Some(rest) => self.into_pane(seen, rest.tabs[seen].focus, Side::Right),
+            Some(rest) => self.step_to_pane(seen, rest.tabs[seen].focus, Side::Right),
             // In its own tab it is where it is.
             None if self.is_whole() && seen == home => Some(Step { seen, place: Place::Row(home) }),
-            None => self.into_row(seen),
+            None => self.step_to_row(seen),
         }
     }
 
     /// One more arrow from a side of `pane`, or of all panes: to that side of the pane, to the
     /// pane beyond it, to that side of all.
-    fn from_pane(&self, rest: &Layout, pane: PaneId, (now, of_all): (Side, bool), side: Side) -> Option<Place> {
+    fn on_from_pane(&self, rest: &Layout, pane: PaneId, (now, of_all): (Side, bool), side: Side) -> Option<Place> {
         if of_all {
             return if side == now { None } else { self.at_pane(pane, side) };
         }
@@ -282,7 +282,7 @@ impl Held<'_> {
         sides.map(|side| Place::Beside(side, Panes::One(pane))).into_iter().find(|place| self.is_place(*place))
     }
 
-    fn into_pane(&self, seen: usize, pane: PaneId, side: Side) -> Option<Step> {
+    fn step_to_pane(&self, seen: usize, pane: PaneId, side: Side) -> Option<Step> {
         self.at_pane(pane, side).map(|place| Step { seen, place })
     }
 
@@ -293,22 +293,22 @@ impl Held<'_> {
             Side::Left => (0..gap).rev().find(changes),
             Side::Right => (gap + 1..=self.layout.tabs.len()).find(changes),
             Side::Up => None,
-            Side::Down => return self.into_panes(),
+            Side::Down => return self.down_to_panes(),
         };
         to.map(|gap| Step { seen: self.seen, place: Place::Row(gap) })
     }
 
     /// To the panes that are looked at. A tab does not go into itself: then to those of its neighbour.
-    fn into_panes(&self) -> Option<Step> {
+    fn down_to_panes(&self) -> Option<Step> {
         let own = self.is_whole() && self.home() == Some(self.seen);
         let beside = [Some(self.seen + 1), self.seen.checked_sub(1)];
         let tabs = if own { beside } else { [Some(self.seen), None] };
         let (tab, rest) = tabs.into_iter().flatten().find_map(|tab| Some((tab, self.rest(tab)?)))?;
-        self.into_pane(tab, rest.tabs[tab].focus, Side::Right)
+        self.step_to_pane(tab, rest.tabs[tab].focus, Side::Right)
     }
 
     /// Into the row, as near as can be to the place after this tab.
-    fn into_row(&self, seen: usize) -> Option<Step> {
+    fn step_to_row(&self, seen: usize) -> Option<Step> {
         let gaps = (0..=self.layout.tabs.len()).filter(|gap| self.is_place(Place::Row(*gap)));
         gaps.min_by_key(|gap| gap.abs_diff(seen + 1)).map(|gap| Step { seen, place: Place::Row(gap) })
     }

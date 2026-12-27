@@ -1,5 +1,5 @@
 //! `arrange-2`: where something lands that is taken to another place.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 use weavr_app_model::drop_place::{Held, LEAST_PANE, Landing, Place, Refusal, Row, Step};
 use weavr_app_model::keymap::Side;
 use weavr_app_model::panes::places;
