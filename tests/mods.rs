@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use support::*;
 use weavr_app::link::End;
 use weavr_app::mods::bring::Wish;
-use weavr_app::mods::store::Kept;
+use weavr_app::mods::store::{Kept, Store};
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::part_menu::Deed;
 use weavr_app::ui::peek::Peeked;
@@ -1954,6 +1954,105 @@ fn a_new_version_with_an_error_says_the_error(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     assert!(seen(cx, "number 1") && cx.debug_bounds("button Start again").is_none());
+}
+
+/// The mod `notes` runs, and its owner agreed to what it wants. What else comes from `can/notes` and
+/// the theme `can/calm`, wants the same.
+fn one_that_runs<'a>(home: &Home, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let more = |version: &str| json!({"version": version, "permissions": {"terminals": true}, "panel": {"side": "right"}});
+    let script = |n: u8| format!("weavr.view(() => ui.text(`number {n} ${{weavr.store.get('seen')}}`));");
+    let github = home.publish("can/notes", "notes", more("2"), &script(2));
+    home.write("designs", "calm", json!({"look": "dark"}), &[]);
+    std::fs::rename(home.0.join("designs/calm"), github.join("can/calm")).unwrap();
+    home.publish("can/calm/mods/notes", "notes", more("2"), &script(2));
+    home.a_mod("notes", more("1"), &script(1));
+    let one = json!({"on": true, "agreed": {"terminals": true}, "from": "elif/notes", "settings": {"large": true}});
+    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": one}}).to_string()).unwrap();
+    std::fs::create_dir_all(home.0.join("mods-data")).unwrap();
+    std::fs::write(home.0.join("mods-data/notes.json"), r#"{"seen": "yes"}"#).unwrap();
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    open(&shell, &home.0, cx);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    until(&mut fake, &shell, cx, "the first one", |cx| seen(cx, "number 1 yes"));
+    (fake, shell, cx)
+}
+
+/// U-5, in the folders and on the disk as well as in the window.
+#[gpui::test]
+fn one_from_another_place_begins_anew_at_every_moment(cx: &mut TestAppContext) {
+    // Whether its folder went by hand before, and what brings the other one.
+    for (gone, place) in [(false, "can/notes"), (true, "can/notes"), (true, "can/calm")] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("anew-{gone}-{}", place.replace('/', "-")));
+        let (mut fake, shell, cx) = one_that_runs(&home, &mut cx);
+        if gone {
+            std::fs::remove_dir_all(home.0.join("mods/notes")).unwrap();
+            shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+            assert!(shell.read_with(cx, |s, _| s.mods.get("notes").is_none() && s.mods.kept("notes").on));
+        }
+        if place == "can/calm" {
+            // Removed, and that could not be written.
+            shell.update(cx, |s, _| s.mods.decided.mods.clear());
+        }
+        let wish = Wish { source: Source::read(place).unwrap(), is_design: None, sure: true };
+        shell.update_in(cx, |s, window, cx| s.bring_in(wish, window, cx));
+        let mut looks = 0;
+        while cx.executor().tick() {
+            let is_there = std::fs::read_to_string(home.0.join("mods/notes/main.js")).is_ok_and(|text| text.contains("number 2"));
+            if !is_there {
+                // What its owner reads now is about the first one, and says nothing about the other.
+                shell.update(cx, |s, cx| {
+                    if !s.mods.kept("notes").on {
+                        s.permit_mod("notes", cx)
+                    }
+                });
+                continue;
+            }
+            looks += 1;
+            let on_disk = Store::new(&home.0);
+            let kept = on_disk.decided().mods.remove("notes").unwrap_or_default();
+            assert!(!kept.on && !kept.agreed.terminals && kept.settings.is_empty(), "{place}: {kept:?}");
+            assert_eq!(on_disk.data("notes"), serde_json::Map::new(), "{place}");
+            shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+            let runs = shell.read_with(cx, |s, _| s.mods.get("notes").is_some_and(|m| m.runs()));
+            assert!(!runs, "{place}: nobody has turned it on");
+        }
+        assert!(looks > 0, "{place}: it was put in place");
+        // Once its owner turned it on it runs, and finds nothing of the first one.
+        shell.update_in(cx, |s, window, cx| s.turn_mod("notes", true, window, cx));
+        assert!(click_seen(cx, "Turn on"));
+        until(&mut fake, &shell, cx, "the other one", |cx| seen(cx, "number 2 null"));
+        cx.quit();
+    }
+}
+
+/// It could not be put in place: the first one is still there, and goes on as its owner decided.
+#[gpui::test]
+fn one_that_does_not_get_its_place_changes_nothing(cx: &mut TestAppContext) {
+    let home = Home::new("no-place");
+    let (mut fake, shell, cx) = one_that_runs(&home, cx);
+    let before = kept(&shell, cx);
+    let wish = || Wish { source: Source::read("can/notes").unwrap(), is_design: None, sure: true };
+    let is_as_before = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        assert!(shell.read_with(cx, |s, _| s.mods.outcome.as_ref().is_some_and(|(_, is_bad)| *is_bad)));
+        assert_eq!(kept(&shell, cx), before);
+        assert_eq!(Store::new(&home.0).decided().mods["notes"], before);
+        until(fake, &shell, cx, "the first one", |cx| seen(cx, "number 1 yes"));
+    };
+    // A program has one of its files open.
+    let held = std::fs::File::open(home.0.join("mods/notes/main.js")).unwrap();
+    shell.update_in(cx, |s, window, cx| s.bring_in(wish(), window, cx));
+    cx.run_until_parked();
+    is_as_before(&mut fake, cx);
+    drop(held);
+    // What was decided cannot be written: then nothing is put in place.
+    std::fs::create_dir(home.0.join("mods.new")).unwrap();
+    shell.update_in(cx, |s, window, cx| s.bring_in(wish(), window, cx));
+    cx.run_until_parked();
+    std::fs::remove_dir(home.0.join("mods.new")).unwrap();
+    is_as_before(&mut fake, cx);
+    assert!(shell.read_with(cx, |s, _| s.mods.get("notes").unwrap().runs()));
 }
 
 /// U-1, U-5 (AC-8, AC-9).

@@ -35,7 +35,18 @@ pub fn of_windows(name: &str) -> PathBuf {
 }
 
 /// Runs a program to its end, but no longer than `time` and with no more output than `most`.
-pub fn run(mut command: Command, input: Vec<u8>, time: Duration, most: usize) -> std::io::Result<Done> {
+pub fn run(command: Command, input: Vec<u8>, time: Duration, most: usize) -> std::io::Result<Done> {
+    run_while(command, input, time, most, || true)
+}
+
+/// The same, and only as long as `goes_on` says so. That is asked every few milliseconds.
+pub fn run_while(
+    mut command: Command,
+    input: Vec<u8>,
+    time: Duration,
+    most: usize,
+    mut goes_on: impl FnMut() -> bool,
+) -> std::io::Result<Done> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -72,7 +83,7 @@ pub fn run(mut command: Command, input: Vec<u8>, time: Duration, most: usize) ->
         if let Some(status) = child.try_wait()? {
             break status.code();
         }
-        if Instant::now() > until || full.load(Ordering::Relaxed) {
+        if Instant::now() > until || full.load(Ordering::Relaxed) || !goes_on() {
             cut = true;
             let _ = child.kill();
             break child.wait()?.code();
@@ -273,6 +284,12 @@ mod tests {
         assert!(begun.elapsed() < Duration::from_secs(15));
         let slow = if cfg!(windows) { "ping -n 20 127.0.0.1 >nul" } else { "sleep 20" };
         assert!(run(cmd(slow), Vec::new(), Duration::from_millis(300), 1000).unwrap().cut);
+        let mut asked = 0;
+        let twice = || {
+            asked += 1;
+            asked < 3
+        };
+        assert!(run_while(cmd(slow), Vec::new(), Duration::from_secs(20), 1000, twice).unwrap().cut);
         assert!(begun.elapsed() < Duration::from_secs(18));
     }
 
