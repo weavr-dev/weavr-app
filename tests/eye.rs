@@ -2,12 +2,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 use support::*;
 use weavr_app::ui::eye::Eye;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Shell, now_ms};
+use weavr_app_model::text::Lang;
 use weavr_client::{RelayError, Request, Response};
 
 /// "api" is shared with the team.
@@ -112,6 +113,24 @@ fn the_eye_is_not_the_row(cx: &mut TestAppContext) {
         assert_eq!(s.current(), Some(id(2)));
         assert!(matches!(&s.overlay, Some(Overlay::Share(_))));
     });
+}
+
+/// Whoever hears the window is told in words, also where only the eye has room.
+#[gpui::test]
+fn it_is_said_where_its_word_has_no_room(cx: &mut TestAppContext) {
+    for (lang, words) in [(Lang::En, "shared"), (Lang::Tr, "paylaşılıyor")] {
+        let (mut fake, shell, cx) =
+            at_work_as(lang, cx, |fake| fake.look.sessions.iter_mut().for_each(|s| s.alias = "refunds".repeat(6)));
+        fake.look.shares = vec![shared_out(1, "refunds")];
+        cx.simulate_resize(size(px(640.), px(600.)));
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(2.25, window, cx));
+        cx.simulate_accessibility_activation();
+        fake.show(cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let mut nodes = tree["nodes"].as_object().unwrap().values().map(|node| &node["aria"]);
+        assert!(nodes.any(|aria| aria["role"] == "Button" && aria["label"] == words), "{words}");
+    }
 }
 
 // ---- ending it from the menu (`arrange-2`, 3.6) ----

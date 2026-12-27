@@ -6,14 +6,15 @@ use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Wind
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
-use weavr_app_model::panes::{names_after_tab, shown_name};
+use weavr_app_model::panes::{self, names_after_tab, shown_name};
+use weavr_app_model::pinned;
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 use weavr_app_model::unsent::Begun;
 use weavr_client::{Request, Response};
-use weavr_types::Tab;
+use weavr_types::{Panes, Tab};
 
 use super::closing::{Leaving, Spot};
 use super::field::{Field, FieldEvent};
@@ -90,7 +91,12 @@ impl MenuItem {
         match command {
             Command::Paste | Command::Find => 1,
             Command::SplitRight | Command::SplitBelow | Command::Alone => 3,
-            Command::CarryPane | Command::CarryTab | Command::OwnTab | Command::MovePane(_) | Command::MoveTab(_) => 4,
+            Command::CarryPane
+            | Command::CarryTab
+            | Command::OwnTab
+            | Command::MovePane(_)
+            | Command::MoveTab(_)
+            | Command::PinTab => 4,
             Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 5,
             Command::UsualPlaces => 6,
             _ => 2,
@@ -351,6 +357,9 @@ impl Shell {
         }
         let sent = in_pane && self.views.get(id).is_some_and(|(view, _)| !view.read(cx).prompts().is_empty());
         items.extend(sent.then(|| MenuItem::Prompts(id.to_owned(), at)));
+        // Alone in its tab it is the tab.
+        let spot = self.spot_of(id).filter(|spot| spot.pane().and_then(|pane| self.turns_pin(Panes::One(pane))).is_some());
+        items.extend(spot.map(|spot| MenuItem::ForTab(Command::PinTab, spot)));
         items.sort_by_key(MenuItem::group);
         let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
@@ -486,6 +495,10 @@ impl Shell {
     pub fn rename_tab_here(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab_at(&spot).and_then(|index| self.open.as_ref()?.layout.tabs.get(index));
         let Some(tab) = tab.cloned() else { return };
+        // A name has no room in one that is small.
+        if tab.pinned {
+            return self.open_rename_tab(spot, window, cx);
+        }
         let called = |tab: &Tab| shown_name(tab, |id| self.shown_name(id));
         let (name, own) = (called(&tab), called(&Tab { title: None, ..tab.clone() }));
         self.open_rename_tab(spot, window, cx);
@@ -820,18 +833,33 @@ impl Shell {
         self.start_chosen(choice, place, window, cx);
     }
 
+    /// Whether this row of a menu is seen and cannot be chosen: it would close a pinned tab.
+    pub fn is_off(&self, item: &MenuItem) -> bool {
+        let Some(open) = &self.open else { return false };
+        let (command, what) = match item {
+            MenuItem::For(command, id) => (*command, panes::tab_of(&open.layout, id).map(|(_, pane)| Panes::One(pane))),
+            MenuItem::ForTab(command, spot) => (*command, self.pane_at(spot).map(|(_, pane)| Panes::Tab(pane))),
+            _ => return false,
+        };
+        what.is_some_and(|what| pinned::stays(&open.layout, command, what))
+    }
+
     fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(Overlay::Menu { items, chosen, .. }) = &mut self.overlay else { return false };
-        match key {
-            "up" => *chosen = chosen.saturating_sub(1),
-            "down" => *chosen = (*chosen + 1).min(items.len() - 1),
+        let Some(Overlay::Menu { items, chosen, .. }) = &self.overlay else { return false };
+        let at = *chosen;
+        let is_on = |row: &usize| !self.is_off(&items[*row]);
+        let to = match key {
+            "up" => (0..at).rev().find(is_on),
+            "down" => (at + 1..items.len()).find(is_on),
             "enter" => {
-                let item = items[*chosen].clone();
+                let item = items[at].clone();
                 self.run_menu_item(item, window, cx);
                 return true;
             }
             _ => return false,
-        }
+        };
+        let Some(Overlay::Menu { chosen, .. }) = &mut self.overlay else { return false };
+        *chosen = to.unwrap_or(at);
         cx.global::<Stops>().scroll.scroll_to_item(*chosen);
         cx.notify();
         true
@@ -839,6 +867,9 @@ impl Shell {
 
     /// The pointer is on this row: it is the chosen one, so that only one row is marked.
     pub fn point_at_item(&mut self, row: usize, cx: &mut Context<Self>) {
+        if matches!(&self.overlay, Some(Overlay::Menu { items, .. }) if items.get(row).is_some_and(|item| self.is_off(item))) {
+            return;
+        }
         if let Some(Overlay::Menu { chosen, .. }) = &mut self.overlay
             && *chosen != row
         {
@@ -848,6 +879,9 @@ impl Shell {
     }
 
     pub fn run_menu_item(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_off(&item) {
+            return;
+        }
         // What is carried from over the terminals stays there meanwhile, as if its menu was left.
         match item {
             MenuItem::OfPart(Peeked::Messages, Deed::Carry) => self.leave_overlay(window, cx),

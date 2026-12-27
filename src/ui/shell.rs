@@ -763,6 +763,9 @@ impl Shell {
         if command == Command::Pin && about.is_some_and(|id| self.is_pinned(id)) {
             return t(cx, "cmd.unpin");
         }
+        if command == Command::PinTab && self.open.as_ref().and_then(|open| open.layout.active()).is_some_and(|tab| tab.pinned) {
+            return t(cx, "cmd.unpin_tab");
+        }
         t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
     }
 
@@ -1157,6 +1160,7 @@ impl Shell {
             self.end_what_was_closed(window, cx);
         }
         self.open = Some(Open { path, key, layout });
+        self.spare_the_pinned();
         self.mind_move();
         let there = goes || self.keep_pane(&held);
         if let Some(id) = going_to.filter(|_| goes) {
@@ -1712,6 +1716,9 @@ impl Shell {
                 (Command::MoveTab(side), Some(open)) => self.beside_tab(open.layout.active_tab, side).is_some(),
                 (Command::CarryPane, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::One(tab.focus))),
                 (Command::CarryTab, Some(open)) => open.layout.active().is_some_and(|tab| self.can_carry(Panes::Tab(tab.focus))),
+                (Command::PinTab, Some(open)) => {
+                    open.layout.active().is_some_and(|tab| self.turns_pin(Panes::Tab(tab.focus)).is_some())
+                }
                 (Command::OwnTab | Command::MovePane(_), Some(open)) => {
                     open.layout.active().is_some_and(|tab| self.can_move(command, tab.focus))
                 }
@@ -1750,7 +1757,9 @@ impl Shell {
         }
         let was_open = self.overlay.take().is_some();
         // Its field is gone, and what is carried gives the keyboard back to whatever had it.
-        if was_open && matches!(command, Command::CarryPane | Command::CarryTab) {
+        // A pinned tab that is not closed leaves it there, too.
+        let leaves_it = matches!(command, Command::ClosePane | Command::CloseTab | Command::ToBackground | Command::PinTab);
+        if was_open && (leaves_it || matches!(command, Command::CarryPane | Command::CarryTab)) {
             self.focus_terminal(window, cx);
         }
         cx.notify();
@@ -1785,7 +1794,7 @@ impl Shell {
                     self.move_project(&path, side, window, cx);
                 }
             }
-            Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::MoveTab(_) => {
+            Command::RenameTab | Command::CloseTab | Command::CarryTab | Command::PinTab | Command::MoveTab(_) => {
                 let tab = self.open.as_ref().map(|open| open.layout.active_tab);
                 if let Some(spot) = tab.and_then(|index| self.spot_of_tab(index)) {
                     self.run_for_tab(command, spot, window, cx);
@@ -1917,6 +1926,7 @@ impl Shell {
         match command {
             Command::RenameTab => self.open_rename_tab(spot, window, cx),
             Command::CarryTab => self.carry(Thing::Tab(spot), window, cx),
+            Command::PinTab => self.turn_tab_pin(&spot, window, cx),
             Command::MoveTab(side) => {
                 if let Some((from, to)) = self.tab_at(&spot).and_then(|at| Some((at, self.beside_tab(at, side)?))) {
                     self.put_tab(from, to, window, cx);
