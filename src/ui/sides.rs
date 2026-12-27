@@ -50,11 +50,15 @@ impl Sides {
         here.filter_map(|(one, _)| Some((one, self.open(one)?)))
     }
 
-    /// The place of its letters or, of the list, of all its signs, if it is small.
+    /// The place of its letters or its sign or, of the list, of all its signs, if it is small.
     fn small_room(&self, part: &Peeked) -> Option<Room> {
         let signs = self.strip_of(part)?;
         let (list, letters) = self.split(signs);
-        let Peeked::Panel(id) = part else { return Some(list) };
+        let id = match part {
+            Peeked::Column => return Some(list),
+            Peeked::Messages => return self.sign_of_messages(),
+            Peeked::Panel(id) => id,
+        };
         let before = self.letters_in(signs).position(|one| one == id)? as f32 * LETTERS;
         // Below the list is a line between them.
         let line = if self.strip_of(&Peeked::Column) == Some(signs) { 1. } else { 0. };

@@ -336,7 +336,7 @@ impl Shell {
         }
         self.mind_part(window, cx);
         // A window that opened by itself has the keyboard now, and its keys are its own.
-        if self.away().is_some() && self.overlay.is_some() {
+        if self.away().is_some() && self.overlay.is_some() && !self.carries_what_is_over() {
             self.drag = None;
             cx.defer_in(window, |this, window, cx| this.arrange(window, cx));
         }

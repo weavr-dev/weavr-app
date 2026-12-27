@@ -3079,7 +3079,7 @@ fn ac_4_no_size_is_sent_while_a_part_is_carried(cx: &mut TestAppContext) {
         let before = (sizes(&fake), fake.layout(API).clone(), terminals(&shell, cx));
         let from = hold_of(part, cx);
         take_at(from, cx);
-        for at in [point(px(700.), px(400.)), point(px(700.), px(890.)), to, point(px(-40.), px(300.)), to] {
+        for at in [point(px(750.), px(400.)), point(px(750.), px(890.)), to, point(px(-40.), px(300.)), to] {
             pull_to(at, cx);
             assert!(place(cx, "carried").is_some(), "{part} at {at:?}");
             cx.simulate_input("y");

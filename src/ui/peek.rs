@@ -74,6 +74,7 @@ impl Shell {
     pub fn follow_pointer(&self, cx: &mut Context<Self>) -> Canvas<()> {
         let moved = cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
             this.point_at(Some(ev.position), ev.pressed_button.is_some(), window, cx);
+            this.pull_part(ev, window, cx);
         });
         let left = cx.listener(|this, _: &MouseExitEvent, window, cx| this.point_at(None, false, window, cx));
         let pressed = cx.listener(|this, ev: &MouseDownEvent, window, cx| this.press_at(ev.position, window, cx));

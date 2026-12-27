@@ -2,13 +2,14 @@
 //! terminals or the panel of a mod (`arrange-4`, 3.3). It lands where its menu would put it, by the
 //! same way, and until then no terminal gets another size.
 use gpui::{
-    Bounds, Context, Div, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Window, div, point, prelude::*, px,
+    Bounds, Context, Div, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, SharedString, Window, div, point, prelude::*, px,
 };
 use weavr_app_model::sides::{NARROW, Side, side_at};
 
 use super::keyboard::Away;
 use super::moving::{A_CLICK, Grip, HeldWords};
+use super::overlay::Overlay;
 use super::part_menu::{Deed, offered, place_key};
 use super::peek::Peeked;
 use super::pulling::in_window;
@@ -72,7 +73,11 @@ impl Shell {
         let of = part.clone();
         on.on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                // Whoever writes in the messages goes on in their field.
+                if of == Peeked::Messages && this.in_messages(window, cx) {
+                    window.prevent_default();
+                }
                 if ev.click_count == 1 {
                     let name = this.part_name(&of, cx);
                     this.put_back = SharedString::default();
@@ -109,6 +114,12 @@ impl Shell {
         }
     }
 
+    /// The messages are carried while they lie over the terminals, and stay there until they are let go.
+    pub fn carries_what_is_over(&self) -> bool {
+        matches!(&self.drag, Some(Grip::Part(hand)) if hand.part == Peeked::Messages)
+            && matches!(self.overlay, Some(Overlay::Team))
+    }
+
     pub fn carries_part(&self) -> bool {
         matches!(&self.drag, Some(Grip::Part(hand)) if hand.going)
     }
@@ -117,6 +128,14 @@ impl Shell {
     pub fn faded(&self, part: &Peeked, cx: &gpui::App) -> Option<Div> {
         let is_it = matches!(&self.drag, Some(Grip::Part(hand)) if hand.going && hand.part == *part);
         is_it.then(|| div().absolute().inset_0().bg(c(theme(cx).base).opacity(0.6)).debug_selector(|| "faded".into()))
+    }
+
+    /// Wherever the pointer goes with it: also over what lies over the terminals and lets no movement
+    /// through.
+    pub fn pull_part(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.drag, Some(Grip::Part(_))) {
+            self.pull(ev, window, cx);
+        }
     }
 
     // ---- where it goes ----
@@ -173,7 +192,10 @@ impl Shell {
         if let Some(keys) = &hand.keys {
             self.give_keyboard_back(&keys.away, window, cx);
         }
-        self.put_back = tf(cx, "told.put_back", &[("name", &hand.name)]);
+        self.put_back = match hand.part {
+            Peeked::Messages => t(cx, "told.messages_back"),
+            _ => tf(cx, "told.put_back", &[("name", &hand.name)]),
+        };
         cx.notify();
     }
 
@@ -263,11 +285,11 @@ impl Shell {
             Aim::There(side) => self.room_there(&hand.part, side, window).map(|room| in_window(room, scale)),
             _ => None,
         };
-        // In the middle of the room, or beside one that it would hide: above it at the bottom.
+        // In the middle of the room, or beside one that it would hide: above it low in the window.
         let near = |room: Bounds<Pixels>| {
             let y = match aim {
                 _ if room.size.height > px(LOW * scale) => room.center().y - px(22. * scale),
-                Aim::There(Side::Bottom) => room.top() - px(52. * scale),
+                _ if room.bottom() + px(60. * scale) > window.viewport_size().height => room.top() - px(52. * scale),
                 _ => room.bottom() + px(8. * scale),
             };
             point(room.center().x, y)

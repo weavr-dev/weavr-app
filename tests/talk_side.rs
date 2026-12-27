@@ -9,6 +9,7 @@ use gpui::{
 };
 use support::*;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Place, Shell, TITLE_HEIGHT};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
@@ -756,4 +757,201 @@ fn over_the_terminals_escape_closes_one_after_the_other(cx: &mut TestAppContext)
     }
     fake.run(cx);
     assert_eq!(fake.typed(1), "ll");
+}
+
+// ---- carried ----
+
+fn take_at(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    point_at(cx, at);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+}
+
+fn pull_to(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn let_go(at: Point<Pixels>, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    fake.run(cx);
+}
+
+/// But for the line at an edge.
+fn is_same(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+    near(a.left(), b.left()) && near(a.top(), b.top()) && near(a.right(), b.right()) && near(a.bottom(), b.bottom())
+}
+
+fn edge(side: Side) -> Point<Pixels> {
+    point(px(if side == Side::Left { 30. } else { 1470. }), px(500.))
+}
+
+/// 3.3: they are taken by their header, over the terminals too, and by their sign. What is painted is
+/// where they are then, and whoever has begun to write goes on in the same room.
+#[gpui::test]
+fn ac_3_they_are_carried_with_the_mouse(cx: &mut TestAppContext) {
+    let ways = [("over", Settings::default()), ("open", at(Side::Left, false)), ("small", at(Side::Left, true))];
+    for (way, chosen) in ways {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(chosen, &mut cx);
+        run(&shell, Command::Team, cx);
+        cx.simulate_input("Lunch");
+        for (n, to) in [Side::Right, Side::Left].into_iter().enumerate() {
+            let what = format!("{way} {to:?}");
+            let before = (sizes(&fake), settings(&shell, cx));
+            let from = place(cx, "hold of the messages").unwrap_or_else(|| panic!("{what}: cannot be taken")).center();
+            take_at(from, cx);
+            pull_to(edge(to), cx);
+            assert!(there(cx, "carried") && there(cx, "faded"), "{what}");
+            let painted = place(cx, "landing").unwrap();
+            // What is typed meanwhile goes on.
+            cx.simulate_input("!");
+            assert_eq!((sizes(&fake), settings(&shell, cx)), before, "{what}");
+            let_go(edge(to), &mut fake, cx);
+            let seen = if way == "small" { "small messages" } else { "messages beside" };
+            assert!(is_same(place(cx, seen).unwrap(), painted), "{what}: painted {painted:?}");
+            assert!(!is_over(&shell, cx) && !there(cx, "faded") && !there(cx, "carried"), "{what}");
+            assert!(sizes(&fake).iter().zip(&before.0).all(|(now, had)| now.len() <= had.len() + 1), "{what}");
+            let side = if to == Side::Left { "Left" } else { "Right" };
+            assert_eq!(told(&shell, cx).last().unwrap(), &format!("The team messages were moved: {side} side of the window."));
+            cx.simulate_input("?");
+            fake.run(cx);
+            assert_eq!((written(&shell, cx), fake.typed(1)), (format!("Lunch{}", "!?".repeat(n + 1)), String::new()), "{what}");
+        }
+        // By their sign.
+        if way == "small" {
+            press(cx, "escape");
+            point_at(cx, point(px(700.), px(400.)));
+            wait(cx, 300);
+            assert!(!there(cx, "messages beside"));
+            let from = place(cx, "small messages").unwrap().center();
+            take_at(from, cx);
+            pull_to(edge(Side::Right), cx);
+            let painted = place(cx, "landing").unwrap();
+            let_go(edge(Side::Right), &mut fake, cx);
+            assert!(is_same(place(cx, "small messages").unwrap(), painted) && !there(cx, "messages beside"));
+            // A press that does not move still brings them up.
+            press_on(cx, "small messages");
+            assert!(there(cx, "messages beside") && !there(cx, "carried"));
+            point_at(cx, point(px(700.), px(400.)));
+            wait(cx, 300);
+        }
+        press_on(cx, "button Undo");
+        assert_ne!(settings(&shell, cx).talk_side, Some(if way == "small" { Side::Right } else { Side::Left }), "{way}");
+    }
+}
+
+/// Whatever ends it before they are let go at a side: they are where they were, and whoever writes
+/// in them goes on.
+#[gpui::test]
+fn messages_that_are_not_put_anywhere_stay(cx: &mut TestAppContext) {
+    for (way, chosen) in [("over", Settings::default()), ("open", at(Side::Left, false))] {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(chosen, &mut cx);
+        run(&shell, Command::Team, cx);
+        let (before, stands) = (settings(&shell, cx), place(cx, "hold of the messages").unwrap());
+        for how in ["escape", "middle", "front"] {
+            take_at(stands.center(), cx);
+            pull_to(edge(Side::Right), cx);
+            assert!(there(cx, "landing"), "{way} {how}");
+            let mut end = edge(Side::Right);
+            match how {
+                "escape" => press(cx, "escape"),
+                "middle" => {
+                    end = point(px(750.), px(300.));
+                    pull_to(end, cx);
+                }
+                _ => {
+                    cx.deactivate_window();
+                    cx.run_until_parked();
+                    cx.update(|window, _| window.activate_window());
+                }
+            }
+            let_go(end, &mut fake, cx);
+            assert!(!there(cx, "carried"), "{way} {how}");
+            assert_eq!((settings(&shell, cx), place(cx, "hold of the messages")), (before.clone(), Some(stands)), "{way} {how}");
+            assert_eq!(is_over(&shell, cx), way == "over", "{way} {how}");
+        }
+        cx.simulate_input("Lunch");
+        fake.run(cx);
+        assert_eq!((written(&shell, cx).as_str(), fake.typed(1).as_str()), ("Lunch", ""), "{way}");
+        // Their buttons stay buttons, and their name does nothing by itself.
+        cx.simulate_click(stands.center(), Modifiers::default());
+        let menu = place(cx, "menu of the messages").unwrap().center();
+        assert!(!stands.contains(&menu));
+        take_at(menu, cx);
+        pull_to(edge(Side::Right), cx);
+        assert!(!there(cx, "carried"), "{way}");
+        let_go(edge(Side::Right), &mut fake, cx);
+        assert_eq!(settings(&shell, cx), before, "{way}");
+        // Logged out from elsewhere: nobody carries what is gone.
+        take_at(stands.center(), cx);
+        pull_to(edge(Side::Right), cx);
+        (fake.look.account, fake.look.link, fake.look.talk) = (None, None, None);
+        fake.show(cx);
+        assert!(!there(cx, "carried"), "{way}");
+        let_go(edge(Side::Right), &mut fake, cx);
+        assert_eq!(settings(&shell, cx), before, "{way}");
+    }
+}
+
+/// "Move…" from their menu and the command list. Over the terminals they are seen until they are let
+/// go, and Escape leaves them there with what was begun.
+#[gpui::test]
+fn ac_3_they_are_moved_with_the_arrows(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    run(&shell, Command::Team, cx);
+    cx.simulate_input("Lunch");
+    let before = settings(&shell, cx);
+    let by_menu = |cx: &mut VisualTestContext| {
+        press_on(cx, "menu of the messages");
+        press_on(cx, "cut Move…");
+        assert!(shell.read_with(cx, |s, _| s.away().is_some()));
+    };
+    by_menu(cx);
+    assert!(is_over(&shell, cx) && there(cx, "faded") && there(cx, "carried"));
+    press(cx, "right");
+    cx.simulate_input("x");
+    press(cx, "down");
+    assert!(there(cx, "words Right side of the window"));
+    press(cx, "escape");
+    assert!(is_over(&shell, cx) && !there(cx, "carried"));
+    assert_eq!(shell.read_with(cx, |s, _| s.put_back.to_string()), "The team messages are back in their place.");
+    cx.simulate_input("?");
+    assert_eq!((written(&shell, cx).as_str(), settings(&shell, cx)), ("Lunch?", before.clone()));
+
+    by_menu(cx);
+    press(cx, "right");
+    let painted = place(cx, "landing").unwrap();
+    press(cx, "enter");
+    assert!(!is_over(&shell, cx) && is_same(place(cx, "messages beside").unwrap(), painted));
+    cx.simulate_input("!");
+    fake.run(cx);
+    assert_eq!((written(&shell, cx).as_str(), fake.typed(1).as_str()), ("Lunch?!", ""));
+
+    // The words do not hide the room of their small sign, low in the strip of the list.
+    shell.update_in(cx, |s, window, cx| {
+        s.set(window, cx, |s| (s.column, s.talk_small) = (false, true));
+        s.carry_part(&Peeked::Messages, window, cx);
+    });
+    press(cx, "left");
+    let (room, words) = (place(cx, "landing").unwrap(), place(cx, "carried").unwrap());
+    assert!(!room.intersects(&words), "{words:?} over {room:?}");
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| (s.column, s.talk_small) = (true, false)));
+
+    // From the command list, also while nothing of them is seen: they come up where they are put.
+    press(cx, "escape");
+    press_on(cx, "hide messages");
+    run(&shell, Command::Commands, cx);
+    cx.simulate_input("team messages move");
+    press(cx, "enter");
+    assert!(shell.read_with(cx, |s, _| s.away().is_some()) && !is_over(&shell, cx));
+    press(cx, "left");
+    press(cx, "enter");
+    assert_eq!(place(cx, "messages beside").unwrap().left(), px(0.));
+    cx.simulate_input("l");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "l", "the keyboard is where it was");
 }

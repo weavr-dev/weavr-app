@@ -464,6 +464,11 @@ fn ac_15_the_messages_have_room_at_each_side() {
                 room.look(&format!("the menu of {part:?}"), cx);
                 shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
             }
+            shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Messages, window, cx));
+            for key in ["left", "right", "escape"] {
+                press(cx, key);
+                room.look(&format!("the messages carried, {key}"), cx);
+            }
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {place} {p}")));
             cx.quit();
         }
