@@ -630,7 +630,9 @@ impl Shell {
     fn draw_gap(&self, gap: usize, window: &Window, cx: &gpui::App) -> Option<Div> {
         let slots = self.slots(&self.spot_of_focus().map(Thing::Tab)?);
         let along = slots.get(gap).map(|slot| slot.from).or(slots.last().map(|slot| slot.to))?;
-        let left = (along - 2.5 * Self::scale(window)).max(f32::from(self.tabs.bounds().left()));
+        let (row, scale) = (self.tabs.bounds(), Self::scale(window));
+        // The end of a tab that is cut by the end of the row is out of sight.
+        let left = (along - 2.5 * scale).min(f32::from(row.right()) - 3. * scale).max(f32::from(row.left()));
         Some(drop_mark(cx).left(px(left)).top(u(5.)).w(u(3.)).h(u(TITLE_HEIGHT - 6.)))
     }
 
