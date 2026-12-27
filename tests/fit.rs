@@ -355,8 +355,8 @@ fn the_narrowest_column_has_room_for_its_words() {
 fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
-    let home = std::env::temp_dir().join(format!("weavr-fit-parts-{}", std::process::id()));
-    let sides = [(sides::Side::Left, "left"), (sides::Side::Right, "right")];
+    let home = std::env::temp_dir().join(format!("weavr-fit-sides-{}", std::process::id()));
+    let sides = [(sides::Side::Left, "left"), (sides::Side::Right, "right"), (sides::Side::Left, "bottom")];
     for (lang, scale, width) in [(Lang::En, 1., 1400.), (Lang::Tr, 1., 900.), (Lang::En, 2.25, 1400.), (Lang::Tr, 2.25, 1700.)] {
         for ((list_side, side), small) in sides.into_iter().flat_map(|side| [(side, false), (side, true)]) {
             let _ = std::fs::remove_dir_all(&home);
@@ -383,7 +383,11 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
             let place = format!("{side}, small {small}");
             room.look(&place, cx);
             for part in [Peeked::Column, Peeked::Panel("first".into())] {
-                let at = if side == "left" { point(px(20.), px(70.)) } else { point(px(width - 20.), px(70.)) };
+                let at = match side {
+                    "left" => point(px(20.), px(70.)),
+                    "right" => point(px(width - 20.), px(70.)),
+                    _ => point(px(width - 20.), px(880.)),
+                };
                 shell.update_in(cx, |s, window, cx| s.open_part_menu(&part, at, window, cx));
                 room.look(&format!("{place}, the menu of {part:?}"), cx);
                 let menu = cx.debug_bounds("over").unwrap();
@@ -396,7 +400,11 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
                 let places: Vec<_> = nodes.iter().filter(|aria| aria["role"] == "MenuItemRadio").collect();
                 let texts = Texts::new(lang);
                 let named = |key: &str| places.iter().any(|aria| aria["label"] == texts.get(key));
-                if places.len() != 2 || !named("part.left") || !named("part.right") {
+                let sides = match part {
+                    Peeked::Column | Peeked::Messages => ["part.left", "part.right"].as_slice(),
+                    Peeked::Panel(_) => &["part.left", "part.right", "part.bottom"],
+                };
+                if places.len() != sides.len() || !sides.iter().all(|key| named(key)) {
                     room.tell(&place, &format!("the places are not named: {places:?}"));
                 }
                 shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
@@ -1723,9 +1731,9 @@ fn show_panel<'a>(
     cx.run_until_parked();
     let mut panel = cx.debug_bounds(format!("panel {}", one.id).leak()).unwrap();
     if panel.size.height < px(100.) {
-        // The two buttons of a low panel stand beside what it shows, and cover what is too long.
-        let hide = cx.debug_bounds(format!("hide {}", one.id).leak()).unwrap();
-        panel.size.width = hide.left() - hide.size.width - px(4.) - panel.left();
+        // The buttons of a low panel stand beside what it shows, and cover what is too long.
+        let first = cx.debug_bounds(format!("menu of {}", one.id).leak()).unwrap();
+        panel.size.width = first.left() - panel.left();
     }
     room.inside(&format!("{} {size_of_it}", one.id), view, panel, cx);
     cx
