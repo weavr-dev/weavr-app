@@ -519,7 +519,7 @@ fn one_that_finished_long_ago_is_gone_when_the_app_is_opened(cx: &mut TestAppCon
     assert!(!listed(&shell, cx).contains(&"> (pinned)".into()));
 }
 
-/// Its tab was in front when the app was closed, or "Undo closing" brings it back: a person sees it.
+/// Its tab was in front when the app was closed, or "Undo" brings it back: a person sees it.
 #[gpui::test]
 fn one_that_finished_long_ago_stays_while_a_person_looks_at_it(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = opened_after(&[(4, "old", 0, 3600), (5, "older", 0, 7200)], &[], Some(1), cx);
@@ -600,7 +600,7 @@ fn one_that_had_ended_before_says_no_time(cx: &mut TestAppContext) {
     assert!(sees(cx, "cut failed, code 3"));
 }
 
-/// As the cross of a tab: it comes with the pointer, and "Undo closing" brings back what it closed.
+/// As the cross of a tab: it comes with the pointer, and "Undo" brings back what it closed.
 #[gpui::test]
 fn the_button_in_its_row_closes_one_that_ended(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with_an_ended_helper(cx);

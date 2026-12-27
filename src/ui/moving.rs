@@ -8,17 +8,20 @@ use gpui::{
     ClickEvent, Context, Deferred, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
     Window, deferred, div, point, prelude::*, px,
 };
-use weavr_app_model::keymap::Side;
+use weavr_app_model::drop_place::{Held, Landing, Place, Refusal};
+use weavr_app_model::keymap::{Command, Side};
+use weavr_app_model::moved::Moved;
+use weavr_app_model::panes;
 use weavr_app_model::places::{gap, landing, moved, shares_pulled};
 use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_client::Request;
-use weavr_types::workspace_key;
+use weavr_types::{PaneId, Panes, workspace_key};
 
 use super::closing::Spot;
 use super::parts::{cut, small};
 use super::pulling::Pulled;
 use super::shell::{Shell, TITLE_HEIGHT};
-use super::style::{c, t, theme, u};
+use super::style::{c, t, tf, theme, u};
 
 /// From this contract on the service keeps the places of workspaces.
 const KEEPS_PLACES: u32 = 5;
@@ -448,12 +451,111 @@ impl Shell {
 
     /// Puts a tab of the open project to another place; the one in front stays in front.
     pub fn put_tab(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.open.as_mut().filter(|open| from != to && from.max(to) < open.layout.tabs.len()) else { return };
-        open.layout.move_tab(from, to);
-        if open.layout.active_tab == to {
+        let Some(pane) = self.spot_of_tab(from).and_then(|spot| spot.pane()) else { return };
+        // The gap is counted before the tab leaves its place.
+        let _ = self.land(Panes::Tab(pane), Place::Row(if from < to { to + 1 } else { to }), window, cx);
+    }
+
+    /// A pane or a tab in hand, over the tabs as they are now. Without a window in the room that
+    /// was drawn last.
+    pub fn over_panes(&self, what: Panes, window: Option<&Window>) -> Option<Held<'_>> {
+        let layout = &self.open.as_ref()?.layout;
+        let (area, scale) = window.map_or(self.drawn_in.get(), |window| (self.panes_area(window), Self::scale(window)));
+        Some(Held { what, layout, seen: layout.active_tab, alone: self.alone, area, scale })
+    }
+
+    /// Where a command of the menu would put a pane.
+    fn command_place(
+        &self,
+        command: Command,
+        pane: PaneId,
+        window: Option<&Window>,
+    ) -> Option<(Place, Result<Landing, Refusal>)> {
+        let held = self.over_panes(Panes::One(pane), window)?;
+        let place = match command {
+            Command::OwnTab => held.own_tab(),
+            Command::MovePane(side) => held.toward(side),
+            _ => None,
+        }?;
+        Some((place, held.landing(place)))
+    }
+
+    /// Whether that command would do something, in the room that was drawn last.
+    pub fn can_move(&self, command: Command, pane: PaneId) -> bool {
+        self.command_place(command, pane, None).is_some_and(|(_, landing)| landing.is_ok())
+    }
+
+    /// The rows of the menu that move the pane of a terminal: those that would do something.
+    pub fn pane_moves(&self, id: &str) -> Vec<Command> {
+        let all = [
+            Command::OwnTab,
+            Command::MovePane(Side::Left),
+            Command::MovePane(Side::Right),
+            Command::MovePane(Side::Up),
+            Command::MovePane(Side::Down),
+        ];
+        let Some(pane) = self.spot_of(id).and_then(|spot| spot.pane()) else { return Vec::new() };
+        all.into_iter().filter(|command| self.can_move(*command, pane)).collect()
+    }
+
+    pub fn move_pane(&mut self, command: Command, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.command_place(command, pane, Some(window)).map(|(place, _)| place);
+        // The window became smaller while the menu was open.
+        if let Some(Err(Refusal::NoRoom(_))) = place.map(|place| self.land(Panes::One(pane), place, window, cx)) {
+            self.say(t(cx, "move.no_room"), None, false, cx);
+        }
+        self.focus_terminal(window, cx);
+    }
+
+    /// Lets a pane or a tab go at a place, worked out from the tabs as they are at this moment:
+    /// it is saved once, said, and can be taken back. The keyboard is for the caller to give.
+    pub fn land(&mut self, what: Panes, place: Place, window: &mut Window, cx: &mut Context<Self>) -> Result<(), Refusal> {
+        let landing = self.over_panes(what, Some(window)).map_or(Err(Refusal::Nothing), |held| held.landing(place))?;
+        let Some(open) = &mut self.open else { return Err(Refusal::Nothing) };
+        let before = std::mem::replace(&mut open.layout, landing.layout);
+        let after = open.layout.clone();
+        // A whole tab in the row changes nothing that is on the screen but its place there.
+        let in_row = landing.room.is_none() && before.tabs.len() == after.tabs.len();
+        if !in_row {
+            self.alone = None;
+        }
+        if after.active_tab == landing.tab {
             self.tab_in_sight.set(None);
         }
+        let (Panes::One(pane) | Panes::Tab(pane)) = what;
+        let tab = before.tabs.iter().find(|tab| tab.root.leaf(pane).is_some()).filter(|_| in_row || what != Panes::One(pane));
+        let name = match tab {
+            Some(tab) => panes::shown_name(tab, |id| self.shown_name(id)).into(),
+            None => self.pane_name(pane, cx),
+        };
+        let at = self.place_words(place, (landing.tab, in_row), cx);
         self.save_layout(window, cx);
+        self.arrange(window, cx);
+        self.remember_move(Moved::new(what, before, after), tf(cx, "told.moved", &[("name", &name), ("where", &at)]), cx);
+        Ok(())
+    }
+
+    fn pane_name(&self, pane: PaneId, cx: &gpui::App) -> SharedString {
+        let id = self.open.as_ref().and_then(|open| panes::terminal_at(&open.layout, pane));
+        id.and_then(|id| self.shown_name(&id)).map_or_else(|| t(cx, "pane.empty"), SharedString::from)
+    }
+
+    /// Such as `Left of the pane “api”`. `tab`: where in the row it is, and whether it was one before.
+    fn place_words(&self, place: Place, (tab, whole): (usize, bool), cx: &gpui::App) -> SharedString {
+        let Place::Beside(side, of) = place else {
+            let key = if whole { "move.tab_place" } else { "move.own_tab" };
+            return tf(cx, key, &[("n", &(tab + 1).to_string())]);
+        };
+        let (one, all) = match side {
+            Side::Left => ("move.left_of", "move.left_of_all"),
+            Side::Right => ("move.right_of", "move.right_of_all"),
+            Side::Up => ("move.above", "move.above_all"),
+            Side::Down => ("move.below", "move.below_all"),
+        };
+        match of {
+            Panes::One(pane) => tf(cx, one, &[("name", &self.pane_name(pane, cx))]),
+            Panes::Tab(_) => t(cx, all),
+        }
     }
 
     /// Where a tab comes to that is moved one place; `None` at the end.

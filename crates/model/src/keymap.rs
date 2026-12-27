@@ -48,7 +48,7 @@ pub enum Command {
     EndProgram,
     RenameTab,
     CloseTab,
-    /// Brings back what was closed a moment ago.
+    /// Brings back what was closed a moment ago, or puts back what was moved last.
     TakeBack,
     CloseEndedTabs,
     ContinueAll,
@@ -57,6 +57,10 @@ pub enum Command {
     GoToTab(u8),
     /// The tab in front, to the left or to the right.
     MoveTab(Side),
+    /// A pane out of its tab, into one of its own.
+    OwnTab,
+    /// A pane beside the next one at that side, or beside all where there is none.
+    MovePane(Side),
     /// The open project, up or down.
     MoveProject(Side),
     Focus(Side),
@@ -111,6 +115,12 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Describe, &[], "cmd.describe", Needs::Terminal),
     entry(Command::Share, &["Ctrl+Shift+S"], "cmd.share", Needs::Terminal),
     entry(Command::Pin, &[], "cmd.pin", Needs::Terminal),
+    // Also one without a terminal.
+    entry(Command::OwnTab, &[], "cmd.own_tab", Needs::Project),
+    entry(Command::MovePane(Side::Left), &[], "cmd.move_pane_left", Needs::Project),
+    entry(Command::MovePane(Side::Right), &[], "cmd.move_pane_right", Needs::Project),
+    entry(Command::MovePane(Side::Up), &[], "cmd.move_pane_up", Needs::Project),
+    entry(Command::MovePane(Side::Down), &[], "cmd.move_pane_down", Needs::Project),
     entry(Command::ToBackground, &[], "cmd.background", Needs::Terminal),
     entry(Command::ClosePane, &["Ctrl+Shift+W"], "cmd.close_pane", Needs::Project),
     entry(Command::EndProgram, &["Ctrl+Shift+X"], "cmd.end_program", Needs::Terminal),
@@ -219,6 +229,8 @@ impl Command {
                 | RenameTerminal
                 | Describe
                 | Share
+                | OwnTab
+                | MovePane(_)
                 | ToBackground
                 | ClosePane
                 | EndProgram
@@ -266,7 +278,7 @@ impl Command {
             Paste => "words.paste",
             LargerText | SmallerText => "words.font",
             Grow(_) => "words.grow",
-            MoveTab(_) | MoveProject(_) => "words.move",
+            MoveTab(_) | OwnTab | MovePane(_) | MoveProject(_) => "words.move",
             Commands | NextTab | PreviousTab | GoToTab(_) | Focus(_) => return None,
         })
     }
@@ -283,6 +295,11 @@ impl Command {
         Command::Describe,
         Command::Share,
         Command::Pin,
+        Command::OwnTab,
+        Command::MovePane(Side::Left),
+        Command::MovePane(Side::Right),
+        Command::MovePane(Side::Up),
+        Command::MovePane(Side::Down),
         Command::ToBackground,
         Command::ClosePane,
         Command::EndProgram,

@@ -71,13 +71,14 @@ impl MenuItem {
             MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) | MenuItem::Prompt(..) => return 0,
             MenuItem::Prompts(..) => return 1,
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
-            MenuItem::MoveProject(..) => return 3,
-            MenuItem::ForgetProject(_) => return 4,
+            MenuItem::MoveProject(..) => return 4,
+            MenuItem::ForgetProject(_) => return 5,
         };
         match command {
             Command::Paste | Command::Find => 1,
-            Command::SplitRight | Command::SplitBelow | Command::Alone | Command::MoveTab(_) => 3,
-            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 4,
+            Command::SplitRight | Command::SplitBelow | Command::Alone => 3,
+            Command::OwnTab | Command::MovePane(_) | Command::MoveTab(_) => 4,
+            Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 5,
             _ => 2,
         }
     }
@@ -320,6 +321,7 @@ impl Shell {
             commands.extend([Command::Pin, Command::ClosePane]);
             commands.extend(Some(Command::CloseEndedTabs).filter(|c| self.possible(*c)));
         }
+        commands.extend(self.pane_moves(id));
         let links = self.views.get(id).map(|(view, _)| view.read(cx).links_for(at)).unwrap_or_default();
         let ways = self.ways_on(id).into_iter().filter(|_| has_pane);
         let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));

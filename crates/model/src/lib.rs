@@ -14,6 +14,7 @@ pub mod live_code;
 pub mod mac;
 pub mod marks;
 pub mod mods;
+pub mod moved;
 pub mod names;
 pub mod panes;
 pub mod parts;
