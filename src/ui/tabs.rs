@@ -383,7 +383,10 @@ impl Shell {
         let pin = spot.pane().and_then(|pane| self.turns_pin(Panes::Tab(pane))).map(|_| Command::PinTab);
         let commands = [Command::RenameTab].into_iter().chain(carry).chain(moves.map(Command::MoveTab)).chain(pin);
         let commands = commands.chain([Command::ToBackground, Command::CloseTab]);
-        commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect()
+        let mut items: Vec<_> = commands.map(|command| MenuItem::ForTab(command, spot.clone())).collect();
+        let terminals = self.open.as_ref().and_then(|open| open.layout.tabs.get(index)).map(panes::terminals_in);
+        items.splice(1..1, self.sharing_rows(&terminals.unwrap_or_default()));
+        items
     }
 }
 

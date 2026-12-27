@@ -33,10 +33,14 @@ impl Shell {
 
     /// At a side, as their owner left them. Without an account there is no such part (WR-PRD-01).
     pub fn talk_part(&self) -> Option<Part> {
+        let side = self.settings.talk_side.filter(|_| self.logged_in() && !self.settings.talk_hidden)?;
+        Some(self.talk_part_at(side))
+    }
+
+    pub fn talk_part_at(&self, side: Side) -> Part {
         let s = &self.settings;
-        let side = s.talk_side.filter(|_| self.logged_in() && !s.talk_hidden)?;
         let size = f32::from(s.talk_width.map_or(USUAL as u16, |width| Self::talk_within(f32::from(width))));
-        Some(Part { what: What::Other, side, small: s.talk_small, size, least: LEAST })
+        Part { what: What::Other, side, small: s.talk_small, size, least: LEAST }
     }
 
     pub fn talk_within(size: f32) -> u16 {
@@ -288,7 +292,9 @@ impl Shell {
             .hover(|d| d.bg(c(t_.select)))
             .child(icon("people", 15., c(if new > 0 { t_.accent } else { t_.muted })))
             .children(count)
+            .children(self.faded(&Peeked::Messages, cx))
             .map(|d| self.opens_part_menu(d, &Peeked::Messages, cx))
+            .map(|d| self.takes_part(d, &Peeked::Messages, cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 // What the number stands for, unless somebody writes in them or makes a command.
                 let busy = this.in_messages(window, cx) || this.talks.panel.commands.is_some();
@@ -321,6 +327,8 @@ impl Shell {
         let hide = tool("hide messages", "close", t(cx, "column.hide"))
             .on_click(cx.listener(|this, _, window, cx| this.do_with_part(&Peeked::Messages, Deed::Hide, window, cx)));
         let title = cut(name.clone()).flex_1().pl(u(12. + from)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
+        let title = div().flex_1().min_w_0().h(u(HEADER)).flex().items_center().child(title);
+        let title = self.takes_part(title, &part, cx).debug_selector(|| "hold of the messages".into()).cursor_grab();
         let tools = div().flex_none().pr(u(6.)).flex().items_center().gap(u(4.));
         let tools = tools.child(self.part_menu_button(&part, cx)).child(shrink).child(hide);
         let header = div().h(u(HEADER)).flex_none().flex().items_center().border_b_1().border_color(c(t_.line));
@@ -335,5 +343,6 @@ impl Shell {
             .track_focus(&self.talks.place)
             .child(self.opens_part_menu(header, &part, cx).child(title).child(tools))
             .child(div().flex_1().min_h_0().child(self.draw_team_panel(window, cx)))
+            .children(self.faded(&part, cx))
     }
 }

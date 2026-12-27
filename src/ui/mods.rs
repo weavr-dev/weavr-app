@@ -223,11 +223,26 @@ impl Mods {
 
     /// Where its panel stands: as the person or the design put it, else as it says itself.
     pub fn panel(&self, id: &str) -> Option<Panel> {
-        let own = self.get(id)?.manifest()?.panel?;
         let kept = self.kept(id);
-        let side = kept.side.unwrap_or(own.side);
-        let size = kept.size.map_or(if side == own.side { own.size } else { side.usual() }, |size| side.within(size.into()));
+        self.panel_with(id, kept.side, kept.size)
+    }
+
+    fn panel_with(&self, id: &str, side: Option<Side>, size: Option<u16>) -> Option<Panel> {
+        let own = self.get(id)?.manifest()?.panel?;
+        let side = side.unwrap_or(own.side);
+        let size = size.map_or(if side == own.side { own.size } else { side.usual() }, |size| side.within(size.into()));
         Some(Panel { side, size })
+    }
+
+    /// What is kept of its size when it is put there: it stays as wide as it is, but a width is none
+    /// for a height.
+    pub fn size_there(&self, id: &str, side: Side) -> Option<u16> {
+        self.panel(id).filter(|now| now.side.is_beside() && side.is_beside()).map(|now| now.size)
+    }
+
+    /// As it would be there.
+    pub fn panel_there(&self, id: &str, side: Side) -> Option<Panel> {
+        self.panel_with(id, Some(side), self.size_there(id, side))
     }
 
     /// Those that are on and have a panel, whether it is shown or not.

@@ -63,6 +63,13 @@ pub enum MenuItem {
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
     Continue(String),
+    /// The shares of this very terminal, as they stood when the menu was opened. `named`: the menu is
+    /// about more than this terminal.
+    EndSharing {
+        terminal: String,
+        grants: Vec<String>,
+        named: bool,
+    },
     /// What is done with the list or the panel of a mod as a whole.
     OfPart(Peeked, Deed),
 }
@@ -75,7 +82,7 @@ impl MenuItem {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
             MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) | MenuItem::Prompt(..) => return 0,
             MenuItem::Prompts(..) => return 1,
-            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
+            MenuItem::RenameProject(_) | MenuItem::ShareProject(_) | MenuItem::EndSharing { .. } => return 2,
             MenuItem::MoveProject(..) => return 4,
             MenuItem::ForgetProject(_) => return 5,
             MenuItem::OfPart(_, Deed::Put(_) | Deed::PutOver) => return 0,
@@ -345,6 +352,9 @@ impl Shell {
         let ways = ways.map(|(_, how)| MenuItem::StartOver(id.to_owned(), how));
         let about = commands.into_iter().map(|command| MenuItem::For(command, id.to_owned()));
         let mut items: Vec<_> = ways.chain(links.into_iter().map(MenuItem::Open)).chain(about).collect();
+        if let Some(share) = items.iter().position(|item| matches!(item, MenuItem::For(Command::Share, _))) {
+            items.splice(share + 1..share + 1, self.sharing_rows(&[id.to_owned()]));
+        }
         let sent = in_pane && self.views.get(id).is_some_and(|(view, _)| !view.read(cx).prompts().is_empty());
         items.extend(sent.then(|| MenuItem::Prompts(id.to_owned(), at)));
         // Alone in its tab it is the tab.
@@ -872,7 +882,11 @@ impl Shell {
         if self.is_off(&item) {
             return;
         }
-        self.close_overlay(window, cx);
+        // What is carried from over the terminals stays there meanwhile, as if its menu was left.
+        match item {
+            MenuItem::OfPart(Peeked::Messages, Deed::Carry) => self.leave_overlay(window, cx),
+            _ => self.close_overlay(window, cx),
+        }
         match item {
             MenuItem::Run(command) => self.run(command, window, cx),
             MenuItem::For(command, id) => self.run_for(command, &id, window, cx),
@@ -886,6 +900,7 @@ impl Shell {
                     view.update(cx, |view, cx| view.go_to_prompt(row, cx));
                 }
             }
+            MenuItem::EndSharing { grants, .. } => self.end_shares(&grants, window, cx),
             MenuItem::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
             MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),

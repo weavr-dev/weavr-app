@@ -235,7 +235,7 @@ impl Shell {
         let mut rows = div().id("menu-rows").min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
             let MenuWords { label, hint, keys, is_so, is_off } = self.menu_words(item, cx);
-            let ends = matches!(item, MenuItem::For(Command::EndProgram, _));
+            let ends = matches!(item, MenuItem::For(Command::EndProgram, _) | MenuItem::EndSharing { .. });
             let first = i > 0 && items[i - 1].group() != item.group();
             let item = item.clone();
             let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
@@ -287,6 +287,10 @@ impl Shell {
                 let ways = self.ways_on(id);
                 let key = ways.iter().find(|(_, how)| how == going_on).map_or("pane.start_again", |(key, _)| key);
                 return t(cx, key).into();
+            }
+            MenuItem::EndSharing { terminal, named, .. } => {
+                let (label, hint) = self.sharing_words(terminal, *named, cx);
+                return MenuWords { hint, ..label.into() };
             }
             MenuItem::OfPart(part, deed) => {
                 let (label, is_so) = self.deed_words(part, *deed, cx);

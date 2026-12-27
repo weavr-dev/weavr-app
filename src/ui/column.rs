@@ -145,18 +145,20 @@ impl Shell {
                     .items_center()
                     .gap(u(9.))
                     .child(
-                        div()
-                            .flex_1()
+                        // The sign and the name take the list, what is beside them the window.
+                        self.takes_part(mac::keeps_press(div()), &list, cx)
+                            .debug_selector(|| "hold of the list".into())
                             .min_w_0()
                             .overflow_hidden()
                             .h_full()
                             .flex()
                             .items_center()
                             .gap(u(9.))
-                            .window_control_area(WindowControlArea::Drag)
+                            .cursor_grab()
                             .child(logo(26., cx))
                             .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
                     )
+                    .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
                     .child(mac::keeps_press(self.part_menu_button(&list, cx)))
                     .child(
                         mac::keeps_press(icon_button(id, picture, t(cx, label), cx))
@@ -177,6 +179,7 @@ impl Shell {
             .children(self.draw_mods_part(None, window, cx))
             .child(line(cx))
             .child(self.draw_foot(None, cx))
+            .children(self.faded(&list, cx))
             .child(self.draw_edge(self.column_beside(window), cx))
     }
 
