@@ -8,7 +8,7 @@ use weavr_app_model::panes;
 use weavr_app_model::questions::State;
 use weavr_types::Tab;
 
-use super::parts::{icon, small, tip, wrap};
+use super::parts::{cut, icon, small, tip};
 use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
 
@@ -85,11 +85,12 @@ impl Shell {
         }
     }
 
-    /// The same with words, for the head of a pane.
+    /// The same with words, for the head of a pane. Where they have no room the eye is still whole.
     pub fn draw_eye_with_words(&self, id: &str, eye: &Eye, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (colour, word) = (c(theme(cx).text), wrap(self.eye_word(eye, cx)));
+        let (colour, word) = (c(theme(cx).text), cut(self.eye_word(eye, cx)));
         let button = small(cx).flex().items_center().gap(u(5.)).px(u(6.)).text_color(colour);
-        self.eye_button(button.id("shared"), "head eye", id, eye, cx).child(drawn(eye, 14., cx)).child(word)
+        let button = self.eye_button(button.id("shared"), "head eye", id, eye, cx).child(drawn(eye, 14., cx)).child(word);
+        button.flex_shrink(1.).min_w(u(26.))
     }
 
     /// The eye of a terminal as a button; a click leads to the question, or to the share.

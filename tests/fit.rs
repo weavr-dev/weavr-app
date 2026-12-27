@@ -1010,6 +1010,86 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     room.look("message", cx);
 }
 
+/// Over a shared terminal its name and what it does give way, never the eye (WR-UI-10): in a small
+/// window, with a long name, in half of it, and whatever stands beside it.
+#[test]
+fn what_is_shared_is_seen_over_every_terminal() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    for (lang, scale, width) in [Lang::En, Lang::Tr]
+        .into_iter()
+        .flat_map(|lang| [(1., 640.), (1.5, 640.), (1.5, 1000.), (2.25, 1000.)].map(|(scale, width)| (lang, scale, width)))
+    {
+        for (halves, focus) in [(false, 1), (true, 1), (true, 2)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            look_over_a_shared_one(&mut room, width, halves, focus, &mut cx);
+            problems.extend(room.problems.into_iter().map(|p| format!("{width}, halves {halves}, focus {focus}, {p}")));
+            cx.quit();
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn look_over_a_shared_one(room: &mut Room, width: f32, halves: bool, focus: u8, cx: &mut TestAppContext) {
+    let scale = room.scale;
+    let long = "refunds-of-last-year-and-the-years-before";
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+        fake.look.sessions.iter_mut().for_each(|s| s.alias = long.into());
+        if !halves {
+            fake.layouts[0].1 = tab_with(1);
+        }
+    });
+    fake.log_in();
+    fake.look.shares = vec![shared_out(1, long)];
+    cx.simulate_resize(size(px(width), px(600.)));
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.go_to(&id(focus), window, cx);
+    });
+    let texts = Texts::new(room.lang);
+    let words = ["share.mark", "eye.reads", "eye.asks_short"].map(|key| texts.with(key, &[("who", "elif")]));
+    for stage in ["working", "waiting"] {
+        fake.stage(&[(1, stage)]);
+        for (eye, words) in ["open", "reads", "asks"].iter().zip(&words) {
+            match *eye {
+                "open" => fake.look.questions = None,
+                "reads" => fake.question(|q| q["status"] = json!("running")),
+                _ => fake.question(|_| {}),
+            }
+            fake.show(cx);
+            let place = format!("{stage}, {eye}");
+            let header = cx.debug_bounds(format!("header {}", id(1)).leak()).unwrap();
+            let Some(sign) = cx.debug_bounds(format!("head eye {} {eye}", id(1)).leak()) else {
+                room.tell(&place, "no eye");
+                continue;
+            };
+            // Behind it are three buttons, where the keyboard is.
+            let behind = if focus == 1 { 3. * (26. + 8.) + 6. } else { 6. };
+            if sign.left() < header.left() || sign.right() + px(behind * scale) > header.right() + px(1.) {
+                room.tell(&place, &format!("the eye {sign:?} in {header:?}"));
+            }
+            // It is 14 wide, with 6 at each side.
+            if sign.size.width < px(26. * scale) {
+                room.tell(&place, &format!("the eye is cut: {sign:?}"));
+            }
+            if halves {
+                continue;
+            }
+            let needs = room.width(words, cx) * SMALL;
+            match cx.debug_bounds(format!("cut {words}").leak()) {
+                Some(b) if b.size.width + px(1.) >= needs => {}
+                found => room.tell(&place, &format!("`{words}` needs {needs:?}, has {found:?}")),
+            }
+            // Of its name there is still enough to know it by.
+            match cx.debug_bounds(format!("cut {long}").leak()) {
+                Some(b) if b.size.width >= px(48. * scale) && b.right() <= sign.left() => {}
+                found => room.tell(&place, &format!("its name has {found:?}")),
+            }
+        }
+    }
+}
+
 /// With large text the buttons are below what is seen. Nobody shares without seeing the button.
 #[gpui::test]
 fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
