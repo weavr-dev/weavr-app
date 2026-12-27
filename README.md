@@ -4,7 +4,7 @@
 
 The desktop app of [Weavr](https://weavr.dev), for Windows 10 and 11, with a preview for macOS. It shows the terminals and coding agents of all your workspaces in one window: who works, who waits for you, who is done. Close the window and everything keeps running.
 
-![The app in dark colours: workspaces and terminals on the left, one of them waiting for you, what the team shares below, tabs above, and two terminals side by side](docs/pictures/agents.png)
+![The app in dark colours: the agents of three workspaces on the left, one waiting for you, two working and one finished, what the team shares below, tabs above, one of them a shell, and two terminals side by side](docs/pictures/agents.png)
 
 **Status: an early version,** for Windows on x86-64. It works, and things still change. It is not signed yet, so Windows may ask before it opens the app for the first time. On a Mac it is a **preview** for macOS 11 and later, Apple silicon and Intel: every build is started and looked at on a Mac at GitHub, but few people have worked with it yet. [Tell us how it goes](https://github.com/weavr-dev/weavr-app/issues).
 
