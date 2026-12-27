@@ -82,11 +82,33 @@ pub fn name_in_tab(tab: &Tab, alias: impl Fn(&str) -> Option<String>) -> Option<
     Some(name.free(|n| there.iter().any(|t| t == n)).to_string())
 }
 
-/// The split whose border is within `reach` pixels of the point.
-pub fn border_near(tab: &Tab, area: Rect, x: u16, y: u16, reach: u16) -> Option<SplitHandle> {
-    (0..=reach).find_map(|d| {
-        let points = [(x.saturating_sub(d), y), (x + d, y), (x, y.saturating_sub(d)), (x, y + d)];
-        points.into_iter().find_map(|(x, y)| split_border_at(tab, area, x, y))
+/// How a tab is divided, whatever runs in it.
+pub fn divided(tab: &Tab) -> PaneNode {
+    fn walk(node: &PaneNode) -> PaneNode {
+        match node {
+            PaneNode::Leaf { pane, .. } => PaneNode::Leaf { pane: *pane, session: None },
+            PaneNode::Split { dir, ratio_permille, first, second } => PaneNode::Split {
+                dir: *dir,
+                ratio_permille: *ratio_permille,
+                first: Box::new(walk(first)),
+                second: Box::new(walk(second)),
+            },
+        }
+    }
+    walk(&tab.root)
+}
+
+/// The split of the line at this place in `borders`. Where another line meets it, the layout names
+/// the split of that one: so the first point is taken at which it names this.
+pub fn split_of(tab: &Tab, area: Rect, place: usize) -> Option<SplitHandle> {
+    let (dir, line) = *borders(tab, area).get(place)?;
+    let (points, end) = match dir {
+        SplitDir::SideBySide => (line.height, line.x),
+        SplitDir::Stacked => (line.width, line.y),
+    };
+    (0..points).find_map(|along| {
+        let (x, y) = if dir == SplitDir::SideBySide { (line.x, line.y + along) } else { (line.x + along, line.y) };
+        split_border_at(tab, area, x, y).filter(|split| split.dir() == dir && split.first_end() == end)
     })
 }
 

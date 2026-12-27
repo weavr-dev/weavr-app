@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, ScrollDelta,
-    ScrollEvent, SharedString, Size, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role,
+    ScrollDelta, ScrollEvent, SharedString, Size, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use vt100::MouseProtocolMode;
@@ -60,6 +60,8 @@ pub struct TerminalView {
     send: UnboundedSender<Send>,
     /// Columns and rows that fit.
     pub grid: (u16, u16),
+    /// Something is held (`Shell::holds_sizes`): the program keeps the size it has.
+    pub sizes_held: bool,
     pub bounds: Bounds<Pixels>,
     cell: Size<Pixels>,
     selection: Option<(Cell, Cell)>,
@@ -177,6 +179,7 @@ impl TerminalView {
             send,
             // Not known before the first layout; `fit` then tells it.
             grid: (0, 0),
+            sizes_held: false,
             bounds: Bounds::default(),
             cell: size(px(8.), px(19.)),
             selection: None,
@@ -599,7 +602,8 @@ impl TerminalView {
         self.scroll_from(|now| (now as f32 + lines).max(0.) as usize, cx);
     }
 
-    /// Tells the terminal its new size when what fits has changed.
+    /// Tells the terminal its new size when what fits has changed. While something is held it keeps
+    /// the one it has: the first drawing afterwards tells it.
     fn fit(&mut self, bounds: Bounds<Pixels>, cell: Size<Pixels>, cx: &mut Context<Self>) {
         if self.bounds.size != bounds.size {
             self.place_marks_again(cx);
@@ -608,7 +612,7 @@ impl TerminalView {
         self.cell = cell;
         let cols = (bounds.size.width / cell.width).floor().clamp(2., 1000.) as u16;
         let rows = (bounds.size.height / cell.height).floor().clamp(1., 1000.) as u16;
-        if self.grid != (cols, rows) {
+        if self.grid != (cols, rows) && !self.holds_size() {
             self.grid = (cols, rows);
             self.selection = None;
             self.marks.laid_out_anew();
@@ -628,6 +632,11 @@ impl TerminalView {
         if let Some(find) = self.find.as_mut().filter(|find| find.is_another(parser.screen())) {
             find.read_again(parser.screen_mut(), self.screen.gone(), Instant::now());
         }
+    }
+
+    /// A program that ended gets no size. Its last lines are laid out above what is said below them.
+    fn holds_size(&self) -> bool {
+        self.sizes_held && self.end().is_none()
     }
 
     fn pieces(&self, t: &Theme) -> (Vec<Piece>, Option<Cell>) {
@@ -821,7 +830,9 @@ impl Render for TerminalView {
                     move |bounds, (), window, cx| {
                         let focus = during.read(cx).focus.clone();
                         window.handle_input(&focus, ElementInputHandler::new(bounds, during.clone()), cx);
-                        during.update(cx, |t, cx| t.paint(bounds, window, cx));
+                        // One that keeps its size can be larger than its place is by now.
+                        let mask = during.read(cx).holds_size().then_some(ContentMask { bounds });
+                        window.with_content_mask(mask, |window| during.update(cx, |t, cx| t.paint(bounds, window, cx)));
                     },
                 )
                 .size_full(),
