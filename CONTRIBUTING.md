@@ -26,10 +26,11 @@ If you are new here, a maintainer looks at the change first and then starts the 
 | The program starts and names its build | Windows, macOS, Linux | `cargo run -- --version` |
 | Licences, known vulnerabilities, where packages come from ([`deny.toml`](deny.toml)) | | `cargo deny check` |
 | Installer and uninstaller | Windows | `powershell -File packaging\windows\test-app.ps1` |
+| Installer and uninstaller, with small stand-ins | macOS | `sh packaging/macos/test-app.sh <install.sh of weavr>` |
 | The release zip, with the licences of its parts | Windows | `cargo build --release` |
 
-The summary of a run says how many tests ran on each system and names those that were skipped. A few are compiled on Windows only, such as `tests/fit.rs`, which measures with its fonts. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried. The Mac of the checks has an Intel processor; those with Apple silicon are too scarce at GitHub to wait for.
+The summary of a run says how many tests ran on each system and names those that were skipped. A few are compiled on Windows only, such as `tests/fit.rs`, which measures with its fonts. The run also keeps the Windows program that was built from the change (`weavr-app-windows`), so that it can be tried. The Mac of the checks has an Intel processor; those with Apple silicon are too scarce at GitHub to wait for. After a release `mac.yml` builds it for both, opens it there and reads its window; it can also be started for a branch by hand, and then publishes nothing. New work is for Windows and macOS: a text that names Windows or `Ctrl` gets another one with `_mac`.
 
-`rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. On macOS and Linux run `cargo fetch --locked` once before the tests: `tests/standards.rs` looks at the packages of the Windows program, without the network. On Linux the app compiles and its tests run, but it has no window there yet.
+`rust-toolchain.toml` names the version of Rust; `rustup` takes it by itself. Run `cargo fetch --locked` once before the tests: `tests/standards.rs` looks at the packages of the other systems, without the network. On Linux the app compiles and its tests run, but it has no window there yet.
 
 One test runs against a real core. It says that it was skipped unless `WEAVR_CORE` names a `weavr-core.exe`; it uses a folder of its own and never the Weavr you work with.
