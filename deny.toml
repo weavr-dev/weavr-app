@@ -24,6 +24,10 @@ exceptions = [
     # only runs while GPUI is built on a Mac.
     { crate = "option-ext", allow = ["MPL-2.0"] },
     { crate = "cbindgen", allow = ["MPL-2.0"] },
+    # In no program: the fonts of a Mac come with a crate that names what it would need on Windows
+    # and Linux, and it is built for a Mac only. `cargo tree --target <system>` shows neither.
+    { crate = "dwrote", allow = ["MPL-2.0"] },
+    { crate = "libloading", allow = ["ISC"] },
 ]
 
 [advisories]
