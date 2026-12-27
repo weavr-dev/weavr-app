@@ -955,3 +955,38 @@ fn ac_3_they_are_moved_with_the_arrows(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(fake.typed(1), "l", "the keyboard is where it was");
 }
+
+/// AC-4: whoever works in a terminal or in the list goes on there, though the messages were taken by
+/// their header.
+#[gpui::test]
+fn ac_4_carrying_them_takes_no_keyboard(cx: &mut TestAppContext) {
+    for list in [false, true] {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(at(Side::Left, false), &mut cx);
+        if list {
+            run(&shell, Command::FocusTree, cx);
+        }
+        let had = cx.update(|window, cx| window.focused(cx)).unwrap();
+        let goes_on = |what: &str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            assert!(cx.update(|window, _| had.is_focused(window)), "{what}, in the list {list}");
+        };
+        let from = place(cx, "hold of the messages").unwrap().center();
+        take_at(from, cx);
+        goes_on("taken", cx);
+        pull_to(edge(Side::Right), cx);
+        press(cx, "escape");
+        let_go(edge(Side::Right), &mut fake, cx);
+        goes_on("left", cx);
+        take_at(from, cx);
+        pull_to(edge(Side::Right), cx);
+        let_go(edge(Side::Right), &mut fake, cx);
+        assert_eq!(settings(&shell, cx).talk_side, Some(Side::Right));
+        goes_on("put", cx);
+        if !list {
+            cx.simulate_input("ls");
+            fake.run(cx);
+            assert_eq!(fake.typed(1), "ls");
+        }
+    }
+}

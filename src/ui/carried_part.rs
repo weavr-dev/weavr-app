@@ -74,10 +74,8 @@ impl Shell {
         on.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                // Whoever writes in the messages goes on in their field.
-                if of == Peeked::Messages && this.in_messages(window, cx) {
-                    window.prevent_default();
-                }
+                // Whoever has the keyboard goes on with it: taking hold of a part is not going there.
+                window.prevent_default();
                 if ev.click_count == 1 {
                     let name = this.part_name(&of, cx);
                     this.put_back = SharedString::default();
