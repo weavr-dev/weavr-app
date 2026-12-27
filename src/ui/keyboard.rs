@@ -58,6 +58,8 @@ pub enum Offer {
     Close(Spot, Part),
     /// Closed a moment ago, by its number.
     TakeBack(u64),
+    /// The pin of a tab that was not closed.
+    Unpin(Spot),
     /// More than there is room for: a title and its lines.
     Read(SharedString, Vec<SharedString>),
 }
@@ -229,6 +231,7 @@ impl Shell {
             Offer::Close(spot, Part::Tab) => self.close_tab_of(spot, window, cx),
             Offer::Close(spot, Part::Pane) => self.close_pane_at(spot, window, cx),
             Offer::TakeBack(number) => self.take_back(Some(number), window, cx),
+            Offer::Unpin(spot) => self.pin_tab(&spot, false, window, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
         }
     }

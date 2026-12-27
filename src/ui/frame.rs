@@ -11,7 +11,8 @@ use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
-use weavr_app_model::places::{LEAST_TAB, TAB};
+use weavr_app_model::pinned;
+use weavr_app_model::places::tabs_need;
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
 use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
@@ -304,13 +305,9 @@ impl Shell {
         }
     }
 
-    /// Several tabs are several on the screen too.
     fn room_for_tabs(&self) -> f32 {
-        match self.open.as_ref().map_or(0, |open| open.layout.tabs.len()) {
-            0 | 1 => TAB,
-            2 => 2. * LEAST_TAB,
-            _ => 2.5 * LEAST_TAB,
-        }
+        let (pinned, count) = self.open.as_ref().map_or((0, 0), |o| (pinned::count(&o.layout), o.layout.tabs.len()));
+        tabs_need(pinned, count)
     }
 
     /// The window's own buttons, at its right end.
@@ -910,8 +907,9 @@ impl Shell {
             },
         ));
         // Said for itself: a click beside it takes nothing back.
-        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_))).map(|offer| {
-            button(("undo", id as usize), t(cx, "button.undo"), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
+        let undo = offer.take_if(|offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_))).map(|offer| {
+            let words = if matches!(offer, Offer::Unpin(_)) { "button.unpin" } else { "button.undo" };
+            button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.dismiss(id, cx);
                     this.take_offer(offer.clone(), window, cx);
