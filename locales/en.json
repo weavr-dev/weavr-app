@@ -553,6 +553,8 @@
   "share.done": "Now shared: {name} ({who}).",
   "share.end": "End it",
   "share.ended": "That share has ended. Answers already sent cannot be taken back.",
+  "share.other_ended": "The other share has ended. Answers already sent cannot be taken back.",
+  "share.others_ended": "The other {n} shares have ended. Answers already sent cannot be taken back.",
   "share.ends": "ends {when}",
   "share.everyone": "Everyone in {team}",
   "share.gone": "The team has changed, and the one you chose is no longer there. Choose who to share with.",
