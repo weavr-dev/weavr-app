@@ -628,7 +628,7 @@ impl Shell {
 
     /// The line in the row of tabs at that gap.
     fn draw_gap(&self, gap: usize, window: &Window, cx: &gpui::App) -> Option<Div> {
-        let slots = self.slots_of_tabs();
+        let slots = self.slots(&self.spot_of_focus().map(Thing::Tab)?);
         let along = slots.get(gap).map(|slot| slot.from).or(slots.last().map(|slot| slot.to))?;
         let left = (along - 2.5 * Self::scale(window)).max(f32::from(self.tabs.bounds().left()));
         Some(drop_mark(cx).left(px(left)).top(u(5.)).w(u(3.)).h(u(TITLE_HEIGHT - 6.)))
