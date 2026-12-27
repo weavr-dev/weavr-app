@@ -1041,19 +1041,12 @@ fn a_program_that_uses_the_mouse_does_not_notice(cx: &mut TestAppContext) {
     assert!(fake.typed(1).starts_with("\x1b[<0;"));
 }
 
-fn share(n: u8, name: &str) -> weavr_client::Held {
-    let ends = weavr_types::iso8601_utc(weavr_app::ui::shell::now_ms() + 600_000);
-    let share = serde_json::json!({"id": "grt_1", "session_id": id(n), "session_alias": name, "grantee": "elif", "team": "Shop",
-        "capabilities": ["discover", "status", "ask"], "mode": "manual", "unlimited": false, "expires_at": ends});
-    serde_json::from_value(share).unwrap()
-}
-
 /// Counted: a move sends nothing about a share.
 #[gpui::test]
 fn ac_10_the_sign_of_a_share_goes_along(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = wide(cx);
     fake.log_in();
-    fake.look.shares = vec![share(4, "logs")];
+    fake.look.shares = vec![shared_out(4, "logs")];
     fake.show(cx);
     for (from, to, has) in [
         (At::Header(1), At::Pane(2, 0.9, 0.5), false),
@@ -1071,18 +1064,245 @@ fn ac_10_the_sign_of_a_share_goes_along(cx: &mut TestAppContext) {
     }
 }
 
+/// The pointer stays where it is.
+fn rest(ms: u64, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+    fake.run(cx);
+}
+
+/// The tab that a screen reader calls the chosen one.
+fn chosen_tab(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    let tree = spoken(shell, cx);
+    let nodes = tree["nodes"].as_object().unwrap().values().map(|node| &node["aria"]);
+    let mut chosen = nodes.filter(|aria| aria["role"] == "Tab" && aria["selected"] == true);
+    chosen.next().unwrap_or_else(|| panic!("no tab is chosen: {tree}"))["label"].as_str().unwrap().to_owned()
+}
+
+/// What a screen reader finds in the window.
+fn spoken(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.simulate_accessibility_activation();
+    for _ in 0..2 {
+        shell.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
+    serde_json::from_str(&tree).unwrap()
+}
+
+fn header(n: u8, cx: &mut VisualTestContext) -> bool {
+    seen(cx, &format!("header {}", id(n))).is_some()
+}
+
+/// The tab is only looked at: nothing is sent, and what is typed goes where it went.
+#[gpui::test]
+fn ac_6_a_tab_comes_to_the_front_after_550_ms(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let (before, layout) = (sent(&fake), shown(&shell, cx));
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(549, &mut fake, cx);
+    assert!(!header(5, cx));
+    rest(1, &mut fake, cx);
+    assert!(header(5, cx));
+    assert_eq!(chosen_tab(&shell, cx), "notes");
+    cx.simulate_input("ls");
+    assert_eq!((fake.typed(1).as_str(), fake.typed(5).as_str()), ("ls", ""), "`AC-2`");
+    // Not even the one that nobody has seen yet is attached (`D-6`).
+    assert_eq!((sent(&fake), &shown(&shell, cx)), (before, &layout));
+    let area = shell.update_in(cx, |s, window, _| s.panes_area(window));
+    let right = in_window(area, &shell, cx);
+    let at = point(right.left() + right.size.width * 0.8, right.center().y);
+    pull(at, &mut fake, cx);
+    assert!(says(cx, "Right of the pane “notes”"));
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(5), id(1)]]);
+    assert_eq!((fake.layout(API).active_tab, saves(&fake), fake.attached.len()), (1, before.0 + 1, before.1 + 1));
+    let now = room(1, &shell, cx);
+    assert_eq!((in_window(now, &shell, cx), fake.sizes_of(5).len()), (painted, 1));
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(1), "x");
+}
+
+/// However it ends without a landing, the tab that was in front is there again.
+#[gpui::test]
+fn ac_4_a_tab_that_was_only_looked_at_goes_back(cx: &mut TestAppContext) {
+    for way in ["escape", "focus", "row"] {
+        let (mut fake, shell, cx) = wide(cx);
+        press_on(At::Tab(0, 0.), &shell, &mut fake, cx);
+        let before = sent(&fake);
+        let at = pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+        rest(550, &mut fake, cx);
+        assert!(header(5, cx));
+        match way {
+            "escape" => press(cx, "escape"),
+            "focus" => cx.deactivate_window(),
+            // Only its place in the row is another one then.
+            _ => {
+                let at = pull_to(At::Tab(1, 20.), &shell, &mut fake, cx);
+                let_go(at, &mut fake, cx);
+                assert_eq!(tabs(fake.layout(API)), [vec![id(5)], vec![id(1), id(2), id(4)]]);
+            }
+        }
+        fake.run(cx);
+        let_go(at, &mut fake, cx);
+        assert!(!header(5, cx) && header(1, cx), "{way}");
+        let (saved, attached, sizes) = sent(&fake);
+        assert_eq!((saved, attached, sizes), (before.0 + usize::from(way == "row"), before.1, before.2));
+        assert_eq!(panes::tab_of(&shown(&shell, cx), &id(1)).unwrap().0, shown(&shell, cx).active_tab);
+        cx.simulate_input("x");
+        assert_eq!(fake.typed(1), "x");
+    }
+}
+
+/// The time begins anew over another tab. A tab that is carried does not come to the front: it
+/// cannot go into its own panes. One can go back to the tab that was there first.
+#[gpui::test]
+fn ac_6_only_a_rest_over_one_tab_counts(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    press_on(At::Tab(1, 0.), &shell, &mut fake, cx);
+    pull_to(At::Tab(1, 10.), &shell, &mut fake, cx);
+    rest(2000, &mut fake, cx);
+    assert!(seen(cx, "carried").is_some() && !header(5, cx));
+    press(cx, "escape");
+    let_go(point(px(5.), px(700.)), &mut fake, cx);
+
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(400, &mut fake, cx);
+    pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    rest(400, &mut fake, cx);
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(400, &mut fake, cx);
+    assert!(!header(5, cx));
+    // To move over the same tab is still a rest.
+    pull_to(At::Tab(1, 9.), &shell, &mut fake, cx);
+    rest(150, &mut fake, cx);
+    assert!(header(5, cx));
+    pull_to(At::Tab(0, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(!header(5, cx));
+    let at = pull_to(At::Pane(2, 0.9, 0.5), &shell, &mut fake, cx);
+    assert!(says(cx, "Right of the pane “tests”"));
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(1), id(4)], vec![id(5)]]);
+}
+
+/// Keys do what they always do: the tab somebody goes to is the one to be seen.
+#[gpui::test]
+fn going_to_a_tab_ends_the_look_at_another_one(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(4, &shell, &mut fake, cx);
+    run(&shell, &mut fake, cx, Command::OwnTab);
+    go_to(1, &shell, &mut fake, cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Tab(2, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(header(5, cx));
+    shell.update_in(cx, |s, window, cx| s.go_to_tab(1, window, cx));
+    fake.run(cx);
+    assert!(header(4, cx) && !header(5, cx) && seen(cx, "carried").is_some());
+}
+
+/// The window has another size since that tab was in front: its terminal hears of it once, when
+/// something was put there, and not while somebody only looks.
+#[gpui::test]
+fn ac_2_a_tab_that_was_in_front_before_notices_no_look(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(5, &shell, &mut fake, cx);
+    go_to(1, &shell, &mut fake, cx);
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    fake.run(cx);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    let (before, was) = (sent(&fake), room(1, &shell, cx));
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(header(5, cx));
+    let at = pull_to(At::Edge(Side::Left, 40.), &shell, &mut fake, cx);
+    cx.simulate_input("ls");
+    assert_eq!((fake.typed(1).as_str(), fake.typed(5).as_str()), ("ls", ""));
+    assert_eq!(sent(&fake), before);
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(2), id(4)], vec![id(1), id(5)]]);
+    let (saved, attached, sizes) = sent(&fake);
+    assert_eq!((saved, attached), (before.0 + 1, before.1));
+    // The one that is put there is half as wide as the window before and after: nothing to hear.
+    let now = room(1, &shell, cx);
+    assert_eq!((now.width, now.height), (was.width, was.height));
+    assert_eq!((sizes[0], sizes[4]), (before.2[0], before.2[4] + 1));
+}
+
+/// The tab it leaves is gone then, and the one it came to is in front.
+#[gpui::test]
+fn the_only_pane_of_a_tab_goes_into_another_one(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    go_to(5, &shell, &mut fake, cx);
+    press_on(At::Header(5), &shell, &mut fake, cx);
+    pull_to(At::Tab(0, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    assert!(header(1, cx));
+    let at = pull_to(At::Edge(Side::Left, 4.), &shell, &mut fake, cx);
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert_eq!(tabs(fake.layout(API)).len(), 1);
+    assert_eq!(fake.layout(API).active_tab, 0);
+    let now = room(5, &shell, cx);
+    assert_eq!(in_window(now, &shell, cx), painted);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(5), "x");
+}
+
+/// Shown alone, a pane keeps the others away; the panes of another tab do not (`D-7`).
+#[gpui::test]
+fn another_tab_takes_something_while_a_pane_is_shown_alone(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    run(&shell, &mut fake, cx, Command::Alone);
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    let at = pull_to(At::Edge(Side::Left, 40.), &shell, &mut fake, cx);
+    assert!(says(cx, "Left of the pane “notes”"));
+    press(cx, "escape");
+    assert!(shell.read_with(cx, |s, _| s.alone).is_some());
+    let_go(at, &mut fake, cx);
+    assert!(!header(5, cx));
+
+    // Put there, it is one of two again, as it was painted.
+    press_on(At::Header(1), &shell, &mut fake, cx);
+    pull_to(At::Tab(1, 0.), &shell, &mut fake, cx);
+    rest(550, &mut fake, cx);
+    let at = pull_to(At::Edge(Side::Left, 40.), &shell, &mut fake, cx);
+    let painted = seen(cx, "landing").unwrap();
+    let_go(at, &mut fake, cx);
+    assert!(header(1, cx) && header(5, cx) && shell.read_with(cx, |s, _| s.alone).is_none());
+    let now = room(1, &shell, cx);
+    assert_eq!(in_window(now, &shell, cx), painted);
+}
+
+/// The sign is on the tab of a terminal that a teammate can reach, whichever tab is in front.
+#[gpui::test]
+fn ac_10_the_tab_of_a_shared_terminal_has_its_sign(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = wide(cx);
+    fake.log_in();
+    assert!(seen(cx, "tab eye 0 open").is_none());
+    fake.look.shares = vec![shared_out(4, "logs")];
+    fake.show(cx);
+    assert!(seen(cx, "tab eye 0 open").is_some() && seen(cx, "tab eye 1 open").is_none());
+    go_to(5, &shell, &mut fake, cx);
+    assert!(seen(cx, "tab eye 0 open").is_some());
+    assert!(spoken(&shell, cx).to_string().contains("api, shared"), "it is said with the name of the tab");
+    // It goes with the pane to a tab of its own.
+    go_to(4, &shell, &mut fake, cx);
+    run(&shell, &mut fake, cx, Command::OwnTab);
+    assert!(seen(cx, "tab eye 1 open").is_some() && seen(cx, "tab eye 0 open").is_none());
+}
+
 /// What is taken, each place, the reason and the result.
 #[gpui::test]
 fn ac_14_a_screen_reader_hears_all_of_it(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = wide(cx);
-    cx.simulate_accessibility_activation();
     let hears = |cx: &mut VisualTestContext, words: &str| {
-        for _ in 0..2 {
-            shell.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-        }
-        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
-        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let tree = spoken(&shell, cx);
         let nodes = tree["nodes"].as_object().unwrap().values().map(|node| node["aria"].to_string());
         nodes.filter(|aria| aria.contains("Status")).any(|aria| aria.contains(words))
     };

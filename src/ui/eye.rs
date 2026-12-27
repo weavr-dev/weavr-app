@@ -118,7 +118,7 @@ impl Shell {
     }
 }
 
-fn state_of(eye: &Eye) -> &'static str {
+pub fn state_of(eye: &Eye) -> &'static str {
     match eye {
         Eye::Open => "open",
         Eye::Reads { .. } => "reads",
@@ -128,7 +128,10 @@ fn state_of(eye: &Eye) -> &'static str {
 
 /// Told apart without colour too: it moves or has a line below it, or it has a mark.
 fn drawn(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
-    if matches!(eye, Eye::Reads { .. }) && !cx.reduce_motion() {
+    if matches!(eye, Eye::Reads { .. }) {
+        if cx.reduce_motion() {
+            return still(eye, size, cx).debug_selector(|| "still eye".into());
+        }
         let looks = Animation::new(LOOKS).repeat();
         let (whole, lid, pupil) = parts(size, cx);
         let moved = pupil.with_animation("looks", looks, move |pupil, at| pupil.left(u(size * FAR * (at * TAU).sin())));
@@ -147,7 +150,7 @@ pub fn still(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     let (whole, lid, pupil) = parts(size, cx);
     match eye {
-        Eye::Reads { .. } => whole.debug_selector(|| "still eye".into()).child(icon("eye-reads", size, c(t_.danger))),
+        Eye::Reads { .. } => whole.child(icon("eye-reads", size, c(t_.danger))),
         Eye::Asks { .. } => {
             let mark = div().absolute().top(u(-size * 0.1)).right(u(-size * 0.1)).size(u(size * 0.5)).rounded_full();
             whole.child(lid).child(pupil).child(mark.bg(c(t_.warning)).border_1().border_color(c(t_.raised)))

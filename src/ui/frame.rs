@@ -1,6 +1,5 @@
 //! The whole window, drawn: title bar with tabs, panes with their headers, and what lies over
 //! them. The terminals keep their size whatever is opened.
-use std::collections::HashMap;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Role,
@@ -15,7 +14,7 @@ use weavr_app_model::panes;
 use weavr_app_model::places::{LEAST_TAB, TAB, strip_width};
 use weavr_app_model::text::printable;
 use weavr_app_model::watch::Mark;
-use weavr_types::{Continues, PaneId, Rect, SplitDir};
+use weavr_types::{Continues, PaneId, Rect, SplitDir, Tab};
 
 use super::column::{BAR, BARS};
 use super::dialogs::MENU_WIDTH;
@@ -461,17 +460,34 @@ impl Shell {
         let Some(tab) = self.open.as_ref().and_then(|o| o.layout.active()) else {
             return div().size_full().bg(c(theme(cx).screen)).child(self.draw_empty(None, true, window, cx));
         };
-        let content: HashMap<PaneId, Option<String>> =
-            panes::panes(tab).into_iter().map(|(p, id)| (p, id.map(str::to_owned))).collect();
+        let lines = if self.alone.is_none() { panes::borders(tab, self.panes_area(window)) } else { Vec::new() };
+        let front = self.draw_places(tab, self.places(window), lines, Some(tab.focus), window, cx);
+        // It lies over the one in front, which stays there with the keyboard and all its sizes.
+        let looked_at = self.tab_in_view().and_then(|at| self.open.as_ref()?.layout.tabs.get(at)).map(|tab| {
+            let area = self.panes_area(window);
+            let panes = self.draw_places(tab, panes::places(tab, area), panes::borders(tab, area), None, window, cx);
+            div().id("looked at").absolute().inset_0().occlude().bg(c(theme(cx).base)).child(panes)
+        });
+        front.children(looked_at)
+    }
+
+    /// The panes of a tab and the lines between them.
+    fn draw_places(
+        &self,
+        tab: &Tab,
+        places: Vec<(PaneId, Rect)>,
+        lines: Vec<(SplitDir, Rect)>,
+        focus: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut out = div().size_full().relative();
-        for (pane, rect) in self.places(window) {
-            let id = content.get(&pane).cloned().flatten();
-            out = out.child(self.draw_pane(pane, rect, id, pane == tab.focus, window, cx));
+        for (pane, rect) in places {
+            let id = tab.root.leaf(pane).flatten().map(ToString::to_string);
+            out = out.child(self.draw_pane(pane, rect, id, focus == Some(pane), window, cx));
         }
-        if self.alone.is_none() {
-            for (i, (dir, line)) in panes::borders(tab, self.panes_area(window)).into_iter().enumerate() {
-                out = out.child(self.draw_border(i, dir, line, cx));
-            }
+        for (i, (dir, line)) in lines.into_iter().enumerate() {
+            out = out.child(self.draw_border(i, dir, line, cx));
         }
         out
     }

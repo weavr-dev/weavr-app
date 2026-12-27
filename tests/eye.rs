@@ -21,11 +21,12 @@ fn shared(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestConte
     (fake, shell, cx)
 }
 
-/// The list and the head of the pane say the same.
+/// The list, the head of the pane and its tab, the first one, say the same.
 fn is_seen(cx: &mut VisualTestContext, n: u8, state: &str) -> bool {
     cx.run_until_parked();
     let [list, head] = ["eye", "head eye"].map(|place| cx.debug_bounds(format!("{place} {} {state}", id(n)).leak()).is_some());
-    assert_eq!(list, head);
+    let tab = cx.debug_bounds(format!("tab eye 0 {state}").leak()).is_some();
+    assert_eq!((list, list), (head, tab));
     list
 }
 
