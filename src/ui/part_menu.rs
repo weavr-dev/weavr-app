@@ -87,7 +87,8 @@ impl Shell {
         if !self.has_room(part, window) {
             deeds.retain(|deed| !matches!(deed, Deed::Small(_)));
         }
-        let items = deeds.into_iter().map(|deed| MenuItem::OfPart(part.clone(), deed)).collect();
+        let of_it = deeds.into_iter().map(|deed| MenuItem::OfPart(part.clone(), deed));
+        let items = of_it.chain([MenuItem::Run(Command::UsualPlaces)]).collect();
         self.open_overlay(Overlay::Menu { title: self.part_name(part, cx), items, at, chosen: 0 }, window, cx);
     }
 
@@ -172,9 +173,8 @@ impl Shell {
         match part {
             Peeked::Panel(id) => self.put_panel(id, side_of_panel(side), window, cx),
             Peeked::Column if self.settings.list_side != side => {
-                self.end_peek(window, cx);
-                self.set(window, cx, |s| s.list_side = side);
-                self.say_where(part, cx);
+                let text = self.words_of_move(part, side_of_panel(side), cx);
+                self.change_places(text, window, cx, |this, window, cx| this.set(window, cx, |s| s.list_side = side));
             }
             Peeked::Column => {}
         }
@@ -184,30 +184,31 @@ impl Shell {
     /// and in a window too. One that was closed is seen again.
     pub fn put_panel(&mut self, id: &str, side: mods::Side, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mods::Panel { side: before, size }) = self.mods.panel(id) else { return };
-        if before == side && !self.mods.kept(id).hidden {
+        if before == side {
+            if self.mods.kept(id).hidden {
+                self.end_peek(window, cx);
+                self.change_kept(id, cx, |kept| (kept.side, kept.hidden) = (Some(side), false));
+            }
             return;
         }
-        self.end_peek(window, cx);
-        self.change_kept(id, cx, |kept| {
-            if before != side {
+        let text = self.words_of_move(&Peeked::Panel(id.to_owned()), side, cx);
+        self.change_places(text, window, cx, |this, _, cx| {
+            this.change_kept(id, cx, |kept| {
                 // It stays as wide as it is; a width is none for a height.
                 kept.size = (before.is_beside() && side.is_beside()).then_some(size);
-            }
-            (kept.side, kept.hidden) = (Some(side), false);
+                (kept.side, kept.hidden) = (Some(side), false);
+            });
         });
-        if before != side {
-            self.say_where(&Peeked::Panel(id.to_owned()), cx);
-        }
     }
 
-    fn say_where(&mut self, part: &Peeked, cx: &mut Context<Self>) {
-        let place = match self.side_of_part(part) {
-            Some(Side::Left) => "part.at_left",
-            Some(Side::Right) => "part.at_right",
-            Some(Side::Bottom) => "part.at_bottom",
-            None => return,
+    fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
+        let place = match to {
+            mods::Side::Left => "part.at_left",
+            mods::Side::Right => "part.at_right",
+            mods::Side::Bottom => "part.at_bottom",
+            mods::Side::Top => "part.at_top",
+            mods::Side::Window => "part.at_window",
         };
-        let text = tf(cx, "told.moved", &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))]);
-        self.say(text, None, false, cx);
+        tf(cx, "told.moved", &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))])
     }
 }

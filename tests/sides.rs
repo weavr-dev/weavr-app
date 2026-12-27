@@ -12,6 +12,7 @@ use weavr_app::ui::shell::{Shell, TITLE_HEIGHT};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::sides::Side;
+use weavr_client::Request;
 
 fn place(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     cx.run_until_parked();
@@ -612,4 +613,158 @@ fn ac_17_the_terminals_stand_still_while_the_list_is_looked_at(cx: &mut TestAppC
             assert_eq!(there(cx, "column"), at == x);
         }
     }
+}
+
+// ---- as usual, and taken back ----
+
+const USUAL: &str = "The sides are as usual. Tabs and panes stayed as they were.";
+
+fn settings(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Settings {
+    shell.read_with(cx, |s, _| s.settings.clone())
+}
+
+fn can_undo(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    let command = shell.read_with(cx, |s, _| s.possible(Command::TakeBack));
+    assert!(command || !there(cx, "button Undo"), "a button that does nothing");
+    command
+}
+
+fn told(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |s, _| s.messages.iter().map(|m| m.text.to_string()).collect())
+}
+
+/// AC-11: without a design the list is open at the left, as wide as at first. Tabs, panes and every
+/// other choice stay. "Undo" brings all of it back.
+#[gpui::test]
+fn ac_11_as_usual_without_a_design_and_back(cx: &mut TestAppContext) {
+    for (column, way) in [(true, "menu"), (false, "command")] {
+        let mut cx = cx.clone();
+        let chosen = Settings {
+            list_side: Side::Right,
+            column,
+            strip: Strip::Names,
+            column_width: Some(311),
+            shares_height: Some(130),
+            text_size: 15,
+            ..Settings::default()
+        };
+        let (mut fake, shell, cx) = at_work_with(chosen, &mut cx, |_| {});
+        cx.simulate_resize(size(px(1400.), px(800.)));
+        let (before, layout, saved) = (settings(&shell, cx), fake.layout(API).clone(), saves(&mut fake, cx));
+        if way == "menu" {
+            press_on(cx, "menu of the list");
+            choose(cx, "Put the sides back as usual");
+        } else {
+            run(&shell, Command::UsualPlaces, cx);
+        }
+        let usual = Settings { list_side: Side::Left, column: true, column_width: None, ..before.clone() };
+        assert_eq!(settings(&shell, cx), usual, "{way}");
+        assert_eq!(place(cx, "column").map(|list| (list.left(), list.size.width)), Some((px(0.), px(268.))));
+        assert_eq!(told(&shell, cx), [USUAL]);
+        press_on(cx, "button Undo");
+        assert_eq!(settings(&shell, cx), before, "{way}");
+        assert_eq!(fake.kept(), before, "the file");
+        assert!(told(&shell, cx).is_empty() && !can_undo(&shell, cx));
+        assert_eq!(saves(&mut fake, cx), saved, "{way}");
+        assert_eq!(fake.layout(API), &layout, "{way}");
+    }
+}
+
+fn saves(fake: &mut Fake, cx: &mut VisualTestContext) -> usize {
+    fake.run(cx);
+    fake.count(|request| matches!(request, Request::SaveLayout { .. }))
+}
+
+/// Where everything is as usual already it says so, and there is nothing to take back.
+#[gpui::test]
+fn as_usual_twice_offers_nothing_more(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    run(&shell, Command::UsualPlaces, cx);
+    assert_eq!(told(&shell, cx), [USUAL]);
+    assert!(!can_undo(&shell, cx));
+}
+
+/// 3.3: a move is taken back by its button or by the command, which stays when the line is gone,
+/// until something of what it changed is changed again.
+#[gpui::test]
+fn a_move_of_the_list_is_taken_back_until_it_is_changed(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let side = |cx: &mut VisualTestContext| settings(&shell, cx).list_side;
+    put_list(cx, "Put it at the right");
+    press_on(cx, "button Undo");
+    assert!(side(cx) == Side::Left && !can_undo(&shell, cx));
+
+    put_list(cx, "Put it at the right");
+    wait(cx, 9_000);
+    assert!(told(&shell, cx).is_empty());
+    shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.text_size = 16));
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!((side(cx), settings(&shell, cx).text_size), (Side::Left, 16), "what it did not change stays");
+
+    put_list(cx, "Put it at the right");
+    run(&shell, Command::ToggleColumn, cx);
+    assert!(!can_undo(&shell, cx) && told(&shell, cx).is_empty());
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(side(cx), Side::Right);
+}
+
+/// Whichever came last goes back first: tabs, panes and parts in one row.
+#[gpui::test]
+fn what_came_last_is_taken_back_first(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let tabs = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        fake.run(cx);
+        fake.layout(API).tabs.len()
+    };
+    let side = |cx: &mut VisualTestContext| settings(&shell, cx).list_side;
+    let first = tabs(&mut fake, cx);
+    run(&shell, Command::OwnTab, cx);
+    assert_eq!(tabs(&mut fake, cx), first + 1);
+    put_list(cx, "Put it at the right");
+    assert_eq!(told(&shell, cx).len(), 2, "each has its own button");
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!((side(cx), tabs(&mut fake, cx)), (Side::Left, first + 1));
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(tabs(&mut fake, cx), first);
+
+    // The other way round, and the older one by its own button.
+    put_list(cx, "Put it at the right");
+    run(&shell, Command::OwnTab, cx);
+    shell.update_in(cx, |s, window, cx| {
+        let offer = s.messages[1].offer.clone().unwrap();
+        s.take_offer(offer, window, cx);
+    });
+    assert_eq!((side(cx), tabs(&mut fake, cx)), (Side::Left, first + 1));
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(tabs(&mut fake, cx), first);
+    assert!(!can_undo(&shell, cx));
+
+    // Closing does not end the move of a part, and is taken back before it.
+    put_list(cx, "Put it at the right");
+    run(&shell, Command::ClosePane, cx);
+    fake.run(cx);
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(side(cx), Side::Right);
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(side(cx), Side::Left);
+}
+
+/// The sides do not belong to a workspace.
+#[gpui::test]
+fn without_a_workspace_it_is_the_same(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = window(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    assert!(shell.read_with(cx, |s, _| s.open.is_none()));
+    let side = |cx: &mut VisualTestContext| settings(&shell, cx).list_side;
+    put_list(cx, "Put it at the right");
+    run(&shell, Command::UsualPlaces, cx);
+    assert_eq!(side(cx), Side::Left);
+    run(&shell, Command::TakeBack, cx);
+    assert_eq!(side(cx), Side::Right);
+    press(cx, "f1");
+    cx.simulate_input("sides as usual");
+    press(cx, "enter");
+    assert_eq!(side(cx), Side::Left);
 }

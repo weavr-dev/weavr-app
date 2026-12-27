@@ -80,6 +80,12 @@ impl Closings {
         self.ended.contains(id) || self.closed.iter().any(|closed| closed.sessions.iter().any(|one| one == id))
     }
 
+    /// What can be taken back is numbered in the order in which it was done.
+    pub fn number(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
     /// The tabs are not the ones it was closed in.
     pub fn forget_places(&mut self) {
         self.closed.iter_mut().for_each(|closed| closed.place = None);
@@ -436,8 +442,7 @@ impl Shell {
     /// Something was moved: it can be put back until the panes change again.
     pub fn remember_move(&mut self, moved: Moved, text: SharedString, cx: &mut Context<Self>) {
         let Some(project) = self.open.as_ref().map(|open| open.key.clone()) else { return };
-        self.closings.last += 1;
-        let number = self.closings.last;
+        let number = self.closings.number();
         self.closings.moved = Some(LastMove { number, project, moved });
         self.say_and_offer(text, Offer::TakeBack(number), TAKE_BACK, cx);
     }
@@ -460,12 +465,17 @@ impl Shell {
     }
 
     pub fn can_take_back(&self) -> bool {
-        !self.closings.closed.is_empty() || self.last_move().is_some() || self.can_bring_back()
+        !self.closings.closed.is_empty() || self.last_move().is_some() || self.last_placement().is_some() || self.can_bring_back()
     }
 
     /// Takes back this one, or whichever was closed or moved last, or else brings back the helper
     /// that left last.
     pub fn take_back(&mut self, number: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let placed = self.last_placement().map(|last| last.number);
+        let newest = self.closings.closed.last().map(|closed| closed.number).max(self.last_move().map(|last| last.number));
+        if placed.is_some() && number.map_or(placed > newest, |number| placed == Some(number)) {
+            return self.undo_placement(window, cx);
+        }
         // Closing ends a move: one that is still there came after everything that was closed.
         if self.last_move().is_some_and(|last| number.is_none_or(|number| number == last.number)) {
             return self.undo_move(window, cx);

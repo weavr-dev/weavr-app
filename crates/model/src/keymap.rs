@@ -48,7 +48,8 @@ pub enum Command {
     EndProgram,
     RenameTab,
     CloseTab,
-    /// Brings back what was closed a moment ago, or puts back what was moved last.
+    /// Brings back what was closed a moment ago, or puts back what was moved last. The sides of the
+    /// window are moved without a project, too.
     TakeBack,
     CloseEndedTabs,
     ContinueAll,
@@ -70,6 +71,8 @@ pub enum Command {
     Grow(Side),
     FocusTree,
     ToggleColumn,
+    /// The list and the panels of mods as they were at first, or as the chosen design has them.
+    UsualPlaces,
     OpenProject,
     Questions,
     Team,
@@ -131,7 +134,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::OpenProject, &["Ctrl+Shift+O"], "cmd.open_project", Needs::Nothing),
     entry(Command::RenameTab, &[], "cmd.rename_tab", Needs::Project),
     entry(Command::CloseTab, &[], "cmd.close_tab", Needs::Project),
-    entry(Command::TakeBack, &[], "cmd.take_back", Needs::Project),
+    entry(Command::TakeBack, &[], "cmd.take_back", Needs::Nothing),
     entry(Command::CloseEndedTabs, &[], "cmd.close_ended_tabs", Needs::Project),
     entry(Command::ContinueAll, &[], "cmd.continue_all", Needs::Project),
     entry(Command::NextTab, &["Ctrl+Tab"], "cmd.next_tab", Needs::Project),
@@ -145,6 +148,7 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Team, &["Ctrl+Shift+M"], "cmd.team", Needs::Nothing),
     entry(Command::Settings, &["Ctrl+,"], "cmd.settings", Needs::Nothing),
     entry(Command::ToggleColumn, &["Ctrl+Shift+B"], "cmd.toggle_column", Needs::Nothing),
+    entry(Command::UsualPlaces, &[], "cmd.usual_places", Needs::Nothing),
     entry(Command::FocusTree, &["Ctrl+Shift+L"], "cmd.focus_tree", Needs::Nothing),
     entry(Command::CutBrowsers, &["Ctrl+Shift+K"], "cmd.cut_browsers", Needs::Nothing),
     entry(Command::Find, &["Ctrl+Shift+F"], "cmd.find", Needs::Project),
@@ -277,6 +281,7 @@ impl Command {
             OpenProject => "words.project",
             Settings => "words.settings",
             ToggleColumn | FocusTree => "words.column",
+            UsualPlaces => "words.usual_places",
             CutBrowsers => "words.cut",
             Find => "words.find",
             EarlierPrompt | LaterPrompt => "words.prompts",
@@ -333,6 +338,7 @@ impl Command {
         Command::Grow(Side::Down),
         Command::FocusTree,
         Command::ToggleColumn,
+        Command::UsualPlaces,
         Command::OpenProject,
         Command::Questions,
         Command::Team,

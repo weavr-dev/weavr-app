@@ -217,7 +217,10 @@ impl Shell {
 
     /// A message was clicked.
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
-        self.overlay = None;
+        // What a design changed is looked at in the settings, where it was chosen.
+        if !matches!(offer, Offer::TakeBack(number) if self.last_placement().is_some_and(|last| last.number == number)) {
+            self.overlay = None;
+        }
         match offer {
             Offer::Open(path) => {
                 self.round.end();

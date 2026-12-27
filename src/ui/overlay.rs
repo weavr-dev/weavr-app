@@ -85,6 +85,7 @@ impl MenuItem {
             Command::SplitRight | Command::SplitBelow | Command::Alone => 3,
             Command::CarryPane | Command::CarryTab | Command::OwnTab | Command::MovePane(_) | Command::MoveTab(_) => 4,
             Command::ToBackground | Command::ClosePane | Command::CloseTab | Command::CloseEndedTabs | Command::EndProgram => 5,
+            Command::UsualPlaces => 6,
             _ => 2,
         }
     }
