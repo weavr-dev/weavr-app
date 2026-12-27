@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 # What takes long to run, in seconds on the slowest system. It only has to be about right.
-SECONDS = {"fit": 108, "keyboard": 46, "moving": 41, "mods": 29, "talk_side": 27, "sides": 18, "places": 13,
+SECONDS = {"fit": 167, "keyboard": 46, "moving": 41, "mods": 29, "talk_side": 27, "sides": 18, "places": 13,
            "sign": 10, "count": 10, "gallery": 9, "engine": 9, "shell": 8, "helpers": 8}
 # What linking one takes: with the window, and without.
 WINDOW, PLAIN = 5, 1
