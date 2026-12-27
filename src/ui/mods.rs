@@ -50,6 +50,8 @@ struct One {
     engine: Running,
     /// What stood in its folder when it began.
     manifest: Manifest,
+    /// The world as it was told of it last.
+    told: Value,
 }
 
 struct Typed {
@@ -71,7 +73,6 @@ pub struct Mod {
     pub not_started: Option<Why>,
     fields: HashMap<String, Typed>,
     data: Map<String, Value>,
-    told: Value,
     pressed: Option<Instant>,
     noticed: Option<Instant>,
     pub said: VecDeque<String>,
@@ -90,7 +91,6 @@ impl Mod {
             not_started: None,
             fields: HashMap::new(),
             data: Map::new(),
-            told: Value::Null,
             pressed: None,
             noticed: None,
             said: VecDeque::new(),
@@ -131,14 +131,17 @@ impl Mod {
         self.fields.get(id).map(|typed| &typed.entity)
     }
 
-    fn engine(&self, run: u64) -> Option<&Running> {
-        [&self.running, &self.coming].into_iter().flatten().find(|one| one.run == run).map(|one| &one.engine)
+    /// The one that runs, and the newer one beside it.
+    fn each(&self) -> impl Iterator<Item = &One> {
+        [&self.running, &self.coming].into_iter().flatten()
+    }
+
+    fn one(&self, run: u64) -> Option<&One> {
+        self.each().find(|one| one.run == run)
     }
 
     fn tell(&self, what: &Say) {
-        for one in [&self.running, &self.coming].into_iter().flatten() {
-            one.engine.say(what.clone());
-        }
+        self.each().for_each(|one| one.engine.say(what.clone()));
     }
 
     fn end(&mut self) {
@@ -234,11 +237,31 @@ impl Mods {
         wants.beyond(&self.kept(id).agreed)
     }
 
-    /// What is shown of a mod as what it may do. For one that runs on beside a newer one in its folder
-    /// it is all that its owner agreed to.
+    /// What a mod gets that runs with this manifest: what it asks for and its owner agreed to. What
+    /// the folder says by now changes nothing for it.
+    fn granted(&self, id: &str, manifest: &Manifest) -> Permissions {
+        manifest.permissions.within(&self.kept(id).agreed)
+    }
+
+    /// What this run of a mod may do. One that is gone may do nothing.
+    pub fn may_run(&self, id: &str, run: u64) -> Permissions {
+        self.get(id).and_then(|m| m.one(run)).map(|one| self.granted(id, &one.manifest)).unwrap_or_default()
+    }
+
+    /// For tests: the number of the run that is there now, for a call in its name.
+    pub fn run_of(&self, id: &str) -> Option<u64> {
+        self.get(id)?.each().next().map(|one| one.run)
+    }
+
+    /// Whether one that runs may start agents.
+    pub fn any_starts(&self) -> bool {
+        self.all.iter().any(|m| m.each().any(|one| self.granted(m.id(), &one.manifest).act))
+    }
+
+    /// What is shown of a mod as what it may do, or as what it asks for while it does not run.
     pub fn may(&self, m: &Mod) -> Permissions {
         let Some(manifest) = m.now() else { return Permissions::default() };
-        if m.manifest() == Some(manifest) { manifest.permissions.clone() } else { self.kept(m.id()).agreed }
+        if m.runs() { self.granted(m.id(), manifest) } else { manifest.permissions.clone() }
     }
 
     /// Where its panel stands: as the person or the design put it, else as it says itself.
@@ -394,7 +417,7 @@ impl Shell {
     fn start_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let kept = self.mods.kept(id);
         let new = self.mods.new_wishes(id);
-        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &m.permissions, cx));
+        let world = self.mods.get(id).and_then(Mod::manifest).map(|m| self.world(id, &self.mods.granted(id, m), cx));
         let (Some(tell), Some(store)) = (self.mods.heard.clone(), self.mods.store.clone()) else { return };
         self.mods.runs += 1;
         let run = self.mods.runs;
@@ -421,13 +444,13 @@ impl Shell {
         if !m.runs() {
             m.data = store.data(id);
         }
-        m.told = world.unwrap_or_default();
+        let world = world.unwrap_or_default();
         let settings = Value::Object(manifest.values(&kept.settings));
-        let begin = Begin { world: m.told.clone(), settings, store: Value::Object(m.data.clone()) };
+        let begin = Begin { world: world.clone(), settings, store: Value::Object(m.data.clone()) };
         let of = id.to_owned();
         let told = move |told| drop(tell.send((of.clone(), run, told)));
         match start(id, script, begin, Limits::default(), told) {
-            Ok(engine) => m.coming = Some(One { run, engine, manifest }),
+            Ok(engine) => m.coming = Some(One { run, engine, manifest, told: world }),
             Err(e) => m.fault = Some((run, Fault { text: e.to_string(), file: None, line: None })),
         }
     }
@@ -499,7 +522,7 @@ impl Shell {
         self.keep_decisions(cx);
         let kept = self.mods.kept(id);
         // Each hears of the settings that it has itself.
-        for one in self.mods.get(id).into_iter().flat_map(|m| [&m.running, &m.coming]).flatten() {
+        for one in self.mods.get(id).into_iter().flat_map(Mod::each) {
             one.engine.say(Say::Settings(Value::Object(one.manifest.values(&kept.settings))));
         }
     }
@@ -675,6 +698,7 @@ impl Shell {
         (kept.from, kept.print) = (from.to_owned(), print);
         if is_new {
             self.mods.forget_deeds(id);
+            self.mods.lines.retain(|line| line.of != id);
             if let Some(m) = self.mods.get_mut(id) {
                 m.end();
             }
@@ -729,17 +753,19 @@ impl Shell {
         world
     }
 
-    /// Tells every mod what changed; one to which nothing did hears nothing.
+    /// Tells every mod what changed; one to which nothing did hears nothing. Two versions side by side
+    /// may know different things.
     pub fn tell_mods(&mut self, cx: &mut Context<Self>) {
         self.look_for_tools(cx);
         for i in 0..self.mods.all.len() {
             let m = &self.mods.all[i];
-            let Some(may) = m.manifest().filter(|_| m.runs()).map(|m| &m.permissions) else { continue };
-            let world = self.world(m.id(), may, cx);
+            let world = |one: &One| self.world(m.id(), &self.mods.granted(m.id(), &one.manifest), cx);
+            let worlds = [m.running.as_ref().map(world), m.coming.as_ref().map(world)];
             let m = &mut self.mods.all[i];
-            if m.told != world {
-                m.told = world.clone();
-                m.tell(&Say::World(world));
+            for (one, world) in [&mut m.running, &mut m.coming].into_iter().zip(worlds) {
+                let Some((one, world)) = one.as_mut().zip(world).filter(|(one, world)| one.told != *world) else { continue };
+                one.told = world.clone();
+                one.engine.say(Say::World(world));
             }
         }
     }
@@ -862,8 +888,8 @@ impl Shell {
     }
 
     pub fn answer(&self, id: &str, run: u64, call: u32, result: Result<Value, String>) {
-        if let Some(engine) = self.mods.get(id).and_then(|m| m.engine(run)) {
-            engine.say(Say::Answer { call, result });
+        if let Some(one) = self.mods.get(id).and_then(|m| m.one(run)) {
+            one.engine.say(Say::Answer { call, result });
         }
     }
 
@@ -871,8 +897,7 @@ impl Shell {
     fn on_call(&mut self, id: &str, run: u64, call: u32, name: &str, about: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.mods.get(id) else { return };
         let pressed = m.pressed.is_some_and(|at| at.elapsed() < PRESSED);
-        // What was agreed to counts, whatever the file says by now.
-        let may = self.mods.kept(id).agreed;
+        let may = self.mods.may_run(id, run);
         let asked = match calls::read(name, about, &may, pressed) {
             Ok(asked) => asked,
             Err(refused) => return self.answer(id, run, call, Err(refused.to_string())),

@@ -667,6 +667,11 @@ fn starter<'a>(home: &Home, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>,
     (fake, shell, cx)
 }
 
+/// The run of the starter that is there now, and a call of it that nobody waits for.
+fn a_call(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (u64, u32) {
+    (shell.read_with(cx, |s, _| s.mods.run_of("starter").unwrap()), 0)
+}
+
 fn unseen_starts(shell: &Entity<Shell>, on: bool, cx: &mut VisualTestContext) {
     shell.update(cx, |s, cx| s.change_kept("starter", cx, |kept| kept.starts_unasked = on));
 }
@@ -848,7 +853,8 @@ fn an_agent_of_a_mod_is_told_of_once(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = starter(&home, cx);
     unseen_starts(&shell, true, cx);
     let ask = Start { agent: "codex".into(), workspace: API.into(), name: None, task: "look at the tests".into() };
-    shell.update(cx, |s, cx| s.take_start("starter", (0, 0), ask, cx).unwrap());
+    let from = a_call(&shell, cx);
+    shell.update(cx, |s, cx| s.take_start("starter", from, ask, cx).unwrap());
     let held = fake.hold(|request| matches!(request, Request::StartAgent { .. }), cx);
     assert_eq!(held.len(), 1);
     let settle = |fake: &mut Fake, cx: &mut VisualTestContext| {
@@ -977,7 +983,8 @@ fn agents_start_one_after_the_other(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = starter(&home, cx);
     unseen_starts(&shell, true, cx);
     let ask = || Start { agent: "codex".into(), workspace: "shop-web".into(), name: None, task: "look at the tests".into() };
-    shell.update(cx, |s, cx| (0..5).for_each(|_| s.take_start("starter", (0, 0), ask(), cx).unwrap()));
+    let from = a_call(&shell, cx);
+    shell.update(cx, |s, cx| (0..5).for_each(|_| s.take_start("starter", from, ask(), cx).unwrap()));
     for n in 1..=3 {
         let held = fake.hold(|request| matches!(request, Request::StartAgent { .. }), cx);
         assert_eq!((held.len(), begun(&fake).len()), (1, n));
@@ -1602,30 +1609,192 @@ fn a_new_version_that_does_not_start_is_told(cx: &mut TestAppContext) {
     }
 }
 
-/// Its owner sees all that they agreed to as long as the folder says something else than what runs.
-#[gpui::test]
-fn what_an_older_one_may_do_is_what_was_agreed_to(cx: &mut TestAppContext) {
-    let home = Home::new("older-may");
+/// A mod whose newer version, which asks for `new`, was stopped before it worked: the old one, with
+/// `old` in its own manifest, runs on.
+fn beside_a_newer<'a>(
+    home: &Home,
+    (old, new, agreed): (Value, Value, Value),
+    script: &str,
+    cx: &'a mut TestAppContext,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1500.), px(900.)));
-    let version = |may: Value| json!({"panel": {"side": "right"}, "permissions": may});
-    home.a_mod("notes", version(json!({"notify": true})), "weavr.view(() => ui.text('number 1'));");
-    let agreed = json!({"notify": true, "terminals": true, "send": true});
-    std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true, "agreed": agreed}}}).to_string()).unwrap();
+    let version = |may: Value| {
+        let settings = json!([{"id": "large", "title": "Large", "kind": "switch"}]);
+        json!({"panel": {"side": "right"}, "permissions": may, "settings": settings})
+    };
+    home.a_mod("notes", version(old), script);
+    // `act` stands beside the others (`mods-3`, D-7).
+    let decided = json!({"mods": {"notes": {"on": true, "act": agreed["act"] == json!(true), "agreed": agreed}}});
+    std::fs::write(home.0.join("mods.json"), decided.to_string()).unwrap();
+    well(&mut fake, 1, cx);
     open(&shell, &home.0, cx);
-    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "number 1"));
+    until(&mut fake, &shell, cx, "the old one", |cx| seen(cx, "large false"));
+    home.a_mod("notes", version(new), "while (true) {}");
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    until(&mut fake, &shell, cx, "that it did not start", |cx| {
+        shell.read_with(cx, |s, _| s.mods.get("notes").unwrap().not_started.is_some())
+    });
+    (fake, shell, cx)
+}
+
+const LOOKER: &str = r#"const states = () => { try { return `state ${weavr.terminals()[0].state}`; } catch (e) { return e.message; } };
+weavr.view(() => ui.column(ui.text(states()), ui.text(`large ${weavr.settings().large}`)));"#;
+
+/// The agent begins to work, and the mod has heard all that it hears of that.
+fn it_works(fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    fake.stage(&[(1, "working")]);
+    fake.show(cx);
+    shell.update(cx, |s, cx| {
+        s.tell_mods(cx);
+        s.set_of_mod("notes", "large", json!(true), cx);
+    });
+    until(fake, shell, cx, "the setting", |cx| seen(cx, "large true"));
+}
+
+/// What only the newer version asks for is not for the one that runs, though its owner agreed.
+#[gpui::test]
+fn an_older_one_sees_nothing_that_only_the_newer_one_asks_for(cx: &mut TestAppContext) {
+    let home = Home::new("older-more");
+    let may = (json!({}), json!({"terminals": true}), json!({"terminals": true}));
+    let (mut fake, shell, cx) = beside_a_newer(&home, may, LOOKER, cx);
+    it_works(&mut fake, &shell, cx);
+    assert!(seen(cx, "the permission `terminals` is missing"));
+}
+
+/// And it goes on to see what it asks for itself.
+#[gpui::test]
+fn an_older_one_sees_what_the_newer_one_does_not_ask_for(cx: &mut TestAppContext) {
+    let home = Home::new("older-less");
+    let may = (json!({"terminals": true}), json!({}), json!({"terminals": true}));
+    let (mut fake, shell, cx) = beside_a_newer(&home, may, LOOKER, cx);
+    assert!(seen(cx, "state quiet"));
+    it_works(&mut fake, &shell, cx);
+    assert!(seen(cx, "state working"));
+}
+
+/// The same holds for what it asks Weavr to do.
+#[gpui::test]
+fn a_mod_does_nothing_that_its_own_version_does_not_ask_for(cx: &mut TestAppContext) {
+    let home = Home::new("own-calls");
+    let all = json!({"notify": true, "folders": true, "run": ["git"]});
+    let script = r#"const said = [];
+const does = async (what) => { try { await what(); said.push("yes"); } catch (e) { said.push(e.message); } };
+weavr.view(() => ui.column(ui.text(`large ${weavr.settings().large}`), ui.text(said.join(", ")), ui.button("Do it", async () => {
+    await does(() => weavr.exec("git", ["--version"], { folder: "C:/shop" }));
+    await does(() => weavr.notify("Hello"));
+})));"#;
+    let (mut fake, shell, cx) = beside_a_newer(&home, (json!({"run": ["git"]}), all.clone(), all), script, cx);
+    assert!(click(cx, "Do it"));
+    let own = "the permission `folders` is missing, the permission `notify` is missing";
+    until(&mut fake, &shell, cx, "the answers", |cx| seen(cx, own));
+    // Nor anything that its owner does not agree to.
+    shell.update(cx, |s, cx| s.change_kept("notes", cx, |kept| kept.agreed = Default::default()));
+    assert!(click(cx, "Do it"));
+    let nothing = format!("{own}, the permission `run` is missing, the permission `notify` is missing");
+    until(&mut fake, &shell, cx, "the answers again", |cx| seen(cx, &nothing));
+}
+
+/// Its owner reads in the settings what the one that runs may do, and not what it could be let do.
+#[gpui::test]
+fn what_an_older_one_may_do_is_what_it_asks_for_itself(cx: &mut TestAppContext) {
+    let home = Home::new("older-may");
+    let agreed = json!({"notify": true, "terminals": true, "send": true});
+    let may = (json!({"notify": true}), json!({"terminals": true}), agreed);
+    let (_, shell, cx) = beside_a_newer(&home, may, "weavr.view(() => ui.text(`large ${weavr.settings().large}`));", cx);
     shell.update_in(cx, |s, window, cx| {
         s.open_mods_page(window, cx);
         s.choose_mod(Some("notes"), cx);
     });
     cx.run_until_parked();
-    let all = ["Show you notices, always with its own name", "Give a line to an agent. You see every line first."];
-    assert_eq!(all.map(|words| seen(cx, words)), [true, false]);
-    home.a_mod("notes", version(json!({"terminals": true})), "while (true) {}");
+    let all = [
+        "Show you notices, always with its own name",
+        "Give a line to an agent. You see every line first.",
+        "See the names of your workspaces and terminals and what the agents there are doing",
+    ];
+    assert_eq!(all.map(|words| seen(cx, words)), [true, false, false]);
+    // Of one that is off they read what it asks for, agreed to or not.
+    shell.update_in(cx, |s, window, cx| {
+        s.turn_mod("notes", false, window, cx);
+        s.change_kept("notes", cx, |kept| kept.agreed = Default::default());
+    });
+    cx.run_until_parked();
+    assert_eq!(all.map(|words| seen(cx, words)), [false, false, true]);
+}
+
+/// Which agents there are is asked for the one that runs, and for none that may start no agent.
+#[gpui::test]
+fn agents_are_looked_for_when_one_that_runs_may_start_them(cx: &mut TestAppContext) {
+    for (n, (old, new, is_asked)) in [("act", "send", true), ("send", "act", false)].into_iter().enumerate() {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("looks-{n}"));
+        let may = (json!({ old: true }), json!({ new: true }), json!({"act": true, "send": true}));
+        let script = "weavr.view(() => ui.text(`large ${weavr.settings().large}`));";
+        let (mut fake, shell, cx) = beside_a_newer(&home, may, script, &mut cx);
+        let asked = |fake: &Fake| fake.asked.iter().filter(|request| matches!(request, Request::AgentTools)).count();
+        let before = asked(&fake);
+        shell.update(cx, |s, cx| {
+            s.mods.tools_asked = false;
+            s.tell_mods(cx);
+        });
+        fake.run(cx);
+        assert_eq!(asked(&fake) - before, usize::from(is_asked), "{old}");
+    }
+}
+
+/// A line that waits goes unseen only for the run that gave it. Its owner is asked when another one
+/// took its place, and nothing is lost.
+#[gpui::test]
+fn a_line_of_a_run_that_is_gone_is_seen_first(cx: &mut TestAppContext) {
+    let home = Home::new("gone-line");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    fake.stage(&[(1, "working")]);
+    fake.show(cx);
+    tell(&mut fake, &shell, cx);
+    assert!(!is_asked(cx) && shell.read_with(cx, |s, _| s.mods.lines.len()) == 1);
+    let wants = json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}});
+    home.a_mod("teller", wants, "weavr.view(() => ui.text('another one'));");
     shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
-    until(&mut fake, &shell, cx, "that it did not start", |cx| seen(cx, "The new version did not start"));
-    assert_eq!(all.map(|words| seen(cx, words)), [true, true]);
-    assert!(seen(cx, "See the names of your workspaces and terminals and what the agents there are doing"));
+    until(&mut fake, &shell, cx, "the newer one", |cx| seen(cx, "another one"));
+    fake.stage(&[(1, "idle")]);
+    fake.show(cx);
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), "");
+    assert!(is_asked(cx) && click_seen(cx, "Send"));
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), LINE);
+}
+
+/// So is an agent that it wanted to have.
+#[gpui::test]
+fn an_agent_for_a_run_that_is_gone_is_seen_first(cx: &mut TestAppContext) {
+    let home = Home::new("gone-start");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    unseen_starts(&shell, true, cx);
+    let from = a_call(&shell, cx);
+    shell.update(cx, |s, cx| s.restart_mod("starter", cx));
+    let ask = Start { agent: "codex".into(), workspace: API.into(), name: None, task: "look at the tests".into() };
+    shell.update(cx, |s, cx| s.take_start("starter", from, ask, cx).unwrap());
+    fake.show(cx);
+    assert!(begun(&fake).is_empty());
+    assert!(is_asked(cx));
+}
+
+/// The same id from another place is another mod, and nobody is asked in its name for the first one.
+#[gpui::test]
+fn lines_of_another_mod_with_the_same_id_go_with_it(cx: &mut TestAppContext) {
+    let home = Home::new("other-line");
+    let wants = json!({"panel": {"side": "left"}, "permissions": {"terminals": true, "send": true}});
+    let github = home.publish("elif/teller", "teller", wants, SENDER);
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    fake.stage(&[(1, "working")]);
+    fake.show(cx);
+    tell(&mut fake, &shell, cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.mods.lines.len()), 1);
+    shell.update(cx, |s, _| s.mods.nearby = Some(github));
+    install(&shell, "elif/teller", 'a', cx);
+    assert!(asks_to_replace(&shell, cx) && click_seen(cx, "Replace"));
+    assert_eq!(shell.read_with(cx, |s, _| s.mods.lines.len()), 0);
 }
 
 /// What is wrong in its script is said as that, and the old one goes on as well.

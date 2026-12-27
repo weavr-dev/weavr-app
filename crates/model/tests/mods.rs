@@ -106,6 +106,19 @@ fn only_what_is_new_is_asked_again() {
     assert!(more.net.contains("c.com") && !more.net.contains("b.com"));
 }
 
+#[test]
+fn what_two_of_them_have_is_what_is_left() {
+    let of = |v: Value| serde_json::from_value::<Permissions>(v).unwrap();
+    let all = of(
+        json!({"terminals": true, "folders": true, "notify": true, "send": true, "act": true, "net": ["a.com"], "run": ["gh"]}),
+    );
+    let none = Permissions::default();
+    assert_eq!((all.within(&all), all.within(&none), none.within(&all)), (all.clone(), none.clone(), none));
+    let some = of(json!({"terminals": true, "send": true, "net": ["a.com", "b.com"], "run": ["git"]}));
+    let other = of(json!({"notify": true, "send": true, "net": ["b.com", "c.com"], "run": ["gh"]}));
+    assert_eq!(some.within(&other), of(json!({"send": true, "net": ["b.com"]})));
+}
+
 /// `mods-3` D-7: an earlier app stops at a permission that it does not know, and would lose what was
 /// decided about every other mod.
 #[test]

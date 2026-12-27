@@ -36,8 +36,7 @@ impl Shell {
     /// Asks which agents can be started, if a mod that runs may start one. The answer reaches the
     /// mods with what they are told.
     pub fn look_for_tools(&mut self, cx: &mut Context<Self>) {
-        let mut running = self.mods.all.iter().filter(|m| m.runs()).filter_map(|m| m.manifest());
-        let is_needed = !self.mods.tools_asked && running.any(|m| m.permissions.act);
+        let is_needed = !self.mods.tools_asked && self.mods.any_starts();
         if !is_needed || !matches!(self.service, Service::Up) {
             return;
         }
