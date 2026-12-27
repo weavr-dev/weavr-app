@@ -2,13 +2,13 @@
 //! nothing of it runs (`mods-1` M-1).
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use weavr_app_model::design::Design;
 use weavr_app_model::gallery;
 use weavr_app_model::mods::{Manifest, Source, Wrong};
 
-use super::outside::{of_windows, run};
+use super::outside::{of_windows, run, run_while};
 use super::store::{Decided, Kind, Store, files_in, print, read_in};
 use crate::ui::unsent::patiently;
 
@@ -16,6 +16,18 @@ const MOST_FILES: usize = 400;
 const LARGEST: u64 = 20 << 20;
 const LARGEST_DOWNLOAD: &str = "52428800";
 const TIME: Duration = Duration::from_secs(90);
+
+/// What may be in a folder, all folders in it counted as well.
+#[derive(Clone, Copy)]
+struct Most {
+    entries: usize,
+    bytes: u64,
+}
+
+/// A mod is a small part of what is unpacked: the whole repository it is in.
+const MOST_UNPACKED: Most = Most { entries: 20_000, bytes: 500 << 20 };
+/// Between two looks at what is unpacked already.
+const LOOK: Duration = Duration::from_millis(100);
 
 /// What is to be brought in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +209,7 @@ impl Ready {
 
 /// Unpacks what was downloaded and takes over `folder` of it.
 fn copy_from_archive(folder: &str, work: &Work) -> Result<Vec<Copied>, Trouble> {
-    let whole = unpack(work.workshop)?;
+    let whole = unpack(work.workshop, MOST_UNPACKED)?;
     let wanted = whole.join(folder);
     // Not through a link in the archive.
     let inside = wanted.canonicalize().ok().zip(whole.canonicalize().ok()).is_some_and(|(a, b)| a.starts_with(b));
@@ -226,14 +238,48 @@ fn download(owner: &str, repository: &str, at: Option<&str>, workshop: &Path) ->
     }
 }
 
-/// The files of the archive, in a folder of the workshop.
-fn unpack(workshop: &Path) -> Result<PathBuf, Trouble> {
+/// Whether there is no more in the folder than that. Links are not followed.
+fn is_within(folder: &Path, most: Most) -> bool {
+    let (mut entries, mut bytes) = (0, 0);
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            // Not as the folder has it: that may not know yet how long a new file is.
+            let data = path.symlink_metadata().ok();
+            entries += 1;
+            bytes += data.as_ref().filter(|data| data.is_file()).map_or(0, std::fs::Metadata::len);
+            if entries > most.entries || bytes > most.bytes {
+                return false;
+            }
+            if data.is_some_and(|data| data.is_dir()) {
+                folders.push(path);
+            }
+        }
+    }
+    true
+}
+
+/// The files of the archive, in a folder of the workshop, as long as there are not too many.
+fn unpack(workshop: &Path, most: Most) -> Result<PathBuf, Trouble> {
     let whole = workshop.join("whole");
     std::fs::create_dir(&whole).map_err(not_saved)?;
     // It writes nothing outside of the folder it is in, and one top folder is taken off.
     let mut tar = Command::new(of_windows("tar"));
     tar.current_dir(&whole).args(["-xzf", "../archive.tar.gz", "--strip-components", "1"]);
-    let done = run(tar, Vec::new(), TIME, 1 << 20).map_err(not_saved)?;
+    let mut looked = Instant::now();
+    let goes_on = || {
+        if looked.elapsed() < LOOK {
+            return true;
+        }
+        let is_within = is_within(&whole, most);
+        looked = Instant::now();
+        is_within
+    };
+    let done = run_while(tar, Vec::new(), TIME, 1 << 20, goes_on).map_err(not_saved)?;
+    if !is_within(&whole, most) {
+        return Err(Trouble::TooLarge);
+    }
     // A link it could not make is no reason to give up: links are not copied anyway.
     let any = std::fs::read_dir(&whole).is_ok_and(|mut all| all.next().is_some());
     if done.cut || !any { Err(Trouble::Nothing) } else { Ok(whole) }
@@ -318,6 +364,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn no_more_is_unpacked_than_there_may_be() {
+        let root = home("most");
+        let whole = home("most-whole");
+        std::fs::create_dir_all(whole.join("shop/src")).unwrap();
+        for n in 0..9 {
+            std::fs::write(whole.join(format!("shop/src/{n}")), [b'x'; 100]).unwrap();
+        }
+        let takes = |entries, bytes| {
+            let workshop = Workshop::new(&root).unwrap();
+            let mut tar = Command::new(of_windows("tar"));
+            tar.current_dir(&whole).arg("-czf").arg(workshop.0.join(ARCHIVE)).arg("shop");
+            assert!(tar.status().unwrap().success());
+            unpack(&workshop.0, Most { entries, bytes }).map(drop)
+        };
+        // Nine files and the folder that holds them.
+        assert_eq!(takes(10, 900), Ok(()));
+        assert_eq!((takes(9, 900), takes(10, 899)), (Err(Trouble::TooLarge), Err(Trouble::TooLarge)));
+        for folder in [root, whole] {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]
