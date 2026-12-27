@@ -99,7 +99,7 @@ impl Shell {
 
     /// With every frame, before the terminals get their places. It follows from what is in hand at
     /// that moment, so no way of letting go can forget to end it.
-    pub fn hold_sizes(&self, cx: &mut Context<Self>) {
+    pub fn tell_sizes_held(&self, cx: &mut Context<Self>) {
         let held = self.holds_sizes();
         for (view, _) in self.views.values() {
             view.update(cx, |view, _| view.sizes_held = held);

@@ -612,7 +612,7 @@ impl TerminalView {
         self.cell = cell;
         let cols = (bounds.size.width / cell.width).floor().clamp(2., 1000.) as u16;
         let rows = (bounds.size.height / cell.height).floor().clamp(1., 1000.) as u16;
-        if self.grid != (cols, rows) && !self.holds_size() {
+        if self.grid != (cols, rows) && !self.keeps_size() {
             self.grid = (cols, rows);
             self.selection = None;
             self.marks.laid_out_anew();
@@ -635,7 +635,7 @@ impl TerminalView {
     }
 
     /// A program that ended gets no size. Its last lines are laid out above what is said below them.
-    fn holds_size(&self) -> bool {
+    fn keeps_size(&self) -> bool {
         self.sizes_held && self.end().is_none()
     }
 
@@ -831,7 +831,7 @@ impl Render for TerminalView {
                         let focus = during.read(cx).focus.clone();
                         window.handle_input(&focus, ElementInputHandler::new(bounds, during.clone()), cx);
                         // One that keeps its size can be larger than its place is by now.
-                        let mask = during.read(cx).holds_size().then_some(ContentMask { bounds });
+                        let mask = during.read(cx).keeps_size().then_some(ContentMask { bounds });
                         window.with_content_mask(mask, |window| during.update(cx, |t, cx| t.paint(bounds, window, cx)));
                     },
                 )

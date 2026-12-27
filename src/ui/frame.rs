@@ -66,7 +66,7 @@ impl Render for Shell {
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);
         self.mind_line(window);
-        self.hold_sizes(cx);
+        self.tell_sizes_held(cx);
         let t_ = theme(cx);
         let beside = self.column_beside(window);
         let column = beside.then(|| self.draw_column(window, cx));

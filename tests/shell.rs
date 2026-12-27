@@ -1199,3 +1199,28 @@ fn ac_4_the_edge_of_the_list_sends_new_sizes_once(cx: &mut TestAppContext) {
     assert_eq!((width(cx), fake.kept().column_width), (px(420.), Some(420)));
     shell.read_with(cx, |s, _| assert!(s.drag.is_none()));
 }
+
+/// With larger text everything is wider than the numbers of the layout say.
+#[gpui::test]
+fn ac_12_a_line_ends_where_it_was_drawn_also_with_larger_text(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = side_by_side(cx);
+    shell.update_in(cx, |s, window, cx| s.follow_text_scale(1.25, window, cx));
+    fake.run(cx);
+    // The second pane begins behind the line, the list ends at its edge.
+    let ends = |cx: &mut VisualTestContext| {
+        let second = shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).bounds.left()) - weavr_app::ui::terminal::PADDING;
+        [second, cx.debug_bounds("column").unwrap().right()]
+    };
+    for which in [0, 1] {
+        let from = point(ends(cx)[which] - px(1.), px(400.));
+        let to = from + point(px(75.), px(0.));
+        let (saved, sizes) = sent(&fake);
+        take_line(cx, from);
+        assert!((held_line(cx).unwrap().x - from.x).abs() < px(2.), "{which}");
+        pull_line(&mut fake, cx, to);
+        assert!((held_line(cx).unwrap().x - to.x).abs() < px(2.), "{which}");
+        let_line_go(&mut fake, cx, to);
+        assert!((ends(cx)[which] - to.x).abs() < px(3.), "{which}: {:?} {to:?}", ends(cx));
+        assert_eq!(sent(&fake), (saved + 1 - which, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
+    }
+}
