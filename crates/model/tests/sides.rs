@@ -3,7 +3,7 @@
 use weavr_app_model::design::{self, LEAST_HIGH, PANEL_STRIP, Room, dock};
 use weavr_app_model::places::{LEAST_COLUMN, LEAST_MAIN, column_width, strip_width};
 use weavr_app_model::settings::Strip;
-use weavr_app_model::sides::{LOW_STRIP, NARROW, Part, Rooms, Side, Signs, Stand, What, rooms};
+use weavr_app_model::sides::{LOW_STRIP, NARROW, Part, Rooms, Side, Signs, Stand, What, rooms, side_at};
 
 const SIDES: [Side; 3] = [Side::Left, Side::Right, Side::Bottom];
 const FORMS: [Strip; 3] = [Strip::Icons, Strip::Names, Strip::Hidden];
@@ -308,4 +308,32 @@ fn one_part_alone_has_the_size_of_today() {
         assert_eq!((all.main.x, all.main.width), (PANEL_STRIP, width - 2. * PANEL_STRIP));
     }
     assert!(narrowed > 100, "{narrowed}");
+}
+
+/// 3.3: the nearest side within the outer three tenths, just before, at and after them.
+#[test]
+fn a_part_lands_at_the_nearest_side() {
+    let all = [Side::Left, Side::Right, Side::Bottom];
+    let list = [Side::Left, Side::Right];
+    let table = [
+        ((0., 400.), Some(Side::Left), Some(Side::Left)),
+        ((300., 400.), Some(Side::Left), Some(Side::Left)),
+        ((302., 400.), None, None),
+        ((698., 400.), None, None),
+        ((701., 400.), Some(Side::Right), Some(Side::Right)),
+        ((500., 559.), None, None),
+        ((500., 561.), Some(Side::Bottom), None),
+        // Near two of them, as a share of the window.
+        ((150., 700.), Some(Side::Bottom), Some(Side::Left)),
+        ((150., 640.), Some(Side::Left), Some(Side::Left)),
+        ((990., 790.), Some(Side::Right), Some(Side::Right)),
+        // Outside.
+        ((-1., 400.), None, None),
+        ((1000., 400.), None, None),
+        ((500., 800.), None, None),
+        ((100., -1.), None, None),
+    ];
+    for (at, any, of_list) in table {
+        assert_eq!((side_at(at, (1000., 800.), &all), side_at(at, (1000., 800.), &list)), (any, of_list), "{at:?}");
+    }
 }

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub const NARROW: f32 = 560.;
 /// How high the strip with the signs of small parts is at the bottom.
 pub const LOW_STRIP: f32 = 38.;
+/// So much of the window at each of its edges takes a part that is let go there.
+const OUTER: f32 = 0.3;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,6 +20,21 @@ pub enum Side {
     Left,
     Right,
     Bottom,
+}
+
+/// The side at which a part is let go at a point of the window, of those it can have: the nearest one,
+/// as a share of the window. Of two that are as near it is the first.
+pub fn side_at((x, y): (f32, f32), (width, height): (f32, f32), of: &[Side]) -> Option<Side> {
+    if !(0. ..width).contains(&x) || !(0. ..height).contains(&y) {
+        return None;
+    }
+    let far = |side: &Side| match side {
+        Side::Left => x / width,
+        Side::Right => 1. - x / width,
+        Side::Bottom => 1. - y / height,
+    };
+    let near = of.iter().copied().map(|side| (side, far(&side))).filter(|(_, far)| *far <= OUTER);
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(side, _)| side)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

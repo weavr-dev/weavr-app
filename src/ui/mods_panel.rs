@@ -203,7 +203,9 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(c(t_.select)))
                     .child(sign_of(&name, cx))
+                    .children(self.faded(&Peeked::Panel(id.clone()), cx))
                     .map(|d| self.opens_part_menu(d, &Peeked::Panel(id.clone()), cx))
+                    .map(|d| self.takes_part(d, &Peeked::Panel(id.clone()), cx))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_peek(Peeked::Panel(id.clone()), cx)))
             });
             // Where it goes up to the top of the window, that part of it moves the window.
@@ -326,6 +328,11 @@ impl Shell {
         // One over the terminals stands nowhere.
         let beside = self.mods.panel(&id).is_some_and(|panel| panel.side != Side::Window);
         let more = beside.then(|| self.part_menu_button(&part, cx));
+        // A low one has no name to take it by: it is taken by the button of its menu and below that.
+        let more = more.map(|more| if flat { self.takes_part(more, &part, cx) } else { more });
+        let hold =
+            |d: Div, cx: &Context<Self>| self.takes_part(d, &part, cx).debug_selector(|| format!("hold of {id}")).cursor_grab();
+        let below = if beside { self.opens_part_menu(hold(div().flex_1(), cx), &part, cx) } else { div() };
         let close = (!flat || form.is_none()).then_some(close);
         let tools = tools.children(more).children(shrink).child(menu).children(close);
         let tools = if beside && flat { self.opens_part_menu(tools, &part, cx) } else { tools };
@@ -333,6 +340,8 @@ impl Shell {
         let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
         let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
         let title = cut(name.clone()).flex_1().pl(u(12. + from)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
+        let title = div().flex_1().min_w_0().h(u(HEADER)).flex().items_center().child(title);
+        let title = if beside { hold(title, cx) } else { title };
         let header = div().flex_none().flex().items_center().border_b_1().border_color(c(t_.line)).child(title);
         let header = if beside { self.opens_part_menu(header, &part, cx) } else { header };
         let trouble = m.trouble().filter(|_| m.stopped.is_none()).map(|why| {
@@ -368,11 +377,19 @@ impl Shell {
             .flex_col()
             .overflow_hidden()
             .map(|d| match flat {
-                true => d.child(div().flex_1().min_h_0().flex().child(body.h_full()).child(tools)),
+                true => d.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(body.h_full())
+                        .child(div().flex_none().flex().flex_col().child(tools).child(below)),
+                ),
                 false => d.child(header.child(tools)).child(body),
             })
             .children(trouble)
             .children(stopped)
+            .children(self.faded(&part, cx))
     }
 
     fn draw_part(&self, drawing: &Drawing, part: &Part, cx: &mut Context<Self>) -> AnyElement {

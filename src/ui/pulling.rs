@@ -242,7 +242,7 @@ impl Shell {
     }
 }
 
-fn in_window(room: Room, scale: f32) -> Bounds<Pixels> {
+pub fn in_window(room: Room, scale: f32) -> Bounds<Pixels> {
     let whole = |length: f32| px(length * scale);
     Bounds::new(point(whole(room.x), whole(room.y)), size(whole(room.width), whole(room.height)))
 }

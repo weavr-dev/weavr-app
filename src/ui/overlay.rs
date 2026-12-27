@@ -838,7 +838,11 @@ impl Shell {
     }
 
     pub fn run_menu_item(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_overlay(window, cx);
+        // What is carried from over the terminals stays there meanwhile, as if its menu was left.
+        match item {
+            MenuItem::OfPart(Peeked::Messages, Deed::Carry) => self.leave_overlay(window, cx),
+            _ => self.close_overlay(window, cx),
+        }
         match item {
             MenuItem::Run(command) => self.run(command, window, cx),
             MenuItem::For(command, id) => self.run_for(command, &id, window, cx),

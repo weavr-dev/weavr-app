@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    Anchor, ClickEvent, Context, Deferred, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Anchor, Bounds, ClickEvent, Context, Deferred, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Role, SharedString, Task, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use weavr_app_model::drop_place::{self, Held, Landing, Place, Refusal, Step};
@@ -17,6 +17,7 @@ use weavr_app_model::tree::{Ended, Project, Row, Terminal};
 use weavr_client::Request;
 use weavr_types::{PaneId, Panes, Rect, workspace_key};
 
+use super::carried_part::CarriedPart;
 use super::closing::Spot;
 use super::eye::{Eye, still};
 use super::keyboard::Away;
@@ -28,7 +29,7 @@ use super::style::{c, t, tf, theme, u};
 /// From this contract on the service keeps the places of workspaces.
 const KEEPS_PLACES: u32 = 5;
 /// A press that moves less is still a click.
-const A_CLICK: f32 = 5.;
+pub const A_CLICK: f32 = 5.;
 /// So far beside the list one of its rows can still be let go.
 const BESIDE: f32 = 40.;
 /// So much of the first workspace's heading still means the top of the list, while nothing is
@@ -51,6 +52,8 @@ pub enum Grip {
     /// it was taken.
     Shares(Option<u16>, f32),
     Thing(Carry),
+    /// The list or a panel, as a whole.
+    Part(CarriedPart),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,7 +155,7 @@ impl Shell {
     /// Whether something is held that no terminal may notice before it is let go. Whatever else
     /// moves meanwhile, also the window's own edge, every program keeps the size it has.
     pub fn holds_sizes(&self) -> bool {
-        matches!(self.drag, Some(Grip::Line(_))) || self.carries_panes()
+        matches!(self.drag, Some(Grip::Line(_))) || self.carries_panes() || self.carries_part()
     }
 
     /// Whether a tab or a pane is on its way over the panes. Until it is let go nothing is attached.
@@ -228,7 +231,7 @@ impl Shell {
         }
         if ev.pressed_button != Some(MouseButton::Left) {
             // It was let go where the window did not see it.
-            if !matches!(self.drag, Some(Grip::Thing(_))) {
+            if !matches!(self.drag, Some(Grip::Thing(_) | Grip::Part(_))) {
                 return self.put_down(ev.position, window, cx);
             }
             self.drop_it(window, cx);
@@ -237,6 +240,7 @@ impl Shell {
         let scale = Self::scale(window);
         match &mut self.drag {
             Some(Grip::Line(pulled)) => pulled.at = ev.position,
+            Some(Grip::Part(hand)) => hand.pull(ev.position),
             Some(Grip::Shares(before, beside)) => {
                 let (before, beside) = (*before, *beside);
                 let asked = self.list_end(window) - f32::from(ev.position.y) / scale + beside;
@@ -262,8 +266,10 @@ impl Shell {
         if self.away().is_some() {
             return;
         }
-        if let Some(Grip::Thing(carry)) = &mut self.drag {
-            carry.at = at;
+        match &mut self.drag {
+            Some(Grip::Thing(carry)) => carry.at = at,
+            Some(Grip::Part(hand)) => hand.at = at,
+            _ => {}
         }
         // While it is still in hand: with it goes the tab that is looked at.
         let aim = match &self.drag {
@@ -273,6 +279,7 @@ impl Shell {
         match self.drag.take() {
             Some(Grip::Line(pulled)) => self.put_line(&pulled, window, cx),
             Some(Grip::Shares(..)) => self.save_settings(cx),
+            Some(Grip::Part(hand)) => self.put_part_down(hand, window, cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 if matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_)) {
                     return self.put_panes(&carry, aim, window, cx);
@@ -327,8 +334,9 @@ impl Shell {
                 this.arrange(window, cx);
             });
         }
+        self.mind_part(window, cx);
         // A window that opened by itself has the keyboard now, and its keys are its own.
-        if self.away().is_some() && self.overlay.is_some() {
+        if self.away().is_some() && self.overlay.is_some() && !self.carries_what_is_over() {
             self.drag = None;
             cx.defer_in(window, |this, window, cx| this.arrange(window, cx));
         }
@@ -340,6 +348,7 @@ impl Shell {
         match self.drag.take() {
             Some(Grip::Shares(before, _)) => self.settings.shares_height = before,
             Some(Grip::Line(_)) => {}
+            Some(Grip::Part(hand)) if hand.going => self.leave_part(hand, window, cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 if matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_)) {
                     self.get_keys_back(&carry, window, cx);
@@ -347,7 +356,7 @@ impl Shell {
                 }
             }
             other => {
-                self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_)));
+                self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_) | Grip::Part(_)));
                 return false;
             }
         }
@@ -608,27 +617,40 @@ impl Shell {
     /// The room it would take, or a dashed line around one that is too small. Always a plain
     /// rectangle over the panes: nothing below it moves.
     fn draw_landing(&self, aim: &Aim, words: &SharedString, window: &Window, cx: &gpui::App) -> Option<Div> {
-        let t_ = theme(cx);
-        let (room, colour): (Rect, _) = match &aim.landing {
-            Ok(landing) => (landing.room?, t_.accent),
-            Err(Refusal::NoRoom(room)) => (*room, t_.warning),
+        let room: Rect = match &aim.landing {
+            Ok(landing) => landing.room?,
+            Err(Refusal::NoRoom(room)) => *room,
             Err(_) => return None,
         };
-        let (place, scale) = (at(room) + self.panes_corner(window), Self::scale(window));
+        let place = at(room) + self.panes_corner(window);
         // Carried with the keys, the name with the words lies in the middle of it.
-        let fits = self.away().is_none()
-            && f32::from(room.width) >= FOR_WORDS.0 * scale
-            && f32::from(room.height) >= FOR_WORDS.1 * scale;
+        Some(self.paint_room(place, aim.landing.is_ok(), words, self.away().is_none(), window, cx))
+    }
+
+    /// `with_words`: they stand in it too, if there is room for them.
+    pub fn paint_room(
+        &self,
+        place: Bounds<Pixels>,
+        lands: bool,
+        words: &SharedString,
+        with_words: bool,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Div {
+        let (t_, scale) = (theme(cx), Self::scale(window));
+        let colour = if lands { t_.accent } else { t_.warning };
+        let (wide, high) = (f32::from(place.size.width), f32::from(place.size.height));
+        let fits = with_words && wide >= FOR_WORDS.0 * scale && high >= FOR_WORDS.1 * scale;
         let label = fits.then(|| {
             let label = div().max_w_full().px(u(10.)).py(u(4.)).bg(c(t_.raised)).border_1().border_color(c(colour));
             label.rounded(u(5.)).text_center().child(wrap(words.clone()))
         });
         let room = div().absolute().left(place.left()).top(place.top()).w(place.size.width).h(place.size.height);
         let room = room.p(u(6.)).flex().items_center().justify_center().overflow_hidden().border_2().border_color(c(colour));
-        Some(match aim.landing {
-            Ok(_) => room.debug_selector(|| "landing".into()).bg(c(colour).opacity(0.18)).children(label),
-            Err(_) => room.debug_selector(|| "no room".into()).border_dashed().children(label),
-        })
+        match lands {
+            true => room.debug_selector(|| "landing".into()).bg(c(colour).opacity(0.18)).children(label),
+            false => room.debug_selector(|| "no room".into()).border_dashed().children(label),
+        }
     }
 
     /// The line in the row of tabs at that gap.
@@ -669,23 +691,14 @@ impl Shell {
         };
         let eye = self.eye_in_hand(aim.what).map(|eye| div().debug_selector(|| "carried eye".into()).child(still(&eye, 14., cx)));
         let colour = if aim.landing.is_ok() || aim.place.is_none() && carry.keys.is_some() { t_.muted } else { t_.warning };
-        let label = held_name(cx).max_w(u(260.)).debug_selector(|| "carried".into());
-        let name = div().flex().items_center().gap(u(6.)).children(eye).child(cut(carry.name.clone()));
-        let label = label.child(name).child(small(cx).text_color(c(colour)).child(wrap(words.clone())));
-        let holding = tf(cx, "move.holding", &[("name", &carry.name)]);
-        let taken = div().id("taken").absolute().size_0();
-        // With the keys it has the keyboard, and so its name is read.
-        let taken = match &carry.keys {
-            Some(keys) => taken.track_focus(&keys.focus).role(Role::Group).aria_label(holding),
-            None => said(taken, holding),
+        let held = HeldWords {
+            sign: eye,
+            name: carry.name.clone(),
+            colour,
+            at: if carry.keys.is_some() { self.beside_place(&aim, window) } else { carry.at },
+            keys: carry.keys.as_ref().map(|keys| keys.focus.clone()),
         };
-        let label = match &carry.keys {
-            Some(_) => anchored().anchor(Anchor::TopCenter).position(self.beside_place(&aim, window)),
-            None => anchored().position(carry.at + point(px(12.), px(14.))),
-        }
-        .snap_to_window_with_margin(px(4.))
-        .child(label);
-        Some(div().children(place).child(label).child(taken).child(said(div().id("place").absolute().size_0(), words)))
+        Some(div().children(place).child(held.draw(words, cx)))
     }
 
     /// Where the name is shown without a pointer: in the middle of the painted room, below the line
@@ -745,6 +758,13 @@ impl Shell {
                 (line, false) => layer.cursor_row_resize().child(line),
             },
             Grip::Shares(..) => layer.cursor_row_resize(),
+            Grip::Part(hand) if hand.going => {
+                let layer = match hand.away() {
+                    Some(_) => layer.on_any_mouse_down(cx.listener(|this, ev, window, cx| this.press_with_part(ev, window, cx))),
+                    None => layer.cursor_grabbing(),
+                };
+                layer.child(self.draw_part_in_hand(hand, window, cx))
+            }
             Grip::Thing(carry) if carry.keys.is_some() => layer
                 .on_any_mouse_down(cx.listener(|this, ev, window, cx| this.press_while_carried(ev, window, cx)))
                 .children(self.draw_aim(carry, window, cx)),
@@ -829,6 +849,7 @@ impl Shell {
     pub fn away(&self) -> Option<&Away> {
         match &self.drag {
             Some(Grip::Thing(Carry { keys: Some(keys), .. })) => Some(&keys.away),
+            Some(Grip::Part(hand)) => hand.away(),
             _ => None,
         }
     }
@@ -865,7 +886,9 @@ impl Shell {
 
     /// Every key while something is carried that way: the others do nothing. `false`: nothing is.
     pub fn carry_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(Grip::Thing(carry @ Carry { keys: Some(_), .. })) = &self.drag else { return false };
+        let Some(Grip::Thing(carry @ Carry { keys: Some(_), .. })) = &self.drag else {
+            return self.part_key(ev, window, cx);
+        };
         if ev.prefer_character_input || ev.keystroke.modifiers.modified() {
             return true;
         }
@@ -1159,6 +1182,41 @@ impl Shell {
         for w in &mut self.look.workspaces {
             w.place = order.paths.iter().position(|p| *p == w.path).and_then(|at| u32::try_from(at).ok());
         }
+    }
+}
+
+/// The name of what is in hand with what will happen, beside the pointer or at the place where the
+/// keys have brought it.
+pub struct HeldWords {
+    /// Of a terminal that a teammate can reach.
+    pub sign: Option<Div>,
+    pub name: SharedString,
+    /// Of the words.
+    pub colour: u32,
+    pub at: Point<Pixels>,
+    /// It is carried with the keys, and has the keyboard.
+    pub keys: Option<FocusHandle>,
+}
+
+impl HeldWords {
+    pub fn draw(self, words: SharedString, cx: &gpui::App) -> Div {
+        let HeldWords { sign, name, colour, at, keys } = self;
+        let holding = tf(cx, "move.holding", &[("name", &name)]);
+        let label = held_name(cx).max_w(u(260.)).debug_selector(|| "carried".into());
+        let name = div().flex().items_center().gap(u(6.)).children(sign).child(cut(name));
+        let label = label.child(name).child(small(cx).text_color(c(colour)).child(wrap(words.clone())));
+        let there = match &keys {
+            Some(_) => anchored().anchor(Anchor::TopCenter).position(at),
+            None => anchored().position(at + point(px(12.), px(14.))),
+        };
+        let taken = div().id("taken").absolute().size_0();
+        // With the keys it has the keyboard, and so its name is read.
+        let taken = match &keys {
+            Some(keys) => taken.track_focus(keys).role(Role::Group).aria_label(holding),
+            None => said(taken, holding),
+        };
+        let place = said(div().id("place").absolute().size_0(), words);
+        div().child(there.snap_to_window_with_margin(px(4.)).child(label)).child(taken).child(place)
     }
 }
 

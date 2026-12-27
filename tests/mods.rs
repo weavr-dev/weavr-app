@@ -15,6 +15,7 @@ use weavr_app::link::End;
 use weavr_app::mods::bring::Wish;
 use weavr_app::mods::store::Kept;
 use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::peek::Peeked;
 use weavr_app::ui::shell::{Shell, at as in_pixels};
 use weavr_app::ui::stops::{Stops, go_to};
 use weavr_app_model::calls::Start;
@@ -3403,6 +3404,466 @@ fn a_low_list_above_a_panel_has_nothing_over_another(cx: &mut TestAppContext) {
         let heading = place(cx, "cut Team shares");
         assert!(heading.is_none_or(|heading| heading.bottom() <= foot[0].top()), "{height}: {heading:?} {foot:?}");
         assert!(heading.is_some() || height < 520, "{height}: there is room for it");
+    }
+}
+
+// ---- carried ----
+
+fn take_at(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+}
+
+fn pull_to(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn let_go(at: gpui::Point<gpui::Pixels>, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    fake.run(cx);
+}
+
+/// Where a part is taken: the name in the header of a panel, and the sign and the name of the list.
+fn hold_of(part: &str, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    place(cx, &format!("hold of {part}")).unwrap_or_else(|| panic!("{part} cannot be taken")).center()
+}
+
+/// AC-4: from taking a part to letting go nobody gets a new size, whatever happens in the window, and
+/// then each terminal at most one. What is typed goes on to its terminal.
+#[gpui::test]
+fn ac_4_no_size_is_sent_while_a_part_is_carried(cx: &mut TestAppContext) {
+    for (part, to) in [("first", point(px(20.), px(450.))), ("the list", point(px(1480.), px(450.)))] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("carried-{}", part.len()));
+        let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "right", 260)], &mut cx);
+        fake.run(cx);
+        let sizes = |fake: &Fake| [1, 2].map(|n| fake.sizes_of(n).len());
+        let before = (sizes(&fake), fake.layout(API).clone(), terminals(&shell, cx));
+        let from = hold_of(part, cx);
+        take_at(from, cx);
+        for at in [point(px(750.), px(400.)), point(px(750.), px(890.)), to, point(px(-40.), px(300.)), to] {
+            pull_to(at, cx);
+            assert!(place(cx, "carried").is_some(), "{part} at {at:?}");
+            cx.simulate_input("y");
+            fake.run(cx);
+            assert_eq!((sizes(&fake), terminals(&shell, cx)), (before.0, before.2), "{part} at {at:?}");
+        }
+        assert_eq!(fake.typed(1), "yyyyy", "the keyboard stays where it was");
+        // Not when the window gets another size either.
+        cx.simulate_resize(size(px(1460.), px(880.)));
+        fake.run(cx);
+        assert_eq!(sizes(&fake), before.0);
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        let painted = place(cx, "landing").map(four);
+        let_go(to, &mut fake, cx);
+        let there = place(cx, if part == "first" { "panel first" } else { "column" }).map(four);
+        assert_eq!((painted, there.is_some()), (there, true), "it was painted as it is now");
+        assert!(terminals(&shell, cx) != before.2);
+        wait(cx, 1_000);
+        fake.run(cx);
+        assert_eq!(sizes(&fake), before.0.map(|n| n + 1), "{part}");
+        assert_eq!(fake.layout(API), &before.1);
+        cx.simulate_input("z");
+        assert_eq!(fake.typed(1), "z");
+        press_on(cx, "button Undo");
+        assert_eq!(terminals(&shell, cx), before.2);
+    }
+}
+
+/// But for the line at an edge.
+fn is_same(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>) -> bool {
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() <= px(1.);
+    near(a.left(), b.left()) && near(a.top(), b.top()) && near(a.right(), b.right()) && near(a.bottom(), b.bottom())
+}
+
+fn says(cx: &mut VisualTestContext, words: &str) -> bool {
+    place(cx, "carried").is_some() && place(cx, &format!("words {words}")).is_some()
+}
+
+/// Everything that a move could change.
+fn all_places(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Vec<Option<Four>>, Settings, Vec<Kept>, usize) {
+    let seen = ["column", "strip", "panel first", "small first", "panel second", "small second"];
+    let seen = seen.map(|name| place(cx, name).map(four)).to_vec();
+    shell.read_with(cx, |s, _| {
+        (seen, s.settings.clone(), ["first", "second"].map(|id| s.mods.kept(id)).to_vec(), s.messages.len())
+    })
+}
+
+/// AC-3: with the mouse each part is put at each side it can have, open and small, from its header and
+/// from its sign. What is painted is where it is then, and where it is after a restart.
+#[gpui::test]
+fn ac_3_a_part_is_put_at_each_side_with_the_mouse(cx: &mut TestAppContext) {
+    let (left, right, low) = (point(px(30.), px(500.)), point(px(1470.), px(500.)), point(px(700.), px(880.)));
+    let panel = [(right, "Right side of the window"), (low, "Bottom of the window"), (left, "Left side of the window")];
+    let list = [(right, "Right side of the window"), (left, "Left side of the window")];
+    for (part, small) in [("first", false), ("first", true), ("the list", false), ("the list", true)] {
+        // On a Mac the window's buttons stand where a small list at the left has its sign.
+        if cfg!(target_os = "macos") && (part, small) == ("the list", true) {
+            continue;
+        }
+        let (mut cx, mut later) = (cx.clone(), cx.clone());
+        let home = Home::new(&format!("mouse-{}-{small}", part.len()));
+        let settings = Settings { column: !(small && part == "the list"), ..Settings::default() };
+        let panels = [("first", "left", 260), ("second", "right", 300)];
+        let (mut fake, shell, cx) = at_sides(&home, settings, &panels, &mut cx);
+        if small && part == "first" {
+            shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
+        }
+        let name = match (part, small) {
+            ("first", false) => "panel first",
+            ("first", true) => "small first",
+            (_, false) => "column",
+            (_, true) => "strip",
+        };
+        let (hold, said) = if part == "first" { ("small first", "The first") } else { ("hold of the list", "List of terminals") };
+        for (to, words) in if part == "first" { &panel[..] } else { &list[..] } {
+            let from = if name == "small first" { place(cx, hold).unwrap().center() } else { hold_of(part, cx) };
+            take_at(from, cx);
+            pull_to(*to, cx);
+            assert!(says(cx, words), "{name}: {words}");
+            assert!(place(cx, "faded").is_some(), "{name}");
+            let painted = place(cx, "landing").unwrap();
+            let_go(*to, &mut fake, cx);
+            let now = place(cx, name).unwrap();
+            assert!(is_same(now, painted), "{name} {words}: painted {painted:?}, is {now:?}");
+            assert!(place(cx, "faded").is_none() && place(cx, "carried").is_none());
+            shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, format!("{said} was moved: {words}.")));
+            let chosen = shell.read_with(cx, |s, _| s.settings.clone());
+            let (_other, _again, other) = again(&home, chosen, &mut later);
+            assert_eq!(place(other, name), Some(now), "{name} {words}: after a restart");
+        }
+    }
+}
+
+/// Escape, letting go where it was, in the middle or outside, a window that loses the front, and a
+/// button that was let go unseen: nothing is another way, and nothing is offered to be undone.
+#[gpui::test]
+fn a_part_that_is_not_put_anywhere_stays(cx: &mut TestAppContext) {
+    let home = Home::new("stays");
+    let panels = [("first", "right", 260), ("second", "bottom", 160)];
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &panels, cx);
+    let (before, sizes) = (all_places(&shell, cx), [1, 2].map(|n| fake.sizes_of(n)));
+    let (left, middle) = (point(px(30.), px(500.)), point(px(700.), px(400.)));
+    for part in ["first", "second", "the list"] {
+        for how in ["escape", "itself", "middle", "outside", "front", "unseen"] {
+            let from = hold_of(part, cx);
+            take_at(from, cx);
+            // The list is at the left.
+            let there = if part == "the list" { point(px(1470.), px(500.)) } else { left };
+            pull_to(there, cx);
+            assert!(place(cx, "landing").is_some(), "{part} {how}");
+            match how {
+                "escape" => press(cx, "escape"),
+                "itself" => {
+                    pull_to(from, cx);
+                    assert!(says(cx, "It is here already") && place(cx, "landing").is_none(), "{part}");
+                    let_go(from, &mut fake, cx);
+                }
+                "middle" => {
+                    pull_to(middle, cx);
+                    assert!(says(cx, "It cannot be put here") && place(cx, "landing").is_none(), "{part}");
+                    let_go(middle, &mut fake, cx);
+                }
+                "outside" => let_go(point(px(-20.), px(500.)), &mut fake, cx),
+                "front" => {
+                    cx.deactivate_window();
+                    cx.run_until_parked();
+                    assert!(place(cx, "carried").is_none());
+                    cx.update(|window, _| window.activate_window());
+                }
+                _ => cx.simulate_mouse_move(there, None, Modifiers::default()),
+            }
+            fake.run(cx);
+            assert!(place(cx, "carried").is_none(), "{part} {how}");
+            let_go(there, &mut fake, cx);
+            assert_eq!(all_places(&shell, cx), before, "{part} {how}");
+            assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes, "{part} {how}");
+            assert!(shell.read_with(cx, |s, _| s.put_back.ends_with("is back in its place.")), "{part} {how}");
+        }
+    }
+    // One that is gone meanwhile is in nobody's hand.
+    let from = hold_of("first", cx);
+    take_at(from, cx);
+    pull_to(left, cx);
+    shell.update_in(cx, |s, window, cx| s.show_panel("first", false, window, cx));
+    cx.run_until_parked();
+    assert!(place(cx, "carried").is_none() && !shell.read_with(cx, |s, _| s.holds_sizes()));
+}
+
+/// The plan's cases: a sign in a strip is still pressed, buttons stay buttons, a press on a header
+/// does nothing by itself, and what is beside the name of the list takes nothing.
+#[gpui::test]
+fn a_press_without_moving_does_what_it_did(cx: &mut TestAppContext) {
+    let home = Home::new("press");
+    let panels = [("first", "right", 260), ("second", "bottom", 48)];
+    let (mut fake, shell, cx) = at_sides(&home, Settings { list_side: sides::Side::Right, ..Settings::default() }, &panels, cx);
+    let before = all_places(&shell, cx);
+    for part in ["first", "second", "the list"] {
+        let at = hold_of(part, cx);
+        take_at(at, cx);
+        pull_to(at + point(px(3.), px(3.)), cx);
+        assert!(place(cx, "carried").is_none());
+        let_go(at + point(px(3.), px(3.)), &mut fake, cx);
+        assert_eq!(all_places(&shell, cx), before, "{part}");
+    }
+    let to = point(px(500.), px(500.));
+    // Between the name and the buttons the window is moved.
+    let (hold, button) = (place(cx, "hold of the list").unwrap(), place(cx, "menu of the list").unwrap());
+    let between = point((hold.right() + button.left()) / 2., hold.center().y);
+    assert!(!hold.contains(&between) && !button.contains(&between));
+    for at in [between, button.center(), place(cx, "hide first").unwrap().center(), place(cx, "shrink first").unwrap().center()] {
+        take_at(at, cx);
+        pull_to(to, cx);
+        assert!(place(cx, "carried").is_none(), "{at:?}");
+        let_go(to, &mut fake, cx);
+        assert_eq!(all_places(&shell, cx), before);
+    }
+    // A low one is also taken by the button of its menu, which opens that when it is only pressed.
+    press_on(cx, "menu of second");
+    assert!(is_offered(cx, "Move…") && is_offered(cx, "Make it small"));
+    press(cx, "escape");
+    let at = place(cx, "menu of second").unwrap().center();
+    take_at(at, cx);
+    pull_to(point(px(30.), px(500.)), cx);
+    assert!(says(cx, "Left side of the window"));
+    press(cx, "escape");
+    let_go(to, &mut fake, cx);
+    // The signs open a look.
+    shell.update_in(cx, |s, window, cx| {
+        s.set(window, cx, |s| s.column = false);
+        s.shrink_panel("second", true, window, cx);
+    });
+    press_on(cx, "small second");
+    assert!(place(cx, "panel second").is_some());
+    press_on(cx, "hold of the list");
+    assert!(place(cx, "column").is_some() && place(cx, "panel second").is_none());
+}
+
+fn held_by_keys(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    shell.read_with(cx, |s, _| s.away().is_some())
+}
+
+/// AC-3 and AC-15: "Move…" from the menu and the command list. The arrows name the side, for a screen
+/// reader too, no other key gets anywhere, and the keyboard is then where it was.
+#[gpui::test]
+fn ac_3_a_part_is_moved_with_the_arrows(cx: &mut TestAppContext) {
+    let home = Home::new("arrows");
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "right", 260)], cx);
+    cx.simulate_accessibility_activation();
+    let sizes = |fake: &Fake| [1, 2].map(|n| fake.sizes_of(n).len());
+    let told = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let tree: Value = serde_json::from_str(&cx.update(|window, _| window.debug_a11y_tree_json()).unwrap()).unwrap();
+        tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|node| Some(node["aria"]["label"].as_str()?.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    press_on(cx, "menu of first");
+    press_on(cx, "cut Move…");
+    let before = (sizes(&fake), terminals(&shell, cx));
+    assert!(held_by_keys(&shell, cx) && place(cx, "landing").is_none());
+    let how = "The arrows choose the place, Enter puts it there, Esc leaves it where it was";
+    let all = told(cx);
+    assert!(all.iter().any(|one| one == "Moving The first") && all.iter().any(|one| one == how), "{all:?}");
+    let ways = [
+        ("down", "Bottom of the window"),
+        ("left", "Left side of the window"),
+        ("up", "Left side of the window"),
+        ("right", "Right side of the window: It is here already"),
+    ];
+    for (key, words) in ways {
+        press(cx, key);
+        cx.simulate_input("x");
+        // The mouse that chose "Move…" is still over the window.
+        cx.simulate_mouse_move(point(px(500.), px(500.)), None, Modifiers::default());
+        assert!(held_by_keys(&shell, cx), "{key}");
+        assert!(told(cx).iter().any(|one| one == words), "{key}: {words}");
+        assert_eq!((sizes(&fake), terminals(&shell, cx)), before, "{key}");
+    }
+    press(cx, "enter");
+    assert!(held_by_keys(&shell, cx) && says(cx, "It is here already. Choose another place or press Esc."));
+    press(cx, "down");
+    let painted = place(cx, "landing").unwrap();
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(!held_by_keys(&shell, cx));
+    assert_eq!(place(cx, "panel first"), Some(painted));
+    assert_eq!((fake.typed(1).as_str(), sizes(&fake)), ("", before.0.map(|n| n + 1)));
+    cx.simulate_input("y");
+    assert_eq!(fake.typed(1), "y", "the terminal has the keyboard again");
+    press_on(cx, "button Undo");
+    assert_eq!(terminals(&shell, cx), before.1);
+
+    // The words do not hide the small room of letters.
+    shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
+    shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Panel("first".into()), window, cx));
+    for key in ["down", "left"] {
+        press(cx, key);
+        let (room, words) = (place(cx, "landing").unwrap(), place(cx, "carried").unwrap());
+        assert!(!room.intersects(&words), "{key}: {words:?} over {room:?}");
+    }
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.shrink_panel("first", false, window, cx));
+
+    // The list has no bottom. Escape, and Enter before any arrow, leave it.
+    for last in ["escape", "enter"] {
+        shell.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx));
+        cx.simulate_input("terminals: move");
+        press(cx, "enter");
+        assert!(held_by_keys(&shell, cx), "{last}");
+        press(cx, "down");
+        assert!(says(cx, how));
+        if last == "escape" {
+            press(cx, "right");
+            assert!(says(cx, "Right side of the window"));
+        }
+        press(cx, last);
+        assert!(!held_by_keys(&shell, cx) && place(cx, "carried").is_none());
+        assert_eq!(terminals(&shell, cx), before.1);
+    }
+    // A press of the mouse puts it at the side below it, and elsewhere leaves it.
+    for (at, side) in [(point(px(700.), px(300.)), sides::Side::Left), (point(px(1480.), px(500.)), sides::Side::Right)] {
+        shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Column, window, cx));
+        cx.run_until_parked();
+        cx.simulate_click(at, Modifiers::default());
+        fake.run(cx);
+        assert!(!held_by_keys(&shell, cx));
+        assert_eq!(shell.read_with(cx, |s, _| s.settings.list_side), side);
+    }
+    // Too narrow for any part: that is not offered, and is said to who asks for it.
+    cx.simulate_resize(size(px(559.), px(700.)));
+    shell.update_in(cx, |s, window, cx| s.open_part_menu(&Peeked::Column, point(px(20.), px(20.)), window, cx));
+    assert!(is_offered(cx, "Put it at the left") && !is_offered(cx, "Move…"));
+    press(cx, "escape");
+    shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Column, window, cx));
+    assert!(!held_by_keys(&shell, cx));
+    shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "Not enough room here"));
+}
+
+/// One that is only looked at is taken by its header too and stays small, one above the terminals goes
+/// to a side, and one that is gone while the arrows carry it gives the keyboard back.
+#[gpui::test]
+fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
+    let home = Home::new("wherever");
+    let panels = [("first", "right", 260), ("second", "top", 120)];
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &panels, cx);
+    let (left, right) = (point(px(30.), px(500.)), point(px(1470.), px(500.)));
+    let from = hold_of("second", cx);
+    take_at(from, cx);
+    pull_to(right, cx);
+    let painted = place(cx, "landing").unwrap();
+    let_go(right, &mut fake, cx);
+    assert!(is_same(place(cx, "panel second").unwrap(), painted));
+
+    shell.update_in(cx, |s, window, cx| {
+        s.set(window, cx, |s| s.column = false);
+        s.shrink_panel("first", true, window, cx);
+    });
+    fake.run(cx);
+    for (part, sign) in [("first", "small first"), ("the list", "strip")] {
+        let sizes = [1, 2].map(|n| fake.sizes_of(n).len());
+        let look = if part == "first" { Peeked::Panel("first".into()) } else { Peeked::Column };
+        shell.update(cx, |s, cx| s.open_peek(look, cx));
+        cx.run_until_parked();
+        let to = if part == "first" { left } else { right };
+        let from = hold_of(part, cx);
+        take_at(from, cx);
+        pull_to(to, cx);
+        let painted = place(cx, "landing").unwrap();
+        assert_eq!([1, 2].map(|n| fake.sizes_of(n).len()), sizes, "{part}");
+        let_go(to, &mut fake, cx);
+        let now = place(cx, sign).unwrap();
+        assert!(is_same(now, painted), "{part}: painted {painted:?}, is {now:?}");
+        assert!([1, 2].iter().zip(sizes).all(|(n, had)| fake.sizes_of(*n).len() <= had + 1), "{part}");
+    }
+
+    shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Panel("second".into()), window, cx));
+    assert!(held_by_keys(&shell, cx));
+    shell.update_in(cx, |s, window, cx| s.show_panel("second", false, window, cx));
+    fake.run(cx);
+    assert!(!held_by_keys(&shell, cx) && place(cx, "carried").is_none());
+    cx.simulate_input("y");
+    assert_eq!(fake.typed(1), "y");
+}
+
+/// AC-4: who types in the list or in a field of a panel goes on there after it was moved.
+#[gpui::test]
+fn ac_4_the_keyboard_stays_where_it_was(cx: &mut TestAppContext) {
+    let home = Home::new("keyboard");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let list = r#"weavr.view(() => ui.column(ui.text("here"), ui.field("new", {label: "New", enter: () => {}})));"#;
+    home.a_mod("first", json!({"panel": {"side": "right", "size": 300}}), list);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "first", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "here"));
+    let field = shell.read_with(cx, |s, _| s.mods.get("first").unwrap().field("new").cloned()).unwrap();
+    let field = field.read_with(cx, |field, _| field.focus.clone());
+    let tree = shell.read_with(cx, |s, _| s.tree_focus.clone());
+    let sides = [point(px(30.), px(500.)), point(px(1470.), px(500.))];
+    for (who, focus) in [("field", field), ("list", tree)] {
+        for part in ["first", "the list"] {
+            cx.update(|window, cx| window.focus(&focus, cx));
+            for to in sides {
+                let from = hold_of(part, cx);
+                take_at(from, cx);
+                pull_to(to, cx);
+                let_go(to, &mut fake, cx);
+                assert!(cx.update(|window, _| focus.is_focused(window)), "{who} {part} {to:?}");
+            }
+            for key in ["left", "right"] {
+                let what = if part == "first" { Peeked::Panel("first".into()) } else { Peeked::Column };
+                shell.update_in(cx, |s, window, cx| s.carry_part(&what, window, cx));
+                press(cx, key);
+                press(cx, "enter");
+                cx.update(|window, cx| {
+                    assert!(focus.is_focused(window), "{who} {part} {key}");
+                    window.focus(&focus, cx);
+                });
+            }
+        }
+    }
+}
+
+/// AC-17: whatever somebody has chosen about movements, no terminal moves while a part is carried or
+/// looked at, and the first drawing after letting go is the last one.
+#[gpui::test]
+fn ac_17_no_terminal_moves_until_a_part_is_let_go(cx: &mut TestAppContext) {
+    for still in [false, true] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("moves-{still}"));
+        let (mut fake, shell, cx) =
+            at_sides(&home, Settings::default(), &[("first", "right", 260), ("second", "left", 240)], &mut cx);
+        shell.update_in(cx, |s, window, cx| s.shrink_panel("second", true, window, cx));
+        cx.update(|_, cx| cx.set_reduce_motion(still));
+        let steps = |what: &str, fake: &mut Fake, cx: &mut VisualTestContext| {
+            let places = |cx: &mut VisualTestContext| {
+                ["landing".to_owned(), format!("header {}", id(1)), format!("header {}", id(2))].map(|name| place(cx, &name))
+            };
+            let before = places(cx);
+            for _ in 0..40 {
+                wait(cx, 16);
+                fake.run(cx);
+                assert_eq!(places(cx), before, "{what}, still {still}");
+            }
+            before
+        };
+        let to = point(px(700.), px(880.));
+        let from = hold_of("first", cx);
+        take_at(from, cx);
+        pull_to(to, cx);
+        let carried = steps("carried", &mut fake, cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        let there = steps("let go", &mut fake, cx);
+        assert!(carried[0].is_some() && there[0].is_none() && carried[1..] != there[1..], "it was put there");
+        press_on(cx, "small second");
+        assert_eq!(steps("looked at", &mut fake, cx), there);
     }
 }
 
