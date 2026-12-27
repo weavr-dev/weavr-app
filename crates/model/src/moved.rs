@@ -1,4 +1,5 @@
-//! Taking back a move of a pane or a tab (`arrange-2`): how everything stood before it and after it.
+//! Taking back a move of a pane or a tab (`arrange-2`), or the pinning of one (`arrange-3`): how
+//! everything stood before it and after it.
 use weavr_types::{Layout, PaneId, PaneNode, Panes, SessionId, Tab};
 
 use crate::panes::stand_alike;
@@ -29,13 +30,15 @@ impl Moved {
         Moved { what, before, after }
     }
 
-    /// Whether tabs, panes and sizes are still as the move left them.
+    /// Whether tabs, panes and sizes are still as the move left them, and the same tabs pinned: one
+    /// that was pinned since is not unpinned by taking back something else.
     pub fn stands(&self, now: &Layout) -> bool {
-        stand_alike(&self.after, now)
+        let pins = |layout: &Layout| layout.tabs.iter().map(|tab| tab.pinned).collect::<Vec<_>>();
+        stand_alike(&self.after, now) && pins(&self.after) == pins(now)
     }
 
-    /// Every pane in its place and size of before, and the tab in front of then. What runs in
-    /// them, and names that were given since, are those of now.
+    /// Every pane in its place and size of before, with the pins and the tab in front of then. What
+    /// runs in them, and names that were given since, are those of now.
     pub fn taken_back(&self, now: &Layout) -> Layout {
         let mut layout = now.clone();
         layout.tabs = self.before.tabs.clone();

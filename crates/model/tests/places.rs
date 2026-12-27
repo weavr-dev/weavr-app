@@ -24,17 +24,96 @@ fn a_gap_is_counted_without_the_thing_that_is_carried() {
 
 #[test]
 fn tabs_are_all_as_wide_as_each_other_and_shrink_together() {
-    assert_eq!(tab_width(900., 3), TAB);
-    assert_eq!(tab_width(900., 6), 150.);
+    assert_eq!(tab_width(900., 0, 3), TAB);
+    assert_eq!(tab_width(900., 0, 6), 150.);
     // Then the row is scrolled.
-    assert_eq!(tab_width(900., 40), LEAST_TAB);
+    assert_eq!(tab_width(900., 0, 40), LEAST_TAB);
     // Where not even one has its least width, it takes what there is.
-    assert_eq!(tab_width(70., 3), 70.);
-    assert_eq!(tab_width(900., 0), TAB);
+    assert_eq!(tab_width(70., 0, 3), 70.);
+    assert_eq!(tab_width(900., 0, 0), TAB);
 }
 
+/// Fine enough to be no other width.
+const DOTS: f32 = 64.;
+
 fn row(room: f32, count: usize, at: f32) -> TabRow {
-    TabRow { room, width: tab_width(room, count), count, at }
+    TabRow::new(room, 0, count, at, DOTS)
+}
+
+/// `arrange-3` AC-2: 58 pixels are seen of a pinned tab, 3 are between two, and 7 more before the
+/// others. The four others have the least width: the row is longer than its room.
+#[test]
+fn ac_2_marks_are_right_in_a_row_with_two_widths() {
+    let row = |at| TabRow::new(600., 3, 7, at, DOTS);
+    let edges: Vec<f32> = (0..=7).map(|gap| row(0.).edge(gap)).collect();
+    assert_eq!(edges, [0., 61., 122., 190., 306., 422., 538., 654.]);
+    assert_eq!([0, 1, 2, 3, 6].map(|tab| row(0.).width_of(tab)), [61., 61., 68., 116., 116.]);
+    // The mark stands at the nearest gap, whichever width the tabs beside it have.
+    let middles: Vec<f32> = edges.windows(2).map(|tab| (tab[0] + tab[1]) / 2.).collect();
+    let mark = |along: f32| row(0.).edge(gap(&middles, along));
+    let points = [(30., 0.), (31., 61.), (91., 61.), (92., 122.), (156., 122.), (157., 190.), (248., 190.), (249., 306.)];
+    for (along, wanted) in points {
+        assert_eq!(mark(along), wanted, "{along}");
+    }
+    // 54 are beyond the edge, and each button covers 34.
+    assert_eq!([0., 27., 54.].map(|at| row(at).hidden()), [(0, 1), (1, 1), (2, 0)]);
+    assert_eq!([0, 2, 5, 6].map(|tab| row(0.).with_in_sight(tab)), [0., 0., 0., 54.]);
+    assert_eq!([0, 1, 2, 6].map(|tab| row(54.).with_in_sight(tab)), [0., 27., 54., 54.]);
+}
+
+/// They take their part first, and the others share what is left.
+#[test]
+fn pinned_tabs_leave_the_rest_to_the_others() {
+    assert_eq!(tab_width(900., 3, 8), 142.);
+    assert_eq!(tab_width(900., 1, 3), TAB);
+    assert_eq!(tab_width(900., 3, 40), LEAST_TAB);
+    // More of them than there is room for.
+    assert_eq!(tab_width(200., 9, 10), LEAST_TAB);
+    // Where only pinned ones are, there is no line behind them, and buttons have room sooner.
+    let all = TabRow::new(130., 4, 4, 0., DOTS);
+    assert_eq!((all.edge(4), all.width_of(3), all.has_buttons()), (244., 61., true));
+    assert!(!TabRow::new(130., 3, 4, 0., DOTS).has_buttons());
+}
+
+/// At one and a half pixels for each length a tab of 61 has 91 of them.
+#[test]
+fn both_widths_are_whole_pixels() {
+    for dots in [1., 1.25, 1.5, 1.75, 2.25, 2.8125] {
+        let row = TabRow::new(517., 2, 6, 0., dots);
+        for gap in 0..=6 {
+            let at = row.edge(gap) * dots;
+            assert!((at - at.round()).abs() < 0.001, "{gap}: {at} with {dots}");
+        }
+    }
+    assert_eq!(TabRow::new(517., 2, 6, 0., 1.5).edge(1) * 1.5, 91.);
+}
+
+/// Tab by tab, over many rows: what is counted as hidden is not wholly seen, and all else is.
+#[test]
+fn whatever_is_pinned_the_hidden_ones_are_counted_right() {
+    for room in [175., 300., 517., 932.] {
+        for count in 1..14 {
+            for pinned in 0..=count {
+                for at in [0., 20., 61., 130., 400., 9000.] {
+                    let row = TabRow::new(room, pinned, count, at, DOTS);
+                    let wide: f32 = (0..count).map(|tab| row.width_of(tab)).sum();
+                    assert!((wide - row.edge(count)).abs() < 0.01);
+                    let end = (wide - room).max(0.);
+                    let at = at.min(end);
+                    let covered = if row.has_buttons() { BEYOND } else { 0. };
+                    let sees = |tab: usize| {
+                        let from = (0..tab).map(|before| row.width_of(before)).sum::<f32>() - at;
+                        let left = if at > 1. { covered - 1. } else { -1. };
+                        let right = if at < end - 1. { room - covered + 1. } else { room + 1. };
+                        (from >= left, from + row.width_of(tab) <= right)
+                    };
+                    let hidden = |side: fn((bool, bool)) -> bool| (0..count).filter(|tab| !side(sees(*tab))).count();
+                    let wanted = (hidden(|(left, _)| left), hidden(|(_, right)| right));
+                    assert_eq!(row.hidden(), wanted, "{pinned} of {count} at {at} in {room}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -64,11 +143,12 @@ fn nothing_is_hidden_where_all_tabs_fit() {
 fn a_tab_that_is_brought_into_sight_is_not_below_a_button() {
     for room in [175., 184., 300., 517., 932.] {
         for count in 1..30 {
-            for from in [0., 50., 400., 9000.] {
+            for (from, pinned) in [0., 50., 400., 9000.].into_iter().flat_map(|from| (0..=count).map(move |n| (from, n))) {
+                let row = |at| TabRow::new(room, pinned, count, at, DOTS);
                 for tab in 0..count {
-                    let there = TabRow { at: row(room, count, from).with_in_sight(tab), ..row(room, count, 0.) };
-                    let (left, right) = there.hidden();
-                    assert!((left..count - right).contains(&tab), "{tab} of {count} in {room}: {left} and {right}");
+                    let (left, right) = row(row(from).with_in_sight(tab)).hidden();
+                    let said = || format!("{tab} of {count}, {pinned} pinned, in {room}: {left} and {right}");
+                    assert!((left..count - right).contains(&tab), "{}", said());
                 }
             }
         }
@@ -83,8 +163,9 @@ fn a_click_on_a_button_goes_on_by_what_fits() {
     // The first hidden one is then the first that is seen, and back again.
     assert_eq!(row(0.).turned(Side::Right), 328.);
     assert_eq!(row(328.).turned(Side::Left), 0.);
-    for room in [175., 184., 300., 517.] {
-        let start = TabRow { room, width: tab_width(room, 25), count: 25, at: 0. };
+    let rows = [175., 184., 300., 517.].into_iter().flat_map(|room| [0, 1, 4, 24, 25].map(|pinned| (room, pinned)));
+    for (room, pinned) in rows {
+        let start = TabRow::new(room, pinned, 25, 0., DOTS);
         let (mut seen, mut clicks) = (25 - start.hidden().1, 0);
         let mut now = start;
         while now.hidden().1 > 0 {
@@ -107,9 +188,9 @@ fn a_click_on_a_button_goes_on_by_what_fits() {
 #[test]
 fn where_a_tab_would_not_be_read_there_are_no_buttons() {
     let small = row(98., 3, 40.);
-    assert_eq!((small.width, small.has_buttons()), (98., false));
+    assert_eq!((small.width_of(0), small.has_buttons()), (98., false));
     let small = row(180., 3, 40.);
-    assert!(small.has_buttons() && small.width >= LEAST_BETWEEN, "{small:?}");
+    assert!(small.has_buttons() && small.width_of(0) >= LEAST_BETWEEN, "{small:?}");
 }
 
 #[test]
