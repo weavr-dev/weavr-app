@@ -22,6 +22,8 @@ use super::style::{t, tf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deed {
     Put(Side),
+    /// The messages, away from their side.
+    PutOver,
     /// Makes it small, or keeps it open.
     Small(bool),
     Hide,
@@ -77,6 +79,7 @@ impl Shell {
     /// Everything that can be done with it now.
     fn deeds_for(&self, part: &Peeked) -> Vec<Deed> {
         let mut deeds: Vec<_> = offered(part).iter().copied().map(Deed::Put).collect();
+        deeds.extend((*part == Peeked::Messages && self.talk_part().is_some()).then_some(Deed::PutOver));
         let can_be_small = self.side_of_part(part).filter(|side| offered(part).contains(side));
         deeds.extend(can_be_small.map(|_| Deed::Small(!self.is_left_small(part))));
         // The list is what leads to everything else.
@@ -130,13 +133,18 @@ impl Shell {
             Deed::Put(Side::Left) => "part.left",
             Deed::Put(Side::Right) => "part.right",
             Deed::Put(Side::Bottom) => "part.bottom",
+            Deed::PutOver => "part.over",
             // With nothing for its small form that hides it.
             Deed::Small(true) if *part == Peeked::Column && self.settings.strip == Strip::Hidden => "column.hide",
             Deed::Small(true) => "column.shrink",
             Deed::Small(false) => "column.pin",
             Deed::Hide => "column.hide",
         };
-        let is_so = if let Deed::Put(side) = deed { Some(self.side_of_part(part) == Some(side)) } else { None };
+        let is_so = match deed {
+            Deed::Put(side) => Some(self.side_of_part(part) == Some(side)),
+            Deed::PutOver => Some(false),
+            Deed::Small(_) | Deed::Hide => None,
+        };
         (t(cx, key), is_so)
     }
 
@@ -164,6 +172,7 @@ impl Shell {
     pub fn do_with_part(&mut self, part: &Peeked, deed: Deed, window: &mut Window, cx: &mut Context<Self>) {
         match (deed, part) {
             (Deed::Put(side), _) => self.put_part(part, side, window, cx),
+            (Deed::PutOver, _) => self.put_messages_over(window, cx),
             (Deed::Small(small), Peeked::Column) if small == self.settings.column => {
                 self.run(Command::ToggleColumn, window, cx);
             }

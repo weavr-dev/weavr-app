@@ -184,6 +184,15 @@ impl Shell {
         self.change_places(text, window, cx, place);
     }
 
+    /// Over the terminals again, where they open now. How wide they were is kept for the next time.
+    pub fn put_messages_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_places(t(cx, "told.messages_over"), window, cx, |this, window, cx| {
+            this.set(window, cx, |s| (s.talk_side, s.talk_small, s.talk_hidden) = (None, false, false));
+        });
+        self.show_messages(window, cx);
+        self.go_to_field(window, cx);
+    }
+
     /// Small, the keyboard goes back to the terminal; kept open, a field keeps it.
     pub fn shrink_messages(&mut self, small: bool, window: &mut Window, cx: &mut Context<Self>) {
         let writes = self.talk_field(window, cx).filter(|_| !small);

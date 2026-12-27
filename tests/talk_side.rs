@@ -373,10 +373,10 @@ fn ac_3_their_menu_is_in_the_command_list(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), ["Put it at the left", "Put it at the right"]);
     choose("team messages put it at the left", cx);
     assert_eq!(place(cx, "messages beside").unwrap().left(), px(0.));
-    assert_eq!(rows(cx), ["Put it at the right", "Make it small", "Hide it"]);
+    assert_eq!(rows(cx), ["Put it at the right", "Put them over the terminals", "Make it small", "Hide it"]);
     choose("team messages make it small", cx);
     assert!(there(cx, "small messages") && !there(cx, "messages beside"));
-    assert_eq!(rows(cx), ["Put it at the right", "Keep it open", "Hide it"]);
+    assert_eq!(rows(cx), ["Put it at the right", "Put them over the terminals", "Keep it open", "Hide it"]);
     choose("team messages keep it open", cx);
     assert!(there(cx, "messages beside"));
     choose("team messages hide it", cx);
@@ -385,6 +385,10 @@ fn ac_3_their_menu_is_in_the_command_list(cx: &mut TestAppContext) {
     // Put where they were they are seen again.
     choose("team messages put it at the left", cx);
     assert!(there(cx, "messages beside"));
+    choose("team messages put them over the terminals", cx);
+    assert!(is_over(&shell, cx) && settings(&shell, cx).talk_side.is_none());
+    press(cx, "escape");
+    choose("team messages put it at the left", cx);
     // Without room nothing that is pressed changes what their owner chose.
     cx.simulate_resize(size(px(700.), px(700.)));
     let before = settings(&shell, cx);
@@ -698,4 +702,58 @@ fn what_is_offered_is_not_cut_where_they_are_low(cx: &mut TestAppContext) {
         press_on(cx, "offered @deniz");
         assert_eq!(written(&shell, cx), "@deniz ", "{side:?}");
     }
+}
+
+/// From a side they come back over the terminals by themselves, and nothing else changes its place.
+#[gpui::test]
+fn they_are_put_over_the_terminals_again(cx: &mut TestAppContext) {
+    for (side, small) in BOTH.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+        let mut cx = cx.clone();
+        let chosen = Settings { list_side: Side::Right, talk_width: Some(377), ..at(side, small) };
+        let (mut fake, shell, cx) = beside(chosen, &mut cx);
+        let before = settings(&shell, cx);
+        run(&shell, Command::Team, cx);
+        cx.simulate_input("Lunch");
+        press_on(cx, "menu of the messages");
+        press_on(cx, "cut Put them over the terminals");
+        assert!(is_over(&shell, cx) && !there(cx, "messages beside") && !there(cx, "small messages"), "{side:?} {small}");
+        let over = Settings { talk_side: None, talk_small: false, ..before.clone() };
+        assert_eq!(settings(&shell, cx), over);
+        assert_eq!(told(&shell, cx), ["The team messages were moved: Over the terminals."]);
+        cx.simulate_input("?");
+        fake.run(cx);
+        assert_eq!((written(&shell, cx).as_str(), fake.typed(1).as_str()), ("Lunch?", ""));
+        // Not offered where they are over them already.
+        press_on(cx, "menu of the messages");
+        assert!(there(cx, "cut Put it at the left") && !there(cx, "cut Put them over the terminals"));
+        press(cx, "escape");
+        press(cx, "escape");
+        assert!(!is_over(&shell, cx));
+        press_on(cx, "button Undo");
+        assert_eq!(settings(&shell, cx), before);
+        assert!(!is_over(&shell, cx));
+    }
+}
+
+/// Over the terminals Escape closes the list or the emojis first, then the messages, and the keyboard is
+/// the terminal's.
+#[gpui::test]
+fn over_the_terminals_escape_closes_one_after_the_other(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    for what in ["picker", "offered"] {
+        run(&shell, Command::Team, cx);
+        if what == "picker" {
+            press_on(cx, "button Emojis");
+        } else {
+            cx.simulate_input("@");
+        }
+        assert!(there(cx, what), "{what}");
+        press(cx, "escape");
+        assert!(!there(cx, what) && is_over(&shell, cx), "{what}");
+        press(cx, "escape");
+        assert!(!is_over(&shell, cx), "{what}");
+        cx.simulate_input("l");
+    }
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ll");
 }

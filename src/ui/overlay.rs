@@ -77,7 +77,7 @@ impl MenuItem {
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) => return 2,
             MenuItem::MoveProject(..) => return 4,
             MenuItem::ForgetProject(_) => return 5,
-            MenuItem::OfPart(_, Deed::Put(_)) => return 0,
+            MenuItem::OfPart(_, Deed::Put(_) | Deed::PutOver) => return 0,
             MenuItem::OfPart(..) => return 5,
         };
         match command {

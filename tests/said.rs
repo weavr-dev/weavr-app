@@ -645,8 +645,8 @@ fn the_messages_at_a_side_say_what_they_are(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_part_menu(&Peeked::Messages, Default::default(), window, cx));
     let now = Said::now(&shell, cx);
     let places: Vec<_> = now.nodes().filter(|n| n["aria"]["role"] == "MenuItemRadio").map(Said::label).collect();
-    assert_eq!(places.len(), 2, "{places:?}");
-    for words in ["Put it at the left", "Put it at the right"] {
+    assert_eq!(places.len(), 3, "{places:?}");
+    for words in ["Put it at the left", "Put it at the right", "Put them over the terminals"] {
         assert!(places.iter().any(|place| place == words), "{places:?}");
     }
     press(cx, "escape");
