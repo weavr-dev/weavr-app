@@ -96,32 +96,107 @@ struct Work<'a> {
     workshop: &'a Path,
 }
 
-/// Brings in what is there. `root` is Weavr's own folder, and `nearby` one that stands for GitHub
-/// in a test. It takes a moment.
-pub fn bring(wish: &Wish, root: &Path, here: &Decided, nearby: Option<&Path>) -> Result<Brought, Trouble> {
+/// A copy that was looked at and waits in the workshop.
+struct Copied {
+    id: String,
+    is_design: bool,
+    /// There is one with its id, and it takes the place of that one.
+    was_there: bool,
+    new: PathBuf,
+    place: PathBuf,
+}
+
+/// What is ready to be put in place. Until then nothing has changed for what is here.
+pub struct Ready {
+    all: Vec<Copied>,
+    /// The mods that come from elsewhere than the ones known by their ids: they begin anew.
+    pub anew: Vec<String>,
+    store: Store,
+    workshop: Workshop,
+}
+
+/// It was not put in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotPlaced {
+    pub why: Trouble,
+    /// The mod that was to be replaced and is here as before.
+    pub still_there: Option<String>,
+}
+
+/// Looks at what is there and copies it, but not to its place yet. `root` is Weavr's own folder, and
+/// `nearby` one that stands for GitHub in a test. It takes a moment.
+pub fn prepare(wish: &Wish, root: &Path, here: &Decided, nearby: Option<&Path>) -> Result<Ready, Trouble> {
     let workshop = Workshop::new(root).map_err(not_saved)?;
     let work = Work { wish, here, store: Store::new(root), workshop: &workshop.0 };
-    match &wish.source {
+    let all = match &wish.source {
         Source::Folder(folder) => {
             let folder = PathBuf::from(folder);
             if !folder.is_absolute() || !folder.is_dir() {
                 return Err(Trouble::NoFolder);
             }
-            put(&folder, &work)
+            copy(&folder, &work)?
         }
         Source::GitHub { owner, repository, folder, at } => {
             if let Some(nearby) = nearby {
                 let there = nearby.join(owner).join(repository);
-                return if there.is_dir() { put(&there.join(folder), &work) } else { Err(Trouble::Unreachable) };
+                if !there.is_dir() {
+                    return Err(Trouble::Unreachable);
+                }
+                copy(&there.join(folder), &work)?
+            } else {
+                download(owner, repository, at.as_deref(), &workshop.0)?;
+                copy_from_archive(folder, &work)?
             }
-            download(owner, repository, at.as_deref(), &workshop.0)?;
-            put_archive(folder, &work)
         }
+    };
+    Ok(Ready { all, anew: Vec::new(), store: Store::new(root), workshop })
+}
+
+impl Ready {
+    pub fn mods(&self) -> impl Iterator<Item = &str> {
+        self.all.iter().filter(|one| !one.is_design).map(|one| one.id.as_str())
+    }
+
+    /// Puts each into its place, whole or not at all. Whoever calls it has forgotten what was decided
+    /// about those that begin anew; what the ones before them kept goes here.
+    pub fn place(self) -> Result<Brought, NotPlaced> {
+        for one in &self.all {
+            self.place_one(one).map_err(|(e, is_back)| {
+                let still_there = (is_back && !one.is_design).then(|| one.id.clone());
+                NotPlaced { why: not_saved(e), still_there }
+            })?;
+        }
+        let mut mods: Vec<_> = self.mods().map(str::to_owned).collect();
+        mods.sort();
+        Ok(match self.all.iter().find(|one| one.is_design) {
+            Some(design) => Brought::Design(design.id.clone(), mods),
+            None => Brought::Mod(mods.remove(0)),
+        })
+    }
+
+    /// If it fails it says whether the one before is there as it was.
+    fn place_one(&self, one: &Copied) -> Result<(), (std::io::Error, bool)> {
+        let aside = |what: &str| self.workshop.0.join(format!("{what}-{}-{}", one.is_design, one.id));
+        let (kept, old) = (self.store.data_file(&one.id), aside("old"));
+        let begins_anew = !one.is_design && self.anew.contains(&one.id);
+        let has_kept = match begins_anew.then(|| put_at(&kept, &aside("kept"))) {
+            None => false,
+            Some(Ok(())) => true,
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Some(Err(e)) => return Err((e, one.was_there)),
+        };
+        let moved = if one.was_there { put_at(&one.place, &old).map_err(|e| (e, true)) } else { Ok(()) };
+        let done =
+            moved.and_then(|()| put_at(&one.new, &one.place).map_err(|e| (e, one.was_there && put_at(&old, &one.place).is_ok())));
+        if done.is_err() && has_kept {
+            let _ = put_at(&aside("kept"), &kept);
+        }
+        done
     }
 }
 
 /// Unpacks what was downloaded and takes over `folder` of it.
-fn put_archive(folder: &str, work: &Work) -> Result<Brought, Trouble> {
+fn copy_from_archive(folder: &str, work: &Work) -> Result<Vec<Copied>, Trouble> {
     let whole = unpack(work.workshop)?;
     let wanted = whole.join(folder);
     // Not through a link in the archive.
@@ -129,7 +204,7 @@ fn put_archive(folder: &str, work: &Work) -> Result<Brought, Trouble> {
     if !inside || !wanted.is_dir() {
         return Err(Trouble::NoFolder);
     }
-    put(&wanted, work)
+    copy(&wanted, work)
 }
 
 /// The files of a repository as GitHub packs them.
@@ -164,25 +239,25 @@ fn unpack(workshop: &Path) -> Result<PathBuf, Trouble> {
     if done.cut || !any { Err(Trouble::Nothing) } else { Ok(whole) }
 }
 
-fn put(from: &Path, work: &Work) -> Result<Brought, Trouble> {
+/// The mod that is there, or the design with the mods that came with it and are not here yet.
+fn copy(from: &Path, work: &Work) -> Result<Vec<Copied>, Trouble> {
     // A repository can hold both. What was offered is what comes in (I-1).
     if work.wish.is_design != Some(true) && from.join(Manifest::FILE).is_file() {
-        return put_one::<Manifest>(from, work).map(Brought::Mod);
+        return Ok(vec![copy_one::<Manifest>(from, work)?]);
     }
     if work.wish.is_design == Some(false) || !from.join(Design::FILE).is_file() {
         return Err(Trouble::Nothing);
     }
-    let id = put_one::<Design>(from, work)?;
-    let mut with = Vec::new();
+    let mut all = vec![copy_one::<Design>(from, work)?];
     for entry in std::fs::read_dir(from.join(Manifest::FOLDER)).into_iter().flatten().flatten() {
         let Ok(manifest) = read_in::<Manifest>(&entry.path()) else { continue };
         // One that is here already stays as it is.
-        if !work.store.folder::<Manifest>().join(&manifest.id).exists() {
-            with.push(put_one::<Manifest>(&entry.path(), work)?);
+        let is_here = work.store.folder::<Manifest>().join(&manifest.id).exists();
+        if !is_here && !all.iter().any(|one| !one.is_design && one.id == manifest.id) {
+            all.push(copy_one::<Manifest>(&entry.path(), work)?);
         }
     }
-    with.sort();
-    Ok(Brought::Design(id, with))
+    Ok(all)
 }
 
 /// Whether somebody has to be asked before the copy with this id is replaced (U-4, U-5).
@@ -198,8 +273,8 @@ fn in_the_way(id: &str, is_design: bool, place: &Path, work: &Work) -> Option<In
     }
 }
 
-/// Copies one into its place, whole or not at all.
-fn put_one<T: Kind>(from: &Path, work: &Work) -> Result<String, Trouble> {
+/// Copies one into the workshop, if it may take its place.
+fn copy_one<T: Kind>(from: &Path, work: &Work) -> Result<Copied, Trouble> {
     let Work { store, workshop, .. } = work;
     let what = read_in::<T>(from).map_err(Trouble::Wrong)?;
     let id = what.id().to_owned();
@@ -221,17 +296,7 @@ fn put_one<T: Kind>(from: &Path, work: &Work) -> Result<String, Trouble> {
         std::fs::copy(path, to).map_err(not_saved)?;
     }
     std::fs::create_dir_all(store.folder::<T>()).map_err(not_saved)?;
-    let old = workshop.join(format!("old-{}-{id}", T::FOLDER));
-    if was_there {
-        put_at(&place, &old).map_err(not_saved)?;
-    }
-    if let Err(e) = put_at(&new, &place) {
-        if was_there {
-            let _ = put_at(&old, &place);
-        }
-        return Err(not_saved(e));
-    }
-    Ok(id)
+    Ok(Copied { id, is_design, was_there, new, place })
 }
 
 #[cfg(test)]
@@ -263,7 +328,8 @@ mod tests {
             as_github_packs(&workshop.0);
             let wish = Wish { source: Source::Folder(String::new()), is_design: None, sure: false };
             let (here, store) = (Decided::default(), Store::new(&root));
-            put_archive(folder, &Work { wish: &wish, here: &here, store, workshop: &workshop.0 })
+            let all = copy_from_archive(folder, &Work { wish: &wish, here: &here, store, workshop: &workshop.0 })?;
+            Ready { all, anew: Vec::new(), store: Store::new(&root), workshop }.place().map_err(|not| not.why)
         };
         assert_eq!(take("gallery/mods/to-do"), Ok(Brought::Mod("to-do".into())));
         let there = Store::new(&root).folder::<Manifest>().join("to-do");

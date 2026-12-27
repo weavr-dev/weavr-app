@@ -1,6 +1,6 @@
 //! Mods and designs in the window: which of them run, what they are told, and doing what they
 //! ask for once `calls` said yes. Drawing is in `mods_panel`, `mods_view` and `gallery_view`.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,7 @@ use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen, now_ms};
 use super::sides::side_of;
 use super::style::{Style, t, tf, theme};
-use crate::mods::bring::{Brought, InTheWay, Trouble, Wish, bring};
+use crate::mods::bring::{Brought, InTheWay, NotPlaced, Ready, Trouble, Wish, prepare};
 use crate::mods::outside;
 use crate::mods::store::{Came, Decided, Found, Kept, Store, print};
 
@@ -198,6 +198,8 @@ pub struct Mods {
     /// The field for the place something is brought in from, while its page was seen.
     pub from: Option<Entity<Field>>,
     pub bringing: bool,
+    /// The mods that are being put in place now and begin anew: nobody has seen yet what they want.
+    placing: Vec<String>,
     /// For tests: a folder that is asked instead of GitHub.
     pub nearby: Option<PathBuf>,
     /// What came of bringing something in.
@@ -503,6 +505,9 @@ impl Shell {
     /// The person read what it may do and said yes.
     pub fn permit_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(manifest) = self.mods.get(id).and_then(Mod::manifest).cloned() else { return };
+        if self.mods.placing.iter().any(|placing| placing == id) {
+            return;
+        }
         let kept = self.kept_mut(id);
         if !kept.on {
             // What it may do unseen is chosen anew.
@@ -655,18 +660,66 @@ impl Shell {
         self.mods.outcome = None;
         cx.notify();
         let (here, nearby, asked) = (self.mods.decided.clone(), self.mods.nearby.clone(), wish.clone());
-        let done = cx.background_executor().spawn(async move { bring(&asked, &root, &here, nearby.as_deref()) });
+        let ready = cx.background_executor().spawn(async move { prepare(&asked, &root, &here, nearby.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
-            let done = done.await;
+            let ready = ready.await;
+            let from = wish.source.words();
+            let Ok(ready) = this.update_in(cx, |this, _, cx| this.make_way(ready?, &from, cx)) else { return };
+            let (done, before) = match ready {
+                Ok((ready, before)) => (cx.background_executor().spawn(async move { ready.place() }).await, before),
+                Err(why) => (Err(NotPlaced { why, still_there: None }), BTreeMap::new()),
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.mods.bringing = false;
+                this.mods.placing.clear();
+                let done = done.map_err(|not| {
+                    this.leave_as_it_was(not.still_there, before);
+                    not.why
+                });
                 if let Err(Trouble::InTheWay(id, is_design, why)) = done {
                     return this.open_overlay(Overlay::Replace(Box::new(Replacing { wish, id, is_design, why })), window, cx);
                 }
-                this.on_brought(done, &wish.source.words(), window, cx);
+                this.on_brought(done, &from, window, cx);
             });
         })
         .detach();
+    }
+
+    /// Before anything is put in place: a mod from elsewhere than the one known by its id begins
+    /// anew (U-5). What was decided about that one is forgotten first, also on the disk. Gives back
+    /// what it was.
+    fn make_way(
+        &mut self,
+        mut ready: Ready,
+        from: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(Ready, BTreeMap<String, Kept>), Trouble> {
+        ready.anew = ready.mods().filter(|id| self.is_another(id, from)).map(str::to_owned).collect();
+        let mut decided = self.mods.decided.clone();
+        let before: BTreeMap<_, _> = ready.anew.iter().filter_map(|id| decided.mods.remove_entry(id)).collect();
+        if let Some(store) = self.mods.store.as_ref().filter(|_| !ready.anew.is_empty()) {
+            store.decide(&decided).map_err(|e| Trouble::NotSaved(e.to_string()))?;
+        }
+        self.mods.decided = decided;
+        for id in &ready.anew {
+            self.mods.lines.retain(|line| line.of != *id);
+            if let Some(m) = self.mods.get_mut(id) {
+                m.end();
+            }
+        }
+        self.mods.placing.clone_from(&ready.anew);
+        self.mind_placement();
+        cx.notify();
+        Ok((ready, before))
+    }
+
+    /// The other one did not get its place: the one that is still there goes on as its owner decided.
+    fn leave_as_it_was(&mut self, id: Option<String>, mut before: BTreeMap<String, Kept>) {
+        let Some((id, kept)) = id.and_then(|id| before.remove_entry(&id)) else { return };
+        if let Some(m) = self.mods.get_mut(&id) {
+            m.found.stamp = None;
+        }
+        self.mods.decided.mods.insert(id, kept);
     }
 
     fn on_brought(&mut self, done: Result<Brought, Trouble>, from: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -716,12 +769,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// Notes where a mod came from. A newer one from the same place goes on as the one before (U-3).
-    /// The same id from somewhere else is another mod: nothing that was agreed to is for it, and
-    /// this says `true`.
-    fn came_from(&mut self, id: &str, from: &str) -> bool {
+    /// A newer one from the same place goes on as the one before (U-3). The same id from somewhere
+    /// else is another mod: nothing that was agreed to is for it.
+    fn is_another(&self, id: &str, from: &str) -> bool {
         let before = self.mods.decided.came(id, false).0;
-        let is_new = !before.zip(gallery::origin(from, id, false)).is_some_and(|(before, now)| before.is_same_place(&now));
+        !before.zip(gallery::origin(from, id, false)).is_some_and(|(before, now)| before.is_same_place(&now))
+    }
+
+    /// Notes where a mod came from, and says whether it is another one than before.
+    fn came_from(&mut self, id: &str, from: &str) -> bool {
+        let is_new = self.is_another(id, from);
         let print = self.mods.store.as_ref().and_then(|store| print(&store.folder::<Manifest>().join(id)));
         let kept = self.kept_mut(id);
         if is_new {
@@ -730,13 +787,6 @@ impl Shell {
         (kept.from, kept.print) = (from.to_owned(), print);
         if is_new {
             self.mods.forget_deeds(id);
-            self.mods.lines.retain(|line| line.of != id);
-            if let Some(m) = self.mods.get_mut(id) {
-                m.end();
-            }
-            if let Some(store) = &self.mods.store {
-                let _ = store.keep(id, &Map::new());
-            }
         }
         is_new
     }
