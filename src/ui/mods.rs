@@ -614,6 +614,14 @@ impl Shell {
             Err(trouble) => trouble_words(trouble),
         };
         self.keep_decisions(cx);
+        // Its files may look like those before. What somebody has just installed begins anew.
+        match &done {
+            Ok(Brought::Mod(id)) => self.mods.get_mut(id).into_iter().for_each(|m| m.found.stamp = None),
+            Ok(Brought::Design(id, _)) => {
+                self.mods.designs.iter_mut().filter(|d| d.id == *id).for_each(|d| d.stamp = None);
+            }
+            Err(_) => {}
+        }
         self.look_at_mods(window, cx);
         let name = match &done {
             Ok(Brought::Mod(id)) => self.name_of_mod(id, cx),
