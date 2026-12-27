@@ -147,10 +147,16 @@ impl Shell {
         lines.zip(self.peek.at).is_some_and(|(lines, at)| lines.contains(&at))
     }
 
-    /// Put into what holds the lines, it notes where they are.
-    pub fn note_lines(&self) -> Canvas<()> {
-        let lines = self.peek.lines.clone();
-        canvas(move |part, _, _| lines.set(Some(part)), |_, _, _, _| {}).absolute().inset_0()
+    /// Put into what holds the lines, it notes where they are. That is known only once they are drawn:
+    /// what follows from it is seen to the next time.
+    pub fn note_lines(&self, cx: &Context<Self>) -> Canvas<()> {
+        let (lines, shell) = (self.peek.lines.clone(), cx.entity());
+        let note = move |part, _: &mut Window, cx: &mut gpui::App| {
+            if lines.replace(Some(part)) != Some(part) {
+                cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+            }
+        };
+        canvas(note, |_, _, _, _| {}).absolute().inset_0()
     }
 
     pub fn has_no_lines(&self) {

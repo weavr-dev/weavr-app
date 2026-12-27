@@ -1068,6 +1068,24 @@ fn a_line_beside_them_stays_where_it_is_pressed(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(settings(&shell, cx).talk_side, Some(Side::Left));
     }
+    // One of several goes: the line somebody was at is another one now, or none.
+    put(cx);
+    shell.update(cx, |s, cx| ["Copied.", "Saved."].iter().for_each(|text| s.say((*text).into(), None, false, cx)));
+    look_at(cx);
+    let last = place(cx, "button Undo").unwrap();
+    point_at(cx, last.center());
+    wait(cx, 1_000);
+    assert!(there(cx, "messages beside"));
+    shell.update(cx, |s, cx| {
+        s.messages.remove(0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(place(cx, "button Undo").unwrap().bottom() < last.top());
+    wait(cx, 300);
+    assert!(!there(cx, "messages beside"));
+    shell.update_in(cx, |s, window, cx| s.undo_placement(window, cx));
+    cx.run_until_parked();
     // At the other side no line moves by them.
     put(cx);
     shell.update_in(cx, |s, window, cx| s.do_with_part(&Peeked::Messages, Deed::Put(Side::Left), window, cx));
