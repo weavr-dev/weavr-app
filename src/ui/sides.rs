@@ -1,0 +1,199 @@
+//! Where the list, the panels of mods and the terminals stand: what their owner chose, put into the
+//! rooms of the model (`arrange-4`). All in the lengths of `u`, from the corner of the window.
+use gpui::{Div, Window, div, prelude::*};
+use weavr_app_model::design::Room;
+use weavr_app_model::mods;
+use weavr_app_model::places::{self, LEAST_COLUMN, MOST_COLUMN};
+use weavr_app_model::settings::Strip;
+use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms};
+
+use super::peek::Peeked;
+use super::shell::{Shell, TITLE_HEIGHT};
+use super::style::u;
+
+/// The place of the letters of a small panel in a strip.
+pub const LETTERS: f32 = 42.;
+
+/// The parts that can stand at a side, and the rooms of this window.
+pub struct Sides {
+    parts: Vec<(Peeked, Part)>,
+    pub rooms: Rooms,
+}
+
+impl Sides {
+    fn at(&self, part: &Peeked) -> Option<usize> {
+        self.parts.iter().position(|(one, _)| one == part)
+    }
+
+    /// Its room, if it is open.
+    pub fn open(&self, part: &Peeked) -> Option<Room> {
+        match self.rooms.parts[self.at(part)?] {
+            Stand::Open(room) => Some(room),
+            _ => None,
+        }
+    }
+
+    /// Whether its owner left it open and this window has no room for that.
+    pub fn gave_way(&self, part: &Peeked) -> bool {
+        self.at(part).is_some_and(|at| self.rooms.parts[at] == Stand::NoRoom)
+    }
+
+    /// The strip with its sign, if it is small.
+    pub fn strip_of(&self, part: &Peeked) -> Option<&Signs> {
+        let at = self.at(part)?;
+        self.rooms.strips.iter().find(|signs| signs.parts.contains(&at))
+    }
+
+    pub fn open_at(&self, side: Side) -> impl Iterator<Item = (&Peeked, Room)> {
+        let here = self.parts.iter().filter(move |(_, part)| part.side == side);
+        here.filter_map(|(one, _)| Some((one, self.open(one)?)))
+    }
+
+    /// What the open ones at a side have together.
+    pub fn room_at(&self, side: Side) -> Option<Room> {
+        self.open_at(side).map(|(_, room)| room).reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            let (right, bottom) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
+            Room { x, y, width: right - x, height: bottom - y }
+        })
+    }
+
+    /// The panels with letters in a strip.
+    pub fn letters_in<'a>(&'a self, signs: &'a Signs) -> impl Iterator<Item = &'a str> {
+        signs.parts.iter().filter_map(|at| match &self.parts[*at].0 {
+            Peeked::Panel(id) => Some(id.as_str()),
+            Peeked::Column => None,
+        })
+    }
+
+    /// The two parts of a strip: that of the list, or what is left free beside the title bar, and
+    /// the letters of panels.
+    pub fn split(&self, signs: &Signs) -> (Room, Room) {
+        let strip = signs.room;
+        let letters = match self.letters_in(signs).count() {
+            0 => 0.,
+            // With the line above them.
+            n => n as f32 * LETTERS + 1.,
+        };
+        let above = match signs.side {
+            Side::Bottom => 0.,
+            _ if self.strip_of(&Peeked::Column) == Some(signs) => strip.height - letters.min(strip.height / 2.),
+            _ => self.rooms.main.y - strip.y,
+        };
+        (Room { height: above, ..strip }, Room { y: strip.y + above, height: strip.height - above, ..strip })
+    }
+}
+
+pub fn side_of(side: mods::Side) -> Option<Side> {
+    match side {
+        mods::Side::Left => Some(Side::Left),
+        mods::Side::Right => Some(Side::Right),
+        mods::Side::Bottom => Some(Side::Bottom),
+        mods::Side::Top | mods::Side::Window => None,
+    }
+}
+
+pub fn placed(room: Room) -> Div {
+    div().absolute().left(u(room.x)).top(u(room.y)).w(u(room.width)).h(u(room.height))
+}
+
+impl Shell {
+    pub fn sides(&self, window: &Window) -> Sides {
+        self.sides_if(|_, _| (), window)
+    }
+
+    /// The same if parts were not as they are.
+    pub fn sides_if(&self, change: impl Fn(&Peeked, &mut Part), window: &Window) -> Sides {
+        let (width, height) = (Self::width(window), Self::height(window));
+        let list = Part {
+            what: What::List(self.settings.strip),
+            side: Side::Left,
+            small: !self.settings.column,
+            size: places::column_width(self.settings.column_width, width, false),
+            least: LEAST_COLUMN,
+        };
+        let panel = |(id, panel): (String, mods::Panel)| {
+            let (side, small) = (side_of(panel.side)?, self.mods.is_small(&id));
+            let (size, least) = (f32::from(panel.size), f32::from(panel.side.within(0)));
+            Some((Peeked::Panel(id), Part { what: What::Other, side, small, size, least }))
+        };
+        let panels = self.mods.shown().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).filter_map(panel);
+        let mut parts: Vec<_> = std::iter::once((Peeked::Column, list)).chain(panels).collect();
+        parts.iter_mut().for_each(|(one, part)| change(one, part));
+        let all: Vec<Part> = parts.iter().map(|(_, part)| *part).collect();
+        // How wide everything is does not depend on the line over the terminals, whose height does
+        // depend on how wide it is.
+        let head = rooms(&all, width, height, TITLE_HEIGHT).head.width;
+        let rooms = rooms(&all, width, height, TITLE_HEIGHT + self.band_in(head));
+        Sides { parts, rooms }
+    }
+
+    /// Whether this window can keep a part open.
+    pub fn has_room(&self, part: &Peeked, window: &Window) -> bool {
+        self.sides_if(|one, it| it.small &= one != part, window).open(part).is_some()
+    }
+
+    /// Within what a part can be, at the side where it is.
+    pub fn within(&self, part: &Peeked, size: f32) -> u16 {
+        match part {
+            Peeked::Column => size.round().clamp(LEAST_COLUMN, MOST_COLUMN) as u16,
+            Peeked::Panel(id) => {
+                let side = self.mods.panel(id).map_or(mods::Side::Right, |panel| panel.side);
+                side.within(size.round().max(0.) as u32)
+            }
+        }
+    }
+
+    // ---- the list ----
+
+    /// Whether the list has a place of its own beside the terminals.
+    pub fn column_beside(&self, window: &Window) -> bool {
+        self.sides(window).open(&Peeked::Column).is_some()
+    }
+
+    /// What is seen of the list while it is small.
+    pub fn strip(&self, window: &Window) -> Option<Strip> {
+        self.sides(window).strip_of(&Peeked::Column).map(|_| self.settings.strip)
+    }
+
+    /// Whether the open list covers terminals: it is looked at, or it was asked for in a window that
+    /// has no room for it.
+    pub fn column_covers(&self, window: &Window) -> bool {
+        self.peeks_at(&Peeked::Column) || self.column_over && !self.has_room(&Peeked::Column, window)
+    }
+
+    /// How wide the open list is, whatever it lies over.
+    pub fn column_width(&self, window: &Window) -> f32 {
+        let beside = self.sides(window).open(&Peeked::Column).map(|room| room.width);
+        beside.unwrap_or_else(|| {
+            let over = !self.has_room(&Peeked::Column, window);
+            places::column_width(self.settings.column_width, Self::width(window), over)
+        })
+    }
+
+    /// Where the list is drawn: beside the terminals, open or small, or over them.
+    pub fn column_room(&self, window: &Window) -> Room {
+        let sides = self.sides(window);
+        if let Some(room) = sides.open(&Peeked::Column) {
+            return room;
+        }
+        let over = Room { x: 0., y: 0., width: self.column_width(window), height: Self::height(window) };
+        match sides.strip_of(&Peeked::Column).map(|signs| sides.split(signs).0) {
+            Some(strip) if self.column_covers(window) => Room { width: over.width, ..strip },
+            Some(strip) => strip,
+            None => over,
+        }
+    }
+
+    // ---- what the sides leave ----
+
+    /// Where the title bar begins.
+    pub fn side_width(&self, window: &Window) -> f32 {
+        self.sides(window).rooms.head.x
+    }
+
+    /// Of the title bar.
+    pub fn main_width(&self, window: &Window) -> f32 {
+        self.sides(window).rooms.head.width
+    }
+}

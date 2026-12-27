@@ -154,6 +154,7 @@
   "cmd.take_back": "Undo the last move or closing",
   "cmd.toggle_column": "Make the left column small or open",
   "column.hide": "Hide it",
+  "column.no_room": "This window has no room to keep it open",
   "column.pin": "Keep it open",
   "column.shrink": "Make it small",
   "cmd.unpin": "Unpin this terminal",

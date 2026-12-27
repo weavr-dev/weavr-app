@@ -768,7 +768,9 @@ fn out_of_sight(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> [usize; 2]
 #[gpui::test]
 fn the_ends_of_the_row_say_how_many_tabs_are_hidden(cx: &mut TestAppContext) {
     let (_, shell, cx) = many_tabs(cx, 23);
-    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (640., 1.), (640., 1.5)] {
+    for (width, scale) in
+        [(1000., 1.), (1000., 1.25), (1440., 1.), (1437., 1.1), (1440., 1.5), (692., 1.), (640., 1.), (640., 1.5)]
+    {
         cx.simulate_resize(size(px(width), px(700.)));
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         for front in [0, 1, 11, 22, 23, 9] {
@@ -814,7 +816,7 @@ fn the_tab_that_the_row_stops_at_comes_to_the_front(cx: &mut TestAppContext) {
 fn a_long_row_follows_the_keys(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = many_tabs(cx, 9);
     // The last tab in sight ends with the row, or is cut by it.
-    for width in [760., 840., 900., 1000., 1070., 1150., 1230.] {
+    for width in [700., 760., 840., 900., 1000., 1070., 1150., 1230.] {
         cx.simulate_resize(size(px(width), px(700.)));
         fake.run(cx);
         let row = shell.read_with(cx, |s, _| s.tabs.bounds());

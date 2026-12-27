@@ -126,8 +126,10 @@ fn ac_1_after_a_restart_it_is_as_it_was(cx: &mut TestAppContext) {
     let (_fake, _shell, cx) = at_work_with(Settings::read(&small(Strip::Names).write()), cx, |_| {});
     cx.simulate_resize(size(px(1400.), px(800.)));
     assert_eq!(bounds(cx, "strip").size.width, px(112.));
-    // Too narrow for the column: nothing of it is seen, as before there were strips.
-    cx.simulate_resize(size(px(800.), px(600.)));
+    // `arrange-4` D-7: also in a window that is too narrow for the open one.
+    cx.simulate_resize(size(px(680.), px(600.)));
+    assert!(there(cx, "strip") && !there(cx, "show column"));
+    cx.simulate_resize(size(px(559.), px(600.)));
     assert!(!there(cx, "strip") && there(cx, "show column"));
 }
 

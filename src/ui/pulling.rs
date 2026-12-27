@@ -1,26 +1,29 @@
-//! The lines that give terminals another size: between two panes, at the edge of the list and at
-//! the edge of a mod's panel. While one is pulled only the line moves. Where it stands, and what
+//! The lines that give terminals another size: between two panes, at the edge of a side and at the
+//! edge of a mod's panel above them. While one is pulled only the line moves. Where it stands, and what
 //! letting go there would change, is worked out on a copy of what is there at that moment.
 use gpui::{Bounds, Context, Div, Pixels, Point, Window, div, point, prelude::*, px, size};
 use weavr_app_model::design::Room;
-use weavr_app_model::mods::Side;
 use weavr_app_model::panes;
 use weavr_app_model::places::column_width;
+use weavr_app_model::sides::{self, Part};
 use weavr_app_model::theme::Theme;
 use weavr_types::{Layout, PaneNode, SplitDir, Tab};
 
+use super::mods_panel::Docked;
 use super::moving::Grip;
 use super::peek::Peeked;
-use super::shell::{Shell, TITLE_HEIGHT, at};
+use super::shell::{Shell, at};
 use super::style::c;
 
 /// Which line it is.
 pub enum Line {
     /// Between two panes.
     Border(Border),
-    /// The edge of the list.
+    /// The edge of a side, with every open part there.
+    Side(sides::Side),
+    /// The edge of the list while it covers terminals.
     Column,
-    /// The edge of a mod's panel.
+    /// The edge of a mod's panel above the terminals.
     Panel(String),
 }
 
@@ -42,8 +45,7 @@ pub struct Pulled {
 
 enum Change {
     Layout(Layout),
-    Column(u16),
-    Panel(String, u16),
+    Sizes(Vec<(Peeked, u16)>),
 }
 
 struct Outcome {
@@ -85,14 +87,7 @@ impl Shell {
                 }
                 self.save_layout(window, cx);
             }
-            Some(Change::Column(width)) => {
-                self.settings.column_width = Some(width);
-                self.save_settings(cx);
-            }
-            Some(Change::Panel(id, size)) => {
-                self.mods.decided.mods.entry(id).or_default().size = Some(size);
-                self.keep_decisions(cx);
-            }
+            Some(Change::Sizes(of)) => self.keep_sizes(of.into_iter().map(|(part, size)| (part, Some(size))), cx),
             None => {}
         }
     }
@@ -102,6 +97,7 @@ impl Shell {
         let to = (pulled.at != pulled.from).then_some(pulled.at);
         match &pulled.line {
             Line::Border(border) => self.border_to(border, to, window),
+            Line::Side(side) => self.side_to(*side, to, window),
             Line::Column => self.column_to(to, window),
             Line::Panel(id) => self.panel_to(id, to, window),
         }
@@ -128,63 +124,102 @@ impl Shell {
         Some(Outcome { line: at(after) + corner, change: (!stays).then_some(Change::Layout(layout)) })
     }
 
+    /// The edge of the list while it covers terminals.
     fn column_to(&self, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
-        let (scale, narrow) = (Self::scale(window), Self::narrow(window));
-        if !(self.column_beside(window) || self.peeks_at(&Peeked::Column) || narrow && self.column_over) {
+        if !self.column_covers(window) {
             return None;
         }
+        let (scale, list) = (Self::scale(window), self.column_room(window));
+        let over = !self.has_room(&Peeked::Column, window);
         let whole = |length: f32| length.round().clamp(1., 60_000.) as u16;
-        let before = self.column_width(window);
-        let pulled = |to: Point<Pixels>| column_width(Some(whole(f32::from(to.x) / scale)), Self::width(window), narrow);
-        let after = to.map_or(before, pulled);
-        let line = Bounds::new(point(px(after * scale - 1.), px(0.)), size(px(1.), window.viewport_size().height));
-        Some(Outcome { line, change: (after != before).then(|| Change::Column(whole(after))) })
+        let pulled = |to: Point<Pixels>| column_width(Some(whole(f32::from(to.x) / scale - list.x)), Self::width(window), over);
+        let after = to.map_or(list.width, pulled);
+        let edge = Room { x: list.x + after - 1. / scale, width: 1. / scale, ..list };
+        let change = (after != list.width).then(|| Change::Sizes(vec![(Peeked::Column, whole(after))]));
+        Some(Outcome { line: in_window(edge, scale), change })
     }
 
-    fn panel_to(&self, id: &str, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
-        let (scale, corner) = (Self::scale(window), self.corner(window));
-        let before = self.dock(window).0.into_iter().find(|docked| docked.id == id)?;
-        let Room { x, y, width, height } = before.room;
-        let size_at = |to: Point<Pixels>| {
-            let to = (to - corner) / scale;
-            let (to_x, to_y) = (f32::from(to.x), f32::from(to.y));
-            let size = match before.side {
-                Side::Left => to_x - x,
-                Side::Right => x + width - to_x,
-                Side::Top => to_y - y,
-                Side::Bottom | Side::Window => y + height - to_y,
-            };
-            before.side.within(size.max(0.) as u32)
+    /// The edge of a side: every open part there gets the size, within what each can be.
+    fn side_to(&self, side: sides::Side, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
+        let (scale, sides) = (Self::scale(window), self.sides(window));
+        let before = sides.room_at(side)?;
+        let one = 1. / scale;
+        let thick = |room: Room| if side == sides::Side::Bottom { room.height } else { room.width };
+        let asked = to.map(|to| {
+            let (x, y) = (f32::from(to.x) / scale, f32::from(to.y) / scale);
+            match side {
+                sides::Side::Left => x - before.x,
+                sides::Side::Right => before.x + before.width - x,
+                sides::Side::Bottom => before.y + before.height - y,
+            }
+        });
+        let of: Vec<(Peeked, u16)> = asked
+            .map_or(Vec::new(), |size| sides.open_at(side).map(|(part, _)| (part.clone(), self.within(part, size))).collect());
+        let sized = |part: &Peeked, it: &mut Part| {
+            if let Some((_, size)) = of.iter().find(|(one, _)| one == part) {
+                it.size = f32::from(*size);
+            }
         };
-        let asked = to.map(size_at);
-        // As far as there is room for it, beside the other panels.
-        let room = match asked {
-            Some(size) => self.dock_as(Some((id, size)), window).0.into_iter().find(|docked| docked.id == id)?.room,
-            None => before.room,
+        // As far as there is room for it.
+        let after = self.sides_if(sized, window).room_at(side)?;
+        let edge = match side {
+            sides::Side::Left => Room { x: after.x + after.width - one, width: one, ..after },
+            sides::Side::Right => Room { width: one, ..after },
+            sides::Side::Bottom => Room { height: one, ..after },
+        };
+        let most = thick(after) as u16;
+        let of = of.into_iter().map(|(part, size)| (part, size.min(most))).collect();
+        let change = (thick(after) != thick(before)).then_some(Change::Sizes(of));
+        Some(Outcome { line: in_window(edge, scale), change })
+    }
+
+    /// The edge of a panel above the terminals.
+    fn panel_to(&self, id: &str, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
+        let scale = Self::scale(window);
+        let room_of = |docked: Vec<Docked>| Some(docked.into_iter().find(|docked| docked.id == id)?.room);
+        let before = room_of(self.tops(None, window).0)?;
+        let part = Peeked::Panel(id.to_owned());
+        let asked = to.map(|to| self.within(&part, f32::from(to.y) / scale - before.y));
+        let after = match asked {
+            Some(size) => room_of(self.tops(Some((id, size)), window).0)?,
+            None => before,
         };
         let one = 1. / scale;
-        let edge = match before.side {
-            Side::Left => Room { x: room.x + room.width - one, width: one, ..room },
-            Side::Right => Room { width: one, ..room },
-            Side::Top => Room { y: room.y + room.height - one, height: one, ..room },
-            Side::Bottom | Side::Window => Room { height: one, ..room },
-        };
-        let whole = |length: f32| px(length * scale);
-        let place = corner + point(whole(edge.x), whole(edge.y));
-        let change = asked.filter(|_| room != before.room).map(|size| Change::Panel(id.to_owned(), size));
-        Some(Outcome { line: Bounds::new(place, size(whole(edge.width), whole(edge.height))), change })
+        let change = asked.filter(|_| after != before).map(|size| Change::Sizes(vec![(part, size)]));
+        Some(Outcome { line: in_window(Room { y: after.y + after.height - one, height: one, ..after }, scale), change })
     }
 
-    /// From where the rooms of panels and terminals are measured, in the window.
-    fn corner(&self, window: &Window) -> Point<Pixels> {
-        let top = TITLE_HEIGHT + self.band_height(window);
-        point(px(self.side_width(window)), px(top)) * Self::scale(window)
+    /// Pressed twice: what has its size by this line is as at first.
+    pub fn forget_size(&mut self, line: &Line, window: &Window, cx: &mut Context<Self>) {
+        let of = match line {
+            Line::Side(side) => self.sides(window).open_at(*side).map(|(part, _)| part.clone()).collect(),
+            Line::Column => vec![Peeked::Column],
+            Line::Panel(id) => vec![Peeked::Panel(id.clone())],
+            Line::Border(_) => Vec::new(),
+        };
+        self.keep_sizes(of.into_iter().map(|part| (part, None)), cx);
+    }
+
+    fn keep_sizes(&mut self, sizes: impl Iterator<Item = (Peeked, Option<u16>)>, cx: &mut Context<Self>) {
+        let (mut list, mut panels) = (false, false);
+        for (part, size) in sizes {
+            match part {
+                Peeked::Column => (self.settings.column_width, list) = (size, true),
+                Peeked::Panel(id) => (self.mods.decided.mods.entry(id).or_default().size, panels) = (size, true),
+            }
+        }
+        if list {
+            self.save_settings(cx);
+        }
+        if panels {
+            self.keep_decisions(cx);
+        }
     }
 
     /// From where the places of the panes are measured, in the window.
     pub fn panes_corner(&self, window: &Window) -> Point<Pixels> {
         let room = self.dock(window).1;
-        self.corner(window) + point(px(room.x), px(room.y)) * Self::scale(window)
+        point(px(room.x), px(room.y)) * Self::scale(window)
     }
 
     /// The line itself, and whether it stands upright.
@@ -200,4 +235,9 @@ impl Shell {
         let thick = around(px(1.), t.accent).debug_selector(|| "held line".into());
         Some((div().child(around(px(2.), t.screen)).child(thick), upright))
     }
+}
+
+fn in_window(room: Room, scale: f32) -> Bounds<Pixels> {
+    let whole = |length: f32| px(length * scale);
+    Bounds::new(point(whole(room.x), whole(room.y)), size(whole(room.width), whole(room.height)))
 }

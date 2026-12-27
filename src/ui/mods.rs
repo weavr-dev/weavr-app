@@ -239,17 +239,10 @@ impl Mods {
         self.kept(id).small && self.panel(id).is_some_and(|panel| panel.side.is_beside())
     }
 
-    /// Those whose letters stand in a strip at this side.
-    pub fn small_at(&self, side: Side) -> impl Iterator<Item = &Mod> {
-        let here = move |m: &&Mod| self.panel(m.id()).is_some_and(|panel| panel.side == side);
-        self.with_panel().filter(|m| self.is_small(m.id()) && !self.kept(m.id()).hidden).filter(here)
-    }
-
-    /// The panels beside the terminals, in the order in which they get their room.
-    pub fn docked(&self) -> Vec<(&Mod, Panel)> {
+    /// The panels that stand beside the terminals, small or not, in their order there.
+    pub fn shown(&self) -> Vec<(&Mod, Panel)> {
         let first = self.design().map(|d| d.panels.iter().map(|p| p.of.as_str()).collect::<Vec<_>>()).unwrap_or_default();
         let shown = self.with_panel().filter(|m| !self.kept(m.id()).hidden);
-        let shown = shown.filter(|m| !self.is_small(m.id()));
         let mut all: Vec<_> = shown.filter_map(|m| Some((m, self.panel(m.id())?))).collect();
         all.retain(|(_, panel)| panel.side != Side::Window);
         all.sort_by_key(|(m, _)| first.iter().position(|id| *id == m.id()).unwrap_or(usize::MAX));
