@@ -3108,6 +3108,12 @@ fn ac_4_no_size_is_sent_while_a_part_is_carried(cx: &mut TestAppContext) {
     }
 }
 
+/// But for the line at an edge.
+fn is_same(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>) -> bool {
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() <= px(1.);
+    near(a.left(), b.left()) && near(a.top(), b.top()) && near(a.right(), b.right()) && near(a.bottom(), b.bottom())
+}
+
 fn says(cx: &mut VisualTestContext, words: &str) -> bool {
     place(cx, "carried").is_some() && place(cx, &format!("words {words}")).is_some()
 }
@@ -3157,10 +3163,7 @@ fn ac_3_a_part_is_put_at_each_side_with_the_mouse(cx: &mut TestAppContext) {
             let painted = place(cx, "landing").unwrap();
             let_go(*to, &mut fake, cx);
             let now = place(cx, name).unwrap();
-            let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() <= px(1.);
-            let same = near(now.left(), painted.left()) && near(now.top(), painted.top());
-            let same = same && near(now.right(), painted.right()) && near(now.bottom(), painted.bottom());
-            assert!(same, "{name} {words}: painted {painted:?}, is {now:?}");
+            assert!(is_same(now, painted), "{name} {words}: painted {painted:?}, is {now:?}");
             assert!(place(cx, "faded").is_none() && place(cx, "carried").is_none());
             shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, format!("{said} was moved: {words}.")));
             let chosen = shell.read_with(cx, |s, _| s.settings.clone());
@@ -3374,6 +3377,52 @@ fn ac_3_a_part_is_moved_with_the_arrows(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Column, window, cx));
     assert!(!held_by_keys(&shell, cx));
     shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "Not enough room here"));
+}
+
+/// One that is only looked at is taken by its header too and stays small, one above the terminals goes
+/// to a side, and one that is gone while the arrows carry it gives the keyboard back.
+#[gpui::test]
+fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
+    let home = Home::new("wherever");
+    let panels = [("first", "right", 260), ("second", "top", 120)];
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &panels, cx);
+    let (left, right) = (point(px(30.), px(500.)), point(px(1470.), px(500.)));
+    let from = hold_of("second", cx);
+    take_at(from, cx);
+    pull_to(right, cx);
+    let painted = place(cx, "landing").unwrap();
+    let_go(right, &mut fake, cx);
+    assert!(is_same(place(cx, "panel second").unwrap(), painted));
+
+    shell.update_in(cx, |s, window, cx| {
+        s.set(window, cx, |s| s.column = false);
+        s.shrink_panel("first", true, window, cx);
+    });
+    fake.run(cx);
+    for (part, sign) in [("first", "small first"), ("the list", "strip")] {
+        let sizes = [1, 2].map(|n| fake.sizes_of(n).len());
+        let look = if part == "first" { Peeked::Panel("first".into()) } else { Peeked::Column };
+        shell.update(cx, |s, cx| s.open_peek(look, cx));
+        cx.run_until_parked();
+        let to = if part == "first" { left } else { right };
+        let from = hold_of(part, cx);
+        take_at(from, cx);
+        pull_to(to, cx);
+        let painted = place(cx, "landing").unwrap();
+        assert_eq!([1, 2].map(|n| fake.sizes_of(n).len()), sizes, "{part}");
+        let_go(to, &mut fake, cx);
+        let now = place(cx, sign).unwrap();
+        assert!(is_same(now, painted), "{part}: painted {painted:?}, is {now:?}");
+        assert!([1, 2].iter().zip(sizes).all(|(n, had)| fake.sizes_of(*n).len() <= had + 1), "{part}");
+    }
+
+    shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Panel("second".into()), window, cx));
+    assert!(held_by_keys(&shell, cx));
+    shell.update_in(cx, |s, window, cx| s.show_panel("second", false, window, cx));
+    fake.run(cx);
+    assert!(!held_by_keys(&shell, cx) && place(cx, "carried").is_none());
+    cx.simulate_input("y");
+    assert_eq!(fake.typed(1), "y");
 }
 
 /// AC-4: who types in the list or in a field of a panel goes on there after it was moved.
