@@ -7,6 +7,7 @@ use weavr_app_model::places::{self, LEAST_COLUMN, MOST_COLUMN};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms};
 
+use super::part_menu::side_of_panel;
 use super::peek::Peeked;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::u;
@@ -47,6 +48,20 @@ impl Sides {
     pub fn open_at(&self, side: Side) -> impl Iterator<Item = (&Peeked, Room)> {
         let here = self.parts.iter().filter(move |(_, part)| part.side == side);
         here.filter_map(|(one, _)| Some((one, self.open(one)?)))
+    }
+
+    /// The place of its letters or, of the list, of all its signs, if it is small.
+    fn small_room(&self, part: &Peeked) -> Option<Room> {
+        let signs = self.strip_of(part)?;
+        let (list, letters) = self.split(signs);
+        let Peeked::Panel(id) = part else { return Some(list) };
+        let before = self.letters_in(signs).position(|one| one == id)? as f32 * LETTERS;
+        // Below the list is a line between them.
+        let line = if self.strip_of(&Peeked::Column) == Some(signs) { 1. } else { 0. };
+        Some(match signs.side {
+            Side::Bottom => Room { x: letters.x + before, width: LETTERS, ..letters },
+            _ => Room { y: letters.y + line + before, height: LETTERS, ..letters },
+        })
     }
 
     /// What the open ones at a side have together.
@@ -113,22 +128,44 @@ impl Shell {
 
     /// The same if parts were not as they are.
     pub fn sides_if(&self, change: impl Fn(&Peeked, &mut Part), window: &Window) -> Sides {
-        let (width, height) = (Self::width(window), Self::height(window));
+        let mut parts = self.parts(None, window);
+        parts.iter_mut().for_each(|(one, part)| change(one, part));
+        self.sides_of(parts, window)
+    }
+
+    /// The room that a part would have at a side, open or small as it is. `None`: nothing of it
+    /// would be seen, as of a list that shows nothing while it is small.
+    pub fn room_there(&self, part: &Peeked, side: Side, window: &Window) -> Option<Room> {
+        let sides = self.sides_of(self.parts(Some((part, side)), window), window);
+        sides.open(part).or_else(|| sides.small_room(part))
+    }
+
+    /// All of them, one of them as if it was put to a side.
+    fn parts(&self, put: Option<(&Peeked, Side)>, window: &Window) -> Vec<(Peeked, Part)> {
+        let width = Self::width(window);
+        let goes = |part: &Peeked| put.filter(|(one, _)| *one == part).map(|(_, side)| side);
         let list = Part {
             what: What::List(self.settings.strip),
-            side: self.settings.list_side,
+            side: goes(&Peeked::Column).unwrap_or(self.settings.list_side),
             small: !self.settings.column,
             size: places::column_width(self.settings.column_width, width, false),
             least: LEAST_COLUMN,
         };
         let panel = |(id, panel): (String, mods::Panel)| {
-            let (side, small) = (side_of(panel.side)?, self.mods.is_small(&id));
+            let small = self.mods.kept(&id).small;
+            let part = Peeked::Panel(id);
+            let there = |side| self.mods.panel_there(part.panel()?, side_of_panel(side));
+            let panel = goes(&part).map_or(Some(panel), there)?;
+            let side = side_of(panel.side)?;
             let (size, least) = (f32::from(panel.size), f32::from(panel.side.within(0)));
-            Some((Peeked::Panel(id), Part { what: What::Other, side, small, size, least }))
+            Some((part, Part { what: What::Other, side, small, size, least }))
         };
         let panels = self.mods.shown().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).filter_map(panel);
-        let mut parts: Vec<_> = std::iter::once((Peeked::Column, list)).chain(panels).collect();
-        parts.iter_mut().for_each(|(one, part)| change(one, part));
+        std::iter::once((Peeked::Column, list)).chain(panels).collect()
+    }
+
+    fn sides_of(&self, parts: Vec<(Peeked, Part)>, window: &Window) -> Sides {
+        let (width, height) = (Self::width(window), Self::height(window));
         let all: Vec<Part> = parts.iter().map(|(_, part)| *part).collect();
         // How wide everything is does not depend on the line over the terminals, whose height does
         // depend on how wide it is.

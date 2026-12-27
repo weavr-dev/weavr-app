@@ -86,7 +86,15 @@ impl Shell {
         let top = mac::moves_window(div()).h(u(TITLE_HEIGHT)).flex_none().flex().items_center().justify_center();
         // On a Mac the window's own buttons are there.
         let top = top.window_control_area(WindowControlArea::Drag);
-        let top = top.when(!MAC || window.is_fullscreen() || self.list_at_right(), |d| d.child(logo(24., cx)));
+        // The sign takes the list, what is around it the window. It lies over that and is pressed
+        // like the rest of the strip.
+        let list = Peeked::Column;
+        let sign = self.takes_part(mac::keeps_press(div()), &list, cx);
+        let sign = self.opens_part_menu(sign, &list, cx).id("hold of the list").debug_selector(|| "hold of the list".into());
+        let sign = sign.occlude().cursor_grab().child(logo(24., cx)).on_click(cx.listener(|this, _, _, cx| {
+            this.open_peek(Peeked::Column, cx);
+        }));
+        let top = top.when(!MAC || window.is_fullscreen() || self.list_at_right(), |d| d.child(sign));
         let top = self.opens_part_menu(top, &Peeked::Column, cx);
         lined(div(), self.settings.list_side)
             .id("strip")
@@ -113,6 +121,7 @@ impl Shell {
             .children(self.draw_mods_part(Some(strip), window, cx))
             .child(line(cx))
             .child(self.draw_foot(Some(strip), cx))
+            .children(self.faded(&list, cx))
     }
 
     fn draw_little_find(&self, strip: Strip, cx: &mut Context<Self>) -> Stateful<Div> {

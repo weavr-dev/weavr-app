@@ -22,6 +22,15 @@ pub enum Peeked {
     Panel(String),
 }
 
+impl Peeked {
+    pub fn panel(&self) -> Option<&str> {
+        match self {
+            Peeked::Panel(id) => Some(id),
+            Peeked::Column => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Peek {
     /// What lies over the terminals now.

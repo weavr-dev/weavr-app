@@ -8,7 +8,7 @@ use gpui::{
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mods;
 use weavr_app_model::settings::Strip;
-use weavr_app_model::sides::Side;
+use weavr_app_model::sides::{NARROW, Side};
 
 use super::overlay::{MenuItem, Overlay};
 use super::palette::Act;
@@ -21,6 +21,8 @@ use super::style::{t, tf};
 /// What its menu offers for a part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deed {
+    /// "Move…": with the arrows.
+    Carry,
     Put(Side),
     /// Makes it small, or keeps it open.
     Small(bool),
@@ -29,18 +31,27 @@ pub enum Deed {
 
 /// The sides that are offered for a part, and where it can be small. The list has no form for the
 /// bottom yet.
-fn offered(part: &Peeked) -> &'static [Side] {
+pub fn offered(part: &Peeked) -> &'static [Side] {
     match part {
         Peeked::Column => &[Side::Left, Side::Right],
         Peeked::Panel(_) => &[Side::Left, Side::Right, Side::Bottom],
     }
 }
 
-fn side_of_panel(side: Side) -> mods::Side {
+pub fn side_of_panel(side: Side) -> mods::Side {
     match side {
         Side::Left => mods::Side::Left,
         Side::Right => mods::Side::Right,
         Side::Bottom => mods::Side::Bottom,
+    }
+}
+
+/// The words for a side.
+pub fn place_key(side: Side) -> &'static str {
+    match side {
+        Side::Left => "part.at_left",
+        Side::Right => "part.at_right",
+        Side::Bottom => "part.at_bottom",
     }
 }
 
@@ -74,7 +85,8 @@ impl Shell {
 
     /// Everything that can be done with it now.
     fn deeds_for(&self, part: &Peeked) -> Vec<Deed> {
-        let mut deeds: Vec<_> = offered(part).iter().copied().map(Deed::Put).collect();
+        let mut deeds = vec![Deed::Carry];
+        deeds.extend(offered(part).iter().copied().map(Deed::Put));
         let can_be_small = self.side_of_part(part).filter(|side| offered(part).contains(side));
         deeds.extend(can_be_small.map(|_| Deed::Small(!self.is_left_small(part))));
         // The list is what leads to everything else.
@@ -87,6 +99,10 @@ impl Shell {
         // Without room for it nothing that is pressed changes what its owner chose.
         if !self.has_room(part, window) {
             deeds.retain(|deed| !matches!(deed, Deed::Small(_)));
+        }
+        // It could not be let go anywhere.
+        if Self::width(window) < NARROW {
+            deeds.retain(|deed| *deed != Deed::Carry);
         }
         let of_it = deeds.into_iter().map(|deed| MenuItem::OfPart(part.clone(), deed));
         let items = of_it.chain([MenuItem::Run(Command::UsualPlaces)]).collect();
@@ -124,6 +140,7 @@ impl Shell {
     /// What its row says, and for one of several places whether it is the one that is so.
     pub fn deed_words(&self, part: &Peeked, deed: Deed, cx: &gpui::App) -> (SharedString, Option<bool>) {
         let key = match deed {
+            Deed::Carry => "menu.carry",
             Deed::Put(Side::Left) => "part.left",
             Deed::Put(Side::Right) => "part.right",
             Deed::Put(Side::Bottom) => "part.bottom",
@@ -137,16 +154,16 @@ impl Shell {
         (t(cx, key), is_so)
     }
 
-    /// The rows of the command list that put a part somewhere else. Those that make it small or hide
+    /// The rows of the command list that move a part or put it somewhere else. Those that make it small or hide
     /// it are there without this.
     pub fn part_commands(&self, cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
         let panels = self.mods.shown().into_iter().map(|(m, _)| Peeked::Panel(m.id().to_owned()));
         let mut all = Vec::new();
         for part in std::iter::once(Peeked::Column).chain(panels) {
             let name = self.part_name(&part, cx);
-            for deed in self.deeds_for(&part).into_iter().filter(|deed| matches!(deed, Deed::Put(_))) {
+            for deed in self.deeds_for(&part).into_iter().filter(|deed| matches!(deed, Deed::Carry | Deed::Put(_))) {
                 let (what, is_so) = self.deed_words(&part, deed, cx);
-                if is_so == Some(false) {
+                if is_so != Some(true) {
                     let label = tf(cx, "part.does", &[("name", &name), ("what", &what)]);
                     all.push((label, SharedString::default(), t(cx, "words.column"), Act::OfPart(part.clone(), deed)));
                 }
@@ -159,6 +176,7 @@ impl Shell {
 
     pub fn do_with_part(&mut self, part: &Peeked, deed: Deed, window: &mut Window, cx: &mut Context<Self>) {
         match (deed, part) {
+            (Deed::Carry, _) => self.carry_part(part, window, cx),
             (Deed::Put(side), _) => self.put_part(part, side, window, cx),
             (Deed::Small(small), Peeked::Column) if small == self.settings.column => {
                 self.run(Command::ToggleColumn, window, cx);
@@ -184,7 +202,7 @@ impl Shell {
     /// From its menu, the command list and the settings, which have the places above the terminals
     /// and in a window too. One that was closed is seen again.
     pub fn put_panel(&mut self, id: &str, side: mods::Side, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mods::Panel { side: before, size }) = self.mods.panel(id) else { return };
+        let Some(mods::Panel { side: before, .. }) = self.mods.panel(id) else { return };
         if before == side {
             if self.mods.kept(id).hidden {
                 self.end_peek(window, cx);
@@ -193,20 +211,17 @@ impl Shell {
             return;
         }
         let text = self.words_of_move(&Peeked::Panel(id.to_owned()), side, cx);
+        let size = self.mods.size_there(id, side);
         self.change_places(text, window, cx, |this, _, cx| {
-            this.change_kept(id, cx, |kept| {
-                // It stays as wide as it is; a width is none for a height.
-                kept.size = (before.is_beside() && side.is_beside()).then_some(size);
-                (kept.side, kept.hidden) = (Some(side), false);
-            });
+            this.change_kept(id, cx, |kept| (kept.side, kept.size, kept.hidden) = (Some(side), size, false));
         });
     }
 
     fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
         let place = match to {
-            mods::Side::Left => "part.at_left",
-            mods::Side::Right => "part.at_right",
-            mods::Side::Bottom => "part.at_bottom",
+            mods::Side::Left => place_key(Side::Left),
+            mods::Side::Right => place_key(Side::Right),
+            mods::Side::Bottom => place_key(Side::Bottom),
             mods::Side::Top => "part.at_top",
             mods::Side::Window => "part.at_window",
         };
