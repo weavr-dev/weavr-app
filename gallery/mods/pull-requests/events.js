@@ -1,5 +1,6 @@
 // What GitHub is asked, and what changed since the last time. No calls to Weavr here.
-const FACTS = `number title url state isDraft merged updatedAt repository { nameWithOwner }`;
+const FACTS = `number title url state isDraft merged updatedAt repository { nameWithOwner viewerPermission }`;
+const WRITERS = ["ADMIN", "MAINTAIN", "WRITE"];
 
 // A name of an account or a repository, and nothing that could change the question.
 const good = (name) => /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/.test(name);
@@ -18,7 +19,13 @@ export function question(since, also = "") {
     ${scope ? search("others", `is:pr ${scope} updated:>${since}`, changed, 30) : ""} }`;
 }
 
-const facts = (pr) => ({ repository: pr.repository.nameWithOwner, number: pr.number, title: pr.title, address: pr.url });
+const facts = (pr) => ({
+  repository: pr.repository.nameWithOwner,
+  number: pr.number,
+  title: pr.title,
+  address: pr.url,
+  write: WRITERS.includes(pr.repository.viewerPermission),
+});
 
 export function read({ data }) {
   const nodes = (found) => (found?.nodes ?? []).filter((pr) => pr?.number);
@@ -47,7 +54,7 @@ const MOST = 400;
 export function news(before, { open, changed }) {
   const known = new Map(Object.entries(before ?? {}));
   const events = [];
-  const add = (pr, what, by = null) => events.push({ repository: pr.repository, number: pr.number, address: pr.address, what, by });
+  const add = (pr, what, by = null) => events.push({ repository: pr.repository, number: pr.number, address: pr.address, write: pr.write, what, by });
   for (const pr of changed) {
     const old = known.get(pr.address);
     if (!old && pr.state === "open" && !pr.own) add(pr, "opened");
