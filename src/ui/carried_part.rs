@@ -104,6 +104,7 @@ impl Shell {
     fn is_there(&self, part: &Peeked) -> bool {
         match part {
             Peeked::Column => true,
+            Peeked::Messages => self.logged_in(),
             Peeked::Panel(id) => self.mods.shown().iter().any(|(m, _)| m.id() == id),
         }
     }

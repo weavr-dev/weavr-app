@@ -55,7 +55,7 @@ fn bounds(cx: &mut VisualTestContext, what: &'static str) -> Option<Bounds<Pixel
 }
 
 fn is_open(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
-    shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Team(_))))
+    shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Team)))
 }
 
 fn written(shell: &Entity<Shell>, room: &str, cx: &mut VisualTestContext) -> String {
@@ -189,7 +189,7 @@ fn without_a_command_a_slash_leads_to_ones_own(cx: &mut TestAppContext) {
     let button = bounds(cx, "button Team commands").unwrap();
     assert!(offered.contains(&button.center()), "{offered:?} {button:?}");
     cx.simulate_click(button.center(), Modifiers::default());
-    shell.read_with(cx, |s, _| assert!(matches!(&s.overlay, Some(Overlay::Team(p)) if p.commands.is_some())));
+    shell.read_with(cx, |s, _| assert!(s.open_panel().is_some_and(|p| p.commands.is_some())));
     assert_eq!(written(&shell, "team_1", cx), "see /", "it is not lost");
 }
 

@@ -18,6 +18,8 @@ const EDGE: f32 = 4.;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Peeked {
     Column,
+    /// What the team writes.
+    Messages,
     /// The panel of a mod.
     Panel(String),
 }
@@ -26,7 +28,7 @@ impl Peeked {
     pub fn panel(&self) -> Option<&str> {
         match self {
             Peeked::Panel(id) => Some(id),
-            Peeked::Column => None,
+            Peeked::Column | Peeked::Messages => None,
         }
     }
 }
@@ -107,7 +109,7 @@ impl Shell {
                 return Some(Peeked::Column);
             }
         }
-        self.small_panel_at(x, y, window).map(Peeked::Panel)
+        self.small_part_at(x, y, window)
     }
 
     fn point_at(&mut self, at: Option<Point<Pixels>>, held: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,6 +141,7 @@ impl Shell {
         let is_small = match &self.peek.open {
             Some(Peeked::Column) => !self.column_beside(window),
             Some(Peeked::Panel(id)) => self.is_small_panel(id, window),
+            Some(Peeked::Messages) => self.sides(window).strip_of(&Peeked::Messages).is_some(),
             None => true,
         };
         if !is_small {
@@ -146,11 +149,12 @@ impl Shell {
         }
         let Peek { open, over, held, done, .. } = &self.peek;
         // The questions and the messages stand beside the list, all else lies over it.
-        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team(_)));
+        let free = matches!(self.overlay, None | Some(Overlay::Questions(_) | Overlay::Team));
         let free = free && !self.has_visits_open() && self.mods.choosing.is_none();
         let typing = match open {
             Some(Peeked::Column) => self.tree_focus.is_focused(window),
             Some(Peeked::Panel(id)) => self.types_in_mod(id, window, cx),
+            Some(Peeked::Messages) => self.in_messages(window, cx),
             None => false,
         };
         let opens = over.is_some() && over != open && !held && !done && !typing && free && self.drag.is_none();
@@ -195,7 +199,8 @@ impl Shell {
     /// The keyboard goes back to the terminal if it was there.
     pub fn end_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.column_over = false;
-        let typing = self.peeked_panel().is_some_and(|id| self.types_in_mod(id, window, cx));
+        let typing = self.peeked_panel().is_some_and(|id| self.types_in_mod(id, window, cx))
+            || self.peeks_at(&Peeked::Messages) && self.in_messages(window, cx);
         (self.peek.open, self.peek.soon) = (None, None);
         // What is below the pointer now was not pointed at.
         self.peek.over = self.peek.at.and_then(|at| self.part_at(at, window));

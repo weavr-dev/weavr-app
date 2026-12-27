@@ -1,0 +1,759 @@
+//! The team's messages at a side of the window (`arrange-4`, 3.5). The messages are made up.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use std::time::Duration;
+
+use gpui::{
+    Bounds, ClipboardItem, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+};
+use support::*;
+use weavr_app::ui::overlay::{Overlay, Page};
+use weavr_app::ui::shell::{Place, Shell, TITLE_HEIGHT};
+use weavr_app_model::keymap::Command;
+use weavr_app_model::settings::Settings;
+use weavr_app_model::sides::Side;
+use weavr_client::{RemoteConnected, RemoteStatus, Request};
+
+const BOTH: [Side; 2] = [Side::Left, Side::Right];
+
+fn place(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
+    cx.run_until_parked();
+    cx.debug_bounds(selector.to_owned().leak())
+}
+
+fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
+    place(cx, selector).is_some()
+}
+
+fn wait(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+fn point_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn press_on(cx: &mut VisualTestContext, selector: &str) {
+    let at = place(cx, selector).unwrap_or_else(|| panic!("no {selector}")).center();
+    point_at(cx, at);
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn run(shell: &Entity<Shell>, command: Command, cx: &mut VisualTestContext) {
+    shell.update_in(cx, |s, window, cx| s.run(command, window, cx));
+    cx.run_until_parked();
+}
+
+fn settings(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Settings {
+    shell.read_with(cx, |s, _| s.settings.clone())
+}
+
+fn told(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |s, _| s.messages.iter().map(|m| m.text.to_string()).collect())
+}
+
+fn unread(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
+    cx.run_until_parked();
+    shell.read_with(cx, |s, _| s.unread_messages())
+}
+
+fn sizes(fake: &Fake) -> [Vec<(u16, u16)>; 2] {
+    [1, 2].map(|n| fake.sizes_of(n))
+}
+
+/// The messages where somebody put them, in a window of 1500 by 800, with nothing written yet.
+fn beside(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[]);
+    });
+    cx.simulate_resize(size(px(1500.), px(800.)));
+    wait(cx, 1_000);
+    fake.run(cx);
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+fn at(side: Side, small: bool) -> Settings {
+    Settings { talk_side: Some(side), talk_small: small, ..Settings::default() }
+}
+
+/// The first of 3.5: whoever works in a terminal goes on there, and nothing around it moves.
+#[gpui::test]
+fn ac_8_a_message_that_comes_in_opens_nothing_and_takes_no_keyboard(cx: &mut TestAppContext) {
+    for (side, small) in BOTH.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(at(side, small), &mut cx);
+        let seen = if small { "small messages" } else { "messages beside" };
+        let before = (place(cx, seen).expect("no messages"), sizes(&fake), shell.read_with(cx, |s, _| s.opened));
+        assert_ne!(there(cx, "messages beside"), small);
+        cx.simulate_input("l");
+        for texts in [&["Good morning"][..], &["Good morning", "Who has time?"]] {
+            let all: Vec<_> = texts.iter().map(|text| ("elif", true, *text)).collect();
+            fake.wrote(&all);
+            fake.show(cx);
+        }
+        cx.simulate_input("s");
+        fake.run(cx);
+        assert_eq!(fake.typed(1), "ls", "{side:?} {small}");
+        let now = (place(cx, seen).unwrap(), sizes(&fake), shell.read_with(cx, |s, _| s.opened));
+        assert_eq!(now, before, "{side:?} {small}");
+        assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+        assert_eq!(there(cx, "messages beside"), !small);
+        assert_eq!(there(cx, "words Who has time?"), !small, "{side:?}");
+        assert_eq!(there(cx, "new messages 2"), small, "{side:?}");
+    }
+}
+
+/// What stands in the field of the room of the team.
+fn written(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    cx.run_until_parked();
+    shell.read_with(cx, |s, cx| s.talks.begun["team_1"].read(cx).text().to_owned())
+}
+
+fn is_over(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Team)))
+}
+
+fn told_read(fake: &mut Fake, cx: &mut VisualTestContext) -> usize {
+    fake.run(cx);
+    let read = fake.count(|r| matches!(r, Request::TalkRead { .. }));
+    fake.asked.clear();
+    read
+}
+
+fn comes(fake: &mut Fake, to_all: bool, text: &str, cx: &mut VisualTestContext) {
+    let mut all = fake.look.talk.as_ref().and_then(|talk| talk.messages.clone()).unwrap_or_default();
+    all.iter_mut().for_each(|m| m.unread = false);
+    fake.wrote(&[("elif", to_all, text)]);
+    let talk = fake.look.talk.as_mut().unwrap();
+    let mut new = talk.messages.take().unwrap().remove(0);
+    new.id = format!("msg_{}", all.len());
+    all.push(new);
+    talk.messages = Some(all);
+    fake.show(cx);
+}
+
+/// 3.5: read is what is seen in a window in front, and nothing else. What was not seen is read as soon
+/// as it is, without another message.
+#[gpui::test]
+fn ac_8_they_are_read_where_they_are_seen(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    comes(&mut fake, true, "Good morning", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1));
+    assert!(told(&shell, cx).is_empty(), "it is there to be read");
+    comes(&mut fake, false, "Only for you", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (1, 0), "in another room");
+    assert_eq!(told(&shell, cx), ["@elif wrote to you. Click to read."]);
+    run(&shell, Command::Team, cx);
+    assert!(there(cx, "words Only for you"));
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1));
+
+    cx.deactivate_window();
+    comes(&mut fake, false, "Behind", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (1, 0), "in a window behind");
+    cx.update(|window, _| window.activate_window());
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1), "in front again");
+
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx));
+    comes(&mut fake, false, "Below the settings", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (1, 0), "below a shade");
+    press(cx, "escape");
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1), "it is seen again");
+
+    press_on(cx, "shrink messages");
+    comes(&mut fake, false, "While they are small", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (1, 0), "small");
+    assert!(there(cx, "new messages 1"));
+    // Looked at they are seen, all of them.
+    let sign = place(cx, "small messages").unwrap().center();
+    point_at(cx, sign);
+    wait(cx, 200);
+    assert!(there(cx, "words While they are small"));
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1), "looked at");
+    point_at(cx, point(px(600.), px(400.)));
+    wait(cx, 300);
+    assert!(!there(cx, "messages beside") && !there(cx, "new messages 1"));
+
+    comes(&mut fake, false, "Small again", cx);
+    let sign = place(cx, "small messages").unwrap().center();
+    cx.simulate_mouse_down(sign, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(sign, MouseButton::Right, Modifiers::default());
+    press_on(cx, "cut Hide it");
+    assert!(!there(cx, "small messages") && !there(cx, "messages beside"));
+    comes(&mut fake, false, "Hidden", cx);
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (1, 0), "hidden");
+    run(&shell, Command::Team, cx);
+    assert!(there(cx, "small messages") && there(cx, "words Hidden"), "they are there again, small as they were");
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1));
+}
+
+/// 3.5: what somebody has begun to write stays with every change, and whoever writes goes on.
+#[gpui::test]
+fn ac_8_a_begun_text_stays_with_every_change(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    run(&shell, Command::Team, cx);
+    assert!(is_over(&shell, cx) && !there(cx, "messages beside"));
+    cx.simulate_input("Lunch");
+    let mut text = "Lunch".to_owned();
+    let mut goes_on = |fake: &mut Fake, more: &str, what: &str, cx: &mut VisualTestContext| {
+        fake.run(cx);
+        assert_eq!(written(&shell, cx), text, "{what}");
+        run(&shell, Command::Team, cx);
+        cx.simulate_input(more);
+        text.push_str(more);
+        assert_eq!(written(&shell, cx), text, "after {what}");
+        assert_eq!(fake.typed(1), "", "{what}");
+    };
+    press(cx, "escape");
+    goes_on(&mut fake, " at", "closed", cx);
+    for (words, what) in
+        [("Put it at the right", "at the right"), ("Put it at the left", "at the left"), ("Make it small", "small")]
+    {
+        press_on(cx, "menu of the messages");
+        press_on(cx, &format!("cut {words}"));
+        goes_on(&mut fake, " a", what, cx);
+    }
+    press_on(cx, "pin messages");
+    goes_on(&mut fake, "b", "kept open", cx);
+    press_on(cx, "hide messages");
+    goes_on(&mut fake, "c", "hidden", cx);
+    run(&shell, Command::UsualPlaces, cx);
+    assert!(!there(cx, "messages beside"));
+    goes_on(&mut fake, "d", "as usual", cx);
+    run(&shell, Command::TakeBack, cx);
+    assert!(there(cx, "messages beside"));
+    goes_on(&mut fake, "e", "taken back", cx);
+}
+
+/// 3.2 and 3.5: while somebody writes the window gets another size: they go on where they are, whatever
+/// the messages lie beside or over then.
+#[gpui::test]
+fn whoever_writes_goes_on_when_the_window_changes(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    run(&shell, Command::Team, cx);
+    let widths = [(1500., false), (900., false), (540., true), (900., false), (540., true), (1500., false)];
+    for (width, over) in widths {
+        cx.simulate_resize(size(px(width), px(700.)));
+        wait(cx, 1_000);
+        cx.simulate_input("x");
+        assert_eq!(is_over(&shell, cx), over, "{width}");
+        assert_eq!(there(cx, "messages beside"), !over, "{width}");
+        assert_eq!(there(cx, "small messages"), width == 900., "{width}");
+    }
+    fake.run(cx);
+    assert_eq!((written(&shell, cx).as_str(), fake.typed(1).as_str()), ("xxxxxx", ""));
+    // Somebody at work in the terminal sees nothing open by itself.
+    press(cx, "escape");
+    for width in [900., 540., 900., 1500.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        wait(cx, 1_000);
+        assert!(!is_over(&shell, cx));
+        assert_eq!(there(cx, "messages beside"), width == 1500., "{width}");
+    }
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+}
+
+/// 3.5: the command goes to them where they stand, Escape goes back to the terminal and leaves them
+/// open. A small one is looked at until then, and no terminal gets another size by it.
+#[gpui::test]
+fn the_command_goes_to_them_and_escape_back(cx: &mut TestAppContext) {
+    for (side, small) in BOTH.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(at(side, small), &mut cx);
+        let before = sizes(&fake);
+        press(cx, "ctrl-shift-m");
+        assert!(there(cx, "messages beside") && !is_over(&shell, cx), "{side:?} {small}");
+        cx.simulate_input("Who has time @el");
+        assert!(there(cx, "offered @elif"));
+        press(cx, "escape");
+        assert!(!there(cx, "offered @elif"), "what came up is closed first");
+        // It is a while until they are done.
+        wait(cx, 2_000);
+        cx.simulate_input("?");
+        assert!(there(cx, "messages beside"), "{side:?} {small}");
+        press(cx, "escape");
+        wait(cx, 1_000);
+        assert_eq!(there(cx, "messages beside"), !small, "{side:?} {small}");
+        cx.simulate_input("ls");
+        fake.run(cx);
+        assert_eq!((fake.typed(1).as_str(), written(&shell, cx).as_str()), ("ls", "Who has time @el?"));
+        assert_eq!(sizes(&fake), before, "{side:?} {small}");
+    }
+}
+
+/// The keys of the field are those that it has over the terminals, and the ones of a terminal are not
+/// taken for it.
+#[gpui::test]
+fn the_keys_of_the_field_are_its_own(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    run(&shell, Command::Team, cx);
+    cx.simulate_input("@el");
+    press(cx, "tab");
+    assert_eq!(written(&shell, cx), "@elif ");
+    cx.write_to_clipboard(ClipboardItem::new_string("here it is".into()));
+    press(cx, "ctrl-v");
+    assert_eq!(written(&shell, cx), "@elif here it is");
+    press(cx, "ctrl-a");
+    press(cx, "ctrl-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("@elif here it is"));
+    fake.run(cx);
+    press(cx, "enter");
+    press(cx, "enter");
+    fake.run(cx);
+    let sent = |r: &Request| matches!(r, Request::TalkSend { text, .. } if text == "@elif here it is");
+    assert_eq!((fake.asked.iter().filter(|r| sent(r)).count(), fake.typed(1).as_str()), (1, ""));
+    // A terminal that has started meanwhile does not take the rest of the line.
+    shell.update_in(cx, |s, window, cx| s.focus_terminal(window, cx));
+    shell.update_in(cx, |s, window, cx| s.start_empty(0, Place::Tab, window, cx));
+    let held = fake.hold(|r| matches!(r, Request::StartSession { .. }), cx);
+    run(&shell, Command::Team, cx);
+    cx.simulate_input("One mo");
+    for one in held {
+        one.go_on(&mut fake, cx);
+    }
+    fake.run(cx);
+    cx.simulate_input("ment");
+    assert_eq!(written(&shell, cx), "One moment");
+}
+
+/// 3.3: over the terminals they have a menu too. It leaves them there until one of its rows is chosen,
+/// and what was chosen is there after a restart.
+#[gpui::test]
+fn ac_3_they_are_put_at_a_side_from_their_menu(cx: &mut TestAppContext) {
+    let first = cx.clone();
+    let (_fake, shell, cx) = beside(Settings::default(), cx);
+    run(&shell, Command::Team, cx);
+    cx.simulate_input("Lunch");
+    let over = place(cx, "field Your message").unwrap();
+    press_on(cx, "menu of the messages");
+    assert_eq!(place(cx, "field Your message"), Some(over), "they stay below their menu");
+    press(cx, "escape");
+    assert!(is_over(&shell, cx));
+    cx.simulate_input("?");
+    assert_eq!(written(&shell, cx), "Lunch?");
+
+    press_on(cx, "menu of the messages");
+    press_on(cx, "cut Put it at the right");
+    let stands = place(cx, "messages beside").unwrap();
+    assert_eq!((stands.left(), stands.right()), (px(1180.), px(1500.)), "as wide as a panel at first");
+    assert_eq!((stands.top(), stands.bottom()), (px(TITLE_HEIGHT), px(800.)));
+    assert_eq!(told(&shell, cx), ["The team messages were moved: Right side of the window."]);
+    let kept = Settings::read(&settings(&shell, cx).write());
+    let mut again = first.clone();
+    let (_fake, _, again) = beside(kept, &mut again);
+    assert_eq!(place(again, "messages beside"), Some(stands));
+
+    press_on(cx, "button Undo");
+    assert!(!there(cx, "messages beside") && settings(&shell, cx).talk_side.is_none());
+}
+
+/// 3.3: its rows are in the command list too, those that are of use now.
+#[gpui::test]
+fn ac_3_their_menu_is_in_the_command_list(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = beside(Settings::default(), cx);
+    let rows = |cx: &mut VisualTestContext| {
+        let all = shell.read_with(cx, |s, cx| s.palette_items("", cx));
+        let of_them = all.into_iter().filter_map(|item| item.label.strip_prefix("Team messages: ").map(str::to_owned));
+        of_them.collect::<Vec<_>>()
+    };
+    let choose = |words: &str, cx: &mut VisualTestContext| {
+        run(&shell, Command::Commands, cx);
+        cx.simulate_input(words);
+        press(cx, "enter");
+        cx.run_until_parked();
+    };
+    assert_eq!(rows(cx), ["Move…", "Put it at the left", "Put it at the right"]);
+    choose("team messages put it at the left", cx);
+    assert_eq!(place(cx, "messages beside").unwrap().left(), px(0.));
+    assert_eq!(rows(cx), ["Move…", "Put it at the right", "Put them over the terminals", "Make it small", "Hide it"]);
+    choose("team messages make it small", cx);
+    assert!(there(cx, "small messages") && !there(cx, "messages beside"));
+    assert_eq!(rows(cx), ["Move…", "Put it at the right", "Put them over the terminals", "Keep it open", "Hide it"]);
+    choose("team messages keep it open", cx);
+    assert!(there(cx, "messages beside"));
+    choose("team messages hide it", cx);
+    assert!(!there(cx, "small messages") && !there(cx, "messages beside"));
+    assert_eq!(rows(cx), ["Move…", "Put it at the left", "Put it at the right"]);
+    // Put where they were they are seen again.
+    choose("team messages put it at the left", cx);
+    assert!(there(cx, "messages beside"));
+    choose("team messages put them over the terminals", cx);
+    assert!(is_over(&shell, cx) && settings(&shell, cx).talk_side.is_none());
+    press(cx, "escape");
+    choose("team messages put it at the left", cx);
+    // Without room nothing that is pressed changes what their owner chose.
+    cx.simulate_resize(size(px(700.), px(700.)));
+    let before = settings(&shell, cx);
+    choose("team messages make it small", cx);
+    assert_eq!(settings(&shell, cx), before);
+    assert!(told(&shell, cx).contains(&"This window has no room to keep it open".to_owned()));
+}
+
+/// WR-PRD-01: nobody needs an account, and nothing of the messages is there without one. Their place
+/// stays for when somebody logs in again.
+#[gpui::test]
+fn ac_9_without_an_account_there_is_no_part_for_them(cx: &mut TestAppContext) {
+    for small in [false, true] {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = at_work_with(at(Side::Right, small), &mut cx, |_| {});
+        cx.simulate_resize(size(px(1500.), px(800.)));
+        let seen = if small { "small messages" } else { "messages beside" };
+        let right = |cx: &mut VisualTestContext| place(cx, &format!("header {}", id(2))).unwrap().right();
+        assert!(!there(cx, seen) && right(cx) > px(1495.));
+        let labels = shell.read_with(cx, |s, cx| s.palette_items("put it", cx).into_iter().map(|i| i.label).collect::<Vec<_>>());
+        assert_eq!(labels, ["List of terminals: Put it at the right"]);
+        run(&shell, Command::Team, cx);
+        assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Team)))));
+        press(cx, "escape");
+
+        fake.log_in();
+        fake.wrote(&[]);
+        fake.show(cx);
+        assert!(there(cx, seen) && right(cx) < px(1495.));
+        run(&shell, Command::Team, cx);
+        cx.simulate_input("Lunch");
+        // Logged out from elsewhere in the middle of a word: the rest of it goes nowhere.
+        (fake.look.account, fake.look.link, fake.look.talk) = (None, None, None);
+        fake.show(cx);
+        assert!(!there(cx, seen) && !there(cx, "messages beside") && !is_over(&shell, cx));
+        assert!(right(cx) > px(1495.), "the terminals have its room");
+        cx.simulate_input(" at one");
+        fake.run(cx);
+        assert_eq!(fake.typed(1), "", "{small}");
+        press(cx, "escape");
+        cx.simulate_input("ls");
+        fake.run(cx);
+        assert_eq!(fake.typed(1), "ls");
+        fake.log_in_as("can", "acc_1");
+        fake.wrote(&[]);
+        fake.show(cx);
+        assert!(there(cx, seen));
+    }
+}
+
+/// 3.7: over the terminals again, and "Undo" brings back how they stood.
+#[gpui::test]
+fn ac_11_as_usual_they_lie_over_the_terminals(cx: &mut TestAppContext) {
+    let chosen = [(Side::Left, true, false), (Side::Right, false, true), (Side::Right, false, false)];
+    for (side, talk_small, talk_hidden) in chosen {
+        let mut cx = cx.clone();
+        let before = Settings { talk_hidden, talk_width: Some(377), ..at(side, talk_small) };
+        let (_fake, shell, cx) = beside(before, &mut cx);
+        let before = settings(&shell, cx);
+        run(&shell, Command::UsualPlaces, cx);
+        let usual = Settings { talk_side: None, talk_small: false, talk_hidden: false, talk_width: None, ..before.clone() };
+        assert_eq!(settings(&shell, cx), usual);
+        assert!(!there(cx, "messages beside") && !there(cx, "small messages") && !is_over(&shell, cx));
+        press_on(cx, "button Undo");
+        assert_eq!(settings(&shell, cx), before);
+    }
+}
+
+/// 3.1: at the side of the list they share its room, the list three parts and they two, and the edge
+/// gives both the pulled size, each within what it can be. Pressed twice both are as at first.
+#[gpui::test]
+fn ac_16_their_edge_is_pulled_with_the_list(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let chosen = Settings { list_side: side, column_width: Some(300), ..at(side, false) };
+        let (mut fake, shell, cx) = beside(chosen, &mut cx);
+        let (list, talk) = (place(cx, "column").unwrap(), place(cx, "messages beside").unwrap());
+        assert_eq!((list.size.width, talk.size.width), (px(320.), px(320.)));
+        assert!((list.bottom() - talk.top()).abs() < px(1.) && talk.bottom() == px(800.));
+        assert!((list.size.height - talk.size.height * 1.5).abs() < px(3.), "{list:?} {talk:?}");
+        for (to, both) in [(400., (Some(400), Some(400))), (600., (Some(480), Some(600))), (100., (Some(212), Some(240)))] {
+            let edge = place(cx, "edge of the messages").unwrap().center();
+            let to = point(px(if side == Side::Left { to } else { 1500. - to }), edge.y);
+            point_at(cx, edge);
+            let before = sizes(&fake);
+            cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            fake.run(cx);
+            assert_eq!(sizes(&fake), before, "before it is let go");
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            fake.run(cx);
+            let now = fake.kept();
+            assert_eq!((now.column_width, now.talk_width), both, "{side:?}");
+        }
+        shell.update_in(cx, |s, window, cx| s.forget_size(&weavr_app::ui::pulling::Line::Side(side), window, cx));
+        assert_eq!((settings(&shell, cx).column_width, settings(&shell, cx).talk_width), (None, None));
+    }
+}
+
+/// 3.2: without room they are small by themselves, and as their owner left them when there is room.
+#[gpui::test]
+fn ac_2_without_room_they_are_small_by_themselves(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    // The terminals need 480, the open list has 232 in such a window, and they need 240.
+    for (width, wide) in [(952., Some(240.)), (951., None), (990., Some(278.)), (1500., Some(320.))] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        assert_eq!(place(cx, "messages beside").map(|part| part.size.width), wide.map(px), "{width}");
+        assert_eq!(there(cx, "small messages"), wide.is_none(), "{width}");
+        assert!(!settings(&shell, cx).talk_small);
+    }
+    cx.simulate_resize(size(px(800.), px(700.)));
+    fake.run(cx);
+    let before = sizes(&fake);
+    press_on(cx, "small messages");
+    assert!(there(cx, "messages beside"));
+    press_on(cx, "no room messages");
+    assert!(there(cx, "messages beside"), "it says something and does nothing");
+    press_on(cx, "menu of the messages");
+    let offered = ["Put it at the left", "Put it at the right", "Make it small", "Keep it open", "Hide it"];
+    assert_eq!(offered.map(|words| there(cx, &format!("cut {words}"))), [true, true, false, false, true]);
+    press(cx, "escape");
+    fake.run(cx);
+    assert_eq!(sizes(&fake), before);
+}
+
+/// AC-14: a question that waits and the sign of a connected browser are seen beside the messages at
+/// each side, open and small. The sign is whole in the title bar, before the window's own buttons.
+#[gpui::test]
+fn ac_14_what_must_be_seen_is_seen_beside_them(cx: &mut TestAppContext) {
+    let all = BOTH.into_iter().flat_map(|side| BOTH.map(|list| (side, list)));
+    for ((side, list_side), small) in all.flat_map(|sides| [(sides, false), (sides, true)]) {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side, ..at(side, small) }, &mut cx);
+        fake.question(|_| {});
+        let own = RemoteConnected { browser_id: "b9".into(), label: "Chrome · Windows".into(), since_ms: 1 };
+        fake.look.remote = Some(RemoteStatus { on: true, connected: vec![own], ..RemoteStatus::default() });
+        fake.show(cx);
+        for width in [1500., 1100., 900., 700., 600., 520.] {
+            cx.simulate_resize(size(px(width), px(700.)));
+            let what = format!("{side:?} {small}, the list {list_side:?}, in {width}");
+            let card = place(cx, "over").unwrap_or_else(|| panic!("no question: {what}"));
+            assert!(card.left() >= px(0.) && card.right() <= px(width) && card.bottom() <= px(700.), "{what}: {card:?}");
+            let sign = place(cx, "browser marker").unwrap_or_else(|| panic!("no sign: {what}"));
+            let end = place(cx, "control minimise").map_or(px(width), |button| button.left());
+            assert!(sign.left() >= px(0.) && sign.right() <= end && sign.size.width > px(40.), "{what}: {sign:?}");
+            for part in ["messages beside", "small messages", "column", "strip"] {
+                let covers = place(cx, part).is_some_and(|part| part.intersects(&sign));
+                assert!(!covers, "{part} lies over the sign: {what}");
+            }
+            // The questions open beside them, whole.
+            run(&shell, Command::Questions, cx);
+            let panel = place(cx, "over").unwrap();
+            assert!(panel.left() >= px(0.) && panel.right() <= px(width), "{what}: {panel:?}");
+            press(cx, "escape");
+        }
+    }
+}
+
+/// 3.1: small ones at one side share a strip, the list first, then the messages, then the panels. Each
+/// opens what its sign stands for.
+#[gpui::test]
+fn their_sign_stands_between_the_list_and_the_letters_of_panels(cx: &mut TestAppContext) {
+    let home = std::env::temp_dir().join(format!("weavr-talk-side-{}", std::process::id()));
+    for (list_side, column) in [(Side::Right, false), (Side::Right, true), (Side::Left, true)] {
+        let _ = std::fs::remove_dir_all(&home);
+        for id in ["first", "second"] {
+            let folder = home.join("mods").join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let manifest = serde_json::json!({"format": 1, "id": id, "name": id, "panel": {"side": "right", "size": 300}});
+            std::fs::write(folder.join("mod.json"), manifest.to_string()).unwrap();
+            std::fs::write(folder.join("main.js"), "weavr.view(() => ui.text(\"here\"));").unwrap();
+        }
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side, column, ..at(Side::Right, true) }, &mut cx);
+        shell.update_in(cx, |s, window, cx| {
+            s.open_mods(&home, window, cx);
+            for id in ["first", "second"] {
+                let kept = s.mods.decided.mods.entry(id.into()).or_default();
+                (kept.on, kept.small) = (true, true);
+            }
+            // Nothing of it has to run here.
+            s.mods.all.iter_mut().for_each(|m| m.view = Some(weavr_app_model::parts::Part::Line));
+        });
+        fake.run(cx);
+        let order = ["small messages", "small first", "small second"].map(|sign| place(cx, sign).expect(sign));
+        for (above, below) in order.iter().zip(&order[1..]) {
+            assert!(above.bottom() <= below.top() && above.right() == below.right(), "{order:?}");
+        }
+        let has = |part: &str, cx: &mut VisualTestContext| there(cx, part);
+        if !column {
+            assert!(place(cx, "workspace shop-api").unwrap().bottom() <= order[0].top());
+        }
+        for (sign, part) in [("messages", "messages beside"), ("first", "panel first"), ("second", "panel second")] {
+            let sign = place(cx, &format!("small {sign}")).unwrap().center();
+            point_at(cx, sign);
+            wait(cx, 200);
+            for other in ["messages beside", "panel first", "panel second"] {
+                assert_eq!(has(other, cx), other == part, "{list_side:?} {column}: {other} for {part}");
+            }
+            point_at(cx, point(px(500.), px(400.)));
+            wait(cx, 300);
+            assert!(!has(part, cx));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// At a side what is open in them stays: the command goes there, and only something new is a reason to
+/// open another room.
+#[gpui::test]
+fn the_command_leaves_open_what_is_open_in_them(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    comes(&mut fake, false, "Only for you", cx);
+    run(&shell, Command::Team, cx);
+    let room = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.open_room().map(str::to_owned));
+    let two = room(cx).unwrap();
+    assert_ne!(two, "team_1");
+    press(cx, "escape");
+    run(&shell, Command::Team, cx);
+    assert_eq!(room(cx).as_ref(), Some(&two));
+    cx.simulate_input("Yes");
+    assert_eq!(shell.read_with(cx, |s, cx| s.talks.begun[&two].read(cx).text().to_owned()), "Yes");
+    comes(&mut fake, true, "For all", cx);
+    assert_eq!(room(cx), Some(two), "nobody is taken elsewhere by what comes in");
+    run(&shell, Command::Team, cx);
+    assert_eq!(room(cx).as_deref(), Some("team_1"));
+
+    shell.update_in(cx, |s, window, cx| s.open_command(None, window, cx));
+    cx.simulate_input("review");
+    press(cx, "escape");
+    run(&shell, Command::Team, cx);
+    let name = shell.read_with(cx, |s, cx| s.talks.panel.commands.as_ref().map(|form| form.name.read(cx).text().to_owned()));
+    assert_eq!(name.as_deref(), Some("review"));
+}
+
+/// 3.4: a press on the small sign brings what its number stands for, and the keyboard stays where it is.
+#[gpui::test]
+fn a_press_on_the_small_sign_shows_what_is_new(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(at(Side::Left, true), cx);
+    let before = sizes(&fake);
+    comes(&mut fake, false, "Only for you", cx);
+    press_on(cx, "small messages");
+    assert!(there(cx, "words Only for you"));
+    assert_eq!((unread(&shell, cx), told_read(&mut fake, cx)), (0, 1));
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!((fake.typed(1).as_str(), sizes(&fake)), ("ls", before));
+}
+
+/// AC-14: a question lies beside the messages too, as it does beside those over the terminals, as long
+/// as there is room for it.
+#[gpui::test]
+fn ac_14_a_question_does_not_lie_over_them(cx: &mut TestAppContext) {
+    for list_side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side, ..at(Side::Right, false) }, &mut cx);
+        fake.question(|_| {});
+        fake.show(cx);
+        let (card, part) = (place(cx, "over").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(!card.intersects(&part), "{list_side:?}: {card:?} {part:?}");
+        shell.update_in(cx, |s, window, cx| s.shrink_messages(true, window, cx));
+        let (card, sign) = (place(cx, "over").unwrap(), place(cx, "small messages").unwrap());
+        assert!(!card.intersects(&sign), "{list_side:?}: {card:?} {sign:?}");
+        press_on(cx, "small messages");
+        let (card, part) = (place(cx, "over").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(!card.intersects(&part), "looked at, {list_side:?}: {card:?} {part:?}");
+    }
+}
+
+/// With two of five shares of a side the field is still whole, without scrolling to it.
+#[gpui::test]
+fn the_field_is_whole_where_they_share_a_side(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, _, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        cx.simulate_resize(size(px(1500.), px(950.)));
+        for text in ["Good morning", "Who has time?", "Then let us keep both columns until Friday."] {
+            comes(&mut fake, true, text, cx);
+        }
+        let (field, part) = (place(cx, "field Your message").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(field.top() > part.top() && field.bottom() + px(40.) <= part.bottom(), "{side:?}: {field:?} {part:?}");
+    }
+}
+
+/// Hidden from their menu while they lie over the terminals they are only closed.
+#[gpui::test]
+fn hidden_over_the_terminals_they_are_closed(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    let before = settings(&shell, cx);
+    run(&shell, Command::Team, cx);
+    press_on(cx, "menu of the messages");
+    press_on(cx, "cut Hide it");
+    assert!(!is_over(&shell, cx) && settings(&shell, cx) == before);
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+}
+
+/// What comes up over the field is whole where they are low, too: its first row can be pressed.
+#[gpui::test]
+fn what_is_offered_is_not_cut_where_they_are_low(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        cx.simulate_resize(size(px(1500.), px(540.)));
+        run(&shell, Command::Team, cx);
+        fake.run(cx);
+        cx.simulate_input("@");
+        let (row, part) = (place(cx, "offered @deniz").unwrap(), place(cx, "messages beside").unwrap());
+        assert!(row.top() < part.top() + px(32.), "this window is not low enough: {row:?} {part:?}");
+        press_on(cx, "offered @deniz");
+        assert_eq!(written(&shell, cx), "@deniz ", "{side:?}");
+    }
+}
+
+/// From a side they come back over the terminals by themselves, and nothing else changes its place.
+#[gpui::test]
+fn they_are_put_over_the_terminals_again(cx: &mut TestAppContext) {
+    for (side, small) in BOTH.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+        let mut cx = cx.clone();
+        let chosen = Settings { list_side: Side::Right, talk_width: Some(377), ..at(side, small) };
+        let (mut fake, shell, cx) = beside(chosen, &mut cx);
+        let before = settings(&shell, cx);
+        run(&shell, Command::Team, cx);
+        cx.simulate_input("Lunch");
+        press_on(cx, "menu of the messages");
+        press_on(cx, "cut Put them over the terminals");
+        assert!(is_over(&shell, cx) && !there(cx, "messages beside") && !there(cx, "small messages"), "{side:?} {small}");
+        let over = Settings { talk_side: None, talk_small: false, ..before.clone() };
+        assert_eq!(settings(&shell, cx), over);
+        assert_eq!(told(&shell, cx), ["The team messages were moved: Over the terminals."]);
+        cx.simulate_input("?");
+        fake.run(cx);
+        assert_eq!((written(&shell, cx).as_str(), fake.typed(1).as_str()), ("Lunch?", ""));
+        // Not offered where they are over them already.
+        press_on(cx, "menu of the messages");
+        assert!(there(cx, "cut Put it at the left") && !there(cx, "cut Put them over the terminals"));
+        press(cx, "escape");
+        press(cx, "escape");
+        assert!(!is_over(&shell, cx));
+        press_on(cx, "button Undo");
+        assert_eq!(settings(&shell, cx), before);
+        assert!(!is_over(&shell, cx));
+    }
+}
+
+/// Over the terminals Escape closes the list or the emojis first, then the messages, and the keyboard is
+/// the terminal's.
+#[gpui::test]
+fn over_the_terminals_escape_closes_one_after_the_other(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = beside(Settings::default(), cx);
+    for what in ["picker", "offered"] {
+        run(&shell, Command::Team, cx);
+        if what == "picker" {
+            press_on(cx, "button Emojis");
+        } else {
+            cx.simulate_input("@");
+        }
+        assert!(there(cx, what), "{what}");
+        press(cx, "escape");
+        assert!(!there(cx, what) && is_over(&shell, cx), "{what}");
+        press(cx, "escape");
+        assert!(!is_over(&shell, cx), "{what}");
+        cx.simulate_input("l");
+    }
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ll");
+}

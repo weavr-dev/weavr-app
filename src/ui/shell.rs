@@ -352,7 +352,7 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
-        let talks = super::talk::Talks::beside(&settings_file);
+        let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.recv().await {

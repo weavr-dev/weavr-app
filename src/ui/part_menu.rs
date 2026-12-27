@@ -1,6 +1,6 @@
-//! What is done with a whole part at a side of the window, the list of terminals or the panel of a
-//! mod: where it stands and how much of it is seen (`arrange-4`, 3.3). Its menu and the command list
-//! have the same rows.
+//! What is done with a whole part at a side of the window, the list of terminals, the team's messages
+//! or the panel of a mod: where it stands and how much of it is seen (`arrange-4`, 3.3). Its menu
+//! and the command list have the same rows.
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window,
     prelude::*,
@@ -24,16 +24,18 @@ pub enum Deed {
     /// "Move…": with the arrows.
     Carry,
     Put(Side),
+    /// The messages, away from their side.
+    PutOver,
     /// Makes it small, or keeps it open.
     Small(bool),
     Hide,
 }
 
-/// The sides that are offered for a part, and where it can be small. The list has no form for the
-/// bottom yet.
+/// The sides that are offered for a part, and where it can be small. The list and the messages have
+/// no form for the bottom yet.
 pub fn offered(part: &Peeked) -> &'static [Side] {
     match part {
-        Peeked::Column => &[Side::Left, Side::Right],
+        Peeked::Column | Peeked::Messages => &[Side::Left, Side::Right],
         Peeked::Panel(_) => &[Side::Left, Side::Right, Side::Bottom],
     }
 }
@@ -61,6 +63,7 @@ impl Shell {
     pub fn part_name(&self, part: &Peeked, cx: &gpui::App) -> SharedString {
         match part {
             Peeked::Column => t(cx, "part.list"),
+            Peeked::Messages => t(cx, "cmd.team"),
             Peeked::Panel(id) => self.name_of_mod(id, cx).into(),
         }
     }
@@ -69,6 +72,7 @@ impl Shell {
     pub fn side_of_part(&self, part: &Peeked) -> Option<Side> {
         match part {
             Peeked::Column => Some(self.settings.list_side),
+            Peeked::Messages => self.talk_part().map(|part| part.side),
             Peeked::Panel(id) => side_of(self.mods.panel(id)?.side),
         }
     }
@@ -77,6 +81,7 @@ impl Shell {
     fn is_left_small(&self, part: &Peeked) -> bool {
         match part {
             Peeked::Column => !self.settings.column,
+            Peeked::Messages => self.settings.talk_small,
             Peeked::Panel(id) => self.mods.is_small(id),
         }
     }
@@ -87,6 +92,7 @@ impl Shell {
     fn deeds_for(&self, part: &Peeked) -> Vec<Deed> {
         let mut deeds = vec![Deed::Carry];
         deeds.extend(offered(part).iter().copied().map(Deed::Put));
+        deeds.extend((*part == Peeked::Messages && self.talk_part().is_some()).then_some(Deed::PutOver));
         let can_be_small = self.side_of_part(part).filter(|side| offered(part).contains(side));
         deeds.extend(can_be_small.map(|_| Deed::Small(!self.is_left_small(part))));
         // The list is what leads to everything else.
@@ -112,8 +118,9 @@ impl Shell {
     /// The button for it, in the header of the part.
     pub fn part_menu_button(&self, part: &Peeked, cx: &Context<Self>) -> Stateful<Div> {
         let which = match part {
-            // No mod can have this name.
+            // No mod can have these names.
             Peeked::Column => "the list",
+            Peeked::Messages => "the messages",
             Peeked::Panel(id) => id,
         };
         let id = SharedString::from(format!("menu of {which}"));
@@ -144,26 +151,33 @@ impl Shell {
             Deed::Put(Side::Left) => "part.left",
             Deed::Put(Side::Right) => "part.right",
             Deed::Put(Side::Bottom) => "part.bottom",
+            Deed::PutOver => "part.over",
             // With nothing for its small form that hides it.
             Deed::Small(true) if *part == Peeked::Column && self.settings.strip == Strip::Hidden => "column.hide",
             Deed::Small(true) => "column.shrink",
             Deed::Small(false) => "column.pin",
             Deed::Hide => "column.hide",
         };
-        let is_so = if let Deed::Put(side) = deed { Some(self.side_of_part(part) == Some(side)) } else { None };
+        let is_so = match deed {
+            Deed::Put(side) => Some(self.side_of_part(part) == Some(side)),
+            Deed::PutOver => Some(false),
+            Deed::Carry | Deed::Small(_) | Deed::Hide => None,
+        };
         (t(cx, key), is_so)
     }
 
-    /// The rows of the command list that move a part or put it somewhere else. Those that make it small or hide
-    /// it are there without this.
+    /// The rows of the command list that move a part or put it somewhere else. Those that make it
+    /// small or hide it are there without this, but for the messages.
     pub fn part_commands(&self, cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
         let panels = self.mods.shown().into_iter().map(|(m, _)| Peeked::Panel(m.id().to_owned()));
         let mut all = Vec::new();
-        for part in std::iter::once(Peeked::Column).chain(panels) {
+        let messages = self.logged_in().then_some(Peeked::Messages);
+        for part in std::iter::once(Peeked::Column).chain(messages).chain(panels) {
             let name = self.part_name(&part, cx);
-            for deed in self.deeds_for(&part).into_iter().filter(|deed| matches!(deed, Deed::Carry | Deed::Put(_))) {
+            for deed in self.deeds_for(&part) {
                 let (what, is_so) = self.deed_words(&part, deed, cx);
-                if is_so != Some(true) {
+                let small_or_hidden = part == Peeked::Messages && self.talk_part().is_some();
+                if deed == Deed::Carry || is_so.map_or(small_or_hidden, |is_so| !is_so) {
                     let label = tf(cx, "part.does", &[("name", &name), ("what", &what)]);
                     all.push((label, SharedString::default(), t(cx, "words.column"), Act::OfPart(part.clone(), deed)));
                 }
@@ -178,9 +192,15 @@ impl Shell {
         match (deed, part) {
             (Deed::Carry, _) => self.carry_part(part, window, cx),
             (Deed::Put(side), _) => self.put_part(part, side, window, cx),
+            (Deed::PutOver, _) => self.put_messages_over(window, cx),
             (Deed::Small(small), Peeked::Column) if small == self.settings.column => {
                 self.run(Command::ToggleColumn, window, cx);
             }
+            (Deed::Small(_), Peeked::Messages) if !self.has_room(part, window) => {
+                self.say(t(cx, "column.no_room"), None, false, cx)
+            }
+            (Deed::Small(small), Peeked::Messages) => self.shrink_messages(small, window, cx),
+            (Deed::Hide, Peeked::Messages) => self.hide_messages(window, cx),
             (Deed::Small(small), Peeked::Panel(id)) => self.shrink_panel(id, small, window, cx),
             (Deed::Hide, Peeked::Panel(id)) => self.show_panel(id, false, window, cx),
             (Deed::Small(_) | Deed::Hide, Peeked::Column) => {}
@@ -191,6 +211,7 @@ impl Shell {
     fn put_part(&mut self, part: &Peeked, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         match part {
             Peeked::Panel(id) => self.put_panel(id, side_of_panel(side), window, cx),
+            Peeked::Messages => self.put_messages(side, window, cx),
             Peeked::Column if self.settings.list_side != side => {
                 let text = self.words_of_move(part, side_of_panel(side), cx);
                 self.change_places(text, window, cx, |this, window, cx| this.set(window, cx, |s| s.list_side = side));
@@ -217,7 +238,7 @@ impl Shell {
         });
     }
 
-    fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
+    pub fn words_of_move(&self, part: &Peeked, to: mods::Side, cx: &gpui::App) -> SharedString {
         let place = match to {
             mods::Side::Left => place_key(Side::Left),
             mods::Side::Right => place_key(Side::Right),
@@ -225,6 +246,7 @@ impl Shell {
             mods::Side::Top => "part.at_top",
             mods::Side::Window => "part.at_window",
         };
-        tf(cx, "told.moved", &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))])
+        let moved = if *part == Peeked::Messages { "told.moved_messages" } else { "told.moved" };
+        tf(cx, moved, &[("name", &self.part_name(part, cx)), ("where", &t(cx, place))])
     }
 }

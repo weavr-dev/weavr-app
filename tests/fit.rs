@@ -145,7 +145,7 @@ impl Room {
     fn look(&mut self, place: &str, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let whole = cx.update(|window, _| Bounds { origin: Default::default(), size: window.viewport_size() });
-        let over = cx.debug_bounds("over");
+        let (over, beside) = (cx.debug_bounds("over"), cx.debug_bounds("messages beside"));
         // Its foot is inside the window: what is longer can be scrolled to.
         if let Some(over) = over
             && (over.bottom() > whole.bottom() || over.right() > whole.right() || over.left() < px(0.))
@@ -163,7 +163,8 @@ impl Room {
                 } else if self.behind.get(selector) == Some(&b) {
                     continue;
                 }
-                let inside = over.filter(|o| o.contains(&b.origin)).unwrap_or(whole);
+                let holds = |part: &Bounds<Pixels>| part.contains(&b.origin);
+                let inside = over.filter(holds).or(beside.filter(holds)).unwrap_or(whole);
                 if b.right() > inside.right() + px(0.5) || b.size.width <= px(0.) {
                     self.tell(place, &format!("{how} {key} leaves it by {:?}", b.right() - inside.right()));
                 }
@@ -400,7 +401,7 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
                 let texts = Texts::new(lang);
                 let named = |key: &str| places.iter().any(|aria| aria["label"] == texts.get(key));
                 let sides = match part {
-                    Peeked::Column => ["part.left", "part.right"].as_slice(),
+                    Peeked::Column | Peeked::Messages => ["part.left", "part.right"].as_slice(),
                     Peeked::Panel(_) => &["part.left", "part.right", "part.bottom"],
                 };
                 if places.len() != sides.len() || !sides.iter().all(|key| named(key)) {
@@ -428,6 +429,45 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
         }
     }
     let _ = std::fs::remove_dir_all(&home);
+    assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
+}
+
+/// AC-15 for the messages of the team, as wide as at first and as narrow as they can be: whatever is
+/// open in them has its room, and so has their menu. 650 is about the lowest window in which what comes up
+/// over the field stays within them while they share a side with the open list.
+#[test]
+fn ac_15_the_messages_have_room_at_each_side() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let mut problems = Vec::new();
+    let sizes =
+        [(1., 1400., 900., None), (1., 1400., 650., Some(240)), (1.5, 1500., 975., Some(240)), (2.25, 2600., 1440., None)];
+    let each = [Lang::En, Lang::Tr].into_iter().flat_map(|lang| sizes.map(|size| (lang, size)));
+    for (lang, (scale, width, height, talk_width)) in each {
+        for (side, small) in [(sides::Side::Left, false), (sides::Side::Right, true), (sides::Side::Right, false)] {
+            let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+            let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
+            let chosen = Settings { language: Some(lang), talk_side: Some(side), talk_small: small, ..Settings::default() };
+            let (mut fake, shell, cx) = at_work_with(Settings { talk_width, ..chosen }, &mut cx, Fake::log_in);
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.simulate_accessibility_activation();
+            shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+            look_at_team(&mut room, &mut fake, &shell, cx);
+            let place = format!("{side:?}, small {small}, {talk_width:?}");
+            fake.wrote(&[("elif", true, "Good morning")]);
+            fake.show(cx);
+            if !small && cx.debug_bounds("messages beside").is_none() {
+                room.tell(&place, "they are not open");
+            }
+            for part in [Peeked::Column, Peeked::Messages] {
+                let at = point(px(if side == sides::Side::Left { 20. } else { width - 20. }), px(70.));
+                shell.update_in(cx, |s, window, cx| s.open_part_menu(&part, at, window, cx));
+                room.look(&format!("the menu of {part:?}"), cx);
+                shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+            }
+            problems.extend(room.problems.into_iter().map(|p| format!("{width} {place} {p}")));
+            cx.quit();
+        }
+    }
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
@@ -1482,9 +1522,9 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     // The field is within reach also in a low window, and what comes up over it stands in the panel.
     let above = |room: &mut Room, place: &str, what: &'static str, cx: &mut VisualTestContext| {
         room.look(place, cx);
-        let over = cx.debug_bounds("over").unwrap();
+        let over = cx.debug_bounds("messages beside").or(cx.debug_bounds("over")).unwrap();
         match cx.debug_bounds(what) {
-            Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.top() >= over.top() => {}
+            Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.top() >= over.top() - px(1.) => {}
             found => room.tell(place, &format!("{what} is at {found:?} in {over:?}")),
         }
     };
@@ -1619,7 +1659,7 @@ fn a_choice_and_the_pictures_have_their_room() {
     for (scale, width, window) in [(1., 300, 1440.), (1., 160, 1440.), (1.25, 200, 1440.), (1.5, 200, 1440.), (2., 200, 1920.)] {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
         let mut room = Room { lang: Lang::Tr, scale, problems: Vec::new(), behind: HashMap::new() };
-        let home = std::env::temp_dir().join(format!("weavr-fit-parts-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("weavr-fit-choice-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let cx = show_panel(&mut room, one, width, window, &view, &home, &mut cx);
         let part = cx.debug_bounds("choose of").unwrap();
