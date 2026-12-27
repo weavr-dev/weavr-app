@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use weavr_types::{Child, workspace_key};
+use weavr_types::{Child, Kind, workspace_key};
 
 use crate::team::Theirs;
 use crate::watch::Mark;
@@ -49,6 +49,9 @@ pub struct Terminal {
     pub place: Option<usize>,
     /// The name of its project where it stands among the pinned ones and not below that project.
     pub pinned_from: Option<String>,
+    /// It has a row without an agent too: its project has no tab for it, and nothing else on the
+    /// screen would lead there.
+    pub stays: bool,
 }
 
 impl Terminal {
@@ -91,6 +94,10 @@ pub struct Ended {
     /// With what code its program ended, if that is known.
     pub code: Option<i32>,
     pub pinned_from: Option<String>,
+    /// The agent that was in it at the end, as far as that is known.
+    pub agent: Option<String>,
+    /// It has a row without the name of an agent too: one was there whose conversation is kept.
+    pub stays: bool,
 }
 
 /// One piece of what an agent runs in the background.
@@ -101,6 +108,44 @@ pub struct Background {
     pub agent: Option<String>,
     pub depth: usize,
     pub child: Child,
+}
+
+/// All that an agent runs in the background, as one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// These two as with one piece of it.
+    pub terminal: String,
+    pub depth: usize,
+    /// How many of each kind there are.
+    pub kinds: Vec<(Kind, usize)>,
+    /// The pieces have their rows below it.
+    pub open: bool,
+}
+
+/// What a person wants to have a row.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Wanted<'a> {
+    /// Projects without their rows, by key.
+    pub folded: &'a [String],
+    /// Terminals at the top, in their order. One that is nowhere takes no row.
+    pub pinned: &'a [String],
+    /// Only terminals with an agent; besides them the pinned ones and those that stay.
+    pub only_agents: bool,
+    /// One row for the background work of an agent that has more pieces than this; `None`: never.
+    pub group_work: Option<u8>,
+    /// Terminals in which that row is open.
+    pub open_work: &'a [String],
+}
+
+impl Wanted<'_> {
+    fn lists(&self, id: &String, agent: Option<&String>, stays: bool) -> bool {
+        !self.only_agents || agent.is_some() || stays || self.pinned.contains(id)
+    }
+
+    /// Whether a terminal that runs has a row while its project is open.
+    fn lists_running(&self, t: &Terminal) -> bool {
+        self.lists(&t.id, t.agent.as_ref(), t.stays)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +159,7 @@ pub enum Row {
     },
     Terminal(Terminal),
     Ended(Ended),
+    Group(Group),
     Child(Background),
     /// The heading over what teammates share.
     TeamShares {
@@ -124,13 +170,14 @@ pub enum Row {
 }
 
 impl Row {
-    /// How high it is drawn.
-    pub fn height(&self) -> f32 {
+    /// How high it is drawn. `only_titles`: the terminals of this computer have no second line.
+    pub fn height(&self, only_titles: bool) -> f32 {
         match self {
             Row::Pinned | Row::Project { .. } => 28.,
             Row::Terminal(terminal) if terminal.agent.is_none() => 28.,
+            Row::Terminal(_) | Row::Ended(_) if only_titles => 28.,
             Row::Terminal(_) | Row::Ended(_) | Row::Theirs(_) => 42.,
-            Row::Child(_) => 22.,
+            Row::Group(_) | Row::Child(_) => 22.,
             Row::TeamShares { .. } => 30.,
         }
     }
@@ -147,6 +194,7 @@ impl Row {
             Row::Terminal(Terminal { id, .. }) | Row::Ended(Ended { id, .. }) => id.clone(),
             Row::TeamShares { .. } => "team shares".to_owned(),
             Row::Theirs(share) => format!("theirs {}", share.id),
+            Row::Group(group) => format!("work of {}", group.terminal),
             Row::Child(Background { terminal, child, .. }) => {
                 format!("{terminal} {}", child.id.as_ref().or(child.name.as_ref()).map_or("", String::as_str))
             }
@@ -175,22 +223,19 @@ fn with_folders(projects: &[Project], terminals: &[Terminal]) -> Vec<Project> {
 }
 
 /// The rows from top to bottom. `terminals` are the running ones; one that ended keeps its place.
-/// `pinned` are ids, in their order; one that is nowhere takes no row.
-pub fn rows(
-    projects: &[Project],
-    terminals: &[Terminal],
-    ended: &[Ended],
-    folded: &HashSet<String>,
-    pinned: &[String],
-) -> Vec<Row> {
+/// A project keeps its heading when none of its terminals has a row.
+pub fn rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], wanted: &Wanted) -> Vec<Row> {
     let projects = with_folders(projects, terminals);
-    let mut out = pinned_rows(&projects, terminals, ended, pinned);
+    let terminals: Vec<&Terminal> = terminals.iter().filter(|t| wanted.lists_running(t)).collect();
+    let ended: Vec<&Ended> = ended.iter().filter(|t| wanted.lists(&t.id, t.agent.as_ref(), t.stays)).collect();
+    let listed: HashSet<&str> = terminals.iter().map(|t| t.id.as_str()).collect();
+    let mut out = pinned_rows(&projects, &terminals, &ended, wanted, &listed);
     for project in projects {
-        let runs = terminals.iter().filter(|t| t.project == project.key);
+        let runs = terminals.iter().copied().filter(|t| t.project == project.key);
         let running = runs.clone().count();
-        let over = ended.iter().filter(|t| t.project == project.key).map(One::Ended);
-        let inside = runs.map(One::Runs).chain(over).filter(|one| !pinned.contains(one.id())).collect();
-        let folded = folded.contains(&project.key);
+        let over = ended.iter().copied().filter(|t| t.project == project.key).map(One::Ended);
+        let inside = runs.map(One::Runs).chain(over).filter(|one| !wanted.pinned.contains(one.id())).collect();
+        let folded = wanted.folded.contains(&project.key);
         out.push(Row::Project { project, running, folded });
         for (one, depth) in below_starters(inside) {
             match one {
@@ -201,7 +246,7 @@ pub fn rows(
                 }
                 One::Runs(t) => {
                     out.push(Row::Terminal(Terminal { depth, ..t.clone() }));
-                    out.extend(children(t, depth));
+                    out.extend(work(t, depth, wanted, &listed));
                 }
                 One::Ended(t) if !folded => out.push(Row::Ended(Ended { depth, ..t.clone() })),
                 One::Ended(_) => {}
@@ -264,15 +309,21 @@ fn below_starters(mut all: Vec<One>) -> Vec<(One, usize)> {
 }
 
 /// With their heading, if there is one of them.
-fn pinned_rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], pinned: &[String]) -> Vec<Row> {
+fn pinned_rows(
+    projects: &[Project],
+    terminals: &[&Terminal],
+    ended: &[&Ended],
+    wanted: &Wanted,
+    listed: &HashSet<&str>,
+) -> Vec<Row> {
     let name_of = |key: &str| projects.iter().find(|p| p.key == key).map(|p| p.name.clone());
     let mut out = Vec::new();
-    for id in pinned {
+    for id in wanted.pinned {
         if let Some(t) = terminals.iter().find(|t| t.id == *id) {
-            out.push(Row::Terminal(Terminal { pinned_from: name_of(&t.project), ..t.clone() }));
-            out.extend(children(t, 0));
+            out.push(Row::Terminal(Terminal { pinned_from: name_of(&t.project), ..(*t).clone() }));
+            out.extend(work(t, 0, wanted, listed));
         } else if let Some(t) = ended.iter().find(|t| t.id == *id) {
-            out.push(Row::Ended(Ended { pinned_from: name_of(&t.project), ..t.clone() }));
+            out.push(Row::Ended(Ended { pinned_from: name_of(&t.project), ..(*t).clone() }));
         }
     }
     if !out.is_empty() {
@@ -281,9 +332,25 @@ fn pinned_rows(projects: &[Project], terminals: &[Terminal], ended: &[Ended], pi
     out
 }
 
-fn children(t: &Terminal, depth: usize) -> impl Iterator<Item = Row> {
-    let row = move |child: &Child| Background { terminal: t.id.clone(), agent: t.agent.clone(), depth, child: child.clone() };
-    t.children.iter().map(row).map(Row::Child)
+/// What its agent runs in the background. A command that only waits for a terminal of the list is
+/// the same job as that one.
+fn work(t: &Terminal, depth: usize, wanted: &Wanted, listed: &HashSet<&str>) -> Vec<Row> {
+    let own = |child: &&Child| !child.waits_for.as_deref().is_some_and(|id| listed.contains(id));
+    let pieces: Vec<&Child> = t.children.iter().filter(own).collect();
+    let mut out = Vec::new();
+    if wanted.group_work.is_some_and(|most| pieces.len() > usize::from(most)) {
+        let count = |kind| pieces.iter().filter(|child| child.kind == kind).count();
+        let kinds = [Kind::Shell, Kind::Monitor, Kind::Subagent, Kind::Task].map(|kind| (kind, count(kind)));
+        let kinds = kinds.into_iter().filter(|(_, count)| *count > 0).collect();
+        let open = wanted.open_work.contains(&t.id);
+        out.push(Row::Group(Group { terminal: t.id.clone(), depth, kinds, open }));
+        if !open {
+            return out;
+        }
+    }
+    let row = |child: &Child| Background { terminal: t.id.clone(), agent: t.agent.clone(), depth, child: child.clone() };
+    out.extend(pieces.into_iter().map(row).map(Row::Child));
+    out
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -300,10 +367,11 @@ pub fn counts(terminals: &[Terminal]) -> Counts {
 
 /// The terminals as the weave shows them: `most` at most, from left to right as the list has them
 /// from top to bottom. Where not all have room, the least pressing are left out.
-pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], pinned: &[String], most: usize) -> Vec<&'a Terminal> {
-    let mut all: Vec<&Terminal> = pinned.iter().filter_map(|id| terminals.iter().find(|t| t.id == *id)).collect();
+pub fn bars<'a>(projects: &[Project], terminals: &'a [Terminal], wanted: &Wanted, most: usize) -> Vec<&'a Terminal> {
+    let mut all: Vec<&Terminal> = wanted.pinned.iter().filter_map(|id| terminals.iter().find(|t| t.id == *id)).collect();
     for project in with_folders(projects, terminals) {
-        let inside = terminals.iter().filter(|t| t.project == project.key && !pinned.contains(&t.id));
+        let inside = terminals.iter().filter(|t| t.project == project.key && wanted.lists_running(t));
+        let inside = inside.filter(|t| !wanted.pinned.contains(&t.id));
         let inside = below_starters(inside.map(One::Runs).collect()).into_iter();
         all.extend(inside.filter_map(|(one, _)| if let One::Runs(t) = one { Some(t) } else { None }));
     }

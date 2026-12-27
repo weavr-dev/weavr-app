@@ -53,6 +53,7 @@ fn a_helper_is_below_its_starter_and_opens_no_workspace(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_command_that_waits_for_a_listed_helper_has_no_row_of_its_own(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with_helpers(cx);
+    shell.update(cx, |s, _| s.settings.only_agents = false);
     let command = |name: &str| Child::new(Kind::Shell, Some(name.into()));
     let waits = Child { waits_for: Some(id(4)), ..command("Wait for the writer") };
     fake.stage(&[(1, "idle")]);

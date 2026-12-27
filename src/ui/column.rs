@@ -1,5 +1,4 @@
 //! The left column: the weave, every terminal under its project, and the way to everything else.
-use std::collections::HashSet;
 use std::path::Path;
 
 use gpui::{
@@ -11,7 +10,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
 use weavr_app_model::settings::Strip;
-use weavr_app_model::tree::{self, Ended, Row, Terminal};
+use weavr_app_model::tree::{self, Ended, Group, Row, Terminal, Wanted};
 use weavr_app_model::watch::Mark;
 use weavr_client::LinkState;
 use weavr_types::workspace_key;
@@ -62,12 +61,19 @@ pub fn ago(since_ms: i64, now: i64, cx: &gpui::App) -> SharedString {
 }
 
 impl Shell {
+    /// What is to have a row. A service that does not say where agents are would leave none.
+    fn wanted(&self) -> Wanted<'_> {
+        let s = &self.settings;
+        let only_agents = s.only_agents && self.look.agents.is_some();
+        Wanted { folded: &s.folded, pinned: &s.pinned, only_agents, group_work: s.group_work, open_work: &s.open_work }
+    }
+
     pub fn tree_rows(&self) -> Vec<Row> {
-        let folded: HashSet<String> = self.settings.folded.iter().cloned().collect();
-        let mut rows = tree::rows(&self.projects(), &self.terminals, &self.ended(), &folded, &self.settings.pinned);
+        let wanted = self.wanted();
+        let mut rows = tree::rows(&self.projects(), &self.terminals, &self.ended(), &wanted);
         let shares = self.their_shares();
         if !shares.is_empty() {
-            let folded = folded.contains(GROUP);
+            let folded = wanted.folded.iter().any(|key| key == GROUP);
             rows.push(Row::TeamShares { count: shares.len(), folded });
             rows.extend(shares.iter().filter(|_| !folded).cloned().map(Row::Theirs));
         }
@@ -88,7 +94,7 @@ impl Shell {
         for (at, row) in rows[..own].iter().enumerate() {
             let above = if row.is_heading() { ABOVE_HEADING } else { 0. };
             let before = at.checked_sub(1).is_some_and(|at| rows[at].is_heading());
-            tree += row.height() + above.max(if before { BELOW_HEADING } else { 0. });
+            tree += row.height(self.settings.only_titles) + above.max(if before { BELOW_HEADING } else { 0. });
         }
         let tree = tree + ABOVE_HEADING + FOOT_ROW + BELOW_ROWS;
         Needs { tree, team, mods: self.mods.with_panel().count() }
@@ -349,7 +355,7 @@ impl Shell {
 
     /// One bar for each terminal in the order of the list below, `most` at most.
     pub fn draw_weave(&self, most: usize, cx: &mut Context<Self>) -> Div {
-        let bars: Vec<_> = tree::bars(&self.projects(), &self.terminals, &self.settings.pinned, most)
+        let bars: Vec<_> = tree::bars(&self.projects(), &self.terminals, &self.wanted(), most)
             .iter()
             .map(|t| (t.id.clone(), t.full_name(), t.mark))
             .collect();
@@ -418,7 +424,7 @@ impl Shell {
         let chosen = chosen && self.tree_focus.is_focused(window);
         // Not the place in the list: rows come and go.
         let id = SharedString::from(row.id());
-        let high = u(row.height());
+        let high = u(row.height(self.settings.only_titles));
         match row {
             Row::Pinned => self.draw_pins_heading(chosen, strip, cx).h(high).into_any_element(),
             Row::Project { project, running, folded } => {
@@ -497,6 +503,7 @@ impl Shell {
                 self.draw_team_group(count, folded, chosen, strip, cx).h(high).into_any_element()
             }
             Row::Theirs(share) => self.draw_team_share(&share, chosen, strip, cx).h(high).into_any_element(),
+            Row::Group(group) => self.draw_all_work(id, group, chosen, strip, cx).h(high).into_any_element(),
             Row::Child(work) => self.draw_work_row((id, index), work, chosen, strip, cx).h(high).into_any_element(),
         }
     }
@@ -508,9 +515,12 @@ impl Shell {
         let pressing = matches!(terminal.mark, Some(Mark::Waiting | Mark::Done));
         let name = terminal.full_name();
         let taken_name = name.clone();
-        // A quiet one has nothing to say but what works in it.
-        let mut second = terminal.mark.map(|m| t(cx, m.text()).to_string()).unwrap_or_default();
-        if let (Some(since), Some(_)) = (terminal.since, terminal.mark) {
+        let titles = self.settings.only_titles;
+        let rests = terminal.since.filter(|_| titles && !terminal.mark.is_some_and(Mark::works));
+        // A quiet one has nothing to say but what works in it, and when it stopped where that is seen.
+        let state = terminal.mark.or(rests.map(|_| Mark::Done));
+        let mut second = state.map(|m| t(cx, m.text()).to_string()).unwrap_or_default();
+        if let (Some(since), Some(_)) = (terminal.since, state) {
             second.push_str(&format!(" · {}", ago(since, now_ms(), cx)));
         }
         let place = place_beside(terminal.pinned_from.as_ref(), terminal.runs_in.as_deref());
@@ -518,7 +528,7 @@ impl Shell {
         let thing = self.row_thing(&terminal.id, terminal.tab);
         let (id, menu_for) = (terminal.id.clone(), terminal.id.clone());
         let agent = terminal.agent.clone();
-        let state = terminal.mark.is_some().then(|| second.clone());
+        let state = state.is_some().then(|| second.clone());
         let eye = self.eye_of(&terminal.id);
         let shared = eye.as_ref().map(|eye| self.eye_words(eye, cx).to_string());
         let tab = place.as_ref().map(ToString::to_string);
@@ -549,7 +559,9 @@ impl Shell {
             let back = c(if here { t_.chosen } else { t_.base });
             return little_row(row, strip, Little { picture, state, other, name: name.into(), said, depth, waits, back }, cx);
         }
+        let place = if titles { rests.map(|since| ago(since, now_ms(), cx)) } else { place };
         row.pl(below(terminal.depth))
+            .when(titles, |d| d.tooltip(tip(said)))
             .child(sign(terminal.mark, 14., cx))
             .child(badge(&terminal.id, agent.as_deref(), cx))
             .child(
@@ -557,7 +569,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .child(cut(name).line_height(u(18.)).when(here || pressing, |d| d.font_weight(FontWeight::SEMIBOLD)))
-                    .when_some(agent, |d, agent| {
+                    .when_some(agent.filter(|_| !titles), |d, agent| {
                         d.child(
                             small(cx)
                                 .when(here, |d| d.text_color(c(t_.text)))
@@ -602,10 +614,12 @@ impl Shell {
             _ => "sign-quiet",
         };
         let since = self.ended_at(&ended, cx).filter(|_| !ended.left);
-        let word = since.map_or(word.clone(), |since| format!("{word} · {}", ago(since, now_ms(), cx)).into());
+        let since = since.map(|since| ago(since, now_ms(), cx));
+        let word = since.clone().map_or(word.clone(), |since| format!("{word} · {since}").into());
         let place = place_beside(ended.pinned_from.as_ref(), ended.runs_in.as_deref());
         let starter = self.starter_words(ended.starter.as_deref(), ended.depth, cx);
-        let said = [Some(ended.name.clone().into()), Some(word.clone()), place.clone(), starter];
+        let agent = ended.agent.clone();
+        let said = [Some(ended.name.clone().into()), Some(word.clone()), agent.clone().map(Into::into), place.clone(), starter];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let (thing, taken_name) = (self.row_thing(&ended.id, ended.tab), ended.name.clone());
         let (id, menu_for, ended_for, chosen_id) = (ended.id.clone(), ended.id.clone(), ended.id.clone(), ended.id.clone());
@@ -642,25 +656,30 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&chosen_id, window, cx)));
         let sign = |size: f32| icon(sign, size, c(colour)).debug_selector(|| format!("sign {id} {became}"));
         if let Some(strip) = strip {
-            let (picture, state) = (badge(&id, None, cx).into_any_element(), Some(sign(CORNER).into_any_element()));
+            let (picture, state) = (badge(&id, agent.as_deref(), cx).into_any_element(), Some(sign(CORNER).into_any_element()));
             let back = c(if here { t_.chosen } else { t_.base });
             let (name, depth) = (ended.name.into(), ended.depth);
             return little_row(row, strip, Little { picture, state, other: None, name, said, depth, waits: false, back }, cx);
         }
+        let titles = self.settings.only_titles;
+        let place = if titles { since } else { place };
         row.pl(below(ended.depth))
+            .when(titles, |d| d.tooltip(tip(said)))
             .child(sign(14.))
-            .child(badge(&id, None, cx))
+            .child(badge(&id, agent.as_deref(), cx))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .child(cut(ended.name).line_height(u(18.)).when(here, |d| d.font_weight(FontWeight::SEMIBOLD)))
-                    .child(
-                        small(cx)
-                            .when(failed.is_some(), |d| d.text_color(c(t_.danger)))
-                            .when(here, |d| d.text_color(c(t_.text)))
-                            .child(cut(word)),
-                    ),
+                    .when(!titles, |d| {
+                        d.child(
+                            small(cx)
+                                .when(failed.is_some(), |d| d.text_color(c(t_.danger)))
+                                .when(here, |d| d.text_color(c(t_.text)))
+                                .child(cut(word)),
+                        )
+                    }),
             )
             .children(place.map(|place| beside(place, here, cx)))
             .children(close)
@@ -789,8 +808,17 @@ impl Shell {
                     self.fold(GROUP, window, cx);
                 }
             }
-            ("left", Some(_)) => {
-                let up = rows[..at].iter().rposition(|r| matches!(r, Row::Pinned | Row::Project { .. } | Row::TeamShares { .. }));
+            ("right", Some(Row::Group(Group { terminal, open: false, .. })))
+            | ("left", Some(Row::Group(Group { terminal, open: true, .. })))
+            | ("enter", Some(Row::Group(Group { terminal, .. }))) => self.turn_work(&terminal.clone(), window, cx),
+            ("left", Some(row)) => {
+                // From a piece of work to the row that stands for all of them, if there is one.
+                let above = |r: &Row| match (r, row) {
+                    (Row::Pinned | Row::Project { .. } | Row::TeamShares { .. }, _) => true,
+                    (Row::Group(group), Row::Child(work)) => group.terminal == work.terminal,
+                    _ => false,
+                };
+                let up = rows[..at].iter().rposition(above);
                 self.put_tree_at(up.unwrap_or(0), &rows);
             }
             ("enter", Some(Row::Project { project, .. })) => {
@@ -835,7 +863,7 @@ impl Shell {
                 Row::Terminal(Terminal { id, pinned_from: Some(_), .. }) | Row::Ended(Ended { id, pinned_from: Some(_), .. }),
             ) => self.move_pin(&id.clone(), side, window, cx),
             Some(Row::Terminal(Terminal { tab: Some(tab), .. }) | Row::Ended(Ended { tab: Some(tab), .. })) => {
-                if let Some(to) = self.beside_tab(*tab, side) {
+                if let Some(to) = self.beside_row(&self.tree_rows(), *tab, side) {
                     self.put_tab(*tab, to, window, cx);
                 }
             }

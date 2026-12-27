@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, svg};
 use weavr_app_model::keymap::{Command, Side, TABLE};
 use weavr_app_model::mac::MAC;
-use weavr_app_model::settings::{Look, Settings, Strip};
+use weavr_app_model::settings::{Look, MOST_WORK, Settings, Strip, USUAL_WORK};
 use weavr_app_model::text::Lang;
 use weavr_client::{LinkState, PairPicture, PairState, RemoteBrowser, Request, Response};
 
@@ -139,12 +139,23 @@ impl Shell {
         let look = segments("look", look, cx, |this, v, window, cx| this.set(window, cx, |s| s.look = v));
         let lang = segments("lang", lang, cx, |this, v, window, cx| this.set(window, cx, |s| s.language = v));
         let sizes = segments("size", sizes, cx, |this, by, window, cx| this.set(window, cx, |s| s.grow_text(by)));
+        let (most, never) = (s.group_work.unwrap_or(USUAL_WORK), s.group_work.is_none());
+        let work = vec![
+            ("−".into(), false, Some(most.saturating_sub(1).max(1))),
+            (most.to_string().into(), !never, Some(most)),
+            ("+".into(), false, Some((most + 1).min(MOST_WORK))),
+            (t(cx, "look.work_never"), never, None),
+        ];
+        let work = segments("work", work, cx, |this, v, window, cx| this.set(window, cx, |s| s.group_work = v));
         div()
             .child(setting("look.colours", "look.colours_hint", look, cx))
             .child(setting("look.language", "", lang, cx))
             .child(setting("look.size", if MAC { "look.size_hint_mac" } else { "look.size_hint" }, sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
             .child(setting("look.strip", "look.strip_hint", strip, cx))
+            .child(self.flag("only-agents", "look.only_agents", "look.only_agents_hint", |s| &mut s.only_agents, cx))
+            .child(self.flag("only-titles", "look.only_titles", "look.only_titles_hint", |s| &mut s.only_titles, cx))
+            .child(setting("look.work", "look.work_hint", work, cx))
             .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
     }
 

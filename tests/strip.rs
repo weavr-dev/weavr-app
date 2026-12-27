@@ -48,7 +48,7 @@ fn small(strip: Strip) -> Settings {
 /// A row of every kind: pinned (3), an agent that waits and is shared (1), one that works (2), a
 /// helper of the first one that failed (4), work in the background, and a terminal of a teammate.
 fn every_kind(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let settings = Settings { pinned: vec![id(3)], ..settings };
+    let settings = Settings { pinned: vec![id(3)], only_agents: false, ..settings };
     let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
         fake.log_in();
         let layout = &mut fake.layouts[0].1;

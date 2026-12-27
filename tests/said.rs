@@ -71,7 +71,7 @@ impl Said {
 
 #[gpui::test]
 fn a_terminal_in_the_column_says_what_the_eye_sees(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = at_work(cx);
+    let (mut fake, shell, cx) = at_work_with(Settings { only_agents: false, ..Settings::default() }, cx, |_| {});
     fake.stage(&[(1, "waiting")]);
     fake.look.sessions[1].state = SessionState::Exited;
     fake.show(cx);
