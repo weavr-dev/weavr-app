@@ -433,8 +433,8 @@ fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
 }
 
 /// AC-15 for the messages of the team, as wide as at first and as narrow as they can be: whatever is
-/// open in them has its room, and so has their menu. 650 is about the lowest window in which what comes up
-/// over the field stays within them while they share a side with the open list.
+/// open in them has its room, and so has their menu. In a window lower than about 650 what comes up at the
+/// field stands below it while they share a side with the open list.
 #[test]
 fn ac_15_the_messages_have_room_at_each_side() {
     let fonts = gpui_platform::current_platform(false).text_system();
@@ -1744,6 +1744,8 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     fake.look.talk.as_mut().unwrap().commands = None;
     fake.show(cx);
     above(room, "team, an older service", "offered", cx);
+    // Where they are low the list lies over the signs.
+    press(cx, "escape");
     assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));
     above(room, "team, all emojis", "picker", cx);
     press(cx, "escape");

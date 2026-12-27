@@ -110,7 +110,7 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.open(address)` opens a web page | a press |
 | `weavr.copy(text)` copies | a press |
 | `weavr.show()` shows your panel; `weavr.hide()` hides it | a press for `show` |
-| `weavr.notify(title, body)`. One within three seconds of the last one fails | `notify` |
+| `weavr.notify(title, body)`. One within three seconds of the last one is shown when they are over. If more come until then, only the last is shown and the others fail | `notify` |
 | `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes. See below | `send` |
 | `weavr.start({agent, workspace, name, task})` starts an agent in a new terminal and gives `{id, name}`. The owner sees the task first. See below | `act` |
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |

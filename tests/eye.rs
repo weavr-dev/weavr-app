@@ -9,7 +9,7 @@ use weavr_app::ui::eye::Eye;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app_model::text::Lang;
-use weavr_client::{Request, Response};
+use weavr_client::{RelayError, Request, Response};
 
 /// "api" is shared with the team.
 fn shared(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
@@ -229,6 +229,39 @@ fn only_the_share_of_that_very_terminal_ends(cx: &mut TestAppContext) {
     for (n, one) in asked.into_iter().enumerate() {
         one.answer(Response::Json { value: json!({"id": "grt_1"}) }, cx);
         assert_eq!(shell.read_with(cx, |s, _| done(s)), n, "said once, after the last");
+    }
+}
+
+/// If one of several is refused, both are said: why, and what became of the others.
+#[gpui::test]
+fn what_ended_is_said_also_if_one_of_them_was_refused(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = shared(cx);
+    let project = shell.read_with(cx, |s, _| s.terminal(&id(1)).unwrap().shared_with());
+    let refusal = "The server did not answer. Check the connection and try again.";
+    let (one_other, others) = (
+        "The other share has ended. Answers already sent cannot be taken back.",
+        "The other 2 shares have ended. Answers already sent cannot be taken back.",
+    );
+    let cases: [(&[bool], &[&str]); 5] = [
+        (&[true, false], &[refusal, one_other]),
+        (&[false, true], &[refusal, one_other]),
+        (&[true, false, true], &[refusal, others]),
+        (&[false, false, true], &[refusal, refusal, one_other]),
+        (&[false, false], &[refusal, refusal]),
+    ];
+    for (ends, wanted) in cases {
+        let all = (0..ends.len()).map(|n| share(&format!("grt_{n}"), Some(1), "elif", &project));
+        fake.look.shares = all.collect();
+        fake.show(cx);
+        shell.update(cx, |s, _| (s.messages.clear(), s.ending.clear()));
+        menu_of(cx, &format!("header {}", id(1)));
+        choose(cx, "End sharing");
+        for (one, ends) in fake.hold(is_end, cx).into_iter().zip(ends) {
+            let refused = Response::RelayRefused { error: RelayError::Unreachable(String::new()) };
+            one.answer(if *ends { Response::Json { value: json!({}) } } else { refused }, cx);
+        }
+        let said = shell.read_with(cx, |s, _| s.messages.iter().rev().map(|m| m.text.to_string()).collect::<Vec<_>>());
+        assert_eq!(said, wanted, "{ends:?}");
     }
 }
 

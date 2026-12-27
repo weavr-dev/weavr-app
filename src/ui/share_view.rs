@@ -162,19 +162,30 @@ impl Shell {
         self.end_shares(&[id], window, cx);
     }
 
-    /// Said once, when all of them have ended.
+    /// Said once, when all of them were answered. A refusal is said by itself.
     pub fn end_shares(&mut self, all: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        // What is over already is not asked for.
-        let all: Vec<_> = all.iter().filter(|id| self.shares.all().iter().any(|g| g.id == **id)).collect();
-        let left = Rc::new(Cell::new(all.len()));
+        // What is over already, or about to be, is not asked for.
+        let stands = |id: &&String| self.shares.all().iter().any(|g| g.id == **id) && !self.ending.contains(*id);
+        let all: Vec<_> = all.iter().filter(stands).collect();
+        let count = all.len();
+        // How many were answered, and how many of these have ended.
+        let answered = Rc::new(Cell::new((0, 0)));
         for id in all {
-            let left = left.clone();
+            let answered = answered.clone();
             let request = Request::Revoke { grant_id: id.clone(), capability: None };
-            self.end_one(id, request, window, cx, move |this, _, cx| {
-                left.set(left.get() - 1);
-                if left.get() == 0 {
-                    this.say(t(cx, "share.ended"), None, false, cx);
+            self.end_or_not(id, request, window, cx, move |this, has_ended, _, cx| {
+                let (n, ended) = answered.get();
+                let (n, ended) = (n + 1, ended + usize::from(has_ended));
+                answered.set((n, ended));
+                if n < count || ended == 0 {
+                    return;
                 }
+                let text = match ended {
+                    _ if ended == count => t(cx, "share.ended"),
+                    1 => t(cx, "share.other_ended"),
+                    _ => tf(cx, "share.others_ended", &[("n", &ended.to_string())]),
+                };
+                this.say(text, None, false, cx);
             });
         }
     }

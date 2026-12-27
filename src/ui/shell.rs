@@ -1027,16 +1027,32 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
     ) {
+        self.end_or_not(id, request, window, cx, |this, ended, window, cx| {
+            if ended {
+                then(this, window, cx);
+            }
+        });
+    }
+
+    /// The same for whoever wants to know of a refusal, too, after it was said.
+    pub fn end_or_not(
+        &mut self,
+        id: &str,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, bool, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
         if !self.ending.insert(id.to_owned()) {
             return;
         }
         let id = id.to_owned();
-        self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
-            Ok(_) => then(this, window, cx),
-            Err(code) => {
+        self.try_ask(request, window, cx, move |this, reply, window, cx| {
+            if let Err(code) = &reply {
                 this.ending.remove(&id);
-                this.say_refusal(&code, cx);
+                this.say_refusal(code, cx);
             }
+            then(this, reply.is_ok(), window, cx);
         });
         cx.notify();
     }

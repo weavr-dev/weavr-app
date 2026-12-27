@@ -1090,6 +1090,49 @@ fn a_mod_starts_only_what_is_there_and_only_where_weavr_lists_a_workspace(cx: &m
     assert_eq!(begun(&fake)[0].0, "review-#13");
 }
 
+/// A mod may tell something every three seconds. Of what comes sooner the last one is told then.
+#[gpui::test]
+fn the_last_notice_within_three_seconds_is_shown_when_they_are_over(cx: &mut TestAppContext) {
+    let home = Home::new("notices");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let script = r#"let said = [];
+        const tell = (what) => weavr.notify(what).then(() => said.push(what), (e) => said.push(`${what}: ${e.message}`));
+        weavr.view(() => ui.column(ui.button("Tell three", () => { tell("one"); tell("two"); tell("three"); }),
+            ui.button("Tell one", () => { tell("four"); }), ui.text(`said ${said.join(", ")}`)));"#;
+    home.a_mod("teller", json!({"panel": {"side": "left"}, "permissions": {"notify": true}}), script);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "teller", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "said "));
+    let told = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.messages.iter().rev().map(|m| m.text.to_string()).collect::<Vec<_>>())
+    };
+    assert!(click(cx, "Tell three"));
+    let first = "said one, two: a later notice took its place";
+    until(&mut fake, &shell, cx, "the first and the second", |cx| seen(cx, first));
+    assert_eq!(told(cx), ["The teller: one"]);
+    cx.executor().advance_clock(Duration::from_millis(2_900));
+    fake.run(cx);
+    assert_eq!(told(cx), ["The teller: one"], "the limit stays");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    until(&mut fake, &shell, cx, "the last", |cx| seen(cx, &format!("{first}, three")));
+    assert_eq!(told(cx).last().unwrap(), "The teller: three");
+    // It counts as the others: the next one waits for it.
+    let before = told(cx);
+    assert!(click(cx, "Tell one"));
+    for _ in 0..10 {
+        shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+        fake.run(cx);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(told(cx), before);
+    // Nothing more comes from a mod that was turned off.
+    shell.update_in(cx, |s, window, cx| s.turn_mod("teller", false, window, cx));
+    cx.executor().advance_clock(Duration::from_millis(3_100));
+    fake.run(cx);
+    assert!(!told(cx).iter().any(|text| text.contains("four")), "{:?}", told(cx));
+}
+
 #[gpui::test]
 fn nothing_happens_without_a_press_or_a_permission(cx: &mut TestAppContext) {
     let home = Home::new("no");

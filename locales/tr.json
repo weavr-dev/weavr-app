@@ -557,6 +557,8 @@
   "share.done": "Paylaşıldı: {name} ({who}).",
   "share.end": "Bitir",
   "share.ended": "Bu paylaşım bitti. Gönderilmiş yanıtlar geri alınamaz.",
+  "share.other_ended": "Diğer paylaşım bitti. Gönderilmiş yanıtlar geri alınamaz.",
+  "share.others_ended": "Diğer {n} paylaşım bitti. Gönderilmiş yanıtlar geri alınamaz.",
   "share.ends": "{when} biter",
   "share.everyone": "{team} ekibindeki herkes",
   "share.gone": "Ekip değişti ve seçtiğin kişi artık orada değil. Kiminle paylaşacağını seç.",

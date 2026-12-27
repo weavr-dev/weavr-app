@@ -848,7 +848,7 @@ impl Shell {
         }
         .absolute();
         let room = Self::height(window) - top - 12.;
-        let mut out = out.flex().flex_col().items_end().gap(u(8.)).child(self.note_lines());
+        let mut out = out.flex().flex_col().items_end().gap(u(8.)).child(self.note_lines(cx));
         // Beside a question the note keeps its button; the question scrolls.
         out = out.when(begun.is_some() && card.is_some(), |d| d.max_h(u(room)));
         out = out.children(card.map(|card| {
