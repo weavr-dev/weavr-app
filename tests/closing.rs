@@ -60,6 +60,14 @@ fn run(shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext, comma
     fake.run(cx);
 }
 
+/// Another window has changed the tabs, and this one takes them over.
+fn stored_elsewhere(shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext, layout: Layout) {
+    fake.layouts[0].1 = layout;
+    fake.revision += 1;
+    shell.update_in(cx, |s, window, cx| s.look_at_layout(window, cx));
+    fake.run(cx);
+}
+
 /// Longer than the time in which it can be taken back.
 fn later(fake: &mut Fake, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(TAKE_BACK);
@@ -115,6 +123,36 @@ fn it_comes_back_also_when_the_tabs_are_others(cx: &mut TestAppContext) {
     fake.run(cx);
     run(&shell, &mut fake, cx, Command::TakeBack);
     assert_eq!(tabs(fake.layout(API)), [[id(4)], [id(1)]]);
+}
+
+/// Another window has stored tabs that still show all of it.
+#[gpui::test]
+fn what_the_tabs_from_elsewhere_still_have_comes_to_the_front_and_not_twice(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut theirs = fake.layout(API).clone();
+    theirs.active_tab = 1;
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    stored_elsewhere(&shell, &mut fake, cx, theirs);
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert_eq!(tabs(fake.layout(API)), [vec![id(1), id(2)], vec![id(4)]]);
+    assert_eq!(fake.layout(API).active_tab, 0);
+    cx.simulate_input("x");
+    assert_eq!(fake.typed(1), "x");
+    later(&mut fake, cx);
+    assert!(ended(&fake).is_empty());
+}
+
+/// Of two that were closed together, the other window still shows one.
+#[gpui::test]
+fn only_the_one_that_is_missing_gets_a_tab(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut theirs = fake.layout(API).clone();
+    theirs.close(panes::tab_of(&theirs, &id(1)).unwrap().1);
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    stored_elsewhere(&shell, &mut fake, cx, theirs);
+    run(&shell, &mut fake, cx, Command::TakeBack);
+    assert_eq!(tabs(fake.layout(API)), [[id(2)], [id(4)], [id(1)]]);
+    assert_eq!(fake.layout(API).active_tab, 2);
 }
 
 #[gpui::test]

@@ -8,7 +8,7 @@ use gpui::{Context, SharedString, Window};
 use weavr_app_model::keymap::Command;
 use weavr_app_model::panes;
 use weavr_client::{GoingOnView, Request, Response, SessionView};
-use weavr_types::{Layout, PaneId, SessionId, Stage, Tab};
+use weavr_types::{Layout, PaneId, Stage, Tab};
 
 use super::going_on::{GOES_ON, STARTS_AGAIN};
 use super::keyboard::{Held, Offer};
@@ -438,10 +438,13 @@ impl Shell {
         let Some(open) = &mut self.open else { return };
         match closed.place {
             Some((index, tab)) => open.layout.put_back(index, tab),
+            // The tabs from elsewhere may still show some of them: no terminal gets a second pane.
             None => {
-                for id in closed.sessions.iter().filter_map(|id| SessionId::parse(id).ok()) {
-                    let pane = open.layout.new_tab(&(open.layout.tabs.len() + 1).to_string());
-                    open.layout.assign(pane, id);
+                let shown = |id: &String| panes::tab_of(&open.layout, id).is_some();
+                let (there, missing): (Vec<_>, Vec<_>) = closed.sessions.into_iter().partition(shown);
+                let back = if missing.is_empty() { there.into_iter().take(1).collect() } else { missing };
+                for id in back {
+                    self.show_here(&id);
                 }
             }
         }
