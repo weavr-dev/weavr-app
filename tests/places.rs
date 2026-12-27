@@ -811,8 +811,10 @@ fn the_tab_that_the_row_stops_at_comes_to_the_front(cx: &mut TestAppContext) {
 /// The row goes on while something is held at its end, and not while that is below it.
 #[gpui::test]
 fn a_long_row_goes_on_only_under_what_is_held_there(cx: &mut TestAppContext) {
-    for header in [false, true] {
+    // At some widths a tab that is cut by the end of the row is the last one that is seen.
+    for (header, width) in [(false, 1000.), (true, 1000.), (false, 1040.), (false, 1080.), (false, 1120.), (true, 1160.)] {
         let (mut fake, shell, cx) = many_tabs(cx, 9);
+        cx.simulate_resize(size(px(width), px(700.)));
         let hidden = out_of_sight(&shell, cx);
         let row = shell.read_with(cx, |s, _| s.tabs.bounds());
         let from = if header { bounds(cx, &format!("header {}", id(1))) } else { bounds(cx, "tab 0") };
@@ -832,7 +834,7 @@ fn a_long_row_goes_on_only_under_what_is_held_there(cx: &mut TestAppContext) {
         // In the empty part of the title bar it is still the last place that is seen.
         pull_to(cx, point(row.right() + px(20.), row.center().y));
         let mark = bounds(cx, "drop mark");
-        assert!(mark.left() >= row.left() && mark.right() <= row.right() + px(3.), "{mark:?} in {row:?}");
+        assert!(mark.left() >= row.left() && mark.right() <= row.right() + px(3.), "{width}: {mark:?} in {row:?}");
         press(cx, "escape");
         fake.run(cx);
     }
