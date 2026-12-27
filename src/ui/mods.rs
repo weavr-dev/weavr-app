@@ -8,7 +8,7 @@ use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNot
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use weavr_app_model::calls::{self, Call, Fetch, Refused};
-use weavr_app_model::design::{Design, Placed};
+use weavr_app_model::design::Design;
 use weavr_app_model::gallery;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Manifest, Panel, Permissions, Side, Source, Wrong};
@@ -330,6 +330,7 @@ impl Shell {
         let stamps = |all: &[Found<Design>]| all.iter().map(|d| (d.id.clone(), d.stamp)).collect::<Vec<_>>();
         if stamps(&designs) != stamps(&self.mods.designs) {
             self.mods.designs = designs;
+            self.mind_placement();
             self.restyle(window, cx);
         }
         let before = self.mods.all.len();
@@ -357,6 +358,7 @@ impl Shell {
         if !kept {
             self.say(t(cx, "told.not_saved"), None, true, cx);
         }
+        self.mind_placement();
         cx.notify();
     }
 
@@ -454,7 +456,7 @@ impl Shell {
 
     pub fn remove_design(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.mods.decided.design.as_deref() == Some(id) {
-            self.choose_design(None, window, cx);
+            self.use_design(None, window, cx);
         }
         self.mods.decided.designs.remove(id);
         self.keep_decisions(cx);
@@ -524,29 +526,6 @@ impl Shell {
             }
             self.focus_terminal(window, cx);
         }
-    }
-
-    // ---- designs ----
-
-    /// Uses a design from now on. What it says about the look, the column and the panels becomes
-    /// the person's own choice, which they can change again.
-    pub fn choose_design(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let found = id.and_then(|id| self.mods.designs.iter().find(|d| d.id == id));
-        let design = found.and_then(|d| d.what.as_ref().ok()).cloned().unwrap_or_default();
-        self.mods.decided.design = id.map(str::to_owned);
-        for kept in self.mods.decided.mods.values_mut() {
-            (kept.side, kept.size) = (None, None);
-        }
-        for Placed { of, side, size } in &design.panels {
-            let kept = self.kept_mut(of);
-            (kept.side, kept.size, kept.hidden) = (Some(*side), *size, false);
-        }
-        self.keep_decisions(cx);
-        self.set(window, cx, |s| {
-            s.look = design.look.unwrap_or(s.look);
-            s.column = design.column.shown.unwrap_or(s.column);
-            s.column_width = design.column.width.or(s.column_width);
-        });
     }
 
     // ---- the public list ----

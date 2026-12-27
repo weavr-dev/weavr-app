@@ -215,6 +215,7 @@ pub struct Shell {
     pub offering: bool,
     pub elsewhere: super::elsewhere::Elsewhere,
     pub closings: super::closing::Closings,
+    pub placement: Option<super::usual::Placement>,
     pub helpers: super::finished::Helpers,
     wanted: Option<PathBuf>,
     /// A notification that was clicked before the project was open.
@@ -483,6 +484,7 @@ impl Shell {
             offering: false,
             elsewhere: Default::default(),
             closings: Default::default(),
+            placement: None,
             helpers: Default::default(),
             wanted,
             going_to: None,
@@ -1537,6 +1539,7 @@ impl Shell {
         if super::unsent::write_whole(&self.settings_file, &self.settings.write()).is_err() {
             self.say(t(cx, "told.not_saved"), None, true, cx);
         }
+        self.mind_placement();
     }
 
     /// Changes a setting; it is seen at once and kept.
@@ -1810,6 +1813,7 @@ impl Shell {
                 }
                 self.focus_terminal(window, cx);
             }
+            Command::UsualPlaces => self.usual_places(window, cx),
             Command::OpenProject => self.open_project_field(window, cx),
             Command::Questions => self.open_questions(None, window, cx),
             Command::Team => self.open_team(None, window, cx),

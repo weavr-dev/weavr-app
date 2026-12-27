@@ -21,7 +21,7 @@ use weavr_app_model::calls::Start;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Side, Source};
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::{Look, Settings, Strip};
 use weavr_app_model::sides;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
@@ -2796,5 +2796,231 @@ fn a_low_list_above_a_panel_has_nothing_over_another(cx: &mut TestAppContext) {
         let heading = place(cx, "cut Team shares");
         assert!(heading.is_none_or(|heading| heading.bottom() <= foot[0].top()), "{height}: {heading:?} {foot:?}");
         assert!(heading.is_some() || height < 520, "{height}: there is room for it");
+    }
+}
+
+// ---- as usual, and taken back ----
+
+/// Every place that its owner can change is another one than the usual: of the list, of two panels.
+fn moved_about(home: &Home, cx: &mut TestAppContext) -> Settings {
+    let chosen = Settings { list_side: sides::Side::Right, column_width: Some(301), look: Look::Dark, ..Settings::default() };
+    let panels = [("first", "right", 260), ("second", "right", 300), ("third", "bottom", 200)];
+    let (_fake, shell, cx) = at_sides(home, chosen, &panels, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.put_panel("first", Side::Left, window, cx);
+        s.change_kept("first", cx, |k| (k.size, k.small) = (Some(333), true));
+        s.show_panel("second", false, window, cx);
+        s.settings.clone()
+    })
+}
+
+/// What the file says of mods and designs, and the settings.
+fn decided(home: &Home, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Value, Settings) {
+    let file = std::fs::read_to_string(home.0.join("mods.json")).unwrap();
+    (serde_json::from_str(&file).unwrap(), shell.read_with(cx, |s, _| s.settings.clone()))
+}
+
+/// A design that changes everything that it can, also for a mod that is not here.
+fn dusk(home: &Home) {
+    let panels = json!([
+        {"mod": "first", "side": "bottom", "size": 180}, {"mod": "second", "side": "left", "size": 280},
+        {"mod": "elsewhere", "side": "right", "size": 260},
+    ]);
+    let look = json!({"look": "light", "column": {"shown": false, "width": 240}, "panels": panels, "panes": {"gap": 10}});
+    home.write("designs", "dusk", look, &[]);
+}
+
+/// A window of its own on the files that another one left.
+fn again<'a>(home: &Home, settings: Settings, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (fake, shell, cx) = at_work_with(settings, cx, |_| {});
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    open(&shell, &home.0, cx);
+    (fake, shell, cx)
+}
+
+/// AC-10: a design is chosen over the places of its owner and undone, in the settings, which stay open.
+/// The files and the look are as before.
+#[gpui::test]
+fn ac_10_a_design_is_taken_back_with_all_it_changed(cx: &mut TestAppContext) {
+    let home = Home::new("design-back");
+    let settings = moved_about(&home, &mut cx.clone());
+    dusk(&home);
+    let (_fake, shell, cx) = again(&home, settings, cx);
+    let look = |cx: &mut VisualTestContext| {
+        let gap = shell.read_with(cx, |s, _| s.gap());
+        (cx.update(|_, cx| weavr_app::ui::style::theme(cx)), gap)
+    };
+    let (before, looked) = (decided(&home, &shell, cx), look(cx));
+    for by_its_button in [true, false] {
+        shell.update_in(cx, |s, window, cx| {
+            s.open_settings(window, cx);
+            s.choose_design(Some("dusk"), window, cx);
+        });
+        cx.run_until_parked();
+        let (kept, settings) =
+            shell.read_with(cx, |s, _| (["first", "second", "elsewhere"].map(|id| s.mods.kept(id)), s.settings.clone()));
+        let places = kept.map(|k| (k.side, k.size, k.hidden));
+        let of_design = [(Side::Bottom, 180), (Side::Left, 280), (Side::Right, 260)];
+        assert_eq!(places, of_design.map(|(side, size)| (Some(side), Some(size), false)));
+        assert_eq!((settings.look, settings.column, settings.column_width), (Look::Light, false, Some(240)));
+        assert!(look(cx) != looked);
+        shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "The dusk is in use now."));
+        if by_its_button {
+            press_on(cx, "button Undo");
+            assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(_)))), "it went with the button");
+        } else {
+            shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+        }
+        assert_eq!(decided(&home, &shell, cx), before);
+        assert!(look(cx) == looked);
+        assert!(!shell.read_with(cx, |s, _| s.possible(Command::TakeBack)));
+    }
+}
+
+/// AC-10: what was moved after the choice stays, after a restart and when the design is a newer one.
+#[gpui::test]
+fn ac_10_what_is_moved_after_a_design_stays(cx: &mut TestAppContext) {
+    let home = Home::new("design-then");
+    let settings = moved_about(&home, &mut cx.clone());
+    dusk(&home);
+    let mut later = cx.clone();
+    let (_fake, shell, cx) = again(&home, settings, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.choose_design(Some("dusk"), window, cx);
+        s.put_panel("second", Side::Right, window, cx);
+        s.set(window, cx, |s| s.column = true);
+    });
+    assert!(!shell.read_with(cx, |s, _| s.possible(Command::TakeBack)), "the list was opened since");
+    let after = decided(&home, &shell, cx);
+    let panels = json!([{"mod": "second", "side": "bottom", "size": 170}]);
+    home.write("designs", "dusk", json!({"version": "2", "column": {"shown": false}, "panels": panels}), &[]);
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    assert_eq!(decided(&home, &shell, cx), after, "a newer one came");
+    let (_other, shell, cx) = again(&home, after.1.clone(), &mut later);
+    assert_eq!(decided(&home, &shell, cx), after, "a restart");
+    assert_eq!(shell.read_with(cx, |s, _| s.mods.kept("second").side), Some(Side::Right));
+}
+
+/// AC-11: with a design it is as that says, and what it says nothing about is as at first; without one
+/// each panel is where its mod wants it. The look and the layout stay. "Undo" brings all back.
+#[gpui::test]
+fn ac_11_as_usual_is_as_the_design_says(cx: &mut TestAppContext) {
+    for design in [Some("dusk"), None] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("usual-{}", design.is_some()));
+        let settings = moved_about(&home, &mut cx.clone());
+        dusk(&home);
+        let (fake, shell, cx) = again(&home, settings, &mut cx);
+        shell.update_in(cx, |s, window, cx| {
+            s.choose_design(design, window, cx);
+            // And on from there.
+            s.set(window, cx, |s| (s.look, s.list_side, s.column_width) = (Look::Dark, sides::Side::Right, Some(320)));
+            s.put_panel("first", Side::Right, window, cx);
+            s.change_kept("third", cx, |k| (k.side, k.hidden, k.small) = (Some(Side::Top), true, true));
+        });
+        let (before, layout) = (decided(&home, &shell, cx), fake.layout(API).clone());
+        let letters = place(cx, "small first").unwrap().center();
+        right_click(cx, letters);
+        press_on(cx, "cut Put the sides back as usual");
+        let (kept, now) = shell.read_with(cx, |s, _| {
+            let panels = ["first", "second", "third"].map(|id| (s.mods.panel(id).unwrap(), s.mods.kept(id)));
+            (panels.map(|(panel, kept)| (panel.side, panel.size, kept.hidden, kept.small)), s.settings.clone())
+        });
+        let places = match design {
+            Some(_) => [(Side::Bottom, 180), (Side::Left, 280), (Side::Bottom, 200)],
+            None => [(Side::Right, 260), (Side::Right, 300), (Side::Bottom, 200)],
+        };
+        assert_eq!(kept, places.map(|(side, size)| (side, size, false, false)), "{design:?}");
+        let (column, column_width) = if design.is_some() { (false, Some(240)) } else { (true, None) };
+        assert_eq!(now, Settings { list_side: sides::Side::Left, column, column_width, ..before.1.clone() }, "{design:?}");
+        assert_eq!(fake.layout(API), &layout);
+        press_on(cx, "button Undo");
+        assert_eq!(decided(&home, &shell, cx), before, "{design:?}");
+    }
+}
+
+/// AC-16: "as usual" returns the size of the list and of the panel that were pulled together.
+#[gpui::test]
+fn ac_16_as_usual_returns_both_sizes(cx: &mut TestAppContext) {
+    let home = Home::new("usual-sizes");
+    let (mut fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "left", 240)], cx);
+    let wide = |cx: &mut VisualTestContext| ["column", "panel first"].map(|name| place(cx, name).unwrap().size.width);
+    let before = wide(cx);
+    let edge = place(cx, "edge of first").unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(edge + point(px(80.), px(0.)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(edge + point(px(80.), px(0.)), MouseButton::Left, Modifiers::default());
+    fake.run(cx);
+    let pulled = wide(cx);
+    assert!(pulled != before && pulled[0] == pulled[1]);
+    shell.update_in(cx, |s, window, cx| s.run(Command::UsualPlaces, window, cx));
+    assert_eq!(wide(cx), before);
+    assert_eq!(shell.read_with(cx, |s, _| (s.settings.column_width, s.mods.kept("first").size)), (None, None));
+    shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+    assert_eq!(wide(cx), pulled);
+}
+
+/// A panel goes back to where it was, hidden as it was, also from a window over the terminals. One
+/// that nothing moved is none to take back.
+#[gpui::test]
+fn a_move_of_a_panel_is_taken_back(cx: &mut TestAppContext) {
+    let home = Home::new("panel-back");
+    let (_fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "right", 320)], cx);
+    shell.update_in(cx, |s, window, cx| s.show_panel("first", false, window, cx));
+    let before = decided(&home, &shell, cx);
+    for (side, words) in [
+        (Side::Left, "Left side of the window"),
+        (Side::Bottom, "Bottom of the window"),
+        (Side::Top, "Above the terminals"),
+        (Side::Window, "In a window over the terminals"),
+    ] {
+        shell.update_in(cx, |s, window, cx| s.put_panel("first", side, window, cx));
+        shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, format!("The first was moved: {words}.")));
+        press_on(cx, "button Undo");
+        assert_eq!(decided(&home, &shell, cx), before, "{side:?}");
+    }
+    shell.update_in(cx, |s, window, cx| s.put_panel("first", Side::Right, window, cx));
+    assert!(shell.read_with(cx, |s, _| !s.mods.kept("first").hidden && !s.possible(Command::TakeBack)));
+}
+
+/// The chosen design may be missing, as when its folder was deleted: moves are taken back all the same.
+#[gpui::test]
+fn a_move_is_taken_back_also_when_the_design_is_missing(cx: &mut TestAppContext) {
+    let home = Home::new("design-missing");
+    let settings = moved_about(&home, &mut cx.clone());
+    let (_fake, shell, cx) = again(&home, settings, cx);
+    shell.update_in(cx, |s, _, cx| {
+        s.mods.decided.design = Some("lost".into());
+        s.keep_decisions(cx);
+    });
+    let before = decided(&home, &shell, cx);
+    shell.update_in(cx, |s, window, cx| s.put_panel("first", Side::Right, window, cx));
+    press_on(cx, "button Undo");
+    assert_eq!(decided(&home, &shell, cx), before);
+}
+
+/// Nothing leads back to a design whose folder is gone, and removing one is not offered to be undone.
+#[gpui::test]
+fn a_design_that_was_removed_does_not_come_back(cx: &mut TestAppContext) {
+    let home = Home::new("design-gone");
+    let settings = moved_about(&home, &mut cx.clone());
+    dusk(&home);
+    let (_fake, shell, cx) = again(&home, settings, cx);
+    let possible = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.possible(Command::TakeBack));
+    for first_another in [true, false] {
+        dusk(&home);
+        shell.update_in(cx, |s, window, cx| {
+            s.look_at_mods(window, cx);
+            s.choose_design(Some("dusk"), window, cx);
+            if first_another {
+                s.choose_design(None, window, cx);
+            }
+        });
+        assert!(possible(cx));
+        shell.update_in(cx, |s, window, cx| s.remove_design("dusk", window, cx));
+        cx.run_until_parked();
+        assert!(!possible(cx) && place(cx, "button Undo").is_none(), "{first_another}");
+        shell.update_in(cx, |s, window, cx| s.run(Command::TakeBack, window, cx));
+        assert_eq!(shell.read_with(cx, |s, _| s.mods.decided.design.clone()), None);
     }
 }

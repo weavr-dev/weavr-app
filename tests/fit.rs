@@ -354,7 +354,7 @@ fn the_narrowest_column_has_room_for_its_words() {
 fn ac_15_a_part_and_its_menu_have_room_at_each_side() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
-    let home = std::env::temp_dir().join(format!("weavr-fit-parts-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("weavr-fit-sides-{}", std::process::id()));
     let sides = [(sides::Side::Left, "left"), (sides::Side::Right, "right")];
     for (lang, scale, width) in [(Lang::En, 1., 1400.), (Lang::Tr, 1., 900.), (Lang::En, 2.25, 1400.), (Lang::Tr, 2.25, 1700.)] {
         for ((list_side, side), small) in sides.into_iter().flat_map(|side| [(side, false), (side, true)]) {
