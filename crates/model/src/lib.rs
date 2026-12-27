@@ -4,6 +4,7 @@ pub mod asked;
 pub mod calls;
 pub mod conversation;
 pub mod design;
+pub mod drop_place;
 pub mod emojis;
 pub mod gallery;
 pub mod guests;
