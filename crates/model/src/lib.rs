@@ -28,6 +28,7 @@ pub mod round;
 pub mod search;
 pub mod settings;
 pub mod share;
+pub mod sides;
 pub mod spoken;
 pub mod talk;
 pub mod team;
