@@ -2546,33 +2546,58 @@ fn a_change_at_a_side_gives_each_terminal_one_size(cx: &mut TestAppContext) {
     }
 }
 
-/// AC-5: a pane is carried and lands where it is painted, whatever stands at the left.
+/// AC-5: a pane is carried and lands where it is painted, whatever stands at the left, and as a tab
+/// where the line in the row is. At 1006 the terminals have no more than they need beside a small list.
 #[gpui::test]
 fn ac_5_a_landing_is_where_it_is_painted_beside_each_side(cx: &mut TestAppContext) {
     let small = |strip| Settings { column: false, strip, ..Settings::default() };
-    for (n, settings) in [Settings::default(), small(Strip::Icons), small(Strip::Hidden)].into_iter().enumerate() {
+    let lists = [Settings::default(), small(Strip::Icons), small(Strip::Hidden)];
+    let widths = [1500., 1160., 1052., 1006.];
+    for (n, (list, width)) in lists.iter().flat_map(|list| widths.map(|width| (list, width))).enumerate() {
         let mut cx = cx.clone();
         let home = Home::new(&format!("landing-{n}"));
         let panels = [("first", "left", 320), ("second", "right", 200), ("third", "top", 80)];
-        let (mut fake, shell, cx) = at_sides(&home, settings, &panels, &mut cx);
-        let (api, tests) = (place_of_header(1, cx), place_of_header(2, cx));
-        let from = api.origin + point(px(60.), api.size.height / 2.);
-        cx.simulate_mouse_move(from, None, Modifiers::default());
-        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        let (mut fake, shell, cx) = at_sides(&home, list.clone(), &panels, &mut cx);
+        cx.simulate_resize(size(px(width), px(900.)));
+        fake.run(cx);
+        let place_in = format!("{} {:?} {width}", list.column, list.strip);
+        assert!(place(cx, "panel first").is_some() && place(cx, "panel second").is_some(), "{place_in}");
+        let carry = |to: gpui::Point<gpui::Pixels>, fake: &mut Fake, cx: &mut VisualTestContext| {
+            let api = place_of_header(1, cx);
+            let from = api.origin + point(px(60.), api.size.height / 2.);
+            cx.simulate_mouse_move(from, None, Modifiers::default());
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+            for at in [from + point(px(30.), px(30.)), to] {
+                cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+                fake.run(cx);
+            }
+        };
         // Near the lower edge of the other pane.
+        let tests = place_of_header(2, cx);
         let area = shell.update_in(cx, |s, window, _| in_pixels(s.panes_area(window)) + s.panes_corner(window));
         let to = point(tests.center().x, area.bottom() - px(120.));
-        for at in [from + point(px(30.), px(30.)), to] {
-            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
-            fake.run(cx);
-        }
+        carry(to, &mut fake, cx);
         let painted = place(cx, "landing").unwrap();
-        assert!(painted.contains(&to), "{painted:?} without {to:?}");
+        assert!(painted.contains(&to), "{place_in}: {painted:?} without {to:?}");
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         fake.run(cx);
         let now = place_of_header(1, cx);
         let beside = [now.left() - painted.left(), now.top() - painted.top(), now.right() - painted.right()];
-        assert!(beside.iter().all(|by| by.abs() <= px(3.)), "{n}: {painted:?} {now:?}");
+        assert!(beside.iter().all(|by| by.abs() <= px(3.)), "{place_in}: {painted:?} {now:?}");
+        // Before the first tab.
+        let tab = place(cx, "whole tab 0").unwrap();
+        let to = tab.center() - point(tab.size.width / 4., px(0.));
+        carry(to, &mut fake, cx);
+        let mark = place(cx, "drop mark").unwrap();
+        assert!((mark.center().x - tab.left()).abs() <= px(6.), "{place_in}: {mark:?} before {tab:?}");
+        assert!(place(cx, "landing").is_none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        fake.run(cx);
+        let (count, front) = shell.read_with(cx, |s, _| {
+            let layout = &s.open.as_ref().unwrap().layout;
+            (layout.tabs.len(), layout.active_tab)
+        });
+        assert_eq!((count, front), (2, 0), "{place_in}");
     }
 }
 
