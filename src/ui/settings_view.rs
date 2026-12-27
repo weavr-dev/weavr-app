@@ -127,9 +127,9 @@ impl Shell {
 
     fn draw_look(&self, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
-        let look = [(Look::System, "look.windows"), (Look::Dark, "look.dark"), (Look::Light, "look.light")];
+        let look = [(Look::System, "look.system"), (Look::Dark, "look.dark"), (Look::Light, "look.light")];
         let look = look.map(|(v, key)| (t(cx, key), s.look == v, v)).to_vec();
-        let lang = [(None, "look.windows"), (Some(Lang::En), "look.english"), (Some(Lang::Tr), "look.turkish")];
+        let lang = [(None, "look.system"), (Some(Lang::En), "look.english"), (Some(Lang::Tr), "look.turkish")];
         let lang = lang.map(|(v, key)| (t(cx, key), s.language == v, v)).to_vec();
         let sizes = vec![("−".into(), false, -1), (s.text_size.to_string().into(), true, 0), ("+".into(), false, 1)];
         let strip =
@@ -142,7 +142,7 @@ impl Shell {
         div()
             .child(setting("look.colours", "look.colours_hint", look, cx))
             .child(setting("look.language", "", lang, cx))
-            .child(setting("look.size", if MAC { "look.size_hint_mac" } else { "look.size_hint" }, sizes, cx))
+            .child(setting("look.size", "look.size_hint", sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
             .child(setting("look.strip", "look.strip_hint", strip, cx))
             .child(self.flag("f1", "look.f1", "look.f1_hint", |s| &mut s.f1, cx))
@@ -175,7 +175,7 @@ impl Shell {
     fn draw_keyboard(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div()
             .child(note(t(cx, "keyboard.note"), cx))
-            .child(note(t(cx, if MAC { "keyboard.links_mac" } else { "keyboard.links" }), cx))
+            .child(note(t(cx, "keyboard.links"), cx))
             .child(note(t(cx, "keyboard.more"), cx));
         for entry in TABLE.iter().filter(|e| !e.command.keys(MAC).is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
