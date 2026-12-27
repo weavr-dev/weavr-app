@@ -124,6 +124,24 @@ fn it_comes_back_also_when_the_tabs_are_others(cx: &mut TestAppContext) {
     assert_eq!(tabs(fake.layout(API)), [[id(4)], [id(1)]]);
 }
 
+/// In the terminal interface. Until this app follows the rules of pinned tabs (`arrange-3`) it
+/// treats them as before, and the service keeps the pins.
+#[gpui::test]
+fn a_tab_that_was_pinned_elsewhere_is_closed_like_any_other(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_once(cx);
+    let mut pinned = fake.layout(API).clone();
+    let pane = pinned.tabs[0].focus;
+    assert!(pinned.pin_tab(pane, true));
+    stored_elsewhere(&shell, &mut fake, cx, pinned);
+    run(&shell, &mut fake, cx, Command::CloseTab);
+    assert_eq!(tabs(fake.layout(API)), [[id(4)]], "what ends is not left in a tab");
+    later(&mut fake, cx);
+    assert_eq!(ended(&fake), [id(1), id(2)]);
+    let mut saves = fake.asked.iter().filter(|r| matches!(r, Request::SaveLayout { .. })).peekable();
+    assert!(saves.peek().is_some());
+    assert!(saves.all(|r| matches!(r, Request::SaveLayout { knows_pins: false, .. })));
+}
+
 /// Another window has stored tabs that still show all of it.
 #[gpui::test]
 fn what_the_tabs_from_elsewhere_still_have_comes_to_the_front_and_not_twice(cx: &mut TestAppContext) {
