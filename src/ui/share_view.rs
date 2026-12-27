@@ -1,6 +1,8 @@
 //! Sharing with teammates: a small window that shows what will and will not be possible before
 //! anything is saved (WR-UI-04), and what is shared already, each with its end one click away.
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -14,7 +16,7 @@ use weavr_types::Capability;
 
 use super::dialogs::{body, buttons, segments};
 use super::guests::{ago, until};
-use super::overlay::{Overlay, Page};
+use super::overlay::{MenuItem, Overlay, Page};
 use super::parts::{Kind, button, cut, icon, read, said, small, wrap};
 use super::questions_view::left;
 use super::shell::{Shell, now_ms, refusal};
@@ -157,8 +159,42 @@ impl Shell {
         if !self.steady("share") && !self.steady("team") {
             return;
         }
-        let request = Request::Revoke { grant_id: id.clone(), capability: None };
-        self.end_one(&id, request, window, cx, |this, _, cx| this.say(t(cx, "share.ended"), None, false, cx));
+        self.end_shares(&[id], window, cx);
+    }
+
+    /// Said once, when all of them have ended.
+    pub fn end_shares(&mut self, all: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        // What is over already is not asked for.
+        let all: Vec<_> = all.iter().filter(|id| self.shares.all().iter().any(|g| g.id == **id)).collect();
+        let left = Rc::new(Cell::new(all.len()));
+        for id in all {
+            let left = left.clone();
+            let request = Request::Revoke { grant_id: id.clone(), capability: None };
+            self.end_one(id, request, window, cx, move |this, _, cx| {
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    this.say(t(cx, "share.ended"), None, false, cx);
+                }
+            });
+        }
+    }
+
+    /// The rows that end the sharing of these terminals, for a menu: one for each that somebody
+    /// reaches by a share of its own (`arrange-2`, 3.6).
+    pub fn sharing_rows(&self, terminals: &[String]) -> impl Iterator<Item = MenuItem> {
+        let named = terminals.len() > 1;
+        terminals.iter().filter_map(move |id| {
+            let grants: Vec<_> = self.shares.own(id).map(|g| g.id.clone()).collect();
+            (!grants.is_empty()).then(|| MenuItem::EndSharing { terminal: id.clone(), grants, named })
+        })
+    }
+
+    /// Its words, and whether the terminal is still shared by something that this does not end.
+    pub fn sharing_words(&self, id: &str, named: bool, cx: &gpui::App) -> (SharedString, Option<SharedString>) {
+        let name = || self.full_name(id).unwrap_or_default();
+        let words = if named { tf(cx, "guests.end_one", &[("about", &name())]) } else { t(cx, "guests.end") };
+        let reach = self.terminal(id).map_or(0, |terminal| self.shares.of(id, &terminal.shared_with()).len());
+        (words, (reach > self.shares.own(id).count()).then(|| t(cx, "menu.still_shared")))
     }
 
     pub fn draw_share(&self, form: &Form, cx: &mut Context<Self>) -> Div {

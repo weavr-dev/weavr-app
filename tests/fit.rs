@@ -825,6 +825,16 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     }
     // Opened in the farthest corner: a menu comes back into the window by itself.
     let corner = point(px(5000.), px(5000.));
+    // Shared by itself and with its workspace, so that the row that ends the first says so.
+    let (first, project) = shell.read_with(cx, |s, _| (s.terminals[0].id.clone(), s.terminals[0].shared_with()));
+    let share = |id: &str, scope: Value| {
+        let share = json!({"id": id, "scope": scope, "workspace": project, "session_alias": "api", "grantee": "elif",
+            "unlimited": true, "capabilities": ["discover", "status", "ask"]});
+        serde_json::from_value(share).unwrap()
+    };
+    let scopes = [json!({"kind": "session", "id": first}), json!({"kind": "workspace", "id": "wsp_1"})];
+    fake.look.shares = scopes.into_iter().zip(["grt_1", "grt_2"]).map(|(scope, id)| share(id, scope)).collect();
+    fake.show(cx);
     shell.update_in(cx, |s, window, cx| {
         let id = s.terminals[0].id.clone();
         s.open_terminal_menu(&id, true, corner, window, cx);
@@ -835,6 +845,11 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         room.look(&format!("menu of a terminal, row {row}"), cx);
         press(cx, "down");
     }
+    let ends = |item: &MenuItem| matches!(item, MenuItem::EndSharing { .. });
+    let ends = |s: &Shell| matches!(&s.overlay, Some(Overlay::Menu { items, .. }) if items.iter().any(ends));
+    assert!(shell.read_with(cx, |s, _| ends(s)));
+    fake.look.shares.clear();
+    fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     shell.update(cx, |s, cx| {
         let at = Texts::new(room.lang).with("move.right_of", &[("name", "importer-for-the-old-orders")]);

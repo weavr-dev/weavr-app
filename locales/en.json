@@ -288,6 +288,7 @@
   "menu.quit": "Quit Weavr",
   "menu.rename": "Rename…",
   "menu.share": "Share…",
+  "menu.still_shared": "A wider share still reaches it",
   "menu.unpin": "Unpin",
   "move.above": "Above the pane “{name}”",
   "move.above_all": "Above all panes",

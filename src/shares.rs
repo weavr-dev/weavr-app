@@ -24,6 +24,12 @@ impl Shares {
     pub fn of(&self, id: &str, project: &str) -> Vec<&Held> {
         self.held.iter().filter(|g| g.reaches(id, project)).collect()
     }
+
+    /// Those of this very terminal, not of its workspace or the whole computer.
+    pub fn own<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Held> {
+        let own = Scope::Session(id.to_owned());
+        self.held.iter().filter(move |g| g.scope().as_ref() == Some(&own))
+    }
 }
 
 /// What a share is about, for its row.
