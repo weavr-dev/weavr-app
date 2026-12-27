@@ -1793,6 +1793,35 @@ fn a_press_is_for_the_version_that_runs(cx: &mut TestAppContext) {
     assert_eq!(has_said(&shell, cx)[2..], all);
 }
 
+/// What is seen of a stopped one is only a picture. Its files changed and a newer one loads: a button
+/// of the picture may be another one there.
+#[gpui::test]
+fn the_panel_of_a_stopped_one_takes_no_press(cx: &mut TestAppContext) {
+    let home = Home::new("stopped-press");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    slow_ones(&home, 1);
+    let more = json!({"panel": {"side": "right"}, "commands": [{"id": "do", "title": "Do it"}]});
+    home.a_mod("notes", more, &slow_one(1).replace(r#"() => console.log("v1 press")"#, "() => { while (true) {} }"));
+    open(&shell, &home.0, cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| there(cx, "button Do it"));
+    assert!(click(cx, "Do it"));
+    let stopped = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.get("notes").unwrap().stopped.is_some());
+    until(&mut fake, &shell, cx, "the end of it", |cx| stopped(cx));
+    slow_ones(&home, 2);
+    shell.update_in(cx, |s, window, cx| s.look_at_mods(window, cx));
+    until(&mut fake, &shell, cx, "the newer one that loads", |cx| has_said(&shell, cx).contains(&"v2 begins".to_owned()));
+    assert!(stopped(cx) && click(cx, "Do it"), "the picture is still there");
+    // A command goes by its name, and waits until it has loaded.
+    shell.update(cx, |s, cx| s.command_mod("notes", "do", cx));
+    until(&mut fake, &shell, cx, "its command", |cx| has_said(&shell, cx).contains(&"v2 copied by a command".to_owned()));
+    let said = has_said(&shell, cx);
+    assert!(!said.contains(&"v2 press".to_owned()), "{said:?}");
+    // Once it runs its own panel is seen, and takes them.
+    assert!(!stopped(cx) && click(cx, "Do it"));
+    until(&mut fake, &shell, cx, "a press in it", |cx| has_said(&shell, cx).contains(&"v2 press".to_owned()));
+}
+
 /// While there is no other one, a command waits until it has loaded, and is its press.
 #[gpui::test]
 fn a_command_waits_for_the_first_version(cx: &mut TestAppContext) {
