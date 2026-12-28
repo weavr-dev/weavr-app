@@ -18,7 +18,7 @@ use super::parts::{Kind, button, cut, icon, said_chosen, small, tip, wrap};
 use super::peek::Peeked;
 use super::shell::Shell;
 use super::stops::{Stops, into_sight_if, page, stop};
-use super::style::{Style, c, t, theme, u, ui_font};
+use super::style::{Style, c, t, tf, theme, u, ui_font};
 use super::talk_view::circle;
 
 /// More emojis than these are for the picker.
@@ -70,7 +70,7 @@ pub struct Offered {
     text: String,
     cursor: usize,
     to_all: bool,
-    /// Empty only where nobody shows a command.
+    /// Empty only where nobody shows a command and there is none of one's own.
     pub items: Vec<Item>,
     pub chosen: usize,
 }
@@ -102,11 +102,12 @@ impl Shell {
         self.talks.people.get(team).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// The commands that the readers of this room show.
+    /// The commands that the readers of this room show, and one's own.
     pub fn shown_in(&self, room: &Room) -> Vec<Shown> {
-        let Some((me, _)) = self.me() else { return Vec::new() };
+        let Some((account, login)) = self.me() else { return Vec::new() };
+        let me = Person { account: account.to_owned(), login: login.to_owned() };
         let all = self.look.talk.as_ref().and_then(|talk| talk.commands.as_deref()).unwrap_or_default();
-        shown_in(room, self.people_of(&room.team), me, all)
+        shown_in(room, self.people_of(&room.team), &me, all, &self.settings.commands)
     }
 
     /// The service says which commands teammates show; one from before them does not.
@@ -405,7 +406,8 @@ impl Shell {
     fn item_words(item: &Item, cx: &gpui::App) -> SharedString {
         match item {
             Item::Person(person) => format!("@{}", person.login).into(),
-            Item::Command(Shown { owner, name }) => format!("/{name}, @{}", owner.login).into(),
+            Item::Command(Shown { name, mine: true, .. }) => tf(cx, "talk.own_command", &[("command", name)]),
+            Item::Command(Shown { owner, name, .. }) => format!("/{name}, @{}", owner.login).into(),
             Item::Emoji(emoji) => emoji.name(cx.global::<Style>().texts.lang).into(),
         }
     }
@@ -414,10 +416,12 @@ impl Shell {
         let words = Self::item_words(item, cx);
         let part = match item {
             Item::Person(person) => part.child(circle(&person.login, 22., cx)).child(cut(words.clone()).flex_1()),
-            Item::Command(Shown { owner, name }) => part
-                .child(cut(format!("/{name}")).flex_1().font_weight(FontWeight::SEMIBOLD))
-                .child(circle(&owner.login, 18., cx))
-                .child(small(cx).max_w(u(150.)).child(cut(format!("@{}", owner.login)))),
+            Item::Command(Shown { owner, name, mine }) => {
+                let whose = if *mine { t(cx, "talk.yours") } else { format!("@{}", owner.login).into() };
+                part.child(cut(format!("/{name}")).flex_1().font_weight(FontWeight::SEMIBOLD))
+                    .child(circle(&owner.login, 18., cx))
+                    .child(small(cx).max_w(u(150.)).child(cut(whose)))
+            }
             Item::Emoji(emoji) => part.child(face(emoji.sign, 18.)).child(cut(words.clone()).flex_1()),
         };
         (part, words)

@@ -1834,11 +1834,13 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     }
     fake.shows(&[]);
     fake.show(cx);
+    let own = shell.update(cx, |s, _| std::mem::take(&mut s.settings.commands));
     cx.simulate_input(" /");
     above(room, "team, no commands to call", "offered", cx);
     fake.look.talk.as_mut().unwrap().commands = None;
     fake.show(cx);
     above(room, "team, an older service", "offered", cx);
+    shell.update(cx, |s, _| s.settings.commands = own);
     // Where they are low the list lies over the signs.
     press(cx, "escape");
     assert!(click(cx, &Texts::new(room.lang).get("talk.emojis")));

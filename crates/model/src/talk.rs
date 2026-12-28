@@ -179,9 +179,23 @@ pub fn command_name(typed: &str) -> Option<String> {
     (plain && !name.is_empty() && name.len() <= LONGEST_NAME).then(|| name.to_owned())
 }
 
-/// The command that this message calls here, if it is meant for `me`.
+/// Whether a text names anybody at all as `@login`.
+fn names_somebody(text: &str) -> bool {
+    text.match_indices('@').any(|(at, _)| {
+        let begins = !text[..at].chars().next_back().is_some_and(part_of_name);
+        begins && text[at + 1..].chars().next().is_some_and(part_of_name)
+    })
+}
+
+/// The command that this message calls here, if it is meant for `me`: it is for whom it names. One
+/// that names nobody is for its reader in a room of two, and in a team's room for its writer. In a
+/// room of two it is not for the reader if its writer names only themselves.
 pub fn called<'a>(message: &Message, me: &str, commands: &'a [TeamCommand]) -> Option<&'a TeamCommand> {
-    if message.mine || message.to_all() && !message.names(me) {
+    let unnamed = match (message.mine, message.to_all()) {
+        (true, to_all) => to_all && !names_somebody(&message.text),
+        (false, to_all) => !to_all && !message.names(&message.login),
+    };
+    if !unnamed && !message.names(me) {
         return None;
     }
     message.text.split_whitespace().find_map(|word| {
@@ -301,7 +315,7 @@ mod tests {
         assert!(!calls("acc_elif", "see src/review and /reviews"), "no word of its own");
         assert!(!calls("acc_elif", "/deploy"));
         let own = Message { mine: true, ..message("acc_elif", "/review") };
-        assert!(called(&own, "Deniz", &commands).is_none());
+        assert!(called(&own, "Deniz", &commands).is_none(), "in a room of two it is for the other");
     }
 
     #[test]
