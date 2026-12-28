@@ -1226,7 +1226,7 @@ fn ac_12_a_line_ends_where_it_was_drawn_also_with_larger_text(cx: &mut TestAppCo
     fake.run(cx);
     // The second pane begins behind the line, the list ends at its edge.
     let ends = |cx: &mut VisualTestContext| {
-        let second = shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).bounds.left()) - weavr_app::ui::terminal::PADDING;
+        let second = shell.read_with(cx, |s, cx| s.views[&id(2)].0.read(cx).bounds.left()) - weavr_app::ui::margin::WIDTH;
         [second, cx.debug_bounds("column").unwrap().right()]
     };
     for which in [0, 1] {

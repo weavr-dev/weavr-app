@@ -1,7 +1,7 @@
 //! The marks beside a terminal and the ways by keyboard and menu to the same places: the last
-//! prompts to the agent in it, the lines that somebody pinned, and those that text was copied from
-//! (`marks-1`). They lie over the bar at the right. Without a history there is no bar, and nothing
-//! to go back to for prompts; the other two have their marks even then.
+//! prompts to the agent in it, and the lines that somebody pinned (`marks-1`). They lie over the bar
+//! at the right. Without a history there is no bar, and nothing to go back to for prompts; pins have
+//! their marks even then.
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window,
     deferred, div, point, prelude::*, px, size,
@@ -11,13 +11,13 @@ use weavr_app_model::marks::{Kind, MOST, stand};
 use weavr_app_model::rail::Rail;
 use weavr_app_model::text::printable;
 
+use super::margin;
 use super::overlay::{MenuItem, Overlay};
 use super::parts::small;
 use super::shell::{Shell, notify_if_seen};
 use super::style::{c, t, tf, theme, u};
 use super::terminal::{PADDING, TerminalEvent, TerminalView};
 use crate::earlier::{Earlier, LENGTH, Prompt, words};
-use crate::links::Cell;
 use crate::marked::{Marked, has_words};
 
 /// The outermost pixels beside a terminal belong to the border between two panes.
@@ -40,8 +40,6 @@ type Of = (Kind, usize);
 pub struct Marks {
     earlier: Earlier,
     marked: Marked,
-    /// Copied text leaves no mark.
-    no_copies: bool,
     /// A look at new output is under way.
     awaited: bool,
     /// The mark under the pointer.
@@ -70,7 +68,6 @@ pub fn kind_key(kind: Kind) -> &'static str {
     match kind {
         Kind::Prompt => "pane.kind_prompt",
         Kind::Pin => "pane.kind_pin",
-        Kind::Copy => "pane.kind_copy",
     }
 }
 
@@ -78,32 +75,15 @@ fn name_of(kind: Kind) -> &'static str {
     match kind {
         Kind::Prompt => "prompt",
         Kind::Pin => "pin",
-        Kind::Copy => "copy",
     }
 }
 
 impl TerminalView {
-    /// Pins and copied places are not the agent's: they stay when it comes or goes.
+    /// Pins are not the agent's: they stay when it comes or goes.
     pub fn set_agent(&mut self, agent: Option<&str>) {
         if self.agent.as_deref() != agent {
             self.agent = agent.map(|agent| agent.to_owned().into());
             self.marks.earlier = Earlier::default();
-        }
-    }
-
-    pub fn mark_copies(&mut self, on: bool) {
-        self.marks.no_copies = !on;
-        if !on {
-            self.marks.marked.forget_copies();
-        }
-    }
-
-    /// Text was copied, between these cells in sight.
-    pub fn note_copied(&mut self, from: Cell, to: Cell) {
-        if !self.marks.no_copies {
-            let (screen, first) = (self.screen.clone(), self.first_in_sight());
-            let at = |(row, col): Cell| (first + usize::from(row), col);
-            self.marks.marked.copied(&screen, at(from), at(to));
         }
     }
 
@@ -167,8 +147,7 @@ impl TerminalView {
 
     fn all_marks(&self) -> Vec<Mark> {
         let Some((rail, oldest)) = self.rail_of_marks() else { return Vec::new() };
-        let places =
-            [Kind::Pin, Kind::Copy].into_iter().flat_map(|kind| self.marks.marked.rows(kind).map(move |row| (kind, row)));
+        let places = self.pins().map(|row| (Kind::Pin, row));
         let prompts = self.prompts().iter().rev().map(|prompt| (Kind::Prompt, prompt.row));
         // Of a rail that somebody holds, the rows that came since lie beyond its end.
         let on_it = places.chain(prompts).filter(|(_, row)| (oldest..oldest + rail.above + rail.page).contains(row));
@@ -195,27 +174,40 @@ impl TerminalView {
     /// The beginning of what stands at a place.
     fn text_of(&self, (kind, row): Of) -> Option<String> {
         let prompt = || self.prompts().iter().find(|prompt| prompt.row == row).map(|prompt| prompt.text.clone());
-        let text = if kind == Kind::Prompt { prompt() } else { self.marks.marked.text(&self.screen, kind, row) };
+        let text = if kind == Kind::Prompt { prompt() } else { self.marks.marked.text(&self.screen, row) };
         text.map(|text| printable(&text))
     }
 
-    /// Whether lines are pinned here or text was copied, and somebody can go there now.
-    pub fn has_places(&self) -> bool {
-        let marked = &self.marks.marked;
-        (marked.rows(Kind::Pin).chain(marked.rows(Kind::Copy)).next().is_some()) && !self.screen().screen().alternate_screen()
+    /// Whether the words of a place are where it was found.
+    pub(super) fn stands(&self, (kind, row): Of) -> bool {
+        match kind {
+            Kind::Pin => self.marks.marked.text(&self.screen, row).is_some(),
+            Kind::Prompt => {
+                let prompt = self.prompts().iter().find(|prompt| prompt.row == row);
+                prompt.is_some_and(|prompt| self.marks.earlier.is_there(&self.screen, prompt))
+            }
+        }
     }
 
-    /// The pins from top to bottom, then the copied places, the newest first, with what stands there.
+    /// The rows of the pinned lines, the newest first.
+    pub(super) fn pins(&self) -> impl Iterator<Item = usize> {
+        self.marks.marked.rows()
+    }
+
+    /// Whether lines are pinned here, and somebody can go there now.
+    pub fn has_places(&self) -> bool {
+        self.pins().next().is_some() && !self.screen().screen().alternate_screen()
+    }
+
+    /// The pins from top to bottom, with what stands there.
     fn places(&self) -> Vec<(Kind, usize, String)> {
-        let mut pins: Vec<usize> = self.marks.marked.rows(Kind::Pin).collect();
+        let mut pins: Vec<usize> = self.pins().collect();
         pins.sort_unstable();
-        let pins = pins.into_iter().map(|row| (Kind::Pin, row));
-        let all = pins.chain(self.marks.marked.rows(Kind::Copy).map(|row| (Kind::Copy, row)));
-        all.filter_map(|of| Some((of.0, of.1, self.text_of(of)?))).collect()
+        pins.into_iter().filter_map(|row| Some((Kind::Pin, row, self.text_of((Kind::Pin, row))?))).collect()
     }
 
     pub fn is_pinned(&self, row: usize) -> bool {
-        self.marks.marked.rows(Kind::Pin).any(|pin| pin == row)
+        self.pins().any(|pin| pin == row)
     }
 
     pub fn turn_line_pin(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -244,14 +236,15 @@ impl TerminalView {
             return self.go_to_prompt(row, cx);
         }
         let screen = self.screen.clone();
-        if let Some(row) = self.marks.marked.show(&screen, kind, row) {
-            self.went_to(row, cx);
+        if let Some(row) = self.marks.marked.show(&screen, row) {
+            self.went_to(kind, row, cx);
         }
         cx.notify();
     }
 
-    fn went_to(&mut self, row: usize, cx: &mut Context<Self>) {
+    fn went_to(&mut self, kind: Kind, row: usize, cx: &mut Context<Self>) {
         self.scrolled_away(cx);
+        self.light_up(kind, row, cx);
         self.marks.went = Some((row, self.first_in_sight()));
     }
 
@@ -261,13 +254,13 @@ impl TerminalView {
         let Some(prompt) = self.prompts().iter().find(|prompt| prompt.row == row).cloned() else { return };
         let screen = self.screen.clone();
         if self.marks.earlier.show(&screen, &prompt) {
-            self.went_to(row, cx);
+            self.went_to(Kind::Prompt, row, cx);
         }
         cx.notify();
     }
 
     /// The row of the first line in sight.
-    fn first_in_sight(&self) -> usize {
+    pub(super) fn first_in_sight(&self) -> usize {
         let parser = self.screen();
         let screen = parser.screen();
         self.screen.gone() + screen.scrollback_len() - screen.scrollback()
@@ -297,10 +290,9 @@ impl TerminalView {
 
     /// The marks, and the beginning of what stands at the one under the pointer.
     pub fn draw_marks(&self, window: &Window, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<AnyElement>) {
-        let from = self.bounds.origin - point(PADDING, PADDING);
+        let from = self.bounds.origin - point(margin::WIDTH, PADDING);
         // A terminal that was away meanwhile is not told that the pointer left.
         let over = self.marks.over.filter(|_| self.place_of_bar().contains(&window.mouse_position()));
-        let newest = self.marks.marked.rows(Kind::Copy).next();
         let has_bar = self.rail().is_some();
         let (mut edges, mut marks, mut card) = (Vec::new(), Vec::new(), None);
         for Mark { of, place, middle } in self.all_marks() {
@@ -333,7 +325,7 @@ impl TerminalView {
                 .cursor_pointer()
                 // Without the bar the terminal would get the press.
                 .when(!has_bar, |d| d.block_mouse_except_scroll())
-                .child(sign.child(shape(kind, pointed, newest == Some(row), cx)))
+                .child(sign.child(shape(kind, pointed, cx)))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if *over {
                         this.marks.over = Some(of);
@@ -405,19 +397,17 @@ impl TerminalView {
 }
 
 /// What a mark looks like: each kind has a shape of its own besides its colour.
-fn shape(kind: Kind, pointed: bool, newest: bool, cx: &gpui::App) -> Div {
+fn shape(kind: Kind, pointed: bool, cx: &gpui::App) -> Div {
     let colour = c(theme(cx).mark(kind));
     let (wide, high) = match kind {
         Kind::Prompt => (WIDTH, px(if pointed { 4. } else { 2. })),
         Kind::Pin if !pointed => (px(6.), px(6.)),
-        Kind::Copy if !pointed && !newest => (px(5.), px(5.)),
-        _ => (WIDTH, WIDTH),
+        Kind::Pin => (WIDTH, WIDTH),
     };
     let sign = div().w(wide).h(high);
     match kind {
         Kind::Prompt => sign.rounded(px(1.)).bg(colour),
         Kind::Pin => sign.rounded_full().bg(colour),
-        Kind::Copy => sign.border_1().border_color(colour),
     }
 }
 
@@ -442,7 +432,7 @@ impl Shell {
         }
     }
 
-    /// The list of the pinned lines in a terminal and of those that text was copied from.
+    /// The list of the pinned lines in a terminal.
     pub fn open_places(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((view, _)) = self.views.get(id) else { return };
         let item = |(kind, row, text): (Kind, usize, String)| MenuItem::Place(id.to_owned(), kind, row, text.into());

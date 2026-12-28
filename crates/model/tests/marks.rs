@@ -1,6 +1,6 @@
 //! Where marks stand on the rail beside a terminal, and which have one where there is little room.
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::marks::{APART, Kind, MOST, stand};
+use weavr_app_model::marks::{APART, Kind, MOST, light, stand};
 use weavr_app_model::rail::Rail;
 
 const RAIL: Rail = Rail { high: 700., page: 50, above: 950 };
@@ -59,26 +59,25 @@ fn a_low_pane_has_the_newest_only() {
 fn ac_7_pins_are_never_pushed_out() {
     let few = Rail { high: 40., page: 2, above: 500 };
     let pins = [490, 10, 20, 480].map(|row| (Kind::Pin, row));
-    let copies = [300, 310].map(|row| (Kind::Copy, row));
     let prompts: Vec<_> = (0..MOST).rev().map(|n| (Kind::Prompt, 100 + n * 10)).collect();
-    let all = |high: f32| stand(&Rail { high, ..few }, prompts.iter().chain(&copies).chain(&pins).copied().collect());
+    let all = |high: f32| stand(&Rail { high, ..few }, prompts.iter().chain(&pins).copied().collect());
     let kinds = |high: f32| all(high).into_iter().map(|(kind, row, _)| (kind, row)).collect::<Vec<_>>();
-    use Kind::{Copy, Pin, Prompt};
+    use Kind::{Pin, Prompt};
     assert_eq!(kinds(18.), [(Pin, 10), (Pin, 20), (Pin, 490)], "too low for all pins: the newest");
-    assert_eq!(kinds(30.), [(Pin, 10), (Pin, 20), (Copy, 300), (Pin, 480), (Pin, 490)]);
-    assert_eq!(kinds(42.), [(Pin, 10), (Pin, 20), (Prompt, 290), (Copy, 300), (Copy, 310), (Pin, 480), (Pin, 490)]);
+    assert_eq!(kinds(30.), [(Pin, 10), (Pin, 20), (Prompt, 290), (Pin, 480), (Pin, 490)]);
+    assert_eq!(kinds(42.), [(Pin, 10), (Pin, 20), (Prompt, 270), (Prompt, 280), (Prompt, 290), (Pin, 480), (Pin, 490)]);
     let heights = |high: f32| all(high).into_iter().map(|(_, _, at)| at).collect::<Vec<_>>();
     for high in [18., 30., 42., 400.] {
         far_enough(&heights(high), high);
     }
-    assert_eq!(all(400.).len(), 4 + 2 + MOST);
+    assert_eq!(all(400.).len(), 4 + MOST);
 }
 
-/// A prompt that was pinned and copied has all three, one below the other.
+/// A prompt that was pinned has both, one below the other.
 #[test]
 fn marks_of_one_row_stand_below_each_other() {
-    let all = stand(&RAIL, vec![(Kind::Copy, 500), (Kind::Prompt, 500), (Kind::Pin, 500)]);
-    assert_eq!(all.iter().map(|(kind, ..)| *kind).collect::<Vec<_>>(), [Kind::Pin, Kind::Copy, Kind::Prompt]);
+    let all = stand(&RAIL, vec![(Kind::Prompt, 500), (Kind::Pin, 500)]);
+    assert_eq!(all.iter().map(|(kind, ..)| *kind).collect::<Vec<_>>(), [Kind::Pin, Kind::Prompt]);
     far_enough(&all.iter().map(|(.., at)| *at).collect::<Vec<_>>(), RAIL.high);
 }
 
@@ -87,4 +86,19 @@ fn marks_of_one_row_stand_below_each_other() {
 fn without_a_history_they_stand_beside_their_rows() {
     let rail = Rail { high: 500., page: 50, above: 0 };
     assert_eq!(places(&rail, &[1, 20, 40]), [10., 200., 400.]);
+}
+
+/// `marks-1` AC-13: it is there at once, fades and is over; without motion it only ends.
+#[test]
+fn ac_13_the_light_is_short() {
+    let still: Vec<_> = (0..40).map(|n| light(n * 50, true)).collect();
+    let fades: Vec<_> = (0..40).map(|n| light(n * 50, false)).collect();
+    let lit = |all: &[Option<f32>]| all.iter().take_while(|light| light.is_some()).count();
+    assert_eq!(lit(&still), lit(&fades));
+    assert!((20..=30).contains(&lit(&fades)), "between a second and one and a half");
+    assert!(fades[lit(&fades)..].iter().chain(&still[lit(&still)..]).all(Option::is_none));
+    assert!(still.iter().flatten().all(|light| Some(*light) == still[0]) && fades[0] == still[0]);
+    let fades: Vec<f32> = fades.into_iter().flatten().collect();
+    assert!(fades.windows(2).all(|two| two[1] <= two[0]) && fades.iter().all(|light| (0.0..=0.4).contains(light)));
+    assert!(fades[fades.len() - 1] < 0.1);
 }

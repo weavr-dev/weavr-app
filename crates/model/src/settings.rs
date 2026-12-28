@@ -77,8 +77,8 @@ pub struct Settings {
     pub goes_on: bool,
     /// Closing asks always, not only where something goes on.
     pub ask_before_closing: bool,
-    /// The last places that text was copied from have marks beside their terminal.
-    pub copy_marks: bool,
+    /// A paste of some lines is shown by Claude Code as it was written.
+    pub open_pastes: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// The project that was open.
@@ -127,7 +127,7 @@ impl Default for Settings {
             offer_skill: true,
             goes_on: true,
             ask_before_closing: false,
-            copy_marks: true,
+            open_pastes: true,
             last_start: None,
             project: None,
             folded: Vec::new(),
@@ -187,7 +187,7 @@ impl Settings {
         take(&mut from, "offer_skill", &mut s.offer_skill);
         take(&mut from, "goes_on", &mut s.goes_on);
         take(&mut from, "ask_before_closing", &mut s.ask_before_closing);
-        take(&mut from, "copy_marks", &mut s.copy_marks);
+        take(&mut from, "open_pastes", &mut s.open_pastes);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);

@@ -63,7 +63,7 @@ pub enum MenuItem {
     Prompt(String, usize, SharedString),
     /// This row of a terminal is pinned beside it, or its pin is taken away.
     PinLine(String, usize),
-    /// The list of the pinned places in a terminal and of those copied from, opened here.
+    /// The list of the pinned lines in a terminal, opened here.
     Places(String, Point<Pixels>),
     /// One of them, by its kind, its row and its beginning.
     Place(String, Kind, usize, SharedString),

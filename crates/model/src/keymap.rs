@@ -86,7 +86,7 @@ pub enum Command {
     LaterPrompt,
     /// Pins the line it is about beside its terminal, or takes that pin away (`marks-1`).
     PinLine,
-    /// The list of the pinned lines and of those that text was copied from.
+    /// The list of the pinned lines.
     Places,
     Copy,
     Paste,

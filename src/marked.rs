@@ -1,4 +1,4 @@
-//! Places in a terminal that somebody pinned, and those from which text was copied last (`marks-1`).
+//! Lines of a terminal that somebody pinned (`marks-1`).
 //!
 //! A place is the number of its row and a fingerprint of the words there. The words are not kept:
 //! they may be private, and what is shown of a place is read from the terminal at that moment.
@@ -8,8 +8,6 @@
 
 use std::hash::{BuildHasher, RandomState};
 use std::time::{Duration, Instant};
-
-use weavr_app_model::marks::{COPIES, Kind};
 
 use crate::earlier::{self, LENGTH};
 use crate::link::Screen;
@@ -50,15 +48,11 @@ fn hash(words: &str, chars: usize, keys: &RandomState) -> u64 {
     keys.hash_one(words.chars().take(chars).collect::<String>())
 }
 
-/// Which part of a place was copied: its first column, the rows below it, and the last column there.
-type Part = (u16, usize, u16);
-
 #[derive(Debug, Clone)]
 struct Place {
     /// Counted from the first one the terminal ever had ([`Screen::gone`]).
     row: usize,
     print: Print,
-    part: Option<Part>,
     /// Since when its words are not there.
     lost: Option<Instant>,
 }
@@ -134,17 +128,6 @@ impl<'a> Rows<'a> {
         earlier::words(self.screen, at, 0)
     }
 
-    /// The words of a part that begins in `row`, as far as it is on one page.
-    fn part(&mut self, row: usize, (from, below, to): Part) -> String {
-        let at = self.bring(row);
-        let cols = u16::try_from(self.cols).unwrap_or(u16::MAX);
-        let last = (usize::from(at) + below).min(self.page - 1) as u16;
-        // The terminal may be narrower by now.
-        let from = if from < cols { from } else { 0 };
-        let text = self.screen.contents_between(at, from, last, to.saturating_add(1).min(cols));
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
     fn print(&mut self, row: usize, keys: &RandomState) -> Print {
         let at = self.bring(row);
         let cells = (0..).map_while(|col| self.screen.cell(at, col));
@@ -166,30 +149,20 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// The pinned places of one terminal and those that text was copied from. They are only here, and
-/// go with its view.
+/// The pinned places of one terminal. They are only here, and go with its view.
 #[derive(Debug, Default)]
 pub struct Marked {
     keys: RandomState,
-    /// Of both the newest is the last.
+    /// The newest is the last.
     pins: Vec<Place>,
-    copies: Vec<Place>,
     seen: Option<Seen>,
     read: Option<(usize, Instant)>,
 }
 
 impl Marked {
-    fn places(&self, kind: Kind) -> &[Place] {
-        match kind {
-            Kind::Pin => &self.pins,
-            Kind::Copy => &self.copies,
-            Kind::Prompt => &[],
-        }
-    }
-
-    /// The rows of the pinned places or of those that were copied from, the newest first.
-    pub fn rows(&self, kind: Kind) -> impl Iterator<Item = usize> {
-        self.places(kind).iter().rev().filter(|place| place.lost.is_none()).map(|place| place.row)
+    /// The rows of the pinned places, the newest first.
+    pub fn rows(&self) -> impl Iterator<Item = usize> {
+        self.pins.iter().rev().filter(|pin| pin.lost.is_none()).map(|pin| pin.row)
     }
 
     /// Pins this row, or takes its pin away. One without words has nothing to be recognised by.
@@ -201,29 +174,8 @@ impl Marked {
         let mut parser = screen.parser();
         let Some(mut rows) = Rows::of(parser.screen_mut(), screen.gone()) else { return };
         if row >= rows.oldest && has_words(&rows.words(row)) {
-            self.pins.push(Place { row, print: rows.print(row, &self.keys), part: None, lost: None });
+            self.pins.push(Place { row, print: rows.print(row, &self.keys), lost: None });
         }
-    }
-
-    /// Text was copied, from this row and column to that one.
-    pub fn copied(&mut self, screen: &Screen, from: (usize, u16), to: (usize, u16)) {
-        let mut parser = screen.parser();
-        let Some(mut rows) = Rows::of(parser.screen_mut(), screen.gone()) else { return };
-        // It begins where its first words are.
-        let mut begins = (from.0..=to.0).map(|row| (row, if row == from.0 { from.1 } else { 0 }));
-        let begins = begins.find(|(row, col)| {
-            let last = if *row == to.0 { to.1 } else { u16::MAX };
-            has_words(&rows.part(*row, (*col, 0, last)))
-        });
-        let Some((row, col)) = begins else { return };
-        self.copies.retain(|copy| copy.row != row);
-        let part = Some((col, to.0 - row, to.1));
-        self.copies.push(Place { row, print: rows.print(row, &self.keys), part, lost: None });
-        self.copies.drain(..self.copies.len().saturating_sub(COPIES));
-    }
-
-    pub fn forget_copies(&mut self) {
-        self.copies.clear();
     }
 
     /// The terminal was laid out anew. The next look is not sooner because of that.
@@ -233,8 +185,7 @@ impl Marked {
 
     /// When the places are to be looked at again; `None` while nothing changed, or there are none.
     pub fn due(&self, version: usize, now: Instant) -> Option<Instant> {
-        let some = !(self.pins.is_empty() && self.copies.is_empty());
-        some.then(|| earlier::due(self.read, version, now)).flatten()
+        (!self.pins.is_empty()).then(|| earlier::due(self.read, version, now)).flatten()
     }
 
     /// Looks whether the words of the places still stand there.
@@ -249,48 +200,41 @@ impl Marked {
         let cleared = was.as_ref().is_some_and(|was| rows.oldest > was.oldest) && above < room;
         // Of another size any row may have come back from the history.
         let from = was.filter(|was| was.size == (rows.page, rows.cols)).map_or(0, |was| was.top);
-        for places in [&mut self.pins, &mut self.copies] {
-            places.retain_mut(|place| {
-                if place.row < rows.oldest {
-                    return false;
-                }
-                if place.lost.is_none() && place.row < from {
-                    return true;
-                }
-                if place.stands(&mut rows, from, &self.keys) {
-                    return true;
-                }
-                let since = *place.lost.get_or_insert(now);
-                !cleared && now.saturating_duration_since(since) < LOST_AFTER
-            });
-            // Two that came to the same row are one, the newer. A lost one stands nowhere.
-            let taken: Vec<_> = places.iter().map(|place| place.lost.is_none().then_some(place.row)).collect();
-            let mut at = 0;
-            places.retain(|place| {
-                at += 1;
-                place.lost.is_some() || !taken[at..].contains(&Some(place.row))
-            });
-        }
+        self.pins.retain_mut(|place| {
+            if place.row < rows.oldest {
+                return false;
+            }
+            if place.lost.is_none() && place.row < from {
+                return true;
+            }
+            if place.stands(&mut rows, from, &self.keys) {
+                return true;
+            }
+            let since = *place.lost.get_or_insert(now);
+            !cleared && now.saturating_duration_since(since) < LOST_AFTER
+        });
+        // Two that came to the same row are one, the newer. A lost one stands nowhere.
+        let taken: Vec<_> = self.pins.iter().map(|place| place.lost.is_none().then_some(place.row)).collect();
+        let mut at = 0;
+        self.pins.retain(|place| {
+            at += 1;
+            place.lost.is_some() || !taken[at..].contains(&Some(place.row))
+        });
     }
 
     /// The beginning of what stands at a place now.
-    pub fn text(&self, screen: &Screen, kind: Kind, row: usize) -> Option<String> {
-        let place = self.places(kind).iter().find(|place| place.row == row && place.lost.is_none())?;
+    pub fn text(&self, screen: &Screen, row: usize) -> Option<String> {
+        let place = self.pins.iter().find(|place| place.row == row && place.lost.is_none())?;
         let mut parser = screen.parser();
         let mut rows = Rows::of(parser.screen_mut(), screen.gone())?;
         let words = (row >= rows.oldest).then(|| rows.words(row))?;
-        if !place.print.is(&words, rows.cols, &self.keys) {
-            return None;
-        }
-        let part = place.part.map(|part| rows.part(row, part)).filter(|part| !part.is_empty());
-        Some(part.unwrap_or(words).chars().take(LENGTH).collect())
+        place.print.is(&words, rows.cols, &self.keys).then(|| words.chars().take(LENGTH).collect())
     }
 
     /// Scrolls so that this place is the first row in sight, or as near to it as the terminal goes.
     /// The row where its words stand now; `None`, and nothing moves, when they are not there any more.
-    pub fn show(&mut self, screen: &Screen, kind: Kind, row: usize) -> Option<usize> {
-        let places = if kind == Kind::Pin { &mut self.pins } else { &mut self.copies };
-        let place = places.iter_mut().find(|place| place.row == row && place.lost.is_none());
+    pub fn show(&mut self, screen: &Screen, row: usize) -> Option<usize> {
+        let place = self.pins.iter_mut().find(|place| place.row == row && place.lost.is_none());
         let mut parser = screen.parser();
         let (place, mut rows) = place.zip(Rows::of(parser.screen_mut(), screen.gone()))?;
         place.stands(&mut rows, 0, &self.keys).then(|| {
@@ -319,7 +263,7 @@ mod tests {
         screen.feed(text.as_bytes());
         let mut marked = Marked::default();
         marked.turn_pin(&screen, row_of(&screen, words));
-        assert_eq!(texts(&marked, &screen, Kind::Pin), [words]);
+        assert_eq!(texts(&marked, &screen), [words]);
         (screen, marked)
     }
 
@@ -333,8 +277,8 @@ mod tests {
         screen.gone() + all(screen).iter().position(|row| row == words).unwrap()
     }
 
-    fn texts(marked: &Marked, screen: &Screen, kind: Kind) -> Vec<String> {
-        marked.rows(kind).map(|row| marked.text(screen, kind, row).unwrap()).collect()
+    fn texts(marked: &Marked, screen: &Screen) -> Vec<String> {
+        marked.rows().map(|row| marked.text(screen, row).unwrap()).collect()
     }
 
     fn first_row(screen: &Screen) -> String {
@@ -350,31 +294,30 @@ mod tests {
             screen.feed(lines(round * 10..round * 10 + 10).as_bytes());
             marked.look(&screen, now);
             let there = screen.gone() <= 5;
-            assert_eq!(marked.rows(Kind::Pin).collect::<Vec<_>>(), if there { vec![5] } else { vec![] }, "round {round}");
+            assert_eq!(marked.rows().collect::<Vec<_>>(), if there { vec![5] } else { vec![] }, "round {round}");
             if there && screen.parser().screen().scrollback_len() > 5 {
-                assert_eq!(marked.show(&screen, Kind::Pin, 5), Some(5));
+                assert_eq!(marked.show(&screen, 5), Some(5));
                 assert_eq!(first_row(&screen), "error: no table refunds");
                 screen.parser().screen_mut().set_scrollback(0);
             }
         }
         assert!(screen.gone() > 100);
-        assert_eq!(marked.show(&screen, Kind::Pin, 5), None);
+        assert_eq!(marked.show(&screen, 5), None);
     }
 
     #[test]
     fn a_second_time_takes_it_away() {
         let (screen, mut marked) = pinned((60, 12), 100, &lines(0..30), "order 7 was sent");
         marked.turn_pin(&screen, 9);
-        assert_eq!(marked.rows(Kind::Pin).collect::<Vec<_>>(), [9, 7], "the newest first");
+        assert_eq!(marked.rows().collect::<Vec<_>>(), [9, 7], "the newest first");
         marked.turn_pin(&screen, 7);
-        assert_eq!(marked.rows(Kind::Pin).collect::<Vec<_>>(), [9]);
+        assert_eq!(marked.rows().collect::<Vec<_>>(), [9]);
         assert_eq!(screen.parser().screen().scrollback(), 0, "the view stays");
     }
 
     #[test]
     fn the_words_are_not_kept() {
-        let (screen, mut marked) = pinned((60, 12), 100, "the word is swordfish\r\n", "the word is swordfish");
-        marked.copied(&screen, (0, 12), (0, 20));
+        let (_, marked) = pinned((60, 12), 100, "the word is swordfish\r\n", "the word is swordfish");
         let kept = format!("{marked:?}");
         assert!(kept.contains("Place") && !kept.contains("word"), "{kept}");
     }
@@ -385,11 +328,11 @@ mod tests {
         let (screen, mut marked) = pinned((60, 12), 100, &(lines(0..20) + "three tests failed\r\n"), "three tests failed");
         let now = Instant::now();
         marked.look(&screen, now);
-        let was = marked.rows(Kind::Pin).next().unwrap();
+        let was = marked.rows().next().unwrap();
         screen.feed(("\x1b[H\x1b[J".to_owned() + &lines(50..53) + "three tests failed\r\nof 9\r\n" + &lines(0..30)).as_bytes());
         marked.look(&screen, now);
-        assert_ne!(marked.rows(Kind::Pin).next().unwrap(), was);
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["three tests failed"]);
+        assert_ne!(marked.rows().next().unwrap(), was);
+        assert_eq!(texts(&marked, &screen), ["three tests failed"]);
     }
 
     /// The newer one is not there now, but may come back; it must not take the older one with it.
@@ -400,12 +343,12 @@ mod tests {
         marked.turn_pin(&screen, row_of(&screen, "no table refunds"));
         let now = Instant::now();
         marked.look(&screen, now);
-        let newer = marked.rows(Kind::Pin).next().unwrap();
+        let newer = marked.rows().next().unwrap();
         let below = newer - screen.gone() - screen.parser().screen().scrollback_len();
         screen.feed(format!("\x1b[H\x1b[J{}three tests failed\r\n", "\r\n".repeat(below)).as_bytes());
         assert_eq!(row_of(&screen, "three tests failed"), newer);
         marked.look(&screen, now);
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["three tests failed"]);
+        assert_eq!(texts(&marked, &screen), ["three tests failed"]);
     }
 
     /// `marks-1` D-2: rather nowhere than at other words.
@@ -414,8 +357,8 @@ mod tests {
         let (screen, mut marked) = pinned((60, 12), 100, &(lines(0..20) + "ok\r\n"), "ok");
         screen.feed("\x1b[H\x1b[Jok\r\n1\r\nok\r\n".as_bytes());
         marked.look(&screen, Instant::now());
-        assert_eq!(marked.rows(Kind::Pin).count(), 0);
-        assert_eq!(marked.show(&screen, Kind::Pin, 20), None);
+        assert_eq!(marked.rows().count(), 0);
+        assert_eq!(marked.show(&screen, 20), None);
     }
 
     /// `marks-1` AC-5.
@@ -428,14 +371,14 @@ mod tests {
             marked.look(&screen, now);
             screen.feed(b"\x1b[2J\x1b[H");
             marked.look(&screen, now);
-            assert_eq!(marked.rows(Kind::Pin).count(), 0);
+            assert_eq!(marked.rows().count(), 0);
             if late {
                 screen.feed(b"$ ");
                 marked.look(&screen, now + LOST_AFTER);
             }
             screen.feed(("\x1b[H".to_owned() + &lines(12..20) + "three tests failed\r\n").as_bytes());
             marked.look(&screen, now + LOST_AFTER);
-            assert_eq!(texts(&marked, &screen, Kind::Pin).len(), there, "late: {late}");
+            assert_eq!(texts(&marked, &screen).len(), there, "late: {late}");
         }
     }
 
@@ -453,7 +396,7 @@ mod tests {
             screen.feed(b"\x1b[12;1H\x1b[Athree tests failed\r\n");
             assert!(all(&screen).contains(&"three tests failed".to_owned()));
             marked.look(&screen, now);
-            assert_eq!(marked.rows(Kind::Pin).count(), 0, "{clear:?}");
+            assert_eq!(marked.rows().count(), 0, "{clear:?}");
         }
         // The rows on the screen stay where they are when only those above them go.
         let (screen, mut marked) = pinned((60, 12), 100, &lines(0..40), "order 35 was sent");
@@ -461,7 +404,7 @@ mod tests {
         marked.look(&screen, Instant::now());
         screen.feed(b"\x1b[3J");
         marked.look(&screen, Instant::now());
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["order 35 was sent"]);
+        assert_eq!(texts(&marked, &screen), ["order 35 was sent"]);
     }
 
     #[test]
@@ -469,7 +412,7 @@ mod tests {
         let (screen, mut marked) = pinned((60, 12), 100, "C:\\code\\shop>", "C:\\code\\shop>");
         screen.feed(b" npm test");
         marked.look(&screen, Instant::now());
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["C:\\code\\shop> npm test"]);
+        assert_eq!(texts(&marked, &screen), ["C:\\code\\shop> npm test"]);
     }
 
     /// `marks-1` AC-4. What a program does after it is what Windows does: it draws the screen anew,
@@ -486,7 +429,7 @@ mod tests {
             marked.again();
             marked.look(&screen, now);
             let seen = |marked: &Marked| {
-                let all = texts(marked, &screen, Kind::Pin);
+                let all = texts(marked, &screen);
                 assert_eq!((all.len(), all[0].as_str()), (2, "order 4 was sent"), "{cols}x{rows}");
                 assert!(all[1].starts_with(&long[..20]) && long.starts_with(all[1].as_str()), "{cols}x{rows}: {all:?}");
             };
@@ -509,7 +452,7 @@ mod tests {
         for cols in [30, 100] {
             screen.parser().set_size(cells(12), cells(cols));
             marked.look(&screen, Instant::now());
-            assert_eq!(texts(&marked, &screen, Kind::Pin), [&long[..30]], "{cols}");
+            assert_eq!(texts(&marked, &screen), [&long[..30]], "{cols}");
         }
     }
 
@@ -521,7 +464,7 @@ mod tests {
         for rows in [6, 20] {
             last_screen::lay_out(&mut screen.parser(), cells(rows), 100);
             marked.look(&screen, Instant::now());
-            assert_eq!(texts(&marked, &screen, Kind::Pin), ["order 28 was sent", "order 7 was sent"]);
+            assert_eq!(texts(&marked, &screen), ["order 28 was sent", "order 7 was sent"]);
         }
     }
 
@@ -533,7 +476,7 @@ mod tests {
         marked.look(&screen, Instant::now());
         screen.redraw(lines(70..80).as_bytes());
         marked.look(&screen, Instant::now());
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["order 3 was sent"]);
+        assert_eq!(texts(&marked, &screen), ["order 3 was sent"]);
     }
 
     /// `marks-1` AC-6.
@@ -544,51 +487,11 @@ mod tests {
         screen.feed(b"\x1b[?1049h\x1b[Hfull of words");
         marked.look(&screen, now);
         marked.turn_pin(&screen, 20);
-        marked.copied(&screen, (20, 0), (20, 5));
-        assert_eq!(marked.text(&screen, Kind::Pin, 28), None);
-        assert_eq!(marked.show(&screen, Kind::Pin, 28), None);
+        assert_eq!(marked.text(&screen, 28), None);
+        assert_eq!(marked.show(&screen, 28), None);
         screen.feed(b"\x1b[?1049l");
         marked.look(&screen, now + 2 * LOST_AFTER);
-        assert_eq!(texts(&marked, &screen, Kind::Pin), ["order 28 was sent"]);
-        assert_eq!(marked.rows(Kind::Copy).count(), 0);
-    }
-
-    /// `marks-1` AC-3.
-    #[test]
-    fn ac_3_the_last_five_places_are_kept_each_once() {
-        let screen = Screen::sized(60, 12, 100);
-        screen.feed(lines(0..30).as_bytes());
-        let mut marked = Marked::default();
-        for row in [1, 2, 3, 4, 5, 6, 3] {
-            marked.copied(&screen, (row, 0), (row, 6));
-        }
-        assert_eq!(marked.rows(Kind::Copy).collect::<Vec<_>>(), [3, 6, 5, 4, 2]);
-        marked.turn_pin(&screen, 3);
-        marked.forget_copies();
-        assert_eq!((marked.rows(Kind::Copy).count(), marked.rows(Kind::Pin).count()), (0, 1));
-    }
-
-    #[test]
-    fn of_a_copied_place_that_part_is_shown() {
-        let screen = Screen::sized(60, 12, 100);
-        screen.feed(("one two three\r\n---\r\n\r\nfour five\r\n".to_owned() + &"long ".repeat(60)).as_bytes());
-        let copied = |from, to| {
-            let mut marked = Marked::default();
-            marked.copied(&screen, from, to);
-            let row = marked.rows(Kind::Copy).next()?;
-            Some((row, marked.text(&screen, Kind::Copy, row).unwrap()))
-        };
-        assert_eq!(copied((0, 4), (0, 6)), Some((0, "two".into())));
-        assert_eq!(copied((0, 8), (3, 3)), Some((0, "three --- four".into())));
-        assert_eq!(copied((0, 13), (3, 3)), Some((3, "four".into())), "nothing was copied of the first row");
-        assert_eq!(copied((1, 0), (2, 5)), None, "there are no words");
-        assert_eq!(copied((4, 0), (8, 59)).unwrap().1.chars().count(), LENGTH);
-        // The columns are not those of now any more.
-        screen.feed(lines(0..20).as_bytes());
-        let mut marked = Marked::default();
-        marked.copied(&screen, (0, 8), (3, 8));
-        screen.parser().set_size(cells(12), cells(6));
-        assert!(marked.text(&screen, Kind::Copy, 0).is_some());
+        assert_eq!(texts(&marked, &screen), ["order 28 was sent"]);
     }
 
     #[test]
@@ -629,7 +532,7 @@ mod tests {
                 let above = screen.parser().screen().scrollback_len();
                 let row = screen.gone() + roll(above as u32 + 12) as usize;
                 let words = Rows::of(screen.parser().screen_mut(), screen.gone()).unwrap().words(row);
-                if !words.is_empty() && !marked.rows(Kind::Pin).any(|pin| pin == row) {
+                if !words.is_empty() && !marked.rows().any(|pin| pin == row) {
                     marked.turn_pin(&screen, row);
                     if row + 40 < screen.gone() + above {
                         settled.push((row, words));
@@ -640,10 +543,10 @@ mod tests {
             marked.look(&screen, now);
             settled.retain(|(row, _)| *row >= screen.gone());
             for (row, words) in &settled {
-                assert_eq!(marked.text(&screen, Kind::Pin, *row).as_ref(), Some(words), "round {round}");
+                assert_eq!(marked.text(&screen, *row).as_ref(), Some(words), "round {round}");
             }
-            for row in marked.rows(Kind::Pin) {
-                assert!(marked.text(&screen, Kind::Pin, row).is_some(), "round {round}: a mark without its words");
+            for row in marked.rows() {
+                assert!(marked.text(&screen, row).is_some(), "round {round}: a mark without its words");
             }
         }
         assert!(screen.gone() > 1_000 && settled.len() > 20, "{} {}", screen.gone(), settled.len());

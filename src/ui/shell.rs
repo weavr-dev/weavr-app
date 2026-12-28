@@ -1235,13 +1235,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// In which terminals an agent is, for what their keys mean, and whether copied text has marks.
+    /// In which terminals an agent is, for what their keys mean, and
+    /// whether pastes are shown open.
     fn tell_views(&self, cx: &mut Context<Self>) {
         for (id, (view, _)) in &self.views {
             let agent = self.watch.agent(id);
             view.update(cx, |view, _| {
                 view.set_agent(agent);
-                view.mark_copies(self.settings.copy_marks);
+                view.open_pastes = self.settings.open_pastes;
             });
         }
     }

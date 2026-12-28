@@ -156,11 +156,18 @@ fn ac_9_what_the_list_shows_is_kept() {
     assert_eq!([read(0), read(21)], [Some(1), Some(MOST_WORK)]);
 }
 
-/// `marks-1` AC-10.
+/// `marks-1` AC-10: the setting for copied text is gone, and the others beside it count.
 #[test]
-fn ac_10_marks_for_copied_text_are_on_until_somebody_turns_them_off() {
-    assert!(Settings::read("{}").copy_marks, "in a file of before");
-    assert!(Settings::read(r#"{"copy_marks": "no"}"#).copy_marks);
-    let off = Settings { copy_marks: false, ..Settings::default() };
+fn ac_10_settings_with_the_one_for_copied_text_are_read() {
+    let read = Settings::read(r#"{"copy_marks": false, "text_size": 15}"#);
+    assert_eq!(read, Settings { text_size: 15, ..Settings::default() });
+    assert!(!read.write().contains("copy_marks"));
+}
+
+/// `session-12` AC-4.
+#[test]
+fn ac_4_pastes_are_open_until_somebody_turns_that_off() {
+    assert!(Settings::read("{}").open_pastes, "in a file of before");
+    let off = Settings { open_pastes: false, ..Settings::default() };
     assert_eq!(Settings::read(&off.write()), off);
 }

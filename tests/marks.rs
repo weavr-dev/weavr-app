@@ -1,5 +1,4 @@
-//! Pinned lines and copied text on the bar beside a terminal, and the same by keyboard and menu
-//! (`marks-1`).
+//! Pinned lines on the bar beside a terminal, and the same by keyboard and menu (`marks-1`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
@@ -11,7 +10,7 @@ use weavr_app::ui::palette::Act;
 use weavr_app::ui::shell::Shell;
 use weavr_app::ui::terminal::TerminalView;
 use weavr_app_model::keymap::Command;
-use weavr_app_model::marks::{COPIES, Kind};
+use weavr_app_model::marks::Kind;
 use weavr_app_model::text::Lang;
 
 type Window<'a> = (Fake, Entity<Shell>, &'a mut VisualTestContext);
@@ -216,9 +215,8 @@ fn ac_2_a_line_without_words_gives_the_next_one(cx: &mut TestAppContext) {
 
 /// AC-3: with the right button, by key and by command.
 #[gpui::test]
-fn ac_3_every_way_of_copying_leaves_a_mark(cx: &mut TestAppContext) {
-    let (mut fake, shell, cx) = printed(300, cx);
-    let end = top(&shell, cx);
+fn ac_3_no_way_of_copying_leaves_a_mark(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = printed(300, cx);
     select((3, 6), (3, 8), &shell, cx);
     let at = cell(3, 7, &shell, cx);
     mouse(cx, at, MouseButton::Right);
@@ -226,23 +224,9 @@ fn ac_3_every_way_of_copying_leaves_a_mark(cx: &mut TestAppContext) {
     press(cx, "ctrl-shift-c");
     select((8, 0), (8, 4), &shell, cx);
     run(Command::Copy, &shell, cx);
-    assert_eq!(kinds(&shell, cx), [3, 5, 8].map(|row| (Kind::Copy, end + row)));
-    assert_eq!(text_of(Kind::Copy, end + 3, &shell, cx), (end + 3).to_string());
-    assert_eq!(text_of(Kind::Copy, end + 5, &shell, cx), format!("order {} was sent order", end + 5));
-    for row in 10..15 {
-        select((row, 0), (row, 4), &shell, cx);
-        run(Command::Copy, &shell, cx);
-    }
-    assert_eq!(kinds(&shell, cx).len(), COPIES);
-    // Turned off they go, and none come; pins stay.
-    run(Command::PinLine, &shell, cx);
-    shell.update_in(cx, |s, window, cx| s.set(window, cx, |settings| settings.copy_marks = false));
-    assert_eq!(kinds(&shell, cx), [(Kind::Pin, end)]);
-    select((5, 0), (6, 4), &shell, cx);
-    run(Command::Copy, &shell, cx);
-    assert_eq!(kinds(&shell, cx), [(Kind::Pin, end)]);
-    fake.show(cx);
-    assert!(!fake.kept().copy_marks);
+    assert_eq!(kinds(&shell, cx), []);
+    assert_eq!(offered(Command::Places, &shell, cx), None);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("order"));
 }
 
 /// AC-4: the window is made smaller and larger, and much is printed.
@@ -252,7 +236,7 @@ fn ac_4_marks_lead_to_their_lines_in_windows_of_every_size(cx: &mut TestAppConte
     let end = top(&shell, cx);
     run(Command::PinLine, &shell, cx);
     select((5, 0), (5, 4), &shell, cx);
-    run(Command::Copy, &shell, cx);
+    run(Command::PinLine, &shell, cx);
     scroll_up(200, &shell, cx);
     run(Command::PinLine, &shell, cx);
     let rows = [end - 200, end, end + 5];
@@ -263,10 +247,9 @@ fn ac_4_marks_lead_to_their_lines_in_windows_of_every_size(cx: &mut TestAppConte
         let all = marks(&shell, cx);
         assert_eq!(all.iter().map(|(_, row, _)| *row).collect::<Vec<_>>(), rows, "{wide}x{high}");
         let pane = view(&shell, cx, |view| view.bounds);
-        for (kind, row, place) in all {
+        for (_, row, place) in all {
             assert!(place.left() >= pane.right() && place.top() >= pane.top() && place.bottom() <= pane.bottom());
-            let name = if kind == Kind::Pin { "pin" } else { "copy" };
-            let drawn = cx.debug_bounds(format!("{name} {row}").leak()).expect("a mark");
+            let drawn = cx.debug_bounds(format!("pin {row}").leak()).expect("a mark");
             assert!((drawn.top() - place.top()).abs() < px(1.) && drawn.left() == place.left(), "{wide}x{high}");
             mouse(cx, place.center(), MouseButton::Left);
             assert_eq!(first(&shell, cx), format!("order {row} was sent"), "{wide}x{high}");
@@ -288,7 +271,7 @@ fn they_are_there_again_when_the_terminal_is(cx: &mut TestAppContext) {
     print(&fake, 1, &orders(0..300), cx);
     run(Command::PinLine, &shell, cx);
     select((5, 0), (5, 4), &shell, cx);
-    run(Command::Copy, &shell, cx);
+    run(Command::PinLine, &shell, cx);
     let before = kinds(&shell, cx);
     assert_eq!(before.len(), 2);
     for other in [2, 3] {
@@ -332,13 +315,8 @@ fn ac_7_every_pin_has_a_mark_that_can_be_pressed(cx: &mut TestAppContext) {
     }
     scroll_up(0, &shell, cx);
     let end = top(&shell, cx);
-    for row in 0..4 {
-        select((row, 0), (row, 4), &shell, cx);
-        run(Command::Copy, &shell, cx);
-    }
     let all = marks(&shell, cx);
-    let count = |kind| all.iter().filter(|mark| mark.0 == kind).count();
-    assert_eq!((count(Kind::Pin), count(Kind::Copy)), (pins, 2));
+    assert_eq!(all.len(), pins);
     for (_, row, place) in &all {
         assert!(place.size.height >= px(5.9), "{place:?}");
         mouse(cx, place.center(), MouseButton::Left);
@@ -346,7 +324,7 @@ fn ac_7_every_pin_has_a_mark_that_can_be_pressed(cx: &mut TestAppContext) {
         assert_eq!(top(&shell, cx), *row.min(&end));
     }
     run(Command::Places, &shell, cx);
-    assert_eq!(items(&shell, cx).len(), pins + 4, "the list has all of them");
+    assert_eq!(items(&shell, cx).len(), pins, "the list has all of them");
 }
 
 /// AC-9: before anything went by there is no bar, and the press is still nobody else's.
@@ -374,29 +352,21 @@ fn ac_9_a_short_terminal_shows_its_pins_beside_the_lines(cx: &mut TestAppContext
 /// AC-9.
 #[gpui::test]
 fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
-    let both = [
-        (Lang::En, ["Pinned line", "Copied text"], "Pins and copies…", "Marks for copied text"),
-        (Lang::Tr, ["İşaretli satır", "Kopyalanan metin"], "İşaretler ve kopyalar…", "Kopyalanan metin için işaret"),
-    ];
-    for (lang, names, list, setting) in both {
+    let both = [(Lang::En, "Pinned line", "Pinned lines…"), (Lang::Tr, "Sabitlenen satır", "Sabitlenen satırlar…")];
+    for (lang, name, list) in both {
         let (_fake, shell, cx) = printed_in(lang, 300, cx);
         assert_eq!(offered(Command::Places, &shell, cx), None, "there are none");
         let end = top(&shell, cx);
         run(Command::PinLine, &shell, cx);
         select((8, 0), (8, 4), &shell, cx);
         run(Command::PinLine, &shell, cx);
-        for row in [6, 4] {
-            select((row, 0), (row, 4), &shell, cx);
-            run(Command::Copy, &shell, cx);
-        }
         for (kind, row, place) in marks(&shell, cx) {
-            let (card, name) = if kind == Kind::Pin { ("pin card", names[0]) } else { ("copy card", names[1]) };
-            assert_eq!(cx.debug_bounds(card), None);
+            assert_eq!(cx.debug_bounds("pin card"), None);
             cx.simulate_mouse_move(place.center(), None, Modifiers::default());
             cx.run_until_parked();
-            let seen = cx.debug_bounds(card).expect("a card");
+            let seen = cx.debug_bounds("pin card").expect("a card");
             assert!(seen.right() <= place.left(), "{seen:?}");
-            let text = if kind == Kind::Pin { format!("order {row} was sent") } else { "order".to_owned() };
+            let text = format!("order {row} was sent");
             assert_eq!(text_of(kind, row, &shell, cx), text);
             cx.simulate_mouse_move(point(px(500.), px(300.)), None, Modifiers::default());
             cx.simulate_accessibility_activation();
@@ -407,7 +377,7 @@ fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
             let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
             assert!(tree.contains(&format!("{name}: {text}")), "{name}: {text}");
         }
-        // Pins from top to bottom, then the newest copy.
+        // From top to bottom.
         assert!(offered(Command::Places, &shell, cx).as_deref() == Some(list));
         run(Command::Places, &shell, cx);
         let rows = items(&shell, cx).into_iter().map(|item| match item {
@@ -415,11 +385,7 @@ fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
             other => panic!("{other:?}"),
         });
         let rows = rows.collect::<Vec<_>>();
-        assert_eq!(rows, [(Kind::Pin, end), (Kind::Pin, end + 8), (Kind::Copy, end + 4), (Kind::Copy, end + 6)]);
-        press(cx, "escape");
-        shell.update_in(cx, |s, window, cx| s.open_settings_page(weavr_app::ui::overlay::Page::Terminals, window, cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds(format!("words {setting}").leak()).is_some(), "{setting}");
+        assert_eq!(rows, [(Kind::Pin, end), (Kind::Pin, end + 8)]);
     }
 }
 

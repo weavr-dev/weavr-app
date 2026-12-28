@@ -11,10 +11,13 @@ use gpui::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 use vt100::MouseProtocolMode;
+use weavr_app_model::open_paste;
 use weavr_app_model::theme::Theme;
+use weavr_types::Provider;
 
 use super::history_bar::Bar;
 use super::keys::{self, Press};
+use super::margin::{self, Light};
 use super::marks::Marks;
 use super::mouse::{self, Act};
 use super::parts::said;
@@ -64,8 +67,10 @@ pub struct TerminalView {
     pub grid: (u16, u16),
     /// Something is held (`Shell::holds_sizes`): the program keeps the size it has.
     pub sizes_held: bool,
+    /// Claude Code shows a paste of some lines as it was written (`session-12`).
+    pub open_pastes: bool,
     pub bounds: Bounds<Pixels>,
-    cell: Size<Pixels>,
+    pub(super) cell: Size<Pixels>,
     selection: Option<(Cell, Cell)>,
     selecting: bool,
     /// The program gets the mouse until the button is let go; the last cell told.
@@ -84,6 +89,7 @@ pub struct TerminalView {
     looking: bool,
     /// The cells of the address under the mouse while Ctrl is held.
     pub over_link: Vec<Cell>,
+    pub(super) light: Option<Light>,
     /// When it was seen that the program ended.
     ended: Option<Instant>,
     /// Text was typed after that: the Enter that ends it is not one to start again.
@@ -182,6 +188,7 @@ impl TerminalView {
             // Not known before the first layout; `fit` then tells it.
             grid: (0, 0),
             sizes_held: false,
+            open_pastes: true,
             bounds: Bounds::default(),
             cell: size(px(8.), px(19.)),
             selection: None,
@@ -195,6 +202,7 @@ impl TerminalView {
             find: None,
             looking: false,
             over_link: Vec::new(),
+            light: None,
             ended: None,
             begun: false,
             told: Told::default(),
@@ -408,7 +416,14 @@ impl TerminalView {
         }
         // An escape in the pasted text must not end the bracket early.
         let text = text.replace("\r\n", "\r").replace('\n', "\r").replace('\x1b', "");
-        let text = if self.takes_whole() { format!("\x1b[200~{text}\x1b[201~") } else { text };
+        let text = if self.takes_whole() {
+            let open = self.open_pastes && self.agent.as_deref() == Some(Provider::ClaudeCode.name());
+            let pieces = if open { open_paste::pieces(&text) } else { None };
+            let one = |piece: &str| format!("\x1b[200~{piece}\x1b[201~");
+            pieces.map_or_else(|| one(&text), |pieces| pieces.into_iter().map(one).collect())
+        } else {
+            text
+        };
         self.input(text.into_bytes(), cx);
         true
     }
@@ -417,7 +432,6 @@ impl TerminalView {
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((from, to)) = self.selected() else { return false };
         let text = self.screen.parser().screen().contents_between(from.0, from.1, to.0, to.1 + 1);
-        self.note_copied(from, to);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.selection = None;
         cx.notify();
@@ -713,6 +727,7 @@ impl TerminalView {
                 window.paint_quad(fill(area(p.row, p.col, p.width), bg));
             }
         }
+        self.paint_light(bounds, window, cx);
         if let Some((from, to)) = self.selected() {
             for row in from.0..=to.0 {
                 let left = if row == from.0 { from.1 } else { 0 };
@@ -801,6 +816,7 @@ impl Render for TerminalView {
             .aria_label(self.name.clone())
             .size_full()
             .p(PADDING)
+            .pl(margin::WIDTH)
             .bg(c(t.screen))
             .when(self.frozen, |d| d.opacity(0.65))
             .track_focus(&self.focus)
@@ -844,7 +860,8 @@ impl Render for TerminalView {
         self.look_for_marks(window, cx);
         let bar = self.draw_bar(window, cx);
         let (marks, card) = self.draw_marks(window, cx);
-        div().relative().size_full().child(terminal).children(bar).children(marks).children(card).children(told)
+        let signs = self.draw_signs(cx);
+        div().relative().size_full().child(terminal).children(signs).children(bar).children(marks).children(card).children(told)
     }
 }
 

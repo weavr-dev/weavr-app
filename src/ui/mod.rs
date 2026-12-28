@@ -22,6 +22,7 @@ pub mod keys;
 pub mod layouts;
 pub mod left_behind;
 pub mod mac;
+pub mod margin;
 pub mod marks;
 pub mod mods;
 pub mod mods_choice;
