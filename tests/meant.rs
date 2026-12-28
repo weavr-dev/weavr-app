@@ -302,6 +302,40 @@ fn a_program_that_takes_a_paste_whole_gets_it_without_a_question(cx: &mut TestAp
     assert!(shows(cx, "Nothing was pasted: the text is too long."));
 }
 
+/// `session-12` AC-3, AC-4: what is pasted into this agent can be read there. Nobody else gets it in
+/// pieces: not a shell, not another agent, and not this one once the setting is off.
+#[gpui::test]
+fn a_paste_is_open_in_claude_code_unless_somebody_turns_that_off(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    piece(&fake, 1, "\x1b[?2004h");
+    let whole = "\x1b[200~1\r2\r3\r4\r5\x1b[201~";
+    let open = "\x1b[200~1\r2\r\x1b[201~\x1b[200~3\r4\r\x1b[201~\x1b[200~5\x1b[201~";
+    for (agent, setting, typed) in [
+        (None, true, whole),
+        (Some("Codex"), true, whole),
+        (None, true, whole),
+        (Some("Claude Code"), true, open),
+        (Some("Claude Code"), false, whole),
+    ] {
+        shell.update_in(cx, |s, window, cx| s.set(window, cx, |settings| settings.open_pastes = setting));
+        fake.stage(if agent.is_some() { &[(1, "idle")] } else { &[] });
+        for stage in fake.look.agents.as_mut().unwrap() {
+            stage.name = agent.unwrap().into();
+        }
+        fake.show(cx);
+        fake.typed(1);
+        paste(&shell, "1\n2\r\n3\n4\n5", cx);
+        assert_eq!(fake.typed(1), typed, "{agent:?} {setting}");
+        // An end marker in the text ends nothing, wherever it stands.
+        paste(&shell, "1\n2\n\x1b[201~3\n4\n5", cx);
+        assert_eq!(fake.typed(1), typed.replacen('3', "[201~3", 1), "{agent:?} {setting}");
+    }
+    let lines = "a\n".repeat(60);
+    shell.update_in(cx, |s, window, cx| s.set(window, cx, |settings| settings.open_pastes = true));
+    paste(&shell, &lines, cx);
+    assert_eq!(fake.typed(1).matches("\x1b[200~").count(), 1, "a long one is folded there");
+}
+
 /// P-6, P-7: also from the menu, and whatever has the keyboard by then.
 #[gpui::test]
 fn pasted_lines_go_where_they_were_meant_or_nowhere(cx: &mut TestAppContext) {
