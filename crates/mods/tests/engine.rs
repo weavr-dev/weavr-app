@@ -145,6 +145,29 @@ fn a_press_on_what_was_there_a_moment_ago_does_what_it_said() {
     assert!(m.shows().starts_with("b|"));
 }
 
+/// `mods-4`: a menu stays open for as long as its owner reads it, and the panel goes on meanwhile.
+#[test]
+fn a_row_of_an_open_menu_does_what_it_said_however_often_the_panel_changed() {
+    let m = main_js(
+        "let n = 0, hit = '';
+         weavr.on('command', () => { n += 1 });
+         weavr.view(() => { const at = n; return ui.row({ menu: [{ title: 'Open', press: () => { hit = `open ${at}` } }] }, ui.text(`${n} ${hit}`)); });",
+    );
+    let shown = |m: &Mod| loop {
+        if let Told::Shown(Part::Group(card)) = m.next() {
+            return card;
+        }
+    };
+    let row = shown(&m).menu[0].press.unwrap();
+    m.running.say(Say::Menu);
+    for _ in 0..4 {
+        m.running.say(Say::Command("x".into()));
+        shown(&m);
+    }
+    m.running.say(Say::Press { what: row, value: Value::Null });
+    assert_eq!(words(&Part::Group(shown(&m))), "4 open 0");
+}
+
 #[test]
 fn it_knows_the_terminals_its_settings_and_what_it_kept() {
     let m = main_js(

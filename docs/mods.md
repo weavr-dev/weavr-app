@@ -143,7 +143,7 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 
 | Part | How it can look |
 | --- | --- |
-| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip` |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip`, `menu` |
 | `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, …)` | `main`, `danger`, `off` |
 | `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`. With `label` alone a screen reader says it, and it stands beside the pointer |
@@ -157,6 +157,23 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 | `ui.line()`, `ui.space()` | |
 
 Colours have names, and they fit every theme: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
+
+**A menu of a part.** `menu` on a group is what the other mouse button offers for it, and with the keyboard on the part the menu key and `Shift+F10`:
+
+```js
+ui.column(
+  {
+    press: () => open(it),
+    menu: [
+      { title: "Copy the address", press: () => weavr.copy(it.address) },
+      { title: "Throw away…", press: () => ask(it), danger: true, off: busy },
+    ],
+  },
+  ui.text(it.title),
+);
+```
+
+It has at most 20 rows. A row without a `title` is left out, and one that is `off` is seen and does nothing. To choose a row counts as a press of your owner, to open the menu does not. What stands first in the part is the name of the menu. Not everybody finds such a menu, and an app before it passes over `menu`: have each of its rows inside the part as well.
 
 **Pictures.** A ring and bars say every `label` with its `value` to a screen reader and beside the pointer. Not everybody can tell the colours apart, and nobody should have to point to understand: write the numbers that matter beside the picture.
 

@@ -1,16 +1,17 @@
 //! The panels of mods: where they stand, and their parts drawn with those of the app. A mod says
 //! what is there and never draws itself.
 use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
-    WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, Bounds, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Stateful, Window, WindowControlArea, canvas, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
 use weavr_app_model::design::{Room, dock};
 use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::mods::Side;
-use weavr_app_model::parts::{Align, Colour, Group, Part, Spread, Text};
+use weavr_app_model::parts::{Align, Colour, Group, Part, Row, Spread, Text};
 use weavr_app_model::places::LEAST_BESIDE;
 use weavr_app_model::sides::{self, Signs};
 use weavr_app_model::theme::Theme;
@@ -502,13 +503,56 @@ impl Shell {
             .when(group.scroll, |d| d.overflow_y_scroll())
             .when_some(group.tip.clone(), |d, words| d.tooltip(tip(words)))
             .children(inner);
-        let Some(press) = group.press else { return d.into_any_element() };
+        if group.press.is_none() && group.menu.is_empty() {
+            return d.into_any_element();
+        }
         // A screen reader says the first words in it.
-        let label = first_words(group).or(group.tip.clone()).unwrap_or_default();
-        let d = d.role(gpui::Role::Button).aria_label(label).cursor_pointer().hover(|d| d.bg(c(t_.select)));
-        let d = d.focus_visible(|d| d.border_1().border_color(c(t_.accent)));
-        super::stops::stop(d.on_click(self.presses(drawing.of, press, Value::Null, cx)), id.into(), cx).into_any_element()
+        let label = SharedString::from(first_words(group).or(group.tip.clone()).unwrap_or_default());
+        let d = d.aria_label(label.clone()).focus_visible(|d| d.border_1().border_color(c(t_.accent)));
+        let d = match group.press {
+            Some(press) => d.role(gpui::Role::Button).cursor_pointer().hover(|d| d.bg(c(t_.select))).on_click(self.presses(
+                drawing.of,
+                press,
+                Value::Null,
+                cx,
+            )),
+            None => d.role(gpui::Role::Group),
+        };
+        let d = if group.menu.is_empty() { d } else { self.offers_menu(d, drawing.of.id(), label, &group.menu, cx) };
+        super::stops::stop(d, id.into(), cx).into_any_element()
     }
+
+    /// With the other mouse button it opens at the pointer, with its keys at the part itself. Of parts
+    /// in each other the inner one is meant.
+    fn offers_menu(&self, on: Stateful<Div>, of: &str, title: SharedString, rows: &[Row], cx: &Context<Self>) -> Stateful<Div> {
+        let rows: Rc<[Row]> = rows.into();
+        let (id, name, all) = (of.to_owned(), title.clone(), rows.clone());
+        let on = on.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_mod_menu(&id, name.clone(), &all, ev.position, window, cx);
+            }),
+        );
+        let place = Rc::new(Cell::new(Point::default()));
+        let (id, seen_at) = (of.to_owned(), place.clone());
+        let on = on.on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+            if opens_menu(ev) {
+                cx.stop_propagation();
+                this.open_mod_menu(&id, title.clone(), &rows, place.get(), window, cx);
+            }
+        }));
+        let below_its_top = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            seen_at.set(bounds.origin + point(px(12.), bounds.size.height.min(px(24.))));
+        };
+        on.child(canvas(below_its_top, |_, _, _, _| {}).absolute().inset_0())
+    }
+}
+
+/// The menu key, or Shift+F10.
+pub fn opens_menu(ev: &KeyDownEvent) -> bool {
+    let key = ev.keystroke.key.as_str();
+    key == "menu" || key == "f10" && ev.keystroke.modifiers.shift
 }
 
 fn first_words(group: &Group) -> Option<String> {

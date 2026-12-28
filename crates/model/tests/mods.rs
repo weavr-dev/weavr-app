@@ -267,6 +267,21 @@ fn a_view_has_an_end() {
     assert!(long.text.len() <= 8000);
 }
 
+/// `mods-4` M-3: a row without words is left out, and one that does nothing cannot be chosen.
+#[test]
+fn the_menu_of_a_part_has_rows_with_words() {
+    let rows = json!([
+        {"title": "Open", "press": 3}, {"press": 4}, false, null, {"title": "Merge", "press": 5, "danger": true},
+        {"title": "Wait", "press": 6, "off": true}, {"title": "Nothing"},
+    ]);
+    let Part::Group(card) = read(&json!({"is": "row", "of": ["x"], "menu": rows})).unwrap() else { unreachable!() };
+    let all: Vec<_> = card.menu.iter().map(|row| (row.title.as_str(), row.press, row.danger)).collect();
+    assert_eq!(all, [("Open", Some(3), false), ("Merge", Some(5), true), ("Wait", None, false), ("Nothing", None, false)]);
+    let many = |n: usize| read(&json!({"is": "column", "of": [], "menu": vec![json!({"title": "x", "press": 1}); n]}));
+    assert!(many(20).is_ok());
+    assert!(many(21).unwrap_err().contains("20"));
+}
+
 #[test]
 fn numbers_stay_within_reason() {
     let Part::Group(g) = read(&json!({"is": "row", "gap": -4, "pad": 1e9, "width": "wide", "of": []})).unwrap() else {
