@@ -130,11 +130,12 @@
   };
 
   // Every function in a view gets a number, and a press comes back with it. A press on what was
-  // shown a moment ago still finds its function.
+  // shown a moment ago still finds its function, and so does one in a menu that is still open.
   let shown = null;
   let first = 1;
   let does = new Map();
   let did = new Map();
+  let ofMenu = new Map();
 
   function view() {
     if (!draw) return undefined;
@@ -192,9 +193,12 @@
         hears.command.forEach((how) => how(a));
         break;
       case "press": {
-        const how = does.get(a) ?? did?.get(a);
+        const how = does.get(a) ?? did.get(a) ?? ofMenu.get(a);
         return how?.(b);
       }
+      case "menu":
+        ofMenu = new Map([...did, ...does]);
+        break;
       case "answer": {
         const wait = waits.get(a);
         waits.delete(a);

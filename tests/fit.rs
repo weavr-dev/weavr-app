@@ -33,7 +33,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
-use weavr_app_model::parts::Part as Shown;
+use weavr_app_model::parts::{Part as Shown, Row};
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::sides;
@@ -880,6 +880,23 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         was
     });
     room.look("the menu of a web address", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    let row = |title: &str, press, danger| MenuItem::OfMod {
+        id: "first".into(),
+        run: 1,
+        row: Row { title: title.into(), danger, press },
+        over: false,
+    };
+    let rows = vec![
+        row("Open it at the place where everybody of the shop can see it", Some(1), false),
+        row("Not now", None, false),
+        row("Throw away…", Some(2), true),
+    ];
+    let title = "Refund the orders that never arrived, and tell the people who wait for them".into();
+    shell.update_in(cx, |s, window, cx| {
+        s.open_overlay(Overlay::Menu { title, items: rows, at: gpui::point(px(300.), px(100.)), chosen: 0 }, window, cx)
+    });
+    room.look("the menu of a part of a mod's panel", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a list in the second tab, and a message", cx);
     shell.update_in(cx, |s, window, cx| {

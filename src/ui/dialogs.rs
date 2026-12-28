@@ -235,7 +235,8 @@ impl Shell {
         let mut rows = div().id("menu-rows").min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&scroll);
         for (i, item) in items.iter().enumerate() {
             let MenuWords { label, hint, keys, is_so, is_off } = self.menu_words(item, cx);
-            let ends = matches!(item, MenuItem::For(Command::EndProgram, _) | MenuItem::EndSharing { .. });
+            let ends = matches!(item, MenuItem::For(Command::EndProgram, _) | MenuItem::EndSharing { .. })
+                || matches!(item, MenuItem::OfMod { row, .. } if row.danger);
             let first = i > 0 && items[i - 1].group() != item.group();
             let item = item.clone();
             let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
@@ -271,7 +272,8 @@ impl Shell {
         if !self.is_off(item) {
             return words;
         }
-        MenuWords { hint: Some(t(cx, "menu.unpin_first")), keys: SharedString::default(), is_off: true, ..words }
+        let hint = (!matches!(item, MenuItem::OfMod { .. })).then(|| t(cx, "menu.unpin_first"));
+        MenuWords { hint, keys: SharedString::default(), is_off: true, ..words }
     }
 
     fn words_of(&self, item: &MenuItem, cx: &gpui::App) -> MenuWords {
@@ -296,6 +298,7 @@ impl Shell {
                 let (label, is_so) = self.deed_words(part, *deed, cx);
                 return MenuWords { is_so, ..label.into() };
             }
+            MenuItem::OfMod { row, .. } => return SharedString::from(row.title.clone()).into(),
             MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
             MenuItem::Prompts(..) => return t(cx, "menu.prompts").into(),
             MenuItem::Prompt(_, _, text) => return text.clone().into(),

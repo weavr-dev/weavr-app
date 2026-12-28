@@ -141,6 +141,21 @@ pub struct Group {
     /// The number the script knows its answer to a press by.
     pub press: Option<u32>,
     pub tip: Option<String>,
+    /// What the other mouse button offers for it (`mods-4`, 3.3).
+    pub menu: Vec<Row>,
+}
+
+/// One row of the menu of a part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row {
+    pub title: String,
+    pub danger: bool,
+    /// Without one it is seen and cannot be chosen.
+    pub press: Option<u32>,
+}
+
+impl Row {
+    pub const MOST: usize = 20;
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -330,6 +345,15 @@ fn choices(all: Vec<Props>) -> Vec<Choosable> {
     all.into_iter().filter_map(one).collect()
 }
 
+/// Those that say something. They are not counted as parts: nothing of them is drawn with the panel.
+fn rows(all: Vec<Props>) -> Vec<Row> {
+    let one = |p: Props| {
+        let press = p.does("press").filter(|_| !p.on("off"));
+        Some(Row { title: p.some_words("title")?, danger: p.on("danger"), press })
+    };
+    all.into_iter().filter_map(one).collect()
+}
+
 impl Reading<'_> {
     fn count(&mut self, more: usize) -> Result<(), String> {
         self.count += more;
@@ -407,6 +431,7 @@ impl Reading<'_> {
                     radius: p.number("radius", 0., 40.).unwrap_or(0.),
                     press: p.does("press"),
                     tip: p.some_words("tip"),
+                    menu: rows(p.list("menu", Row::MOST)?),
                 }))
             }
             "text" => Part::Text(text(&p)?),
