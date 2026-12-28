@@ -1833,8 +1833,13 @@ const NUMBERS: &[(&str, &str, Change)] = &[
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
 fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
-    let command =
-        |name: &str, to| TeamCommand { name: name.into(), skill: "C:/skills/how-we-review.md".into(), to, shown: false };
+    let command = |name: &str, to| TeamCommand {
+        name: name.into(),
+        skill: "C:/skills/how-we-review.md".into(),
+        to,
+        shown: false,
+        by_itself: false,
+    };
     let there = Target { project, name: "a-terminal-with-a-long-name".into() };
     shell.update(cx, |s, _| {
         s.settings.commands = vec![command("review", None), command("ask-the-one-who-knows-the-ledger", Some(there))];
@@ -1910,9 +1915,11 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     });
     fake.run(cx);
     room.look("team, a message and its actions", cx);
-    shell.update_in(cx, |s, window, cx| s.open_command(Some("review"), window, cx));
-    shell.update_in(cx, |s, window, cx| s.save_command(window, cx));
+    shell.update_in(cx, |s, window, cx| s.open_commands(window, cx));
     room.look("team commands", cx);
+    shell.update_in(cx, |s, window, cx| s.open_command(None, window, cx));
+    shell.update_in(cx, |s, window, cx| s.save_command(window, cx));
+    room.look("a new team command", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     fake.look.talk = None;
     fake.show(cx);

@@ -101,8 +101,9 @@ fn arrows_choose_and_the_list_goes_when_nothing_fits(cx: &mut TestAppContext) {
     assert!(bounds(cx, "offered @deniz").is_some() && bounds(cx, "offered @elif").is_some());
     assert!(bounds(cx, "offered @Can").is_none(), "oneself");
     press(cx, "down");
+    press(cx, "down");
     press(cx, "enter");
-    assert_eq!(there(&shell, cx), "@elif |", "the second of two");
+    assert_eq!(there(&shell, cx), "@elif |", "the second of two people");
     cx.simulate_input("@");
     press(cx, "up");
     press(cx, "enter");
@@ -122,6 +123,36 @@ fn arrows_choose_and_the_list_goes_when_nothing_fits(cx: &mut TestAppContext) {
     assert!(!is_open(&shell, cx), "with no list Escape closes the panel");
 }
 
+/// conversation-8, AC-2.
+#[gpui::test]
+fn everyone_is_offered_in_the_room_of_a_team(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    cx.simulate_input("@");
+    let (all, deniz) = (bounds(cx, "offered @all, everyone in the team").unwrap(), bounds(cx, "offered @deniz").unwrap());
+    assert!(all.top() < deniz.top());
+    press(cx, "enter");
+    cx.simulate_input("a look, please");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(sent(&fake), ["@all a look, please"]);
+    for typed in ["@al", "@every", "@EVERYONE"] {
+        cx.simulate_input(typed);
+        press(cx, "tab");
+        assert_eq!(there(&shell, cx), "@all |", "{typed}");
+        press(cx, "ctrl-a");
+        press(cx, "backspace");
+    }
+    // Whoever begins a name does not reach everyone by it.
+    cx.simulate_input("@e");
+    assert!(bounds(cx, "offered @all, everyone in the team").is_some());
+    press(cx, "tab");
+    assert_eq!(there(&shell, cx), "@elif |");
+    shell.update_in(cx, |s, window, cx| s.show_room(Some("acc_elif".into()), window, cx));
+    fake.run(cx);
+    cx.simulate_input("@");
+    assert!(bounds(cx, "offered").is_some() && bounds(cx, "offered @all, everyone in the team").is_none(), "two");
+}
+
 /// W-4: the keyboard stays in the field while the mouse picks.
 #[gpui::test]
 fn a_click_picks_and_the_keyboard_stays(cx: &mut TestAppContext) {
@@ -134,7 +165,7 @@ fn a_click_picks_and_the_keyboard_stays(cx: &mut TestAppContext) {
 }
 
 fn command(name: &str) -> TeamCommand {
-    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None, shown: false }
+    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None, shown: false, by_itself: false }
 }
 
 /// W-2, AC-3, D-1.
@@ -310,7 +341,7 @@ fn the_buttons_write_their_sign_and_open_its_list(cx: &mut TestAppContext) {
     assert_eq!(there(&shell, cx), "ask @|", "it is open already");
     press(cx, "enter");
     assert!(click(cx, "Call a command (/)"));
-    assert_eq!(there(&shell, cx), "ask @deniz /|");
+    assert_eq!(there(&shell, cx), "ask @all /|");
     assert!(bounds(cx, "offered").is_some());
 }
 

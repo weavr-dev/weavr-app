@@ -193,6 +193,14 @@ impl Shell {
         self.mods.put(Line { message, ..line("", terminal, text, Word::Yes(None), since) });
     }
 
+    /// The same without a press: its command runs by itself (`conversation-8`).
+    pub fn put_message_alone(&mut self, message: &str, terminal: &str, text: String, cx: &mut Context<Self>) {
+        let since = cx.background_executor().now();
+        let message = Some(message.to_owned());
+        self.mods.put(Line { message, ..line("", terminal, text, Word::Unseen, since) });
+        self.type_lines(cx);
+    }
+
     /// A line that waits for its owner's word, as if the mod had asked: for the test of the windows.
     pub fn ask_for_a_test(&mut self, id: &str, terminal: &str, text: &str, cx: &mut Context<Self>) {
         let since = cx.background_executor().now();
@@ -236,10 +244,14 @@ impl Shell {
             && !self.views.get(terminal).is_some_and(|(view, _)| view.read(cx).typed_within(UNTOUCHED, cx))
     }
 
-    /// What is to become of a line, as far as the facts go. A teammate's message was given by the
-    /// owner's own hand, and waits only for the agent.
-    fn next_of(&self, line: &Line, facts: &Facts) -> Next {
-        if line.message.is_some() { Next::Go } else { next(&line.word, self.mods.goes_unseen(line), facts) }
+    /// What is to become of a line, as far as the facts go. A teammate's message that was given by the
+    /// owner's own hand waits only for the agent.
+    fn next_of(&self, line: &Line, facts: &Facts, cx: &gpui::App) -> Next {
+        match &line.message {
+            Some(_) if line.word != Word::Unseen => Next::Go,
+            Some(message) => next(&line.word, self.goes_alone(message, &line.terminal, &line.line, cx), facts),
+            None => next(&line.word, self.mods.goes_unseen(line), facts),
+        }
     }
 
     /// As the last look had it.
@@ -279,7 +291,12 @@ impl Shell {
                 continue;
             }
             let facts = self.facts_known(&line, cx);
-            match self.next_of(&line, &facts) {
+            match self.next_of(&line, &facts, cx) {
+                // Its card stands there again.
+                Next::Show if line.message.is_some() => {
+                    cx.notify();
+                    continue;
+                }
                 Next::Show => (line.word, line.live) = (Word::Shown, facts.live),
                 // One at a time: the agent works after the first. So do starts, which are counted.
                 Next::Go if !busy.contains(&line.terminal) && (line.start.is_some() || self.is_free(&line.terminal, cx)) => {
@@ -322,7 +339,7 @@ impl Shell {
     /// Asks the service how things are at this moment, and types the line if they still are as
     /// they have to be: into the terminal as it is shown, or through a view of its own.
     fn look_and_type(&self, line: &Line, cx: &mut Context<Self>) {
-        let (n, terminal, is_message) = (line.n, line.terminal.clone(), line.message.is_some());
+        let (n, terminal, is_given) = (line.n, line.terminal.clone(), line.message.is_some() && line.word != Word::Unseen);
         let shown = self.views.get(&terminal).and_then(|(view, _)| view.read(cx).line());
         let is_shown = shown.is_some();
         let mut way = match shown {
@@ -341,7 +358,7 @@ impl Shell {
                 timer.timer(TO_ATTACH).await;
             }
             let mut is_there = is_shown || way.dirty.try_recv().is_ok();
-            let facts = if is_there && !is_message { facts::ask(&link, contract, &terminal).await } else { Facts::default() };
+            let facts = if is_there && !is_given { facts::ask(&link, contract, &terminal).await } else { Facts::default() };
             // A view that could not be attached gives the same sign, but it has ended.
             is_there &= way.screen.end().is_none();
             if let Ok(Some(line)) = this.update(cx, |this, cx| this.on_facts(n, is_there, &facts, cx)) {
@@ -363,7 +380,13 @@ impl Shell {
         }
         let (of, terminal) = (self.mods.lines[at].of.clone(), self.mods.lines[at].terminal.clone());
         let what = self.mods.lines[at].what();
+        let is_message = self.mods.lines[at].message.is_some();
         let show = |this: &mut Shell, cx: &mut Context<Self>| {
+            if is_message {
+                this.mods.lines.remove(at);
+                cx.notify();
+                return None;
+            }
             let line = &mut this.mods.lines[at];
             (line.word, line.live) = (Word::Shown, facts.live.clone());
             // What the window shows is behind.
@@ -371,13 +394,17 @@ impl Shell {
             cx.notify();
             None
         };
-        match self.next_of(&self.mods.lines[at], facts) {
+        match self.next_of(&self.mods.lines[at], facts, cx) {
             Next::Show => return show(self, cx),
             Next::Wait => return None,
             Next::Go if what == What::Line && !self.is_free(&terminal, cx) => return None,
             Next::Go => {}
         }
-        if self.mods.lines[at].message.is_some() {
+        if let Some(message) = self.mods.lines[at].message.clone() {
+            let alone = self.mods.lines[at].word == Word::Unseen;
+            if alone && !self.note_alone(&message, &terminal, cx) {
+                return show(self, cx);
+            }
             let line = self.mods.lines.remove(at);
             self.mods.unseen.went.insert(terminal, cx.background_executor().now());
             self.tell_of_line(&line, Ok(()), cx);
@@ -461,12 +488,20 @@ impl Shell {
         format!("no more than {count} {why} without being seen first")
     }
 
-    /// One of the limits, once an hour for each mod.
-    pub fn say_once(&mut self, id: &str, words: &'static str, more: &[(&str, &str)], cx: &mut Context<Self>) {
+    /// Whether this was not said about it in the last hour. It counts as said then.
+    pub fn is_new_in_hour(&mut self, id: &str, words: &'static str, cx: &gpui::App) -> bool {
         let (now, of) = (cx.background_executor().now(), (id.to_owned(), words));
         let told = self.mods.unseen.enough.get(&of);
-        if told.is_none_or(|at| now.saturating_duration_since(*at) >= HOUR) {
+        let is_new = told.is_none_or(|at| now.saturating_duration_since(*at) >= HOUR);
+        if is_new {
             self.mods.unseen.enough.insert(of, now);
+        }
+        is_new
+    }
+
+    /// One of the limits, once an hour for each mod.
+    pub fn say_once(&mut self, id: &str, words: &'static str, more: &[(&str, &str)], cx: &mut Context<Self>) {
+        if self.is_new_in_hour(id, words, cx) {
             let name = self.name_of_mod(id, cx);
             let about: Vec<(&str, &str)> = std::iter::once(("name", name.as_str())).chain(more.iter().copied()).collect();
             self.say(tf(cx, words, &about), None, false, cx);

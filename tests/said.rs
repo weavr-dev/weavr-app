@@ -578,8 +578,10 @@ fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
     assert!(said.has(&["@elif, ", ": Anybody here?"]), "also one without a head of its own: {}", said.all());
     cx.simulate_input("@");
     let said = Said::now(&shell, cx);
-    assert_eq!(said.node("chosen").as_deref(), Some("@deniz"), "{}", said.all());
+    assert!(said.node("chosen").is_some_and(|it| it.starts_with("@all")), "{}", said.all());
     assert!(said.has(&["People of the team"]) && said.has(&["@elif"]));
+    press(cx, "down");
+    assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("@deniz"));
     press(cx, "down");
     assert_eq!(Said::now(&shell, cx).node("chosen").as_deref(), Some("@elif"));
     press(cx, "escape");

@@ -5,7 +5,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::emojis;
-use crate::talk::{Message, command_word, named_at};
+use crate::talk::{ALL, Message, command_word, named_at};
 use crate::time::{DAY, date};
 
 /// What one person writes for so long stands below one head.
@@ -75,7 +75,14 @@ pub enum Mark {
 }
 
 /// The names that are addressed and the commands that somebody shows, in the order of the text.
-pub fn marks(text: &str, me: &str, known: &[impl AsRef<str>], commands: &[impl AsRef<str>]) -> Vec<(Range<usize>, Mark)> {
+/// `everyone`: what `@all` is here, if it is a name at all.
+pub fn marks(
+    text: &str,
+    me: &str,
+    everyone: Option<Mark>,
+    known: &[impl AsRef<str>],
+    commands: &[impl AsRef<str>],
+) -> Vec<(Range<usize>, Mark)> {
     let mut out = Vec::new();
     let mut before = None;
     for (at, sign) in text.char_indices() {
@@ -83,7 +90,8 @@ pub fn marks(text: &str, me: &str, known: &[impl AsRef<str>], commands: &[impl A
         if sign == '@' {
             let is = |login: &str| named_at(text, at, login);
             let person = || known.iter().map(AsRef::as_ref).find(|login| is(login)).map(|login| (login.len(), Mark::Person));
-            let found = if is(me) { Some((me.len(), Mark::Me)) } else { person() };
+            let all = || everyone.filter(|_| is(ALL)).map(|mark| (ALL.len(), mark));
+            let found = if is(me) { Some((me.len(), Mark::Me)) } else { all().or_else(person) };
             out.extend(found.map(|(len, mark)| (at..at + 1 + len, mark)));
         } else if sign == '/' && previous.is_none_or(char::is_whitespace) {
             let word = text[at..].split_whitespace().next().and_then(command_word).unwrap_or_default();

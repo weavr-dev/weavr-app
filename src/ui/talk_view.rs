@@ -67,7 +67,7 @@ impl Shell {
         }
         let rooms = self.rooms();
         let commands = button("team-commands", t(cx, "talk.commands"), Kind::Plain, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.open_commands(window, cx)));
         let manage = button("team-manage", t(cx, "talk.manage"), Kind::Plain, cx)
             .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Page::Team, window, cx)));
         // In a low window all of it scrolls: the field is always within reach.
@@ -190,7 +190,8 @@ impl Shell {
             (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
         };
         let (shown, numbers) = shortened(&m.text);
-        let marks = marks(&shown, &known.me, &known.people, &known.commands);
+        let everyone = m.to_all().then_some(if m.mine { Mark::Person } else { Mark::Me });
+        let marks = marks(&shown, &known.me, everyone, &known.people, &known.commands);
         let for_me = !m.mine && marks.iter().any(|(_, mark)| *mark == Mark::Me);
         let (ground, behind_name) = t_.called();
         let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
@@ -272,7 +273,8 @@ impl Shell {
             return Some((tf(cx, "talk.waits_agent", &[("terminal", &terminal)]), false));
         }
         if let Some(terminal) = self.talks.given.terminal(&m.id) {
-            return Some((tf(cx, "talk.given", &[("terminal", terminal)]), false));
+            let key = if self.talks.given.is_alone(&m.id) { "talk.given_alone" } else { "talk.given" };
+            return Some((tf(cx, key, &[("terminal", terminal)]), false));
         }
         if !m.mine {
             return None;
@@ -466,21 +468,37 @@ impl Shell {
     fn draw_commands(&self, form: &CommandForm, over: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let room = self.open_panel().and_then(|panel| panel.room.clone());
-        let back = button("commands-back", t(cx, "talk.back"), Kind::Plain, cx)
-            .on_click(cx.listener(move |this, _, window, cx| this.show_room(room.clone(), window, cx)));
-        let about = wrap(t(cx, "talk.commands_what")).line_height(u(19.)).text_color(c(t_.muted));
-        let mut out = div().id("commands").size_full().overflow_y_scroll();
+        let is_first = self.settings.commands.is_empty();
+        let to_list = !form.is_list && !is_first;
+        let back = button("commands-back", t(cx, if to_list { "mods.back" } else { "talk.back" }), Kind::Plain, cx).on_click(
+            cx.listener(move |this, _, window, cx| match to_list {
+                true => this.open_commands(window, cx),
+                false => this.show_room(room.clone(), window, cx),
+            }),
+        );
+        // Another place for each, so that the fields begin at the top.
+        let id = if form.is_list { "commands-list" } else { "commands-form" };
+        let mut out = div().id(id).flex_1().min_h_0().w_full().overflow_y_scroll();
         let title = t(cx, "talk.commands");
         let title = if over { self.draw_title(title, cx) } else { wrap(title).mb(u(8.)).font_weight(FontWeight::SEMIBOLD) };
-        out = out.child(title).child(div().flex().mb(u(12.)).child(back)).child(about);
-        let older = self.look.contract < TELLS_NAMES;
-        out = out.children(older.then(|| wrap(t(cx, "talk.commands_older")).mt(u(8.)).line_height(u(19.))));
-        for command in &self.settings.commands {
-            out = out.child(self.draw_command(command, cx));
+        out = out.child(title).child(div().flex().mb(u(12.)).child(back));
+        let foot = |inner: Div| div().flex_none().pt(u(10.)).child(inner);
+        let whole = || div().id("commands").size_full().flex().flex_col();
+        if form.is_list || is_first {
+            out = out.child(wrap(t(cx, "talk.commands_what")).line_height(u(19.)).text_color(c(t_.muted)));
+            let older = self.look.contract < TELLS_NAMES;
+            out = out.children(older.then(|| wrap(t(cx, "talk.commands_older")).mt(u(8.)).line_height(u(19.))));
         }
-        out = out.child(line(cx).my(u(14.)));
+        if form.is_list {
+            for command in &self.settings.commands {
+                out = out.child(self.draw_command(command, cx));
+            }
+            let new = button("command-new", t(cx, "talk.make"), Kind::Main, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
+            return whole().child(out).child(foot(div().mt(u(8.)).flex().child(new)));
+        }
         let title = t(cx, if form.old.is_some() { "talk.change" } else { "talk.make" });
-        out = out.child(div().mb(u(8.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+        out = out.child(div().mt(u(if is_first { 14. } else { 0. })).mb(u(8.)).font_weight(FontWeight::SEMIBOLD).child(title));
         let frame = |field: &gpui::Entity<super::field::Field>| {
             let frame = div().h(u(34.)).px(u(10.)).mt(u(4.)).mb(u(10.)).flex().items_center().bg(c(t_.screen));
             frame.border_1().border_color(c(t_.border)).rounded(u(5.)).child(field.clone())
@@ -496,10 +514,22 @@ impl Shell {
         }));
         let sees = div().mt(u(10.)).flex().items_center().gap(u(8.)).child(wrap(t(cx, "talk.sees_name")).flex_1()).child(on);
         out = out.child(sees).child(small(cx).line_height(u(17.)).child(wrap(t(cx, "talk.sees_what"))));
-        let wrong = form.wrong.clone().map(|text| wrap(text).mt(u(8.)).text_color(c(t_.danger)));
+        let on = switch("command-alone", form.by_itself, t(cx, "talk.alone"), cx).on_click(cx.listener(|this, _, _, cx| {
+            if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
+                form.by_itself = !form.by_itself && form.to.is_some();
+                if form.to.is_none() {
+                    this.say(t(cx, "talk.alone_where"), None, true, cx);
+                }
+            }
+            cx.notify();
+        }));
+        let alone = div().mt(u(10.)).flex().items_center().gap(u(8.)).child(wrap(t(cx, "talk.alone")).flex_1()).child(on);
+        out = out.child(alone).child(small(cx).line_height(u(17.)).child(wrap(t(cx, "talk.alone_what"))));
+        let wrong = form.wrong.clone().map(|text| wrap(text).text_color(c(t_.danger)));
         let save = button("command-save", t(cx, "talk.save"), Kind::Main, cx)
             .on_click(cx.listener(|this, _, window, cx| this.save_command(window, cx)));
-        out.children(wrong).child(div().mt(u(12.)).flex().child(save))
+        // In sight however low the window is, and with it what is wrong.
+        whole().child(out).child(foot(div().children(wrong).child(div().mt(u(8.)).flex().child(save))))
     }
 
     fn draw_command(&self, command: &TeamCommand, cx: &mut Context<Self>) -> Div {
@@ -527,8 +557,13 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| this.show_command(&name, !shown, window, cx)));
         let sees = t(cx, if shown { "talk.sees_name" } else { "talk.hidden" });
         let sees = div().w_full().flex().items_center().gap(u(8.)).child(small(cx).flex_1().child(wrap(sees))).child(on);
+        let (name, alone) = (command.name.clone(), command.goes_alone());
+        let on = switch(id("alone"), alone, tf(cx, "talk.alone_which", &[("command", &name)]), cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.let_run(&name, !alone, window, cx)));
+        let what = small(cx).flex_1().when(alone, |d| d.text_color(c(theme(cx).warning))).child(wrap(t(cx, "talk.alone")));
+        let runs = div().w_full().flex().items_center().gap(u(8.)).child(what).child(on);
         let actions = div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change);
-        actions.child(remove).child(sees)
+        actions.child(remove).child(sees).child(runs)
     }
 
     /// The terminal in front, or one of those with an agent now.
@@ -555,6 +590,7 @@ impl Shell {
             out = out.child(row.child(cut(name).flex_1()).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
                     form.to = place.clone();
+                    form.by_itself &= place.is_some();
                 }
                 cx.notify();
             })));

@@ -1,6 +1,6 @@
 //! How a conversation is read at a glance (`conversation-5`, L-1 to L-3).
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::conversation::{Day, Line, day, is_large, letter, lines, marks};
+use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::talk::Message;
 use weavr_app_model::theme::{DARK, LIGHT, Theme, contrast};
 use weavr_client::TalkState;
@@ -74,14 +74,18 @@ fn names_and_commands_are_set_off() {
     let known = ["elif", "deniz", "deniz-k", "can"];
     let commands = ["review", "Deploy"];
     let seen = |text: &str| {
-        let all = marks(text, "Can", &known, &commands);
+        let all = marks(text, "Can", None, &known, &commands);
         all.into_iter().map(|(at, mark)| format!("{mark:?} {}", &text[at])).collect::<Vec<_>>()
     };
     assert_eq!(seen("@elif and @CAN: /review, please"), ["Person @elif", "Me @CAN", "Command /review"]);
     assert_eq!(seen("(@deniz-k) @deniz. /deploy!"), ["Person @deniz-k", "Person @deniz", "Command /deploy"]);
     assert_eq!(seen("me@elif @nobody @elifx src/review /reviews /etc https://x.example/review"), [""; 0]);
     assert_eq!(seen("🎉@elif\n/review"), ["Person @elif", "Command /review"]);
-    assert_eq!(marks("@ / ", "", &known, &commands), []);
+    assert_eq!(marks("@ / ", "", None, &known, &commands), []);
+    assert_eq!(seen("@all"), [""; 0]);
+    for mark in [Mark::Me, Mark::Person] {
+        assert_eq!(marks("(@All) @all-in", "Can", Some(mark), &known, &commands), [(1..5, mark)]);
+    }
 }
 
 /// L-3, with those of others too, which are not offered here.
