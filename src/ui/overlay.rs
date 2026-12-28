@@ -6,6 +6,7 @@ use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Wind
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
+use weavr_app_model::marks::Kind;
 use weavr_app_model::panes::{self, names_after_tab, shown_name};
 use weavr_app_model::parts;
 use weavr_app_model::pinned;
@@ -60,6 +61,12 @@ pub enum MenuItem {
     Prompts(String, Point<Pixels>),
     /// One of them, by its row and its beginning.
     Prompt(String, usize, SharedString),
+    /// This row of a terminal is pinned beside it, or its pin is taken away.
+    PinLine(String, usize),
+    /// The list of the pinned places in a terminal and of those copied from, opened here.
+    Places(String, Point<Pixels>),
+    /// One of them, by its kind, its row and its beginning.
+    Place(String, Kind, usize, SharedString),
     /// An agent that ended and takes up its conversation.
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
@@ -92,8 +99,9 @@ impl MenuItem {
             | MenuItem::StartOver(..)
             | MenuItem::Continue(_)
             | MenuItem::Prompt(..)
+            | MenuItem::Place(..)
             | MenuItem::OfMod { .. } => return 0,
-            MenuItem::Prompts(..) => return 1,
+            MenuItem::Prompts(..) | MenuItem::PinLine(..) | MenuItem::Places(..) => return 1,
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) | MenuItem::EndSharing { .. } => return 2,
             MenuItem::MoveProject(..) => return 4,
             MenuItem::ForgetProject(_) => return 5,
@@ -371,6 +379,10 @@ impl Shell {
         }
         let sent = in_pane && self.views.get(id).is_some_and(|(view, _)| !view.read(cx).prompts().is_empty());
         items.extend(sent.then(|| MenuItem::Prompts(id.to_owned(), at)));
+        if let Some(view) = self.views.get(id).filter(|_| in_pane).map(|(view, _)| view.read(cx)) {
+            items.extend(view.line_to_pin(Some(at)).map(|row| MenuItem::PinLine(id.to_owned(), row)));
+            items.extend(view.has_places().then(|| MenuItem::Places(id.to_owned(), at)));
+        }
         // Alone in its tab it is the tab.
         let spot = self.spot_of(id).filter(|spot| spot.pane().and_then(|pane| self.turns_pin(Panes::One(pane))).is_some());
         items.extend(spot.map(|spot| MenuItem::ForTab(Command::PinTab, spot)));
@@ -917,9 +929,12 @@ impl Shell {
             MenuItem::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
             MenuItem::Prompts(id, at) => self.open_prompts(&id, at, window, cx),
-            MenuItem::Prompt(id, row, _) => {
+            MenuItem::Prompt(id, row, _) => self.go_to_mark(&id, Kind::Prompt, row, cx),
+            MenuItem::Place(id, kind, row, _) => self.go_to_mark(&id, kind, row, cx),
+            MenuItem::Places(id, at) => self.open_places(&id, at, window, cx),
+            MenuItem::PinLine(id, row) => {
                 if let Some((view, _)) = self.views.get(&id) {
-                    view.update(cx, |view, cx| view.go_to_prompt(row, cx));
+                    view.update(cx, |view, cx| view.turn_line_pin(row, cx));
                 }
             }
             MenuItem::EndSharing { grants, .. } => self.end_shares(&grants, window, cx),

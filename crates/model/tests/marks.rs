@@ -1,9 +1,15 @@
-//! Where the marks of the last prompts stand on the rail beside a terminal.
+//! Where marks stand on the rail beside a terminal, and which have one where there is little room.
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::marks::{APART, MOST, places};
+use weavr_app_model::marks::{APART, Kind, MOST, stand};
 use weavr_app_model::rail::Rail;
 
 const RAIL: Rail = Rail { high: 700., page: 50, above: 950 };
+
+/// The heights of marks of one kind in these rows, the last of which is the newest.
+fn places(rail: &Rail, rows: &[usize]) -> Vec<f32> {
+    let marks = rows.iter().rev().map(|row| (Kind::Prompt, *row)).collect();
+    stand(rail, marks).into_iter().map(|(_, _, at)| at).collect()
+}
 
 fn far_enough(at: &[f32], high: f32) {
     assert!(at.windows(2).all(|two| two[1] - two[0] >= APART - 0.01), "{at:?}");
@@ -48,9 +54,37 @@ fn a_low_pane_has_the_newest_only() {
     assert_eq!(places(&Rail { high: 2., ..low }, &rows), Vec::<f32>::new());
 }
 
+/// `marks-1` AC-7. The pins came first, long before the others.
 #[test]
-fn there_are_never_more_than_the_last_few() {
-    let rows: Vec<usize> = (0..30).map(|n| n * 30).collect();
-    let at = places(&RAIL, &rows);
-    assert_eq!((at.len(), at[MOST - 1]), (MOST, RAIL.height_of(29 * 30)));
+fn ac_7_pins_are_never_pushed_out() {
+    let few = Rail { high: 40., page: 2, above: 500 };
+    let pins = [490, 10, 20, 480].map(|row| (Kind::Pin, row));
+    let copies = [300, 310].map(|row| (Kind::Copy, row));
+    let prompts: Vec<_> = (0..MOST).rev().map(|n| (Kind::Prompt, 100 + n * 10)).collect();
+    let all = |high: f32| stand(&Rail { high, ..few }, prompts.iter().chain(&copies).chain(&pins).copied().collect());
+    let kinds = |high: f32| all(high).into_iter().map(|(kind, row, _)| (kind, row)).collect::<Vec<_>>();
+    use Kind::{Copy, Pin, Prompt};
+    assert_eq!(kinds(18.), [(Pin, 10), (Pin, 20), (Pin, 490)], "too low for all pins: the newest");
+    assert_eq!(kinds(30.), [(Pin, 10), (Pin, 20), (Copy, 300), (Pin, 480), (Pin, 490)]);
+    assert_eq!(kinds(42.), [(Pin, 10), (Pin, 20), (Prompt, 290), (Copy, 300), (Copy, 310), (Pin, 480), (Pin, 490)]);
+    let heights = |high: f32| all(high).into_iter().map(|(_, _, at)| at).collect::<Vec<_>>();
+    for high in [18., 30., 42., 400.] {
+        far_enough(&heights(high), high);
+    }
+    assert_eq!(all(400.).len(), 4 + 2 + MOST);
+}
+
+/// A prompt that was pinned and copied has all three, one below the other.
+#[test]
+fn marks_of_one_row_stand_below_each_other() {
+    let all = stand(&RAIL, vec![(Kind::Copy, 500), (Kind::Prompt, 500), (Kind::Pin, 500)]);
+    assert_eq!(all.iter().map(|(kind, ..)| *kind).collect::<Vec<_>>(), [Kind::Pin, Kind::Copy, Kind::Prompt]);
+    far_enough(&all.iter().map(|(.., at)| *at).collect::<Vec<_>>(), RAIL.high);
+}
+
+/// Before anything went by, each stands beside its own row.
+#[test]
+fn without_a_history_they_stand_beside_their_rows() {
+    let rail = Rail { high: 500., page: 50, above: 0 };
+    assert_eq!(places(&rail, &[1, 20, 40]), [10., 200., 400.]);
 }

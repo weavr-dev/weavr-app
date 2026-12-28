@@ -137,7 +137,7 @@ impl Shell {
                 act: Act::StartOver(id.clone(), how),
             });
         }
-        for entry in TABLE.iter().filter(|e| self.possible(e.command) && self.leads_to_a_prompt(e.command, cx)) {
+        for entry in TABLE.iter().filter(|e| self.possible(e.command) && self.leads_somewhere(e.command, cx)) {
             if matches!(entry.command, Command::GoToTab(_) | Command::Commands) {
                 continue;
             }
@@ -342,7 +342,7 @@ fn picture(command: Command) -> &'static str {
         | Command::OwnTab
         | Command::MovePane(_) => "split",
         Command::Share => "shared",
-        Command::Pin | Command::PinTab => "pin",
+        Command::Pin | Command::PinTab | Command::PinLine | Command::Places => "pin",
         Command::OpenProject => "folder",
         Command::Questions => "question",
         Command::Team => "people",

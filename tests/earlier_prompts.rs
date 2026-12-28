@@ -65,7 +65,8 @@ fn asked_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut V
 
 fn marks(n: u8, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<(usize, Bounds<Pixels>)> {
     cx.run_until_parked();
-    shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).marks())
+    let all = shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).marks());
+    all.into_iter().map(|(_, row, place)| (row, place)).collect()
 }
 
 fn prompts(n: u8, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -235,6 +236,7 @@ fn marks_that_lie_close_together_can_all_be_pressed(cx: &mut TestAppContext) {
     print(&fake, 1, &(talk(&names.iter().map(String::as_str).collect::<Vec<_>>(), 1) + &answer(60)), cx);
     let all = marks(1, &shell, cx);
     assert_eq!(all.len(), 20);
+    assert_eq!(cx.debug_bounds(format!("edge prompt {}", all[0].0).leak()), None, "so many would hide the thumb");
     for ((_, place), name) in all.iter().zip(&names[5..]) {
         assert!(place.size.height >= px(5.9), "{place:?}");
         click(cx, place.center());

@@ -1,6 +1,8 @@
 //! The colours of the app by what they are for. Terminals use `screen`, `text` and `ansi`;
 //! colours a program names itself are left alone. `tests/theme.rs` checks what can be read.
 
+use crate::marks::Kind;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub name: &'static str,
@@ -120,6 +122,15 @@ impl Theme {
     /// Behind a message that names oneself, and behind the name in it.
     pub fn called(&self) -> (u32, u32) {
         (mix(self.raised, self.accent, 0.08), mix(self.raised, self.accent, 0.25))
+    }
+
+    /// The mark of a place beside a terminal, on `screen`. Its shape says the same.
+    pub fn mark(&self, kind: Kind) -> u32 {
+        match kind {
+            Kind::Prompt => self.accent,
+            Kind::Pin => self.warning,
+            Kind::Copy => self.ansi[5],
+        }
     }
 
     /// A colour of the 256 a program can name by number.

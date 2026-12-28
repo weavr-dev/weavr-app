@@ -84,6 +84,10 @@ pub enum Command {
     /// To the prompt before the text in sight that was sent to the agent, and to the one after it.
     EarlierPrompt,
     LaterPrompt,
+    /// Pins the line it is about beside its terminal, or takes that pin away (`marks-1`).
+    PinLine,
+    /// The list of the pinned lines and of those that text was copied from.
+    Places,
     Copy,
     Paste,
     LargerText,
@@ -157,6 +161,8 @@ pub const TABLE: &[Entry] = &[
     entry(Command::Find, &["Ctrl+Shift+F"], "cmd.find", Needs::Project),
     entry(Command::EarlierPrompt, &[], "cmd.earlier_prompt", Needs::Terminal),
     entry(Command::LaterPrompt, &[], "cmd.later_prompt", Needs::Terminal),
+    entry(Command::PinLine, &["Ctrl+Shift+H"], "cmd.pin_line", Needs::Project),
+    entry(Command::Places, &[], "cmd.places", Needs::Project),
     entry(Command::Copy, &["Ctrl+Shift+C"], "cmd.copy", Needs::Terminal),
     entry(Command::Paste, &["Ctrl+Shift+V"], "cmd.paste", Needs::Terminal),
     // The second is the same key without Shift on many keyboards.
@@ -250,6 +256,8 @@ impl Command {
                 | Find
                 | EarlierPrompt
                 | LaterPrompt
+                | PinLine
+                | Places
                 | Copy
                 | Paste
         )
@@ -289,6 +297,7 @@ impl Command {
             CutBrowsers => "words.cut",
             Find => "words.find",
             EarlierPrompt | LaterPrompt => "words.prompts",
+            PinLine | Places => "words.places",
             Copy => "words.copy",
             Paste => "words.paste",
             LargerText | SmallerText => "words.font",
@@ -352,6 +361,8 @@ impl Command {
         Command::Find,
         Command::EarlierPrompt,
         Command::LaterPrompt,
+        Command::PinLine,
+        Command::Places,
         Command::Copy,
         Command::Paste,
         Command::LargerText,

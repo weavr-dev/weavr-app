@@ -73,6 +73,29 @@ impl Look {
     }
 }
 
+/// The words of a row in sight from this column on, also those that a narrower window cuts off.
+pub fn words(screen: &vt100::Screen, row: u16, from: u16) -> String {
+    let mut text = String::new();
+    for cell in (from..).map_while(|col| screen.cell(row, col)) {
+        match cell.contents() {
+            "" if cell.is_wide_continuation() => {}
+            "" => text.push(' '),
+            contents => text.push_str(contents),
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// When something that was read at that version and time is to be read again, `None` while the text
+/// of the terminal is the one that was read.
+pub fn due(read: Option<(usize, Instant)>, version: usize, now: Instant) -> Option<Instant> {
+    match read {
+        None => Some(now),
+        Some((read, _)) if read == version => None,
+        Some((_, at)) => Some(now.max(at + AGAIN_AFTER)),
+    }
+}
+
 /// The history and the screen as one list of rows, numbered from the first the terminal ever had.
 struct Rows<'a> {
     screen: &'a mut vt100::Screen,
@@ -141,18 +164,9 @@ impl Rows<'_> {
         input.map_or(0, |row| (row - self.top).saturating_sub(1 + UNSETTLED))
     }
 
-    /// The words of `row` from this column on, also those that a narrower window cuts off.
     fn words(&mut self, row: usize, from: u16) -> String {
         let at = self.bring(row);
-        let mut text = String::new();
-        for cell in (from..).map_while(|col| self.screen.cell(at, col)) {
-            match cell.contents() {
-                "" if cell.is_wide_continuation() => {}
-                "" => text.push(' '),
-                contents => text.push_str(contents),
-            }
-        }
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        words(self.screen, at, from)
     }
 
     /// The prompt whose first row is `first`, which [`Rows::begins`]; `None` for one that stands
@@ -219,11 +233,7 @@ impl Earlier {
 
     /// When the terminal is to be read again, `None` while its text is the one that was read.
     pub fn due(&self, version: usize, now: Instant) -> Option<Instant> {
-        match self.read {
-            None => Some(now),
-            Some((read, _)) if read == version => None,
-            Some((_, at)) => Some(now.max(at + AGAIN_AFTER)),
-        }
+        due(self.read, version, now)
     }
 
     /// Looks for the last `count` prompts to `agent` (the name people read). The view stays where

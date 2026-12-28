@@ -35,6 +35,8 @@ pub enum TerminalEvent {
     /// The wheel was turned with Ctrl held.
     TextSize(i8),
     Menu(Point<Pixels>),
+    /// The right mouse button on the mark of this row.
+    MarkMenu(usize, Point<Pixels>),
     /// Ctrl+click on a web address.
     Open(String),
     /// On one that is only partly in sight.
@@ -73,7 +75,7 @@ pub struct TerminalView {
     wheel: f32,
     /// What the mouse does with the bar at the right.
     pub bar: Bar,
-    /// The last prompts to the agent, whose marks stand there.
+    /// The places whose marks stand there.
     pub marks: Marks,
     /// When somebody typed here last.
     typed: Option<Instant>,
@@ -415,13 +417,14 @@ impl TerminalView {
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((from, to)) = self.selected() else { return false };
         let text = self.screen.parser().screen().contents_between(from.0, from.1, to.0, to.1 + 1);
+        self.note_copied(from, to);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.selection = None;
         cx.notify();
         true
     }
 
-    fn selected(&self) -> Option<(Cell, Cell)> {
+    pub fn selected(&self) -> Option<(Cell, Cell)> {
         self.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) })
     }
 
@@ -474,7 +477,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn cell_at(&self, at: Point<Pixels>) -> Cell {
+    pub fn cell_at(&self, at: Point<Pixels>) -> Cell {
         let col = ((at.x - self.bounds.left()) / self.cell.width).max(0.) as u16;
         let row = ((at.y - self.bounds.top()) / self.cell.height).max(0.) as u16;
         (row.min(self.grid.1.saturating_sub(1)), col.min(self.grid.0.saturating_sub(1)))
@@ -838,7 +841,7 @@ impl Render for TerminalView {
                 .size_full(),
             )
             .when_some(rows, |d, rows| d.a11y_synthetic_children(move |tree| rows.build(tree)));
-        self.look_for_prompts(window, cx);
+        self.look_for_marks(window, cx);
         let bar = self.draw_bar(window, cx);
         let (marks, card) = self.draw_marks(window, cx);
         div().relative().size_full().child(terminal).children(bar).children(marks).children(card).children(told)

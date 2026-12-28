@@ -1,4 +1,5 @@
 //! Every colour that carries words can be read (4.5:1), every line that carries meaning seen (3:1).
+use weavr_app_model::marks::Kind;
 use weavr_app_model::theme::{DARK, LIGHT, contrast};
 
 #[test]
@@ -57,6 +58,22 @@ fn the_sixteen_terminal_colours_can_be_read() {
             let background = if theme.dark { i == 0 } else { i == 15 || i == 7 };
             let c = contrast(*colour, theme.screen);
             assert!(background || c >= 4.5, "{}: colour {i} is {c:.2}", theme.name);
+        }
+    }
+}
+
+/// `marks-1` AC-8: also on the thumb of the bar, for they have an edge in the colour of the terminal.
+#[test]
+fn ac_8_the_three_kinds_of_marks_differ_and_can_be_seen() {
+    for theme in [&DARK, &LIGHT] {
+        let marks = [Kind::Prompt, Kind::Pin, Kind::Copy].map(|kind| theme.mark(kind));
+        for (i, mark) in marks.iter().enumerate() {
+            let c = contrast(*mark, theme.screen);
+            assert!(c >= 3.0, "{}: {mark:06X} is {c:.2}", theme.name);
+            assert!(!marks[..i].contains(mark) && *mark != theme.danger, "{}: {mark:06X}", theme.name);
+        }
+        for thumb in [theme.border, theme.muted] {
+            assert!(contrast(thumb, theme.screen) >= 3.0, "{}: the edge on the thumb", theme.name);
         }
     }
 }
