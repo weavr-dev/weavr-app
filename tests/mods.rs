@@ -1151,7 +1151,7 @@ fn nothing_happens_without_a_press_or_a_permission(cx: &mut TestAppContext) {
 }
 
 const CARDS: &str = r#"let did = "nothing"; let n = 0;
-    const card = (name) => ui.column({ press: () => { did = `into ${name}`; }, menu: [
+    const card = (name) => ui.column({ tip: `about ${name}`, press: () => { did = `into ${name}`; }, menu: [
         { title: "Not now", press: () => { did = "what is off"; }, off: true },
         { title: "Copy", press: () => { did = `copy ${name}`; weavr.copy(name).catch(() => { did = "no press"; }); } },
         { title: "Throw away", press: () => { did = `away ${name}`; }, danger: true },
@@ -1207,6 +1207,19 @@ fn a_part_of_a_panel_has_a_menu_for_the_mouse_and_the_keyboard(cx: &mut TestAppC
     assert!(menu(&shell, cx).is_some());
     click_row(cx, "Throw away");
     until(&mut fake, &shell, cx, "the row", |cx| seen(cx, "did away first card"));
+    // What is said about it after a moment does not come over its menu.
+    let card = cx.debug_bounds("words first card").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(seen(cx, "about first card"));
+    cx.simulate_mouse_move(point(px(400.), px(400.)), None, Modifiers::default());
+    cx.simulate_mouse_move(card, None, Modifiers::default());
+    right_click_on(cx, "first card");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(menu(&shell, cx).is_some() && !seen(cx, "about first card"));
+    press(cx, "escape");
     // One without rows opens nothing.
     right_click_on(cx, "no menu");
     assert!(menu(&shell, cx).is_none());
