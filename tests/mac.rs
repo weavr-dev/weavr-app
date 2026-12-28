@@ -10,6 +10,7 @@ use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::{Settings, Strip};
+use weavr_client::Request;
 
 #[gpui::test]
 fn cmd_v_pastes_where_the_keyboard_is(cx: &mut TestAppContext) {
@@ -53,6 +54,8 @@ fn quitting_keeps_what_was_not_saved_yet_and_ends_no_terminal(cx: &mut TestAppCo
     assert_eq!(fake.kept().column_width, Some(333));
     assert!(written());
     fake.run(cx);
+    // That somebody was here a moment ago starts and ends nothing.
+    fake.asked.retain(|r| !matches!(r, Request::PersonHere));
     assert!(fake.asked.is_empty(), "{:?}", fake.asked);
 }
 
