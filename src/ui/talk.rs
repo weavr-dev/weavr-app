@@ -1,21 +1,21 @@
 //! Messages between people of a team: what is known of them, sending, and giving one to an
 //! agent (`conversation-4`). The service keeps the messages; nothing goes to an agent before
-//! its owner presses.
+//! its owner presses, unless they let that command run by itself (`conversation-8`).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
-    Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted, rooms,
-    shown_names,
+    AN_HOUR, Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted,
+    rooms, shown_names,
 };
 use weavr_client::Request;
 
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
-use super::shell::{Service, Shell, in_front, refusal};
-use super::stops::{Stops, page};
+use super::shell::{Service, Shell, in_front, now_ms, refusal};
+use super::stops::{Stops, go_to, page};
 use super::style::{t, tf};
 use super::unsent::write_whole;
 use super::writing::Writing;
@@ -38,6 +38,8 @@ pub struct TeamPanel {
 
 /// A command that is made or changed.
 pub struct CommandForm {
+    /// The list of them stands there, and not the fields.
+    pub is_list: bool,
     /// The one that is changed.
     pub old: Option<String>,
     pub name: Entity<Field>,
@@ -45,6 +47,7 @@ pub struct CommandForm {
     pub to: Option<Place>,
     /// Teammates see its name.
     pub shown: bool,
+    pub by_itself: bool,
     pub wrong: Option<SharedString>,
 }
 
@@ -113,8 +116,8 @@ impl Shell {
         self.settings_file.parent().map(|folder| folder.join("team-commands"))
     }
 
-    fn save_given(&self) {
-        let _ = write_whole(&given_file(&self.settings_file), &self.talks.given.write());
+    fn save_given(&self) -> bool {
+        write_whole(&given_file(&self.settings_file), &self.talks.given.write()).is_ok()
     }
 
     pub fn me(&self) -> Option<(&str, &str)> {
@@ -156,11 +159,16 @@ impl Shell {
             self.load_team(window, cx);
         }
         let before = std::mem::replace(&mut self.talks.messages, new);
-        let news = |m: &&Message| m.unread && !before.iter().any(|b| b.id == m.id);
-        let news: Vec<Message> = self.talks.messages.iter().filter(news).cloned().collect();
+        let new = |m: &&Message| !before.iter().any(|b| b.id == m.id);
+        let news: Vec<Message> = self.talks.messages.iter().filter(new).cloned().collect();
+        // What came before the window did waits for its owner.
+        for m in news.iter().filter(|_| !first) {
+            self.run_alone(m, cx);
+        }
+        let news = news.into_iter().filter(|m| m.unread);
         self.read_room(window, cx);
         // What came before the window did is only marked.
-        for m in news.into_iter().filter(|_| !first) {
+        for m in news.filter(|_| !first) {
             if in_front(window) && self.sees_messages(window) && self.open_room() == Some(m.room.as_str()) {
                 self.talks.scroll.scroll_to_bottom();
                 continue;
@@ -431,6 +439,42 @@ impl Shell {
         self.mods.lines.iter().any(|line| line.message.as_deref() == Some(message))
     }
 
+    /// A message whose command its owner lets run by itself goes without a press, if it may now.
+    fn run_alone(&mut self, m: &Message, cx: &mut Context<Self>) {
+        let Some(command) = self.called_by(m).filter(|command| command.goes_alone()) else { return };
+        let Ok(terminal) = self.target_of(command) else { return };
+        let line = self.line_of(m, Some(command), cx).to_string();
+        self.put_message_alone(&m.id, &terminal, line, cx);
+    }
+
+    /// Whether this line still is what its owner let go: they may have turned it off or changed the
+    /// command since.
+    pub fn goes_alone(&self, message: &str, terminal: &str, line: &str, cx: &gpui::App) -> bool {
+        let Some(m) = self.talks.messages.iter().find(|m| m.id == message) else { return false };
+        let command = self.me().and_then(|(_, me)| called(m, me, &self.settings.commands));
+        command.filter(|command| command.goes_alone() && command.skill.is_file()).is_some_and(|command| {
+            self.target_of(command).is_ok_and(|there| there == terminal) && self.line_of(m, Some(command), cx) == line
+        })
+    }
+
+    /// Writes down that this one goes now without a press. Whether it may: not beyond the limit, and
+    /// nothing goes that its owner could not read about afterwards.
+    pub fn note_alone(&mut self, message: &str, terminal: &str, cx: &mut Context<Self>) -> bool {
+        if self.talks.given.are_enough(now_ms()) {
+            if self.is_new_in_hour("", "talk.enough", cx) {
+                self.say(tf(cx, "talk.enough", &[("count", &AN_HOUR.to_string())]), None, false, cx);
+            }
+            return false;
+        }
+        let (before, name) = (self.talks.given.clone(), self.full_name(terminal).unwrap_or_default());
+        self.talks.given.went_alone(message, &name, now_ms());
+        let is_noted = self.save_given();
+        if !is_noted {
+            self.talks.given = before;
+        }
+        is_noted
+    }
+
     /// The person gave this message to the agent in `terminal`.
     pub fn give_message(&mut self, id: &str, terminal: &str, with_command: bool, cx: &mut Context<Self>) {
         let Some(m) = self.talks.messages.iter().find(|m| m.id == id).cloned() else { return };
@@ -466,7 +510,15 @@ impl Shell {
     /// What came of a message that was given to an agent.
     pub fn on_given(&mut self, id: &str, terminal: &str, went: bool, cx: &mut Context<Self>) {
         let name = self.full_name(terminal).unwrap_or_default();
-        if went {
+        if went && self.talks.given.is_alone(id) {
+            // It is written down already.
+            let m = self.talks.messages.iter().find(|m| m.id == id);
+            let command = m.zip(self.me()).and_then(|(m, (_, me))| Some((m, called(m, me, &self.settings.commands)?)));
+            if let Some((m, command)) = command {
+                let about = [("who", m.login.as_str()), ("command", &command.name), ("terminal", &name)];
+                self.say(tf(cx, "talk.went_alone", &about), Some(terminal.to_owned()), false, cx);
+            }
+        } else if went {
             self.talks.given.went(id, &name);
             self.save_given();
             self.say(tf(cx, "talk.went", &[("terminal", &name)]), Some(terminal.to_owned()), false, cx);
@@ -477,6 +529,17 @@ impl Shell {
 
     // ---- the commands ----
 
+    /// The commands. The fields only for the first one: under a list nobody would see them.
+    pub fn open_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_command(None, window, cx);
+        let is_list = !self.settings.commands.is_empty();
+        if let Some(TeamPanel { commands: Some(form), .. }) = self.team_panel().filter(|_| is_list) {
+            form.is_list = true;
+            go_to("command-new".into(), window, cx);
+        }
+    }
+
+    /// The fields for one of them, or for a new one.
     pub fn open_command(&mut self, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let old = name.and_then(|name| self.settings.commands.iter().find(|c| c.name == name)).cloned();
         let (typed, file) = old.as_ref().map(|c| (c.name.clone(), c.skill.display().to_string())).unwrap_or_default();
@@ -484,12 +547,15 @@ impl Shell {
         let skill = cx.new(|cx| Field::new(t(cx, "talk.command_file"), t(cx, "talk.command_file_hint"), &file, false, cx));
         let focus = name.read(cx).focus.clone();
         let shown = old.as_ref().is_none_or(|c| c.shown);
+        let by_itself = old.as_ref().is_some_and(TeamCommand::goes_alone);
         let form = CommandForm {
+            is_list: false,
             old: old.as_ref().map(|c| c.name.clone()),
             name,
             skill,
             to: old.and_then(|c| c.to),
             shown,
+            by_itself,
             wrong: None,
         };
         let room = self.team_panel().and_then(|panel| panel.room.clone());
@@ -502,6 +568,7 @@ impl Shell {
         let folder = self.skills_folder();
         let Some(TeamPanel { commands: Some(form), .. }) = self.open_panel() else { return };
         let (old, to, shown) = (form.old.clone(), form.to.clone(), form.shown);
+        let by_itself = form.by_itself && to.is_some();
         let file = form.skill.read(cx).text().trim().trim_matches('"').to_owned();
         let name = command_name(form.name.read(cx).text());
         let taken = |name: &String| {
@@ -529,7 +596,7 @@ impl Shell {
                 return cx.notify();
             }
         };
-        let command = TeamCommand { name, skill: skill.clone(), to, shown };
+        let command = TeamCommand { name, skill: skill.clone(), to, shown, by_itself };
         self.change_commands(window, cx, |s| {
             s.commands.retain(|c| Some(&c.name) != old.as_ref());
             s.commands.push(command);
@@ -538,7 +605,7 @@ impl Shell {
         if new {
             self.open_skill(&skill, cx);
         }
-        self.open_command(None, window, cx);
+        self.open_commands(window, cx);
     }
 
     fn change_commands(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
@@ -551,15 +618,18 @@ impl Shell {
         if shown && self.shows_most(Some(name)) {
             return self.say(t(cx, "talk.too_many_shown"), None, true, cx);
         }
-        // It may be open in the form as well.
-        if let Some(TeamPanel { commands: Some(form), .. }) = self.team_panel()
-            && form.old.as_deref() == Some(name)
-        {
-            form.shown = shown;
-        }
         self.change_commands(window, cx, |s| {
             s.commands.iter_mut().filter(|c| c.name == name).for_each(|c| c.shown = shown);
         });
+    }
+
+    /// Whether a command goes to the agent without a press.
+    pub fn let_run(&mut self, name: &str, by_itself: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let of = |c: &TeamCommand| c.name == name;
+        if by_itself && self.settings.commands.iter().any(|c| of(c) && c.to.is_none()) {
+            return self.say(t(cx, "talk.alone_where"), None, true, cx);
+        }
+        self.set(window, cx, |s| s.commands.iter_mut().filter(|c| of(c)).for_each(|c| c.by_itself = by_itself));
     }
 
     /// Whether there is no room for another name beside those shown, `but` one.
@@ -593,7 +663,7 @@ impl Shell {
     pub fn forget_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Its file may be used elsewhere, and may be work: it stays.
         self.change_commands(window, cx, |s| s.commands.retain(|c| c.name != name));
-        self.open_command(None, window, cx);
+        self.open_commands(window, cx);
     }
 
     /// Opens the instructions in the program that this computer uses for such files.

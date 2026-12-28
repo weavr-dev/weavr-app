@@ -9,8 +9,8 @@ use gpui::{
 };
 use weavr_app_model::emojis::{self, Emoji, Shelf, Step, find, shelves, step};
 use weavr_app_model::numbers::{Kind as Of, Open, filter};
-use weavr_app_model::talk::{Person, Room, people as people_in};
-use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, people, shown_in, with_sign};
+use weavr_app_model::talk::{ALL, Person, Room, people as people_in};
+use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, people, place_of_everyone, shown_in, with_sign};
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
@@ -85,6 +85,8 @@ pub struct Offered {
 }
 
 pub enum Item {
+    /// Each reader in the room of a team.
+    Everyone,
     Person(Person),
     Command(Shown),
     Number(Open),
@@ -95,6 +97,7 @@ impl Offered {
     fn written(&self, n: usize) -> Option<Written> {
         let begun: Begun = begun(&self.text, self.cursor)?;
         Some(match self.items.get(n)? {
+            Item::Everyone => begun.everyone(),
             Item::Person(person) => begun.person(&person.login),
             Item::Command(command) => begun.command(command, self.to_all),
             Item::Number(open) => begun.number(&open.number),
@@ -170,7 +173,15 @@ impl Shell {
         let typed = begun.typed();
         let shown = self.shown_in(&room);
         let items: Vec<Item> = match begun.list {
-            List::People => people(typed, self.people_of(&room.team), me).into_iter().cloned().map(Item::Person).collect(),
+            List::People => {
+                let found = people(typed, self.people_of(&room.team), me);
+                let everyone = place_of_everyone(typed, &found, &t(cx, "talk.all_word")).filter(|_| room.to_all);
+                let mut items: Vec<Item> = found.into_iter().cloned().map(Item::Person).collect();
+                if let Some(at) = everyone {
+                    items.insert(at, Item::Everyone);
+                }
+                items
+            }
             List::Commands => commands(typed, &shown).into_iter().cloned().map(Item::Command).collect(),
             List::Numbers => filter(typed, self.numbers.all(me)).into_iter().cloned().map(Item::Number).collect(),
             List::Emojis => find(typed, cx.global::<Style>().texts.lang).into_iter().take(FEW).map(Item::Emoji).collect(),
@@ -391,7 +402,7 @@ impl Shell {
         if offered.items.is_empty() {
             let own = (!numbers).then(|| {
                 stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_commands(window, cx)))
             });
             let words = match numbers {
                 true => self.numbers.nothing(cx),
@@ -438,6 +449,7 @@ impl Shell {
 
     fn item_words(item: &Item, cx: &gpui::App) -> SharedString {
         match item {
+            Item::Everyone => format!("@{ALL}, {}", t(cx, "talk.all_who")).into(),
             Item::Person(person) => format!("@{}", person.login).into(),
             Item::Command(Shown { name, mine: true, .. }) => tf(cx, "talk.own_command", &[("command", name)]),
             Item::Command(Shown { owner, name, .. }) => format!("/{name}, @{}", owner.login).into(),
@@ -453,6 +465,12 @@ impl Shell {
     fn draw_item(part: Stateful<Div>, item: &Item, cx: &gpui::App) -> (Stateful<Div>, SharedString) {
         let words = Self::item_words(item, cx);
         let part = match item {
+            Item::Everyone => {
+                let sign = div().size(u(22.)).flex_none().flex().items_center().justify_center();
+                part.child(sign.child(icon("people", 16., c(theme(cx).accent))))
+                    .child(cut(format!("@{ALL}")).flex_1().font_weight(FontWeight::SEMIBOLD))
+                    .child(small(cx).child(cut(t(cx, "talk.all_who"))))
+            }
             Item::Person(person) => part.child(circle(&person.login, 22., cx)).child(cut(words.clone()).flex_1()),
             Item::Command(Shown { owner, name, mine }) => {
                 let whose = if *mine { t(cx, "talk.yours") } else { format!("@{}", owner.login).into() };

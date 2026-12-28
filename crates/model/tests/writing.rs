@@ -158,7 +158,7 @@ fn commands_are_those_of_whoever_reads_the_room() {
 }
 
 fn kept(name: &str, shown: bool) -> TeamCommand {
-    TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown }
+    TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown, by_itself: false }
 }
 
 /// One's own come from this computer: also those that nobody else sees, and whatever the server
@@ -220,12 +220,16 @@ fn ones_own_command_is_called_by_ones_own_message() {
 #[test]
 fn a_command_that_is_picked_calls_it_at_its_owner() {
     let review = command("elif", "review");
-    let theirs = [TeamCommand { name: "Review".into(), skill: "review.md".into(), to: None, shown: true }];
+    let theirs = [TeamCommand { name: "Review".into(), skill: "review.md".into(), to: None, shown: true, by_itself: false }];
     let pick = |text: &str, to_all: bool| picked(text, |b| b.command(&review, to_all));
     assert_eq!(pick("/|", true), "@elif /review |");
     assert_eq!(pick("could you look? /re|", true), "could you look? @elif /review |");
     assert_eq!(pick("@Elif /re|", true), "@Elif /review |", "named already");
     assert_eq!(pick("@deniz /re|", true), "@deniz @elif /review |", "somebody else is");
+    assert_eq!(pick("@all /re|", true), "@all /review |", "among everyone (conversation-8, E-4)");
+    assert_eq!(pick("@all /re|", false), "@all /review |");
+    let own = Shown { mine: true, ..command("can", "review") };
+    assert_eq!(picked("@all /re|", |b| b.command(&own, true)), "@all @can /review |", "one's own is not");
     assert_eq!(pick("/re|", false), "/review |", "for a reader of two nobody is named");
     assert_eq!(pick("/Rev|iew it", false), "/review |it");
     for text in ["/|", "look? /re|", "@elif /|", "@deniz\n/r|", "/| the prices"] {
@@ -241,7 +245,8 @@ fn a_command_that_is_picked_calls_it_at_its_owner() {
 fn only_what_is_shown_goes_to_teammates() {
     let old: TeamCommand = serde_json::from_str(r#"{"name": "review", "skill": "review.md"}"#).unwrap();
     assert!(!old.shown, "it was made when nobody saw any");
-    let make = |name: &str, shown| TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown };
+    let make =
+        |name: &str, shown| TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown, by_itself: false };
     let all = [old, make("Deploy", true), make("deploy", true), make("no name", true), make("prices", true), make("own", false)];
     assert_eq!(shown_names(&all), ["Deploy", "prices"]);
     let many: Vec<TeamCommand> = (0..60).map(|n| make(&format!("c{n:02}"), true)).collect();

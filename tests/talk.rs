@@ -11,7 +11,7 @@ use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{Place, TeamCommand};
-use weavr_client::Request;
+use weavr_client::{PairState, RemoteShared, RemoteStatus, Request};
 
 fn seen(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.run_until_parked();
@@ -44,7 +44,7 @@ fn with_review<'a>(
     to: Option<Place>,
     cx: &'a mut TestAppContext,
 ) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
-    let commands = vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to, shown: false }];
+    let commands = vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to, shown: false, by_itself: false }];
     let (mut fake, shell, cx) = at_work_with(Settings { commands, ..Settings::default() }, cx, |fake| {
         fake.log_in();
         fake.wrote(&[]);
@@ -221,6 +221,220 @@ fn a_command_for_a_certain_terminal_goes_there_wherever_one_is(cx: &mut TestAppC
     assert_eq!(fake.typed(1), "");
 }
 
+// ---- commands that run by themselves (`conversation-8`, 3.2) ----
+
+fn shared_with(login: &str, n: u8) -> RemoteStatus {
+    let one = RemoteShared {
+        grant_id: "grt_1".into(),
+        login: login.into(),
+        session_id: id(n),
+        alias: "cart".into(),
+        types: false,
+        since_ms: 1,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        code: PairState::None,
+        used_at_ms: None,
+        visits: 0,
+        here: false,
+        last_here_ms: None,
+        typed: false,
+        on_sign: false,
+        ended: false,
+    };
+    RemoteStatus { shared: vec![one], ..RemoteStatus::default() }
+}
+
+fn cart() -> Place {
+    Place { project: weavr_types::workspace_key(std::path::Path::new(WEB)), name: "cart".into() }
+}
+
+/// `/review` runs by itself in the cart, and the service says all that has to be known.
+fn alone<'a>(skill: &Skill, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = with_review(skill, Some(cart()), cx);
+    shell.update_in(cx, |s, window, cx| s.let_run("review", true, window, cx));
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.show(cx);
+    (fake, shell, cx)
+}
+
+fn is_called(cx: &mut VisualTestContext) -> bool {
+    seen(cx, "words @elif calls /review")
+}
+
+/// AC-5.
+#[gpui::test]
+fn a_command_that_runs_by_itself_goes_once_and_without_a_press(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone");
+    let (mut fake, shell, cx) = alone(&skill, cx);
+    fake.wrote(&[("elif", true, "@all my prices, please /review")]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    let typed = fake.typed(3);
+    assert!(typed.contains("was written by elif, not by me: \"all my prices, please /review\"\r"), "{typed}");
+    assert!(!is_called(cx));
+    let told = told(&shell, cx);
+    assert!(told.iter().any(|m| m == "@elif called /review. It went to the agent in cart by itself."), "{told:?}");
+    assert!(told.iter().all(|m| !m.contains("prices")), "{told:?}");
+    shell.update_in(cx, |s, window, cx| s.open_team(None, window, cx));
+    fake.run(cx);
+    assert!(seen(cx, "words given to cart by itself"));
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!((fake.typed(1), fake.typed(3)), (String::new(), String::new()), "once");
+}
+
+/// B-5: what its owner wrote goes as well.
+#[gpui::test]
+fn ones_own_message_runs_ones_own_command_by_itself(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-own");
+    let (mut fake, _, cx) = alone(&skill, cx);
+    fake.wrote(&[("can", true, "/review the prices")]);
+    for m in fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap() {
+        (m.mine, m.unread) = (true, false);
+    }
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(fake.typed(3).contains("I ask for /review."));
+}
+
+/// AC-6: then the card is there as before, and nothing is typed.
+#[gpui::test]
+fn where_it_may_not_go_by_itself_its_owner_is_asked(cx: &mut TestAppContext) {
+    type Change = fn(&mut Fake, &Skill);
+    let cases: [(&str, Change); 5] = [
+        ("shared live", |fake, _| fake.look.remote = Some(shared_with("elif", 3))),
+        ("sharing not told", |fake, _| fake.look.remote = None),
+        ("no agent", |fake, _| fake.stage(&[(1, "idle")])),
+        ("not open", |fake, _| fake.look.sessions.retain(|s| s.id != id(3))),
+        ("no file", |_, skill| std::fs::remove_file(&skill.0).unwrap()),
+    ];
+    for (what, change) in cases {
+        let skill = Skill::new("alone-asks");
+        let mut cx = cx.clone();
+        let (mut fake, _, cx) = alone(&skill, &mut cx);
+        change(&mut fake, &skill);
+        fake.show(cx);
+        fake.wrote(&[("elif", false, "/review")]);
+        fake.show(cx);
+        later(&mut fake, cx);
+        assert_eq!(fake.typed(3), "", "{what}");
+        assert!(is_called(cx), "{what}");
+    }
+}
+
+/// Nobody let it: then not even a line is made ready, and no window asks about one.
+#[gpui::test]
+fn a_command_that_nobody_let_run_waits_for_its_card(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-off");
+    let (mut fake, shell, cx) = alone(&skill, cx);
+    shell.update_in(cx, |s, window, cx| s.let_run("review", false, window, cx));
+    fake.wrote(&[("elif", false, "/review")]);
+    fake.show(cx);
+    assert!(!shell.read_with(cx, |s, _| s.waits_for_agent("msg_0")));
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    assert!(is_called(cx));
+}
+
+/// AC-6, and WR-SEC-04: what the window saw last is not enough.
+#[gpui::test]
+fn it_is_looked_at_again_right_before(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-last");
+    let (mut fake, _, cx) = alone(&skill, cx);
+    fake.no_views = true;
+    fake.wrote(&[("elif", false, "/review")]);
+    fake.show(cx);
+    fake.no_views = false;
+    // Only the service knows of it yet.
+    fake.look.remote = Some(shared_with("elif", 3));
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    assert!(is_called(cx));
+}
+
+/// AC-6: ten in an hour, over a restart too.
+#[gpui::test]
+fn the_eleventh_in_an_hour_waits_for_a_press(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-many");
+    let (mut fake, shell, cx) = alone(&skill, cx);
+    shell.update(cx, |s, _| {
+        let now = weavr_app::ui::shell::now_ms();
+        (0..10).for_each(|n| s.talks.given.went_alone(&format!("before {n}"), "cart", now - 60_000));
+    });
+    fake.wrote(&[("elif", false, "/review")]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    assert!(is_called(cx));
+    let words = "More than 10 commands in an hour want to run by themselves. The others wait for you.";
+    assert!(told(&shell, cx).iter().any(|m| m == words), "{:?}", told(&shell, cx));
+}
+
+/// AC-7 and AC-8.
+#[gpui::test]
+fn it_waits_for_the_agent_and_not_when_it_is_turned_off_meanwhile(cx: &mut TestAppContext) {
+    for off in [false, true] {
+        let skill = Skill::new("alone-busy");
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = alone(&skill, &mut cx);
+        fake.stage(&[(1, "idle"), (3, "working")]);
+        fake.show(cx);
+        fake.wrote(&[("elif", false, "/review")]);
+        fake.show(cx);
+        later(&mut fake, cx);
+        assert_eq!(fake.typed(3), "");
+        assert!(!is_called(cx), "it waits");
+        if off {
+            shell.update_in(cx, |s, window, cx| s.let_run("review", false, window, cx));
+        }
+        fake.stage(&[(1, "idle"), (3, "idle")]);
+        fake.show(cx);
+        later(&mut fake, cx);
+        assert_eq!(fake.typed(3).is_empty(), off);
+        assert_eq!(is_called(cx), off);
+    }
+}
+
+/// AC-9.
+#[gpui::test]
+fn what_was_there_before_the_window_waits_for_a_press(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-before");
+    let review = TeamCommand { name: "review".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true };
+    let (mut fake, _, cx) = at_work_with(Settings { commands: vec![review], ..Settings::default() }, cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", false, "/review")]);
+        fake.stage(&[(1, "idle"), (3, "idle")]);
+        (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    });
+    fake.typed(3);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    assert!(is_called(cx));
+}
+
+/// AC-4: only with a terminal of its own, and what that means stands there.
+#[gpui::test]
+fn a_command_without_a_terminal_cannot_run_by_itself(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-front");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    shell.update_in(cx, |s, window, cx| s.open_commands(window, cx));
+    fake.run(cx);
+    let runs = |s: &Shell| s.settings.commands.iter().any(|c| c.by_itself);
+    assert!(press_switch(cx, "/review runs by itself"));
+    assert!(!shell.read_with(cx, |s, _| runs(s)));
+    let why = "Choose a certain terminal for the command first. It does not run by itself in whatever is in front.";
+    assert!(told(&shell, cx).iter().any(|m| m == why), "{:?}", told(&shell, cx));
+    shell.update_in(cx, |s, window, cx| s.open_command(Some("review"), window, cx));
+    shell.update(cx, |s, _| s.team_panel().unwrap().commands.as_mut().unwrap().to = Some(cart()));
+    fake.run(cx);
+    assert!(press_switch(cx, "Runs by itself"));
+    assert!(click(cx, "Save"));
+    assert!(shell.read_with(cx, |s, _| runs(s)) && fake.kept().commands[0].by_itself);
+    fake.run(cx);
+    assert!(press_switch(cx, "/review runs by itself"));
+    assert!(!shell.read_with(cx, |s, _| runs(s)));
+}
+
 #[gpui::test]
 fn a_message_is_not_said_to_be_given_before_its_terminal_can_be_reached(cx: &mut TestAppContext) {
     let skill = Skill::new("unreached");
@@ -350,7 +564,7 @@ fn the_name_of_a_command_is_shown_or_hidden(cx: &mut TestAppContext) {
     let skill = Skill::new("shown");
     let (mut fake, shell, cx) = with_review(&skill, None, cx);
     assert_eq!(told_names(&fake), [[""; 0]], "that none is shown is told as well");
-    shell.update_in(cx, |s, window, cx| s.open_command(None, window, cx));
+    shell.update_in(cx, |s, window, cx| s.open_commands(window, cx));
     fake.run(cx);
     assert!(seen(cx, "words Hidden from your teammates"));
     assert!(press_switch(cx, "Teammates see /review"));
@@ -360,6 +574,9 @@ fn the_name_of_a_command_is_shown_or_hidden(cx: &mut TestAppContext) {
     assert_eq!(told_names(&fake).last().unwrap(), &["review"]);
 
     for (name, press) in [("deploy", false), ("own", true)] {
+        assert!(!seen(cx, "button Save") && click(cx, "New command"));
+        fake.run(cx);
+        assert!(!seen(cx, "words Hidden from your teammates"), "one thing at a time");
         shell.update_in(cx, |s, _, cx| {
             let form = s.team_panel().unwrap().commands.as_ref().unwrap();
             let (typed, file) = (form.name.clone(), form.skill.clone());
@@ -372,11 +589,12 @@ fn the_name_of_a_command_is_shown_or_hidden(cx: &mut TestAppContext) {
         assert_eq!(shown_of(&shell, name, cx), !press, "{name}");
     }
     assert_eq!(told_names(&fake).last().unwrap(), &["deploy", "review"]);
-    // Changed in the list while it is open in the form: the form does not take it back.
-    shell.update_in(cx, |s, window, cx| s.open_command(Some("deploy"), window, cx));
+    // The way back leaves it as it was.
+    assert!(click(cx, "New command"));
+    fake.run(cx);
+    assert!(click(cx, "Back"));
     fake.run(cx);
     assert!(press_switch(cx, "Teammates see /deploy"));
-    assert!(click(cx, "Save"));
     fake.run(cx);
     assert!(!shown_of(&shell, "deploy", cx));
     shell.update_in(cx, |s, window, cx| s.forget_command("review", window, cx));
@@ -431,7 +649,7 @@ fn the_fifty_first_name_is_not_shown(cx: &mut TestAppContext) {
     let skill = Skill::new("most");
     let (mut fake, shell, cx) = with_review(&skill, None, cx);
     shell.update(cx, |s, _| {
-        let make = |n| TeamCommand { name: format!("c{n:02}"), skill: skill.0.clone(), to: None, shown: true };
+        let make = |n| TeamCommand { name: format!("c{n:02}"), skill: skill.0.clone(), to: None, shown: true, by_itself: false };
         s.settings.commands.extend((0..50).map(make));
     });
     shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));

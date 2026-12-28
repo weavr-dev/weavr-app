@@ -12,6 +12,12 @@ use crate::text::printable;
 /// Longer texts are refused by the service, counted in bytes.
 pub const LONGEST: usize = 8 * 1024;
 const LONGEST_NAME: usize = 32;
+/// `@all` names each reader in the room of a team (`conversation-8`). The same in every language, or
+/// it would name nobody at a teammate who has another one.
+pub const ALL: &str = "all";
+pub const HOUR: i64 = 3_600_000;
+/// So many messages go to an agent by themselves in an hour, for all commands together.
+pub const AN_HOUR: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
@@ -65,6 +71,11 @@ impl Message {
     /// Whether it names this person as `@login`, as a word of its own.
     pub fn names(&self, login: &str) -> bool {
         names(&self.text, login)
+    }
+
+    /// Whether it is for this reader by a name in it: their own, or that of everyone.
+    pub fn is_for(&self, login: &str) -> bool {
+        self.names(login) || self.to_all() && names(&self.text, ALL)
     }
 
     /// The first address in it that may be opened.
@@ -154,6 +165,16 @@ pub struct TeamCommand {
     /// Not so in settings that do not say it: it was made when nobody saw any.
     #[serde(default)]
     pub shown: bool,
+    /// Its owner lets it go to the agent without a press (`conversation-8`, 3.2).
+    #[serde(default)]
+    pub by_itself: bool,
+}
+
+impl TeamCommand {
+    /// Never into whatever is in front.
+    pub fn goes_alone(&self) -> bool {
+        self.by_itself && self.to.is_some()
+    }
 }
 
 /// So many names go to teammates, the service takes no more.
@@ -189,13 +210,15 @@ fn names_somebody(text: &str) -> bool {
 
 /// The command that this message calls here, if it is meant for `me`: it is for whom it names. One
 /// that names nobody is for its reader in a room of two, and in a team's room for its writer. In a
-/// room of two it is not for the reader if its writer names only themselves.
+/// room of two it is not for the reader if its writer names only themselves. Whoever writes to everyone
+/// asks the others.
 pub fn called<'a>(message: &Message, me: &str, commands: &'a [TeamCommand]) -> Option<&'a TeamCommand> {
     let unnamed = match (message.mine, message.to_all()) {
         (true, to_all) => to_all && !names_somebody(&message.text),
         (false, to_all) => !to_all && !message.names(&message.login),
     };
-    if !unnamed && !message.names(me) {
+    let named = if message.mine { message.names(me) } else { message.is_for(me) };
+    if !unnamed && !named {
         return None;
     }
     message.text.split_whitespace().find_map(|word| {
@@ -242,6 +265,8 @@ pub struct Given {
     given: Vec<(String, String)>,
     /// Messages whose command was put aside.
     aside: Vec<String>,
+    /// Those that went without a press, and when. They are counted from here, too.
+    alone: Vec<(String, i64)>,
 }
 
 const KEPT: usize = 500;
@@ -256,10 +281,28 @@ impl Given {
     }
 
     pub fn went(&mut self, message: &str, terminal: &str) {
+        // By hand now. That one went by itself before stays counted.
+        self.alone.iter_mut().filter(|(id, _)| id == message).for_each(|(id, _)| id.clear());
         self.given.retain(|(id, _)| id != message);
         self.given.push((message.to_owned(), terminal.to_owned()));
         let surplus = self.given.len().saturating_sub(KEPT);
         self.given.drain(..surplus);
+    }
+
+    pub fn went_alone(&mut self, message: &str, terminal: &str, now_ms: i64) {
+        self.went(message, terminal);
+        self.alone.push((message.to_owned(), now_ms));
+        let surplus = self.alone.len().saturating_sub(KEPT);
+        self.alone.drain(..surplus);
+    }
+
+    pub fn is_alone(&self, message: &str) -> bool {
+        self.alone.iter().any(|(id, _)| id == message)
+    }
+
+    /// Whether as many went by themselves in the last hour as may.
+    pub fn are_enough(&self, now_ms: i64) -> bool {
+        self.alone.iter().filter(|(_, at)| *at > now_ms - HOUR).count() >= AN_HOUR
     }
 
     pub fn put_aside(&mut self, message: &str) {
@@ -299,7 +342,7 @@ mod tests {
     }
 
     fn review() -> Vec<TeamCommand> {
-        vec![TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None, shown: true }]
+        vec![TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None, shown: true, by_itself: false }]
     }
 
     #[test]
@@ -316,6 +359,46 @@ mod tests {
         assert!(!calls("acc_elif", "/deploy"));
         let own = Message { mine: true, ..message("acc_elif", "/review") };
         assert!(called(&own, "Deniz", &commands).is_none(), "in a room of two it is for the other");
+    }
+
+    /// conversation-8, AC-1 and AC-3.
+    #[test]
+    fn everyone_is_each_reader_of_the_room_of_a_team() {
+        let commands = review();
+        let is_for = |room: &str, text: &str| message(room, text).is_for("Deniz");
+        assert!(is_for("team_1", "@all hi") && is_for("team_1", "hi (@ALL)"));
+        assert!(!is_for("team_1", "@all-hands, me@all, all"), "no word of its own");
+        assert!(!is_for("acc_elif", "@all hi"), "two are not everyone");
+        assert!(is_for("acc_elif", "@deniz hi"));
+        let theirs = message("team_1", "@all /review please");
+        assert!(called(&theirs, "Deniz", &commands).is_some());
+        let own = Message { mine: true, ..theirs };
+        assert!(called(&own, "Deniz", &commands).is_none(), "the others are asked");
+        let with_me = Message { text: "@all @deniz /review".into(), ..own };
+        assert!(called(&with_me, "Deniz", &commands).is_some());
+    }
+
+    #[test]
+    fn a_command_from_before_waits_for_its_owner() {
+        let old = r#"{"name": "review", "skill": "C:/skills/review.md", "to": {"project": "p", "name": "api"}}"#;
+        let read = serde_json::from_str::<TeamCommand>(old);
+        assert!(read.is_ok_and(|old| {
+            let let_go = TeamCommand { by_itself: true, ..old.clone() };
+            let in_front = TeamCommand { to: None, ..let_go.clone() };
+            !old.goes_alone() && let_go.goes_alone() && !in_front.goes_alone()
+        }));
+    }
+
+    #[test]
+    fn so_many_go_by_themselves_in_an_hour() {
+        let mut given = Given::default();
+        (0..AN_HOUR).for_each(|n| given.went_alone(&format!("m{n}"), "api", 1_000));
+        let again = Given::read(&given.write());
+        assert!(again.are_enough(HOUR) && !again.are_enough(1_000 + HOUR));
+        assert_eq!((again.terminal("m0"), again.is_alone("m0")), (Some("api"), true));
+        given.went("m0", "api");
+        assert!(!given.is_alone("m0"), "given by hand since then");
+        assert!(given.are_enough(HOUR), "that does not give one back");
     }
 
     #[test]

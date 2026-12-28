@@ -8,7 +8,7 @@ use weavr_client::ShownCommands;
 
 use crate::numbers::Number;
 use crate::search;
-use crate::talk::{Person, Room, TeamCommand, names, part_of_name};
+use crate::talk::{ALL, Person, Room, TeamCommand, names, part_of_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
@@ -99,8 +99,13 @@ impl Begun<'_> {
     /// always names its owner: whoever reads it may have one of the same name.
     pub fn command(&self, command: &Shown, to_all: bool) -> Written {
         let Shown { owner, name, mine } = command;
-        let named = !to_all && !mine || names(self.text, &owner.login);
+        let among_all = !to_all || names(self.text, ALL);
+        let named = !mine && among_all || names(self.text, &owner.login);
         self.word(name, &if named { format!("/{name}") } else { format!("@{} /{name}", owner.login) })
+    }
+
+    pub fn everyone(&self) -> Written {
+        self.person(ALL)
     }
 
     pub fn number(&self, number: &Number) -> Written {
@@ -140,6 +145,17 @@ pub fn people<'a>(typed: &str, all: &'a [Person], me: &str) -> Vec<&'a Person> {
     let mut others: Vec<&Person> = all.iter().filter(|p| p.account != me).collect();
     others.sort_by_key(|p| p.login.to_lowercase());
     search::rank(typed, others.into_iter(), |p| (p.login.as_str(), "")).collect()
+}
+
+/// Where everyone stands among `found`, those who were found for what was typed: first, but after
+/// whoever is called like that, so that nobody who begins a name writes to everyone. `words` say it in the
+/// language of the app. `None`: it is not meant.
+pub fn place_of_everyone(typed: &str, found: &[&Person], words: &str) -> Option<usize> {
+    let typed = typed.to_lowercase();
+    let begins = |name: &str| name.to_lowercase().starts_with(&typed);
+    let is_meant = [ALL, "everyone", words].into_iter().any(begins);
+    let before = if typed.is_empty() { 0 } else { found.iter().take_while(|p| begins(&p.login)).count() };
+    is_meant.then_some(before)
 }
 
 /// What the readers of this room show, and one's `own` whether shown or not: `people` are those of
