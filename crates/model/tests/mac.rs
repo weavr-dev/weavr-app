@@ -1,5 +1,5 @@
 use weavr_app_model::keymap::{Command, MAC_TABLE, MacCommand, Side, TABLE, mac_command};
-use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, beside_strip, in_a_line, option_types};
+use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, bar_left, beside_strip, in_a_line, name_fits, option_types};
 
 #[test]
 fn the_title_bar_makes_room_only_where_macos_draws_its_buttons() {
@@ -119,4 +119,13 @@ fn two_presses_count_only_when_both_were_on_an_empty_place() {
     // The button under the first press went away.
     press.elsewhere(1);
     assert!(!press.on_empty(2));
+}
+
+/// It was cut to "Wea" there, between the window's buttons and those of the list.
+#[test]
+fn the_name_stands_whole_or_not_at_all() {
+    assert!(name_fits(232., 14.), "as wide as the list is at first, elsewhere");
+    assert!(!name_fits(232., bar_left(true, false, 14.)));
+    assert!(name_fits(232., bar_left(true, true, 14.)), "a full screen has no buttons");
+    assert!(name_fits(300., bar_left(true, false, 14.)), "a wider list has room");
 }

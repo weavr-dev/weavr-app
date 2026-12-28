@@ -19,6 +19,13 @@ pub fn beside_strip(mac: bool, fullscreen: bool, strip: f32) -> f32 {
     (bar_left(mac, fullscreen, 0.) - strip).max(0.)
 }
 
+/// Whether the name of the program fits in the head of a list this wide, behind `left`: beside the sign,
+/// the two buttons and what is between them. Cut off it says nothing.
+pub fn name_fits(width: f32, left: f32) -> bool {
+    const WITH_NAME: f32 = 172.;
+    width - left >= WITH_NAME
+}
+
 /// Whether a key pressed with Option makes text, as `@` with Q on a Turkish keyboard. Elsewhere Alt
 /// is told to the program. Space stays a chord: its text is a blank that no shell understands.
 pub fn option_types(mac: bool, key: &str) -> bool {
