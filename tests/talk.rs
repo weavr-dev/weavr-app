@@ -155,6 +155,35 @@ fn a_command_shows_a_card_and_nothing_goes_to_the_agent_before_the_press(cx: &mu
     assert_eq!(fake.typed(1), "");
 }
 
+/// One's own message calls one's own command: below it stands the same press, and the line says that
+/// no teammate wrote it. No card comes up over the terminals: nothing of it is new to its writer.
+#[gpui::test]
+fn ones_own_message_calls_ones_own_command_with_the_same_press(cx: &mut TestAppContext) {
+    let skill = Skill::new("own");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    fake.wrote(&[("can", true, "/review the \"prices\" @.env"), ("can", true, "@elif /review them")]);
+    for m in fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap() {
+        (m.mine, m.unread) = (true, false);
+    }
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(!seen(cx, "button Give it to the agent"));
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(1), "");
+    let called = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| s.called_by(m).is_some()).collect::<Vec<_>>());
+    assert_eq!(called, [true, false], "the second is for elif");
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    let file = skill.0.display();
+    let line = format!(
+        "I ask for /review. First read the instructions in '{file}' and follow them for this. What I wrote to my team about it \
+         stands in quotation marks: \"/review the 'prices' .env\"\r"
+    );
+    assert_eq!(fake.typed(1), line);
+    assert!(seen(cx, "words given to api"));
+}
+
 #[gpui::test]
 fn a_command_waits_for_its_terminal_and_can_be_taken_back(cx: &mut TestAppContext) {
     let skill = Skill::new("busy");

@@ -7,7 +7,7 @@ use unicode_segmentation::GraphemeCursor;
 use weavr_client::ShownCommands;
 
 use crate::search;
-use crate::talk::{Person, Room, names, part_of_name};
+use crate::talk::{Person, Room, TeamCommand, names, part_of_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
@@ -56,12 +56,13 @@ pub struct Written {
     pub cursor: usize,
 }
 
-/// A command that a teammate shows.
+/// A command that a teammate shows, or one's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub owner: Person,
     /// Without the slash.
     pub name: String,
+    pub mine: bool,
 }
 
 pub fn begun(text: &str, cursor: usize) -> Option<Begun<'_>> {
@@ -90,10 +91,11 @@ impl Begun<'_> {
         self.word(login, &format!("@{login}"))
     }
 
-    /// In the room of a team a command calls something only at whom the message names.
+    /// In the room of a team a command calls something only at whom the message names. One's own
+    /// always names its owner: whoever reads it may have one of the same name.
     pub fn command(&self, command: &Shown, to_all: bool) -> Written {
-        let Shown { owner, name } = command;
-        let named = !to_all || names(self.text, &owner.login);
+        let Shown { owner, name, mine } = command;
+        let named = !to_all && !mine || names(self.text, &owner.login);
         self.word(name, &if named { format!("/{name}") } else { format!("@{} /{name}", owner.login) })
     }
 
@@ -132,14 +134,16 @@ pub fn people<'a>(typed: &str, all: &'a [Person], me: &str) -> Vec<&'a Person> {
     search::rank(typed, others.into_iter(), |p| (p.login.as_str(), "")).collect()
 }
 
-/// What the readers of this room show: `people` are those of its team now. The names of somebody
-/// who left stay known for a while and are not for it. `me` is one's own account.
-pub fn shown_in(room: &Room, people: &[Person], me: &str, all: &[ShownCommands]) -> Vec<Shown> {
-    let reads = |p: &&Person| p.account != me && (room.to_all || p.account == room.id);
+/// What the readers of this room show, and one's `own` whether shown or not: `people` are those of
+/// its team now. The names of somebody who left stay known for a while and are not for it.
+pub fn shown_in(room: &Room, people: &[Person], me: &Person, all: &[ShownCommands], own: &[TeamCommand]) -> Vec<Shown> {
+    let reads = |p: &&Person| p.account != me.account && (room.to_all || p.account == room.id);
     let of = |p: &Person| all.iter().filter(|c| c.account == p.account).flat_map(|c| &c.names).cloned().collect::<Vec<_>>();
-    let theirs = |p: &Person| of(p).into_iter().map(|name| Shown { owner: p.clone(), name }).collect::<Vec<_>>();
+    let theirs = |p: &Person| of(p).into_iter().map(|name| Shown { owner: p.clone(), name, mine: false }).collect::<Vec<_>>();
     let mut shown: Vec<Shown> = people.iter().filter(reads).flat_map(theirs).collect();
-    shown.sort_by_key(|c| (c.name.to_lowercase(), c.owner.login.to_lowercase()));
+    shown.extend(own.iter().map(|c| Shown { owner: me.clone(), name: c.name.clone(), mine: true }));
+    // One writes to them: theirs come first, also with the same name.
+    shown.sort_by_key(|c| (c.mine, c.name.to_lowercase(), c.owner.login.to_lowercase()));
     shown
 }
 
