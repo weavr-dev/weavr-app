@@ -263,12 +263,12 @@ impl Marked {
                 let since = *place.lost.get_or_insert(now);
                 !cleared && now.saturating_duration_since(since) < LOST_AFTER
             });
-            // Two that came to the same row are one, the newer.
-            let taken: Vec<usize> = places.iter().map(|place| place.row).collect();
+            // Two that came to the same row are one, the newer. A lost one stands nowhere.
+            let taken: Vec<_> = places.iter().map(|place| place.lost.is_none().then_some(place.row)).collect();
             let mut at = 0;
             places.retain(|place| {
                 at += 1;
-                place.lost.is_some() || !taken[at..].contains(&place.row)
+                place.lost.is_some() || !taken[at..].contains(&Some(place.row))
             });
         }
     }
@@ -392,6 +392,22 @@ mod tests {
         assert_eq!(texts(&marked, &screen, Kind::Pin), ["three tests failed"]);
     }
 
+    /// The newer one is not there now, but may come back; it must not take the older one with it.
+    #[test]
+    fn a_place_that_moved_to_the_row_of_a_lost_one_stays() {
+        let text = lines(0..20) + "three tests failed\r\nno table refunds\r\n";
+        let (screen, mut marked) = pinned((60, 12), 100, &text, "three tests failed");
+        marked.turn_pin(&screen, row_of(&screen, "no table refunds"));
+        let now = Instant::now();
+        marked.look(&screen, now);
+        let newer = marked.rows(Kind::Pin).next().unwrap();
+        let below = newer - screen.gone() - screen.parser().screen().scrollback_len();
+        screen.feed(format!("\x1b[H\x1b[J{}three tests failed\r\n", "\r\n".repeat(below)).as_bytes());
+        assert_eq!(row_of(&screen, "three tests failed"), newer);
+        marked.look(&screen, now);
+        assert_eq!(texts(&marked, &screen, Kind::Pin), ["three tests failed"]);
+    }
+
     /// `marks-1` D-2: rather nowhere than at other words.
     #[test]
     fn words_that_stand_there_twice_are_no_place() {
@@ -433,7 +449,9 @@ mod tests {
             marked.look(&screen, now);
             screen.feed(clear.as_bytes());
             marked.look(&screen, now);
-            screen.feed(text.as_bytes());
+            // At the row where they stood.
+            screen.feed(b"\x1b[12;1H\x1b[Athree tests failed\r\n");
+            assert!(all(&screen).contains(&"three tests failed".to_owned()));
             marked.look(&screen, now);
             assert_eq!(marked.rows(Kind::Pin).count(), 0, "{clear:?}");
         }
@@ -480,6 +498,18 @@ mod tests {
             screen.feed(lines(40..90).as_bytes());
             marked.look(&screen, now);
             seen(&marked);
+        }
+    }
+
+    /// Nobody draws it anew, so what a narrower window cut off does not come back.
+    #[test]
+    fn a_line_that_was_cut_off_keeps_its_place_in_a_wider_window() {
+        let long = "error: the table refunds of deniz and elif has no index";
+        let (screen, mut marked) = pinned((60, 12), 100, &(lines(0..30) + long), long);
+        for cols in [30, 100] {
+            screen.parser().set_size(cells(12), cells(cols));
+            marked.look(&screen, Instant::now());
+            assert_eq!(texts(&marked, &screen, Kind::Pin), [&long[..30]], "{cols}");
         }
     }
 

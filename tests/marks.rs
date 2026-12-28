@@ -275,6 +275,32 @@ fn ac_4_marks_lead_to_their_lines_in_windows_of_every_size(cx: &mut TestAppConte
     }
 }
 
+/// `marks-1` 3.3: they wait while another tab or another workspace is in front.
+#[gpui::test]
+fn they_are_there_again_when_the_terminal_is(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_as(Lang::En, cx, |fake| {
+        let mut api = tab_with(1);
+        let pane = api.new_tab("");
+        api.assign(pane, weavr_types::SessionId::parse(&id(2)).unwrap());
+        api.active_tab = 0;
+        fake.layouts[0].1 = api;
+    });
+    print(&fake, 1, &orders(0..300), cx);
+    run(Command::PinLine, &shell, cx);
+    select((5, 0), (5, 4), &shell, cx);
+    run(Command::Copy, &shell, cx);
+    let before = kinds(&shell, cx);
+    assert_eq!(before.len(), 2);
+    for other in [2, 3] {
+        for to in [other, 1] {
+            shell.update_in(cx, |s, window, cx| s.go_to(&id(to), window, cx));
+            fake.show(cx);
+            assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(to)));
+        }
+        assert_eq!(kinds(&shell, cx), before, "after {other}");
+    }
+}
+
 /// AC-6.
 #[gpui::test]
 fn ac_6_a_program_that_fills_the_screen_hides_them_until_it_goes(cx: &mut TestAppContext) {
@@ -334,6 +360,7 @@ fn ac_9_a_short_terminal_shows_its_pins_beside_the_lines(cx: &mut TestAppContext
     choose("Pin this line", cx);
     let (_, row, place) = marks(&shell, cx)[0];
     let line = cell(5, 0, &shell, cx).y;
+    assert!(cx.debug_bounds("edge pin 5").is_some(), "the thumb does not touch it");
     assert!(row == 5 && (place.center().y - line).abs() < px(12.), "{place:?} beside {line:?}");
     fake.typed(1);
     shell.update_in(cx, |s, window, cx| window.focus(&s.views[&id(2)].0.read(cx).focus.clone(), cx));
@@ -355,6 +382,8 @@ fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
         let (_fake, shell, cx) = printed_in(lang, 300, cx);
         assert_eq!(offered(Command::Places, &shell, cx), None, "there are none");
         let end = top(&shell, cx);
+        run(Command::PinLine, &shell, cx);
+        select((8, 0), (8, 4), &shell, cx);
         run(Command::PinLine, &shell, cx);
         for row in [6, 4] {
             select((row, 0), (row, 4), &shell, cx);
@@ -378,7 +407,7 @@ fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
             let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("no tree");
             assert!(tree.contains(&format!("{name}: {text}")), "{name}: {text}");
         }
-        // Pins first, then the newest copy.
+        // Pins from top to bottom, then the newest copy.
         assert!(offered(Command::Places, &shell, cx).as_deref() == Some(list));
         run(Command::Places, &shell, cx);
         let rows = items(&shell, cx).into_iter().map(|item| match item {
@@ -386,7 +415,7 @@ fn ac_9_card_list_and_screen_reader_say_what_it_is(cx: &mut TestAppContext) {
             other => panic!("{other:?}"),
         });
         let rows = rows.collect::<Vec<_>>();
-        assert_eq!(rows, [(Kind::Pin, end), (Kind::Copy, end + 4), (Kind::Copy, end + 6)]);
+        assert_eq!(rows, [(Kind::Pin, end), (Kind::Pin, end + 8), (Kind::Copy, end + 4), (Kind::Copy, end + 6)]);
         press(cx, "escape");
         shell.update_in(cx, |s, window, cx| s.open_settings_page(weavr_app::ui::overlay::Page::Terminals, window, cx));
         cx.run_until_parked();

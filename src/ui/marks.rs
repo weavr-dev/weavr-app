@@ -313,9 +313,13 @@ impl TerminalView {
             let kind_name = t(cx, kind_key(kind));
             let sign =
                 div().absolute().left_0().right_0().top(middle - WIDTH / 2.).h(WIDTH).flex().items_center().justify_center();
-            // The thumb may lie behind it, and has the colour of neither.
-            let edge = div().absolute().left(place.left() - from.x).top(place.top() + middle - from.y - EDGE / 2.);
-            edges.push(edge.w(place.size.width).h(EDGE).bg(c(theme(cx).screen)).into_any_element());
+            // The thumb may lie behind it, and has the colour of neither. The marks of prompts are
+            // too many for that: they would hide it.
+            if kind != Kind::Prompt {
+                let edge = div().absolute().left(place.left() - from.x).top(place.top() + middle - from.y - EDGE / 2.);
+                let edge = edge.debug_selector(|| format!("edge {} {row}", name_of(kind)));
+                edges.push(edge.w(place.size.width).h(EDGE).bg(c(theme(cx).screen)).into_any_element());
+            }
             let mark = div()
                 .id((name_of(kind), row))
                 .debug_selector(|| format!("{} {called}", name_of(kind)))
