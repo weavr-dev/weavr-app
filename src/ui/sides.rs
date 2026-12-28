@@ -3,7 +3,7 @@
 use gpui::{Div, Window, div, prelude::*};
 use weavr_app_model::design::Room;
 use weavr_app_model::mods;
-use weavr_app_model::places::{self, LEAST_COLUMN, MOST_COLUMN};
+use weavr_app_model::places::{self, LEAST_BESIDE, LEAST_COLUMN, MOST_COLUMN};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms};
 
@@ -185,6 +185,21 @@ impl Shell {
         let head = rooms(&all, width, height, TITLE_HEIGHT).head.width;
         let rooms = rooms(&all, width, height, TITLE_HEIGHT + self.band_in(head, window));
         Sides { parts, rooms }
+    }
+
+    /// Where a small part at the left or the right lies while it is looked at: beside its strip, so that
+    /// from there the pointer reaches every other sign.
+    pub fn beside_its_strip(&self, part: &Peeked, size: f32, window: &Window) -> Option<Room> {
+        let sides = self.sides(window);
+        let signs = sides.strip_of(part).filter(|signs| signs.side != Side::Bottom)?;
+        let (strip, main) = (signs.room, sides.rooms.main);
+        let at_left = signs.side == Side::Left;
+        // What the list takes at its side has the strip in it.
+        let with_list = if at_left { sides.rooms.head.x } else { self.list_from_right(window) };
+        let strip_too = if with_list > 0. { 0. } else { strip.width };
+        let width = size.min(self.main_width(window) - self.list_from_right(window) - strip_too - LEAST_BESIDE);
+        let x = if at_left { strip.x + strip.width } else { strip.x - width };
+        Some(Room { x, y: main.y, width, height: strip.y + strip.height - main.y })
     }
 
     /// Whether this window can keep a part open.

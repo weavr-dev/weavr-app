@@ -6,7 +6,6 @@ use gpui::{
 };
 use weavr_app_model::design::Room;
 use weavr_app_model::mac::{MAC, beside_strip};
-use weavr_app_model::places::LEAST_BESIDE;
 use weavr_app_model::sides::{Part, Side, What};
 
 use super::frame::QUESTIONS;
@@ -67,15 +66,9 @@ impl Shell {
         room.map_or(0., |room| Self::width(window) - room.x).max(self.list_from_right(window))
     }
 
-    /// Where they lie then: like a panel, over their strip but beside that of the list.
+    /// Where they lie then, like a panel.
     fn talk_looked_at(&self, window: &Window) -> Option<Room> {
-        let (part, sides) = (self.talk_part()?, self.sides(window));
-        let signs = sides.strip_of(&Peeked::Messages)?;
-        let (strip, main) = (signs.room, sides.rooms.main);
-        let width = part.size.min(self.main_width(window) - self.list_from_right(window) - LEAST_BESIDE);
-        let beside = if sides.strip_of(&Peeked::Column) == Some(signs) { strip.width } else { 0. };
-        let x = if part.side == Side::Left { strip.x + beside } else { strip.x + strip.width - beside - width };
-        Some(Room { x, y: main.y, width, height: strip.y + strip.height - main.y })
+        self.beside_its_strip(&Peeked::Messages, self.talk_part()?.size, window)
     }
 
     /// The small part that is meant at this place in the window.
@@ -83,7 +76,7 @@ impl Shell {
         let within = |room: Room| (room.x..room.x + room.width).contains(&x) && (room.y..room.y + room.height).contains(&y);
         let peeks = self.peeks_at(&Peeked::Messages) && self.talk_looked_at(window).is_some_and(within);
         let sign = || self.sides(window).sign_of_messages().filter(|sign| within(*sign)).map(|_| Peeked::Messages);
-        let panel = || self.small_panel_at(x, y, window).map(Peeked::Panel);
+        let panel = || self.small_panel_at(x, y, window);
         if peeks { Some(Peeked::Messages) } else { panel().or_else(sign) }
     }
 

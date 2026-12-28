@@ -28,6 +28,10 @@ pub enum Deed {
     PutOver,
     /// Makes it small, or keeps it open.
     Small(bool),
+    /// The panel of a mod has the buttons of the app, or does without them.
+    Buttons(bool),
+    /// The page of the mod in the settings.
+    Settings,
     Hide,
 }
 
@@ -95,6 +99,9 @@ impl Shell {
         deeds.extend((*part == Peeked::Messages && self.talk_part().is_some()).then_some(Deed::PutOver));
         let can_be_small = self.side_of_part(part).filter(|side| offered(part).contains(side));
         deeds.extend(can_be_small.map(|_| Deed::Small(!self.is_left_small(part))));
+        if let Peeked::Panel(id) = part {
+            deeds.extend([Deed::Buttons(!self.mods.has_buttons(id)), Deed::Settings]);
+        }
         // The list is what leads to everything else.
         deeds.extend((*part != Peeked::Column).then_some(Deed::Hide));
         deeds
@@ -156,17 +163,21 @@ impl Shell {
             Deed::Small(true) if *part == Peeked::Column && self.settings.strip == Strip::Hidden => "column.hide",
             Deed::Small(true) => "column.shrink",
             Deed::Small(false) => "column.pin",
+            Deed::Buttons(true) => "part.show_buttons",
+            Deed::Buttons(false) => "part.hide_buttons",
+            Deed::Settings => "mods.settings",
             Deed::Hide => "column.hide",
         };
         let is_so = match deed {
             Deed::Put(side) => Some(self.side_of_part(part) == Some(side)),
             Deed::PutOver => Some(false),
-            Deed::Carry | Deed::Small(_) | Deed::Hide => None,
+            Deed::Carry | Deed::Small(_) | Deed::Buttons(_) | Deed::Settings | Deed::Hide => None,
         };
         (t(cx, key), is_so)
     }
 
-    /// The rows of the command list that move a part or put it somewhere else. Those that make it
+    /// The rows of the command list that move a part or put it somewhere else, and those for the buttons
+    /// and the settings of a mod. Those that make it
     /// small or hide it are there without this, but for the messages.
     pub fn part_commands(&self, cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, Act)> {
         let panels = self.mods.shown().into_iter().map(|(m, _)| Peeked::Panel(m.id().to_owned()));
@@ -177,7 +188,8 @@ impl Shell {
             for deed in self.deeds_for(&part) {
                 let (what, is_so) = self.deed_words(&part, deed, cx);
                 let small_or_hidden = part == Peeked::Messages && self.talk_part().is_some();
-                if deed == Deed::Carry || is_so.map_or(small_or_hidden, |is_so| !is_so) {
+                let is_here = matches!(deed, Deed::Carry | Deed::Buttons(_) | Deed::Settings);
+                if is_here || is_so.map_or(small_or_hidden, |is_so| !is_so) {
                     let label = tf(cx, "part.does", &[("name", &name), ("what", &what)]);
                     all.push((label, SharedString::default(), t(cx, "words.column"), Act::OfPart(part.clone(), deed)));
                 }
@@ -203,7 +215,9 @@ impl Shell {
             (Deed::Hide, Peeked::Messages) => self.hide_messages(window, cx),
             (Deed::Small(small), Peeked::Panel(id)) => self.shrink_panel(id, small, window, cx),
             (Deed::Hide, Peeked::Panel(id)) => self.show_panel(id, false, window, cx),
-            (Deed::Small(_) | Deed::Hide, Peeked::Column) => {}
+            (Deed::Buttons(on), Peeked::Panel(id)) => self.change_kept(id, cx, |kept| kept.buttons = Some(on)),
+            (Deed::Settings, Peeked::Panel(id)) => self.open_mod_settings(id, window, cx),
+            (Deed::Buttons(_) | Deed::Settings, _) | (Deed::Small(_) | Deed::Hide, Peeked::Column) => {}
         }
     }
 

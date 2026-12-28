@@ -7,7 +7,7 @@ use weavr_app_model::mods::Source;
 
 use super::dialogs::segments;
 use super::mods::Mods;
-use super::mods_view::{field_box, lang};
+use super::mods_view::{field_box, lang, newer_id};
 use super::parts::{Kind, button, cut, said, small, wrap};
 use super::shell::Shell;
 use super::stops::{Stops, go_to, stop};
@@ -223,11 +223,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// Esc and "Back": to the card that led here.
+    /// Esc and "Back": to the card or the row that led here.
     pub fn leave_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(entry) = self.mods.pages.pop() else { return false };
         self.mods.outcome = None;
-        go_to(card_id(&entry).into(), window, cx);
+        let copy = self.mods.copy_of(&entry).filter(|_| !self.mods.browsing);
+        let from = copy.map_or_else(|| card_id(&entry), |(id, _)| newer_id(&id, entry.is_design));
+        go_to(from.into(), window, cx);
         cx.notify();
         true
     }

@@ -69,11 +69,12 @@ impl Shell {
         self.peek.open.as_ref() == Some(part)
     }
 
+    pub fn looked_at_now(&self) -> Option<&Peeked> {
+        self.peek.open.as_ref()
+    }
+
     pub fn peeked_panel(&self) -> Option<&str> {
-        match &self.peek.open {
-            Some(Peeked::Panel(id)) => Some(id),
-            _ => None,
-        }
+        self.looked_at_now()?.panel()
     }
 
     /// The parts below the pointer are covered and uncovered by this, so none of them can tell when

@@ -1603,6 +1603,8 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
         let all = format!("button {}", Texts::new(room.lang).get("mods.did_all")).leak();
         assert_eq!(cx.debug_bounds(all).is_some(), !one.is_design);
     }
+    page(cx);
+    room.look("the list of what is installed", cx);
     let run = all.iter().filter(|one| one.starts_nothing()).count();
     let seen = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.mods.all.iter().filter(|m| m.view.is_some()).count());
     let begun = std::time::Instant::now();
@@ -2102,6 +2104,8 @@ fn show_panel<'a>(
         s.close_overlay(window, cx);
         let kept = s.mods.decided.mods.entry(one.id.clone()).or_default();
         (kept.on, kept.size) = (true, Some(size_of_it));
+        // With them there is the least room.
+        kept.buttons = Some(true);
         s.mods.all.iter_mut().for_each(|m| m.view = Some(view.clone()));
     });
     fake.run(cx);
