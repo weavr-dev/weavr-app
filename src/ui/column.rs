@@ -7,7 +7,7 @@ use gpui::{
 };
 use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
-use weavr_app_model::mac::{MAC, beside_strip};
+use weavr_app_model::mac::{MAC, beside_strip, name_fits};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Group, Row, Terminal, Wanted};
@@ -129,6 +129,8 @@ impl Shell {
             _ => ("hide column", "column", "column.shrink"),
         };
         let no_use = id == "no room column";
+        // On a Mac the window's own buttons are there, wherever it begins.
+        let left = beside_strip(MAC, window.is_fullscreen(), self.column_room(window).x).max(14.);
         let list = Peeked::Column;
         lined(div(), self.settings.list_side)
             .debug_selector(|| "column".into())
@@ -144,8 +146,7 @@ impl Shell {
                 self.opens_part_menu(mac::moves_window(div()), &list, cx)
                     .h(u(TITLE_HEIGHT))
                     .flex_none()
-                    // On a Mac the window's own buttons are there, wherever it begins.
-                    .pl(u(beside_strip(MAC, window.is_fullscreen(), self.column_room(window).x).max(14.)))
+                    .pl(u(left))
                     .pr(u(10.))
                     .flex()
                     .items_center()
@@ -162,7 +163,9 @@ impl Shell {
                             .gap(u(9.))
                             .cursor_grab()
                             .child(logo(26., cx))
-                            .child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr")),
+                            .when(name_fits(width, left), |d| {
+                                d.child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr"))
+                            }),
                     )
                     .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
                     .child(mac::keeps_press(self.part_menu_button(&list, cx)))
