@@ -22,7 +22,7 @@ use super::mac;
 use super::mods::Mod;
 use super::mods_list::sign_of;
 use super::mods_pictures::{draw_bars, draw_ring};
-use super::overlay::Page;
+use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
 use super::peek::Peeked;
 use super::pulling::Line;
@@ -501,7 +501,10 @@ impl Shell {
             .when_some(group.border, |d, named| d.border_1().border_color(c(colour(&t_, named))))
             .rounded(u(group.radius))
             .when(group.scroll, |d| d.overflow_y_scroll())
-            .when_some(group.tip.clone(), |d, words| d.tooltip(tip(words)))
+            // One that was on its way would come over a menu.
+            .when_some(group.tip.clone().filter(|_| !matches!(self.overlay, Some(Overlay::Menu { .. }))), |d, words| {
+                d.tooltip(tip(words))
+            })
             .children(inner);
         if group.press.is_none() && group.menu.is_empty() {
             return d.into_any_element();
