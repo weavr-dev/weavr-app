@@ -1,23 +1,24 @@
-# What main's build made and tested becomes a release on GitHub, as it is. weavr.dev looks for a new
+# What package.yml built on main becomes a release on GitHub, as it is. weavr.dev looks for a new
 # one every hour and gives it to people, so a merged pull request needs no hand after it.
+#
+# It waits for the tests of main (build.yml), unless the pull request already tested exactly the same
+# files: packaging/ready.py asks GitHub for the proof. So this starts when either of the two is done,
+# and looks at both. If the tests of main turn red after the release, the job `regret` is red and says
+# what to do.
 #
 # Before it comes out, GitHub attests which files it holds and that this workflow released them. If
 # that fails, there is no release.
 #
-# A build gives way when main has gone on: the next one holds its changes, too. So two builds with
-# the same number never both become a release. One that changed nothing in the program or its
+# Only the newest commit of main is released: it holds the changes of the others, too. So two builds
+# with the same number never both become a release. One that changed nothing in the program or its
 # installer makes none.
 name: release
 
 on:
   workflow_run:
-    workflows: [build]
+    workflows: [build, package]
     types: [completed]
     branches: [main]
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -33,6 +34,10 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
       && contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
       && github.event.workflow_run.head_repository.full_name == github.repository
+    # For this job alone: one that waits here gives way to the next, and `regret` must not.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -42,37 +47,41 @@ jobs:
       "attestations": write
     env:
       GH_REPO: ${{ github.repository }}
-      COMMIT: ${{ github.event.workflow_run.head_sha }}
-      BUILD: ${{ github.event.workflow_run.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha }}
+          # The newest commit, whichever run just ended. A run that waited above and gave way to this
+          # one is not missed then.
+          ref: main
 
       - name: Whether this build is one for people
         id: decide
         env:
           GH_AUTH: ${{ github.token }}
+          SEEN: ${{ github.event.workflow_run.id }}
         run: |
           printf %s "$GH_AUTH" | gh auth login --with-token
+          COMMIT=$(git rev-parse HEAD)
+          echo "COMMIT=$COMMIT" | tee -a "$GITHUB_ENV"
           release=true
-          newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          if [ "$newest" != "$COMMIT" ]; then
-            echo "main went on to $newest: its build takes this one's place"
-            release=false
-          fi
           tags=$(gh release list --exclude-drafts --limit 30 --json tagName --jq '.[].tagName | select(test("^app-[0-9.]+$"))')
           before=
           if [ -n "$tags" ]; then before=app-$(python3 packaging/version.py last $tags); fi
           if [ -n "$before" ]; then
             changed=$(git diff --no-renames --name-only "$before" "$COMMIT")
             printf '%s\n' "$changed"
-            if ! grep -qvE '^(docs/.*|tests/.*|tools/.*|gallery/.*|\.github/.*|\.git[a-z]*|packaging/(test-)?(version|part)\.py|.*\.md|)$' <<< "$changed"; then
+            if ! grep -qvE '^(docs/.*|tests/.*|tools/.*|gallery/.*|\.github/.*|\.git[a-z]*|packaging/(test-)?(version|part|ready)\.py|.*\.md|)$' <<< "$changed"; then
               echo "nothing of the program or its installer changed since $before"
               release=false
             fi
+          fi
+          if [ "$release" = true ]; then
+            said=$(python3 packaging/ready.py ready "$COMMIT" "$SEEN")
+            printf '%s\n' "$said"
+            release=$(sed -n 's/^ready=//p' <<< "$said")
+            grep '^build=' <<< "$said" >> "$GITHUB_OUTPUT" || true
           fi
           echo "before=$before" >> "$GITHUB_OUTPUT"
           echo "release=$release" | tee -a "$GITHUB_OUTPUT"
@@ -80,6 +89,8 @@ jobs:
       - name: The zip of that build
         id: zip
         if: steps.decide.outputs.release == 'true'
+        env:
+          BUILD: ${{ steps.decide.outputs.build }}
         run: |
           gh run download "$BUILD" --name weavr-app-windows --dir out
           sum=$(cd out && ls *.zip.sha256)
@@ -89,7 +100,7 @@ jobs:
           python3 packaging/version.py last "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Here, where the files are that go out: build.yml also runs for pull requests, and those must
+      # Here, where the files are that go out: package.yml also runs for pull requests, and those must
       # not get an attestation.
       - name: Attest where the files come from
         if: steps.decide.outputs.release == 'true'
@@ -127,3 +138,34 @@ jobs:
             gh release download "app-$VERSION" --pattern "$(basename "$file")" --output - | cmp - "$file"
             echo "the release holds $(basename "$file")"
           done
+
+      # They may have turned red while this ran. Later on the job below says it.
+      - name: The tests of main are not red
+        if: steps.decide.outputs.release == 'true'
+        run: python3 packaging/ready.py regret "$COMMIT"
+
+  regret:
+    name: released, and then the tests were red
+    if: >-
+      github.event.workflow_run.name == 'build'
+      && github.event.workflow_run.conclusion != 'success'
+      && contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Whether that commit is out
+        env:
+          GH_AUTH: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          printf %s "$GH_AUTH" | gh auth login --with-token
+          python3 packaging/ready.py regret "$COMMIT"
