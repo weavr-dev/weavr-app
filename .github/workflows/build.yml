@@ -1,5 +1,5 @@
 # Judges a pull request on Windows, macOS and Linux, and builds the release zip as an artifact of
-# the run. It publishes nothing: release.yml takes the zip of a run on main.
+# the run (package.yml). It publishes nothing: release.yml takes the zip of a run on main.
 #
 # The Mac here is one with an Intel processor. Those with an Apple processor are scarce at GitHub: a
 # job that gets none within about a quarter of an hour is cancelled, and on 2026-12-25 only 5 of 12
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 # A newer push takes the place of the older run of the same pull request. Runs on main all finish:
-# they fill the caches and build what is released.
+# they fill the caches and say whether what is released is sound.
 concurrency:
   group: build-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,7 +35,7 @@ defaults:
 
 jobs:
   # Documents alone cannot break a system. Only a pull request may leave the systems out: what runs
-  # on main fills the caches and is what a release is made from.
+  # on main fills the caches and stands for a release.
   what:
     name: what this change touches
     runs-on: ubuntu-24.04
@@ -107,6 +107,10 @@ jobs:
       - name: The two parts of the tests (packaging/part.py)
         if: ${{ !cancelled() }}
         run: python3 packaging/test-part.py
+
+      - name: When a release goes out (packaging/ready.py)
+        if: ${{ !cancelled() }}
+        run: python3 packaging/test-ready.py
 
       # Every package of this workspace, also one that is added later. Not core/: that is a copy.
       - name: Format
@@ -261,108 +265,18 @@ jobs:
           echo "$said"
           [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
 
-  # The installer and the release for Windows, beside the tests: they need nothing of each other. The zip
-  # is there before the tests are done, but nobody takes it from a run that is not green (release.yml).
+  # The installer and the release for Windows, beside the tests: they need nothing of each other. On
+  # main package.yml runs by itself, so that a release can go out before the tests here are done.
+  # Called like this, and not by a branch or a fixed commit, GitHub notes on the run which commit was
+  # tested. packaging/ready.py lives off that.
   package:
-    name: release for windows
     needs: what
-    if: needs.what.outputs.program == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 30
-    env:
-      # No separate runtime to install.
-      RUSTFLAGS: -C target-feature=+crt-static
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Rust, in the version of rust-toolchain.toml
-        timeout-minutes: 5
-        run: rustup toolchain install --no-self-update
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release-windows
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Download the packages
-        timeout-minutes: 5
-        run: cargo fetch --locked
-
-      # With the install.ps1 that weavr.dev has now, as app.ps1 uses it. weavr.dev sometimes answers
-      # build machines with a page for browsers, or not at all: then the one of the repository it
-      # comes from.
-      - name: weavr.dev's installer
-        timeout-minutes: 3
-        run: |
-          get() { curl -fsSL --retry 2 --max-time 20 "$1" -o install.ps1 && grep -q WEAVR_INSTALL_DIR install.ps1; }
-          if ! get https://weavr.dev/install.ps1; then
-            echo "::warning::weavr.dev did not send its install.ps1: tested with the one of weavr-dev/weavr"
-            get https://raw.githubusercontent.com/weavr-dev/weavr/main/install/install.ps1
-          fi
-
-      - name: Installer
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\test-app.ps1 -Installer install.ps1
-
-      - name: Licences of what is built in
-        run: python packaging/third_party.py THIRD-PARTY.txt Cargo.toml
-
-      # Higher than that of every release here, where weavr.dev takes the app from
-      # (packaging/version.py). A pull request is no release and keeps the number of the source. The
-      # tags are asked, not the releases: the tag of one that was taken back stays, and a number that
-      # was given out never gets a second build.
-      - name: The number of this release
-        env:
-          GH_AUTH: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          python packaging/test-version.py
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf %s "$GH_AUTH" | gh auth login --with-token
-            released=$(gh api "repos/$GH_REPO/git/matching-refs/tags/app-" \
-              --jq '.[].ref | ltrimstr("refs/tags/") | select(test("^app-[0-9]+[.][0-9]+[.][0-9]+$"))' | tr -d '\r')
-            last=$(python packaging/version.py last $released | tr -d '\r')
-            python packaging/version.py set "$(python packaging/version.py next "$last" | tr -d '\r')"
-          fi
-
-      - name: Release build
-        env:
-          WEAVR_NOTICES: ${{ github.workspace }}/THIRD-PARTY.txt
-        run: cargo build --release --locked
-
-      - name: The program names its build, through a pipe and without a window
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          said=$(timeout 20 target/release/weavr-app.exe --version | tr -d '\r')
-          echo "$said"
-          [ "$said" = "weavr-app $version+$(echo "$GITHUB_SHA" | cut -c1-7)" ]
-
-      - name: The program carries the licences of its parts
-        run: grep -c "Their licences are below" target/release/weavr-app.exe
-
-      - name: Release zip
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          name="weavr-app-$version-windows-x86_64.zip"
-          mkdir -p out
-          # Only the program: this is what a running Weavr renews itself from.
-          python -m zipfile -c "out/$name" target/release/weavr-app.exe
-          (cd out && sha256sum "$name" > "$name.sha256")
-          cp packaging/windows/app.ps1 out/app.ps1
-          cp packaging/windows/uninstall.ps1 out/app-uninstall.ps1
-          ls -l out
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: weavr-app-windows
-          path: out/
-          if-no-files-found: error
+    if: github.event_name != 'push' && needs.what.outputs.program == 'true'
+    uses: ./.github/workflows/package.yml
 
   # The one check that a pull request needs. It is red unless every job above succeeded, so a
   # system can be added or taken away here without touching the settings of the repository. Only a
-  # change of documents may leave the systems out.
+  # change of documents may leave the systems out, and a push to main has its package elsewhere.
   checks:
     if: always()
     needs: [what, quick, dependencies, test, mac, package]
@@ -379,5 +293,7 @@ jobs:
           fi
           jq -e '
             (.what.outputs.program == "false") as $documents
+            | (env.GITHUB_EVENT_NAME == "push") as $main
             | all(to_entries[]; .value.result == "success"
+                or (.key == "package" and $main and .value.result == "skipped")
                 or ((.key == "test" or .key == "mac" or .key == "package") and $documents and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null
