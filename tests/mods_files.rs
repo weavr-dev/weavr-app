@@ -329,14 +329,14 @@ fn a_broken_place_of_a_panel_loses_no_other_decision() {
     }
 }
 
-/// `mods-3` AC-11: an earlier app knows no `act` and stops at a permission that it does not know.
-/// It stands beside what was agreed to, so that one reads all the rest and asks for this one again.
+/// `mods-3` AC-11, `mods-4` AC-2: an earlier app stops at a permission that it does not know.
+/// Such a one stands beside what was agreed to, so that one reads all the rest and asks for this one again.
 #[test]
-fn that_a_mod_may_start_agents_is_written_beside_the_other_permissions() {
+fn what_an_earlier_app_does_not_know_is_written_beside_the_other_permissions() {
     let place = Place::new("act");
     let store = Store::new(&place.home());
     let mut decided = Decided::default();
-    let agreed = serde_json::from_value(serde_json::json!({"send": true, "act": true})).unwrap();
+    let agreed = serde_json::from_value(serde_json::json!({"send": true, "act": true, "logins": true})).unwrap();
     decided.mods.insert("rules".into(), Kept { on: true, agreed, ..Default::default() });
     decided.mods.insert("notes".into(), Kept { on: true, ..Default::default() });
     store.decide(&decided).unwrap();
@@ -344,7 +344,9 @@ fn that_a_mod_may_start_agents_is_written_beside_the_other_permissions() {
     let written = std::fs::read_to_string(place.home().join("mods.json")).unwrap();
     let written: serde_json::Value = serde_json::from_str(&written).unwrap();
     let (rules, notes) = (&written["mods"]["rules"], &written["mods"]["notes"]);
-    assert_eq!((rules["agreed"].get("act"), rules["act"].as_bool(), notes.get("act")), (None, Some(true), None));
+    for name in ["act", "logins"] {
+        assert_eq!((rules["agreed"].get(name), rules[name].as_bool(), notes.get(name)), (None, Some(true), None), "{name}");
+    }
 }
 
 /// Whoever makes a mod names its folder by hand, and has to see what is wrong with it.

@@ -971,6 +971,7 @@
   "mods.hide": "{name}: gizle",
   "mods.may": "Şunları yapabilir:",
   "mods.may_run": "Senin yapabildiğin her şeyi yapabilen şu programları başlatır: {names}",
+  "mods.may_logins": "Weavr'da ve gh'de hangi hesaplarla giriş yaptığını görür, GitHub'da bunların herhangi biri olarak iş yapar",
   "mods.may_act": "Ajan başlatır ve ona iş verir. Her birini önce sen görürsün.",
   "mods.may_act_unseen": "Ajan başlatır ve ona iş verir. Bunu sana önce göstermeden yapmasına izin verdin.",
   "mods.may_net": "Şu adreslerle konuşur: {names}",

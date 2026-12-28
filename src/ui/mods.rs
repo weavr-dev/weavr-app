@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{ClipboardItem, Context, Entity, SharedString, Subscription, SystemNotification, Task, Window, prelude::*};
+use gpui::{
+    ClipboardItem, Context, Entity, Pixels, Point, SharedString, Subscription, SystemNotification, Task, Window, prelude::*,
+};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use weavr_app_model::calls::{self, Call, Fetch, Refused};
@@ -12,7 +14,7 @@ use weavr_app_model::design::Design;
 use weavr_app_model::gallery;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Manifest, Panel, Permissions, Side, Source, Wrong};
-use weavr_app_model::parts::{Field as FieldPart, Part};
+use weavr_app_model::parts::{Field as FieldPart, Part, Row};
 use weavr_app_model::text::{Lang, printable};
 use weavr_app_model::tree::Terminal;
 use weavr_app_model::unseen::Kind;
@@ -23,7 +25,7 @@ use weavr_types::workspace_key;
 use super::field::{Field, FieldEvent};
 use super::mods_choice::Choosing;
 use super::mods_unseen::{Line, Unseen};
-use super::overlay::{Overlay, Page};
+use super::overlay::{MenuItem, Overlay, Page};
 use super::palette::Act;
 use super::shell::{Shell, in_front, notify_if_seen, now_ms};
 use super::sides::side_of;
@@ -158,6 +160,13 @@ impl Mod {
             one.pressed = Some(Instant::now());
             one.engine.say(what);
         }
+    }
+
+    /// The one whose panel is seen hears that a menu of it opens; the answer is its run.
+    fn opens_menu(&self) -> Option<u64> {
+        let one = self.running.as_ref().or(self.coming.as_ref()).filter(|_| self.stopped.is_none())?;
+        one.engine.say(Say::Menu);
+        Some(one.run)
     }
 
     fn end(&mut self) {
@@ -820,6 +829,9 @@ impl Shell {
         if may.act {
             world["agents"] = self.mods.tools.iter().map(|tool| json!({"id": tool.id, "name": tool.name})).collect();
         }
+        if may.logins {
+            world["login"] = self.look.account.as_ref().filter(|_| self.logged_in()).map(|a| a.login.as_str()).into();
+        }
         let folder = |path: &Path| may.folders.then(|| path.display().to_string());
         if may.terminals || may.folders {
             let open = self.open.as_ref();
@@ -867,6 +879,36 @@ impl Shell {
             m.press(Say::Press { what, value });
         }
         cx.notify();
+    }
+
+    /// The menu of a part of its panel, with what stands first in that part as its name.
+    pub fn open_mod_menu(
+        &mut self,
+        id: &str,
+        title: SharedString,
+        rows: &[Row],
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let over = matches!(&self.overlay, Some(Overlay::Mod(open)) if open == id);
+        let Some(run) = self.mods.get(id).filter(|_| !rows.is_empty()).and_then(Mod::opens_menu) else { return };
+        let item = |row: &Row| MenuItem::OfMod { id: id.to_owned(), run, row: row.clone(), over };
+        let chosen = rows.iter().position(|row| row.press.is_some()).unwrap_or(0);
+        self.open_overlay(Overlay::Menu { title, items: rows.iter().map(item).collect(), at, chosen }, window, cx);
+    }
+
+    /// The mod may have been started again since its menu was opened, and its numbers are others then.
+    pub fn press_mod_row(&mut self, id: &str, run: u64, press: u32, cx: &mut Context<Self>) {
+        if self.mods.get(id).and_then(|m| m.running.as_ref().or(m.coming.as_ref())).is_some_and(|one| one.run == run) {
+            self.press_mod(id, press, Value::Null, cx);
+        }
+    }
+
+    /// The mod whose window lies below the open menu.
+    pub fn mod_below_menu(&self) -> Option<&str> {
+        let Some(Overlay::Menu { items, .. }) = &self.overlay else { return None };
+        items.iter().find_map(|item| if let MenuItem::OfMod { id, over: true, .. } = item { Some(id.as_str()) } else { None })
     }
 
     /// A command of a mod, from the command list.
@@ -1031,6 +1073,7 @@ impl Shell {
                 Ok(()) => return cx.notify(),
                 Err(why) => Err(why),
             },
+            Call::Logins => return self.go_outside(id, run, call, window, cx, outside::logins),
             Call::Fetch(ask) => return self.go_outside(id, run, call, window, cx, move || outside::fetch(&ask)),
             Call::Exec(ask) => match self.folder_for(id, ask.folder.as_deref(), &may) {
                 Ok(folder) => return self.go_outside(id, run, call, window, cx, move || outside::exec(&ask, &folder)),

@@ -35,7 +35,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
-use weavr_app_model::parts::Part as Shown;
+use weavr_app_model::parts::{Part as Shown, Row};
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::sides;
@@ -883,6 +883,23 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     });
     room.look("the menu of a web address", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    let row = |title: &str, press, danger| MenuItem::OfMod {
+        id: "first".into(),
+        run: 1,
+        row: Row { title: title.into(), danger, press },
+        over: false,
+    };
+    let rows = vec![
+        row("Open it at the place where everybody of the shop can see it", Some(1), false),
+        row("Not now", None, false),
+        row("Throw away…", Some(2), true),
+    ];
+    let title = "Refund the orders that never arrived, and tell the people who wait for them".into();
+    shell.update_in(cx, |s, window, cx| {
+        s.open_overlay(Overlay::Menu { title, items: rows, at: gpui::point(px(300.), px(100.)), chosen: 0 }, window, cx)
+    });
+    room.look("the menu of a part of a mod's panel", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     room.look("a list in the second tab, and a message", cx);
     shell.update_in(cx, |s, window, cx| {
         let open = s.open.as_mut().unwrap();
@@ -1653,7 +1670,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
             "kind": if n % 3 == 2 { "design" } else { "mod" }, "id": format!("mod-{n}"), "name": name, "about": about.repeat(if n < 2 { 400 } else { 1 }),
             "version": if n == 0 { "1234567890.1234567890.12345678" } else { "1.2" }, "stars": if n == 0 { u64::MAX } else { 7 },
             "updated": "2026-12-20", "license": "GPL-2.0-or-later WITH Classpath-exception-2.0", "checked": n == 3,
-            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "act": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
+            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "act": true, "logins": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
             "from": format!("{owner}/{repository}@{}", "a".repeat(40)),
         })
     };

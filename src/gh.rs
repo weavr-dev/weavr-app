@@ -132,9 +132,13 @@ fn said(command: Command, limit: Duration) -> Result<Output, Failure> {
 }
 
 /// The key of one login, for one start of `gh`. It cannot be printed.
-struct Key(String);
+pub(crate) struct Key(String);
 
 impl Key {
+    pub(crate) fn of_login(login: &str, limit: Duration) -> Result<Key, Failure> {
+        Key::of(Path::new(PROGRAM), login, limit)
+    }
+
     fn of(program: &Path, login: &str, limit: Duration) -> Result<Key, Failure> {
         if !login_is_good(login) {
             return Err(Failure::NoLogin);
@@ -147,11 +151,16 @@ impl Key {
         key.map(|key| Key(key.to_owned())).ok_or(Failure::NoLogin)
     }
 
-    fn lend(&self, command: &mut Command) {
+    pub(crate) fn lend(&self, command: &mut Command) {
         for key in KEYS {
             command.env_remove(key);
         }
         command.env(KEYS[0], &self.0).env("GH_HOST", HOST);
+    }
+
+    /// Whether somebody who reads this has the key.
+    pub(crate) fn is_in(&self, said: &[u8]) -> bool {
+        said.windows(self.0.len()).any(|part| part == self.0.as_bytes())
     }
 }
 
@@ -215,6 +224,13 @@ mod tests {
         for login in ["can", "ELIF", "--help", "elif x", ""] {
             assert_eq!(run_of(&gh.0, Some(login), &["api", "user"], LIMIT), Err(Failure::NoLogin), "{login}");
         }
+    }
+
+    #[test]
+    fn a_key_is_found_in_what_was_said() {
+        let gh = StandIn::with_two("found");
+        let key = Key::of(&gh.0, "elif", LIMIT).unwrap();
+        assert!(key.is_in(b"x key-of-elif\n") && !key.is_in(b"key-of-") && !key.is_in(b""));
     }
 
     #[test]

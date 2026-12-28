@@ -971,6 +971,7 @@
   "mods.hide": "Hide {name}",
   "mods.may": "It may:",
   "mods.may_run": "Start these programs, which can do everything you can: {names}",
+  "mods.may_logins": "See which accounts you are logged in with, in Weavr and in gh, and work on GitHub as any of them",
   "mods.may_act": "Start agents and give them a task. You see each one first.",
   "mods.may_act_unseen": "Start agents and give them a task. You let it do that without seeing each one first.",
   "mods.may_net": "Talk to these addresses: {names}",

@@ -145,6 +145,29 @@ fn a_press_on_what_was_there_a_moment_ago_does_what_it_said() {
     assert!(m.shows().starts_with("b|"));
 }
 
+/// `mods-4`: a menu stays open for as long as its owner reads it, and the panel goes on meanwhile.
+#[test]
+fn a_row_of_an_open_menu_does_what_it_said_however_often_the_panel_changed() {
+    let m = main_js(
+        "let n = 0, hit = '';
+         weavr.on('command', () => { n += 1 });
+         weavr.view(() => { const at = n; return ui.row({ menu: [{ title: 'Open', press: () => { hit = `open ${at}` } }] }, ui.text(`${n} ${hit}`)); });",
+    );
+    let shown = |m: &Mod| loop {
+        if let Told::Shown(Part::Group(card)) = m.next() {
+            return card;
+        }
+    };
+    let row = shown(&m).menu[0].press.unwrap();
+    m.running.say(Say::Menu);
+    for _ in 0..4 {
+        m.running.say(Say::Command("x".into()));
+        shown(&m);
+    }
+    m.running.say(Say::Press { what: row, value: Value::Null });
+    assert_eq!(words(&Part::Group(shown(&m))), "4 open 0");
+}
+
 #[test]
 fn it_knows_the_terminals_its_settings_and_what_it_kept() {
     let m = main_js(
@@ -207,6 +230,25 @@ fn it_knows_which_agents_it_can_start_and_whether_it_would_be_asked() {
     m.running.say(Say::Command("x".into()));
     let (_, name, about) = m.call();
     assert_eq!((name.as_str(), about), ("start", json!({"agent": "codex", "workspace": "shop-api", "task": "x"})));
+}
+
+/// `mods-4`: which login Weavr uses, that another one is used now, and `gh` for a certain one.
+#[test]
+fn it_knows_the_login_of_weavr_and_starts_gh_for_one() {
+    let m = main_js(
+        "let changed = 0; weavr.on('login', () => { changed += 1; });
+         weavr.on('command', () => weavr.exec('gh', ['api', 'user'], { as: 'elif' }));
+         weavr.view(() => { try { return ui.text(`${weavr.login()} ${changed}`); } catch (e) { return ui.text(e.message); } });",
+    );
+    assert_eq!(m.shows(), "the permission `logins` is missing");
+    let world = |login: Value| Say::World(json!({"language": "en", "login": login}));
+    m.running.say(world(json!("deniz")));
+    assert_eq!(m.shows(), "deniz 1");
+    m.running.say(world(Value::Null));
+    assert_eq!(m.shows(), "null 2");
+    m.running.say(Say::Command("x".into()));
+    let (_, name, about) = m.call();
+    assert_eq!((name.as_str(), &about["as"], &about["args"][0]), ("exec", &json!("elif"), &json!("api")));
 }
 
 #[test]
