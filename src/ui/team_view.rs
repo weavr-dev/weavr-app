@@ -143,6 +143,7 @@ impl Shell {
         accounts.now_active(self.look.account.as_ref());
         self.desk = Desk { server: desk.server, login: desk.login, accounts, waits: desk.waits, ..Desk::default() };
         self.talks.forget_account();
+        self.phone_messages = Default::default();
         // Its rooms are those of another person.
         (self.talks.panel.room, self.talks.panel.chosen) = (None, None);
         self.heard = false;

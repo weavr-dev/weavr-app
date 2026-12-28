@@ -45,6 +45,18 @@ pub struct Message {
     pub unread: bool,
     pub state: TalkState,
     pub waits_for: Vec<String>,
+    /// The person of this computer wrote it on this phone or browser of theirs.
+    pub written_on: Option<String>,
+}
+
+/// What a paired phone is called in a sentence: without the words that Weavr's own app puts
+/// around its name when it is paired.
+pub fn device(label: &str) -> String {
+    let label = printable(label).replace(['\n', '\t'], " ");
+    let named = [("Weavr app on ", ""), ("", " üzerindeki Weavr")];
+    let bare = |(before, after): (&str, &str)| label.strip_prefix(before)?.strip_suffix(after);
+    let bare = named.into_iter().find_map(bare).map(str::trim).filter(|name| !name.is_empty());
+    bare.unwrap_or(label.trim()).to_owned()
 }
 
 pub fn messages(list: &[TalkView]) -> Vec<Message> {
@@ -59,6 +71,7 @@ pub fn messages(list: &[TalkView]) -> Vec<Message> {
         unread: m.unread,
         state: m.state.clone(),
         waits_for: m.waits_for.clone(),
+        written_on: m.written_on.as_deref().filter(|_| m.mine).map(device).filter(|name| !name.is_empty()),
     };
     list.iter().map(one).collect()
 }
@@ -338,7 +351,39 @@ mod tests {
             unread: true,
             state: TalkState::Sent,
             waits_for: Vec::new(),
+            written_on: None,
         }
+    }
+
+    /// `conversation-9` M-7: a name from elsewhere stays on its line, and only one's own message
+    /// has one.
+    #[test]
+    fn a_message_from_a_phone_names_it() {
+        let view = |mine: bool, label: &str| TalkView {
+            id: "msg_1".into(),
+            team: "team_1".into(),
+            room: "team_1".into(),
+            login: "deniz".into(),
+            mine,
+            text: "hi".into(),
+            at_ms: 1,
+            unread: false,
+            state: TalkState::Sent,
+            waits_for: Vec::new(),
+            written_on: Some(label.into()),
+        };
+        let named = |mine, label| messages(&[view(mine, label)]).remove(0).written_on;
+        for (label, name) in [
+            ("Weavr app on Pixel 8", Some("Pixel 8")),
+            ("Pixel 8 üzerindeki Weavr", Some("Pixel 8")),
+            ("Chrome · Android", Some("Chrome · Android")),
+            ("Pixel\n8\u{1b}[2J", Some("Pixel 8[2J")),
+            ("Weavr app on ", Some("Weavr app on")),
+            (" ", None),
+        ] {
+            assert_eq!(named(true, label).as_deref(), name, "{label:?}");
+        }
+        assert_eq!(named(false, "Pixel 8"), None);
     }
 
     fn review() -> Vec<TeamCommand> {

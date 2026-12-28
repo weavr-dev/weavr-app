@@ -211,6 +211,7 @@ pub struct Shell {
     pub updates: Updates,
     pub count: super::count::Count,
     pub here: weavr_app_model::here::Here,
+    pub phone_messages: super::phone_messages::PhoneMessages,
     pub restarting: super::restarting::Restarting,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
@@ -270,6 +271,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("count_not_saved", "count.not_saved"),
     ("remote_notices_failed", "remote.notices_failed"),
     ("remote_notices_not_saved", "remote.notices_not_saved"),
+    ("remote_messages_failed", "remote.messages_failed"),
+    ("remote_messages_not_saved", "remote.messages_not_saved"),
     ("update_not_a_release", "updates.not_a_release"),
     ("update_managed", "updates.managed"),
     ("update_busy", "updates.busy"),
@@ -492,6 +495,7 @@ impl Shell {
             updates: Updates::default(),
             count: Default::default(),
             here: Default::default(),
+            phone_messages: Default::default(),
             restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
@@ -639,6 +643,7 @@ impl Shell {
         self.on_questions(window, cx);
         self.on_answers(window, cx);
         self.on_talk(window, cx);
+        self.look_at_pairing();
         self.tell_names(window, cx);
         // Later ones come with the time.
         if self.desk.theirs.is_none() || !self.logged_in() {

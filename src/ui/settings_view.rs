@@ -284,7 +284,9 @@ impl Shell {
         ));
         let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
         let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(when);
-        div().py(u(8.)).flex().items_center().gap(u(12.)).border_b_1().border_color(c(t_.line)).child(words).child(forget)
+        let row = div().flex().items_center().gap(u(12.)).child(words).child(forget);
+        let messages = self.draw_phone_messages(browser, cx).map(|d| d.mt(u(4.)));
+        div().py(u(8.)).border_b_1().border_color(c(t_.line)).child(row).children(messages)
     }
 
     pub fn new_browser_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {

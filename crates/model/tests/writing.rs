@@ -43,6 +43,7 @@ fn message(room: &str, text: &str) -> Message {
         unread: true,
         state: TalkState::Sent,
         waits_for: Vec::new(),
+        written_on: None,
     }
 }
 

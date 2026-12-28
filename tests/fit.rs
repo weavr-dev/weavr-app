@@ -840,7 +840,14 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.look.remote = Some(RemoteStatus {
         on: true,
         connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1 }],
-        browsers: vec![RemoteBrowser { id: "b1".into(), label, paired_at_ms: 1, last_used_at_ms: 1, remote_approval: None }],
+        browsers: vec![RemoteBrowser {
+            id: "b1".into(),
+            label,
+            paired_at_ms: 1,
+            last_used_at_ms: 1,
+            remote_approval: None,
+            remote_messages: Some(false),
+        }],
         notices: Some(true),
         ..RemoteStatus::default()
     });
@@ -945,6 +952,16 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
             }
         }
     }
+    // What a yes to messages on a phone means, asked for and right after it was paired.
+    for paired in [false, true] {
+        shell.update_in(cx, |s, window, cx| {
+            s.open_settings_page(Page::Remote, window, cx);
+            s.ask_about_messages("b1".into(), paired);
+        });
+        fake.run(cx);
+        room.look(&format!("messages on a phone, paired just now: {paired}"), cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     // Opened in the farthest corner: a menu comes back into the window by itself.
     let corner = point(px(5000.), px(5000.));
     // Shared by itself and with its workspace, so that the row that ends the first says so.
