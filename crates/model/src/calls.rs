@@ -5,6 +5,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::gh;
 use crate::keymap::Command;
 use crate::mods::{Permissions, allowed_address, plain_line, plain_task, web_address};
 use crate::text::printable;
@@ -55,6 +56,8 @@ pub enum Call {
         line: String,
     },
     Start(Start),
+    /// Which logins `gh` has.
+    Logins,
     Fetch(Fetch),
     Exec(Exec),
 }
@@ -86,6 +89,9 @@ pub struct Exec {
     pub input: Option<String>,
     /// One of the person's workspaces; else the folder of the mod.
     pub folder: Option<String>,
+    /// Only for `gh`: one of its logins instead of the active one.
+    #[serde(default, rename = "as")]
+    pub login: Option<String>,
 }
 
 /// Why a mod does not get something.
@@ -217,11 +223,26 @@ pub fn read(name: &str, about: &Value, may: &Permissions, pressed: bool) -> Resu
             needs(!may.net.is_empty(), "net")?;
             fetch(about, may)?
         }
+        "logins" => {
+            needs(may.logins, "logins")?;
+            needs(may.run.iter().any(|program| gh::is_gh(program)), "run")?;
+            Call::Logins
+        }
         "exec" => {
             needs(!may.run.is_empty(), "run")?;
             let exec: Exec = of(about)?;
             if !may.run.contains(&exec.program) {
                 return Err(Refused::Program(exec.program));
+            }
+            let is_gh = gh::is_gh(&exec.program);
+            if let Some(login) = &exec.login {
+                needs(may.logins, "logins")?;
+                if !is_gh || !gh::login_is_good(login) {
+                    return Err(Refused::Wrong("`as` is the name of a login, and only for `gh`".to_owned()));
+                }
+            }
+            if is_gh {
+                gh::for_a_mod(&exec.args).map_err(Refused::Wrong)?;
             }
             Call::Exec(exec)
         }

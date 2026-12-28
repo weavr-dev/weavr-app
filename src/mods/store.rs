@@ -258,7 +258,8 @@ impl Store {
         let written: Value = text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut decided = Decided::deserialize(&written).unwrap_or_default();
         for (id, kept) in &mut decided.mods {
-            kept.agreed.act = written["mods"][id]["act"] == true;
+            let is_agreed = |name: &str| written["mods"][id][name] == true;
+            (kept.agreed.act, kept.agreed.logins) = (is_agreed("act"), is_agreed("logins"));
         }
         decided
     }
@@ -266,8 +267,10 @@ impl Store {
     pub fn decide(&self, decided: &Decided) -> std::io::Result<()> {
         let mut written = serde_json::to_value(decided)?;
         // Beside what was agreed to and not in it: an earlier app reads past this, and asks again.
-        for (id, _) in decided.mods.iter().filter(|(_, kept)| kept.agreed.act) {
-            written["mods"][id]["act"] = true.into();
+        for (id, kept) in &decided.mods {
+            for (name, _) in [("act", kept.agreed.act), ("logins", kept.agreed.logins)].iter().filter(|(_, agreed)| *agreed) {
+                written["mods"][id][name] = true.into();
+            }
         }
         write_whole(&self.decided_file(), &serde_json::to_string_pretty(&written)?)
     }

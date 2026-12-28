@@ -209,6 +209,25 @@ fn it_knows_which_agents_it_can_start_and_whether_it_would_be_asked() {
     assert_eq!((name.as_str(), about), ("start", json!({"agent": "codex", "workspace": "shop-api", "task": "x"})));
 }
 
+/// `mods-4`: which login Weavr uses, that another one is used now, and `gh` for a certain one.
+#[test]
+fn it_knows_the_login_of_weavr_and_starts_gh_for_one() {
+    let m = main_js(
+        "let changed = 0; weavr.on('login', () => { changed += 1; });
+         weavr.on('command', () => weavr.exec('gh', ['api', 'user'], { as: 'elif' }));
+         weavr.view(() => { try { return ui.text(`${weavr.login()} ${changed}`); } catch (e) { return ui.text(e.message); } });",
+    );
+    assert_eq!(m.shows(), "the permission `logins` is missing");
+    let world = |login: Value| Say::World(json!({"language": "en", "login": login}));
+    m.running.say(world(json!("deniz")));
+    assert_eq!(m.shows(), "deniz 1");
+    m.running.say(world(Value::Null));
+    assert_eq!(m.shows(), "null 2");
+    m.running.say(Say::Command("x".into()));
+    let (_, name, about) = m.call();
+    assert_eq!((name.as_str(), &about["as"], &about["args"][0]), ("exec", &json!("elif"), &json!("api")));
+}
+
 #[test]
 fn a_refused_call_can_be_caught_and_is_told_otherwise() {
     let m = main_js("weavr.exec('gh').catch((e) => weavr.notify(e.message));");

@@ -1651,7 +1651,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
             "kind": if n % 3 == 2 { "design" } else { "mod" }, "id": format!("mod-{n}"), "name": name, "about": about.repeat(if n < 2 { 400 } else { 1 }),
             "version": if n == 0 { "1234567890.1234567890.12345678" } else { "1.2" }, "stars": if n == 0 { u64::MAX } else { 7 },
             "updated": "2026-12-20", "license": "GPL-2.0-or-later WITH Classpath-exception-2.0", "checked": n == 3,
-            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "act": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
+            "permissions": if n == 0 { json!({"run": ["a-program-with-a-long-name", "git"], "net": ["a-server-with-a-long-name.example.com"], "send": true, "act": true, "logins": true, "notify": true, "terminals": true, "folders": true}) } else { json!({}) },
             "from": format!("{owner}/{repository}@{}", "a".repeat(40)),
         })
     };

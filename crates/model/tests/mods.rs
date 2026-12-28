@@ -110,7 +110,7 @@ fn only_what_is_new_is_asked_again() {
 fn what_two_of_them_have_is_what_is_left() {
     let of = |v: Value| serde_json::from_value::<Permissions>(v).unwrap();
     let all = of(
-        json!({"terminals": true, "folders": true, "notify": true, "send": true, "act": true, "net": ["a.com"], "run": ["gh"]}),
+        json!({"terminals": true, "folders": true, "notify": true, "send": true, "act": true, "logins": true, "net": ["a.com"], "run": ["gh"]}),
     );
     let none = Permissions::default();
     assert_eq!((all.within(&all), all.within(&none), none.within(&all)), (all.clone(), none.clone(), none));
@@ -130,6 +130,12 @@ fn an_agreement_is_written_without_what_an_earlier_app_does_not_know() {
     let agreed: Permissions = serde_json::from_value(written).unwrap();
     assert!(act.beyond(&agreed).act && !act.beyond(&act).act);
     assert_eq!(act.asked()[0].0, "mods.may_act");
+    let logins: Permissions = serde_json::from_value(json!({"logins": true, "run": ["gh"]})).unwrap();
+    assert_eq!(serde_json::to_value(&logins).unwrap().get("logins"), None);
+    let asked: Vec<_> = logins.asked().iter().map(|one| one.0).collect();
+    assert_eq!(asked, ["mods.may_run", "mods.may_logins"]);
+    let only_run: Permissions = serde_json::from_value(json!({"run": ["gh"]})).unwrap();
+    assert!(logins.beyond(&only_run).logins && !logins.within(&only_run).logins);
 }
 
 #[test]

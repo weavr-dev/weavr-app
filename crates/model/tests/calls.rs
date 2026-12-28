@@ -8,7 +8,8 @@ use weavr_app_model::mods::Permissions;
 
 fn all() -> Permissions {
     serde_json::from_value(json!({
-        "terminals": true, "folders": true, "notify": true, "send": true, "act": true, "net": ["api.example.com"], "run": ["gh"]
+        "terminals": true, "folders": true, "notify": true, "send": true, "act": true, "net": ["api.example.com"],
+        "run": ["gh"], "logins": true
     }))
     .unwrap()
 }
@@ -24,6 +25,7 @@ fn examples() -> Vec<(&'static str, Value)> {
         ("send", json!({"terminal": "t1", "line": "hello"})),
         ("start", json!({"agent": "codex", "workspace": "shop-api", "task": "hello"})),
         ("fetch", json!({"address": "https://api.example.com/", "method": "GET", "headers": {}, "body": null})),
+        ("logins", Value::Null),
         ("exec", json!({"program": "gh", "args": ["pr", "list"], "input": null, "folder": null})),
     ]
 }
@@ -108,6 +110,41 @@ fn only_what_is_listed_is_reached_and_started() {
     for no in ["git", "gh.exe", "C:\\x\\gh", "GH"] {
         assert_eq!(exec(no), Err(Refused::Program(no.into())), "{no}");
     }
+}
+
+/// `mods-4` AC-1, AC-3.
+#[test]
+fn gh_works_for_another_login_only_with_the_permission_for_that() {
+    let exec = |program: &str, login: Value, may: &Permissions| {
+        read("exec", &json!({"program": program, "args": ["api", "user"], "as": login}), may, false)
+    };
+    let mut may = all();
+    assert!(matches!(exec("gh", json!("elif"), &may), Ok(Call::Exec(one)) if one.login.as_deref() == Some("elif")));
+    assert!(matches!(exec("gh", Value::Null, &may), Ok(Call::Exec(one)) if one.login.is_none()));
+    for no in [json!("--help"), json!("a b"), json!(""), json!(7)] {
+        assert!(matches!(exec("gh", no.clone(), &may), Err(Refused::Wrong(_))), "{no}");
+    }
+    may.run.insert("git".into());
+    assert!(matches!(exec("git", json!("elif"), &may), Err(Refused::Wrong(_))), "that has no logins");
+    may.logins = false;
+    assert_eq!(exec("gh", json!("elif"), &may), Err(Refused::NoPermission("logins")));
+    assert!(exec("gh", Value::Null, &may).is_ok());
+    assert_eq!(read("logins", &Value::Null, &may, true), Err(Refused::NoPermission("logins")));
+    let without_gh = Permissions { logins: true, ..Permissions::default() };
+    assert_eq!(read("logins", &Value::Null, &without_gh, true), Err(Refused::NoPermission("run")));
+}
+
+#[test]
+fn a_mod_does_not_log_in_or_out() {
+    let exec = |program: &str, args: Value| {
+        let may = Permissions { run: [program.to_owned()].into(), ..Permissions::default() };
+        read("exec", &json!({"program": program, "args": args}), &may, false)
+    };
+    for program in ["gh", "gh.exe"] {
+        assert!(matches!(exec(program, json!(["auth", "switch"])), Err(Refused::Wrong(_))), "{program}");
+        assert!(exec(program, json!(["api", "user"])).is_ok());
+    }
+    assert!(exec("git", json!(["auth"])).is_ok());
 }
 
 /// A header is one line: nothing in it can add another one or an option.

@@ -9,7 +9,7 @@
   let world = start.world;
   let settings = start.settings;
   const kept = new Map(Object.entries(start.store));
-  const hears = { terminals: [], command: [], settings: [] };
+  const hears = { terminals: [], command: [], settings: [], login: [] };
   const waits = new Map();
   let calls = 0;
   let draw = null;
@@ -63,6 +63,11 @@
       if (!world.agents) throw new Error("the permission `act` is missing");
       return copy(world.agents);
     },
+    login() {
+      if (world.login === undefined) throw new Error("the permission `logins` is missing");
+      return world.login;
+    },
+    logins: () => call("logins"),
     settings: () => copy(settings),
     store: Object.freeze({
       get: (key, otherwise = null) => (kept.has(String(key)) ? copy(kept.get(String(key))) : otherwise),
@@ -91,8 +96,8 @@
       const answer = await call("fetch", { address: String(address), method: String(method), headers, body: text });
       return { ...answer, ok: answer.status >= 200 && answer.status < 300, json: () => parse(answer.text) };
     },
-    exec: (program, args = [], { input = null, folder = null } = {}) =>
-      call("exec", { program: String(program), args: args.map(String), input, folder }),
+    exec: (program, args = [], { input = null, folder = null, as = null } = {}) =>
+      call("exec", { program: String(program), args: args.map(String), input, folder, as }),
   };
 
   // ---- parts ----
@@ -173,8 +178,10 @@
     switch (what) {
       case "world": {
         const before = stringify(world.terminals) + stringify(world.workspace);
+        const login = world.login;
         world = a;
         if (stringify(world.terminals) + stringify(world.workspace) !== before) hears.terminals.forEach((how) => how(copy(world.terminals)));
+        if (world.login !== login) hears.login.forEach((how) => how(world.login));
         break;
       }
       case "settings":

@@ -193,6 +193,10 @@ pub struct Permissions {
     /// decided about any mod when it meets a permission that it does not know (`mods-3`, D-7).
     #[serde(skip_serializing)]
     pub act: bool,
+    /// Knowing the logins of its owner, in `gh` and in Weavr, and using `gh` with each of them. Not
+    /// written with the others either (`mods-4`, D-3).
+    #[serde(skip_serializing)]
+    pub logins: bool,
     pub net: BTreeSet<String>,
     pub run: BTreeSet<String>,
 }
@@ -223,6 +227,7 @@ impl Permissions {
             notify: self.notify && !agreed.notify,
             send: self.send && !agreed.send,
             act: self.act && !agreed.act,
+            logins: self.logins && !agreed.logins,
             net: self.net.difference(&agreed.net).cloned().collect(),
             run: self.run.difference(&agreed.run).cloned().collect(),
         }
@@ -248,6 +253,7 @@ impl Permissions {
         let names = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(", ");
         let all = [
             (!self.run.is_empty(), "mods.may_run", Care::Strong, names(&self.run)),
+            (self.logins, "mods.may_logins", Care::Strong, String::new()),
             (self.act, "mods.may_act", Care::Strong, String::new()),
             (!self.net.is_empty(), "mods.may_net", Care::Careful, names(&self.net)),
             (self.send, "mods.may_send", Care::Careful, String::new()),
