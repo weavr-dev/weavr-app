@@ -42,7 +42,7 @@ weavr.view(() => {
 
 The mod is on the settings page a moment later. Turn it on, agree to what it may do, and the panel is there. Now change a word in `main.js` and save: the panel follows. If something is wrong, the panel keeps what it showed and names the file and the line.
 
-`console.log(…)` writes to the details of the mod on the settings page.
+`console.log(…)` writes to the page of the mod: **Settings** beside its name.
 
 Examples are in [`gallery/mods`](../gallery/mods). They use only what is described here; copy from them.
 
@@ -56,10 +56,10 @@ Examples are in [`gallery/mods`](../gallery/mods). They use only what is describ
 | `version`, `author`, `home` | `home` is an `https://` address. All three can be left out |
 | `needs` | The lowest version of the Weavr app it works with, such as `"1.0.12"`. An earlier app says so and does not start the mod. Left out, it works with each |
 | `main` | The script to start; `main.js` if left out. It can `import` other scripts of the same folder |
-| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A panel at the left, right or bottom can be made small by its owner: two letters of the mod's name stand for it then. A mod without a panel leaves this out |
+| `panel` | `side`: `left`, `right`, `top`, `bottom`, or `window` for one that opens over the terminals. `size`: its width or height, from 160 to 900 at a side (320 if left out), from 48 to 700 above or below (160), and from 280 to 1200 for `window` (640); a number beyond that becomes the nearest one. A panel at the left, right or bottom can be made small by its owner: two letters of the mod's name stand for it then. One above or below that is not as high as 80 is a line and has all of its width for itself: the app's buttons for a panel are not at its end, and its owner brings them back with a right-click. A mod without a panel leaves this out |
 | `commands` | A list of `{"id": "…", "title": "…"}`. They are found with `F1` |
 | `permissions` | What it wants to do beyond drawing; see below |
-| `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the settings page |
+| `settings` | A list of `{"id", "title", "kind", "default"}`. `kind` is `switch`, `text`, or `choice` with `choices`: a list of `{"id", "title"}`. Weavr draws them on the page of the mod |
 
 A field that is not in this table is an error, so that a mistake in writing does not stay unseen.
 
@@ -188,7 +188,7 @@ ui.row(
 );
 ```
 
-**A Weavr that does not know a part or an icon** draws nothing in its place and names it once in the details of the mod, so a mod for a newer one goes on in an older one. That is also what happens to a name with a mistake in it: look there if something is missing. `"ring" in ui` says whether there is such a part. If your mod is of no use without it, say so with `needs`. Apps before 1.0.12 know neither: a new part stops the mod, and they refuse a `mod.json` with `needs` in it as one they cannot read.
+**A Weavr that does not know a part or an icon** draws nothing in its place and names it once on the page of the mod in the settings, so a mod for a newer one goes on in an older one. That is also what happens to a name with a mistake in it: look there if something is missing. `"ring" in ui` says whether there is such a part. If your mod is of no use without it, say so with `needs`. Apps before 1.0.12 know neither: a new part stops the mod, and they refuse a `mod.json` with `needs` in it as one they cannot read.
 
 ## Themes
 

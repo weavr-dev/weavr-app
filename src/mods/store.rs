@@ -46,6 +46,9 @@ pub struct Kept {
     /// At the left or right two letters stand for it.
     #[serde(deserialize_with = "or_usual")]
     pub small: bool,
+    /// Whether its panel has the buttons of the app. `None`: unless it is a line.
+    #[serde(deserialize_with = "or_usual")]
+    pub buttons: Option<bool>,
     #[serde(deserialize_with = "or_usual")]
     pub side: Option<Side>,
     #[serde(deserialize_with = "or_usual")]

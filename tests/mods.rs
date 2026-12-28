@@ -934,6 +934,87 @@ fn what_a_mod_may_do_unseen_is_not_said_to_be_seen_first(cx: &mut TestAppContext
     assert!(kept.agreed.notify && kept.unasked && !kept.starts_unasked, "{kept:?}");
 }
 
+/// What is installed is a list, a low row for each. Everything else about one is on a page of its own,
+/// and from there it is one step back.
+#[gpui::test]
+fn what_is_installed_is_a_list_and_each_has_a_page(cx: &mut TestAppContext) {
+    let home = Home::new("installed");
+    let about = "Keeps what is still to do, for you and for whoever works here after you, in as many words as it takes.";
+    let more = json!({"about": about, "panel": {"side": "right", "size": 300}, "permissions": {"send": true},
+        "settings": [{"id": "large", "title": "Large", "kind": "switch", "default": false}]});
+    let (_fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("notes", more, "");
+    home.a_mod("other", json!({}), "");
+    home.a_mod("worn", json!({"name": 5}), "");
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "notes", cx);
+    shell.update_in(cx, |s, window, cx| s.open_mods_page(window, cx));
+    let is_list = |cx: &mut VisualTestContext| {
+        let rows = ["notes", "other", "worn"].map(|id| place(cx, &format!("row {id}")).map(|row| f32::from(row.size.height)));
+        let is_whole = place(cx, "button Back").is_none() && !seen(cx, "It may:") && !seen(cx, "Large");
+        (rows.iter().all(Option::is_some) && is_whole).then(|| rows.map(Option::unwrap))
+    };
+    let heights = is_list(cx).expect("the list");
+    assert!(heights[0] <= 60. && heights[1] <= 60., "{heights:?}");
+    for id in ["notes", "worn"] {
+        assert!(place(cx, &format!("settings {id}")).is_some() && place(cx, &format!("remove {id}")).is_some());
+    }
+
+    press_on(cx, "settings notes");
+    assert!(is_list(cx).is_none() && place(cx, "row other").is_none());
+    assert!(["It may:", "Large", about, "Show its panel", "Show its buttons"].iter().all(|words| seen(cx, words)));
+    // The second of two clicks was not meant for what is there now.
+    let on = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| (s.mods.kept("notes").on, s.mods.kept("notes").unasked))
+    };
+    let unasked = "switch Lines for agents without asking";
+    press_on(cx, "switch The notes");
+    press_on(cx, unasked);
+    assert_eq!(on(&shell, cx), (true, false));
+    read_it(cx);
+    press_on(cx, unasked);
+    assert_eq!(on(&shell, cx), (true, true));
+    press_on(cx, "switch Show its panel");
+    assert!(shell.read_with(cx, |s, _| s.mods.kept("notes").hidden && s.overlay.is_some()));
+
+    // Back by the key and by the button, to the row it came from, and the settings stay open.
+    press(cx, "escape");
+    assert!(is_list(cx).is_some());
+    press(cx, "enter");
+    assert!(seen(cx, "It may:"), "the keyboard is not where it was");
+    read_it(cx);
+    press_on(cx, "button Back");
+    assert!(is_list(cx).is_some());
+
+    // Turned on from its page, that is where it goes on. Whoever opens the settings anew sees the list.
+    press_on(cx, "settings other");
+    read_it(cx);
+    press_on(cx, "switch The other");
+    assert!(click_seen(cx, "Turn on"));
+    assert!(seen(cx, "It may:") && shell.read_with(cx, |s, _| s.mods.kept("other").on));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    assert!(is_list(cx).is_some());
+
+    // One that cannot be read has its page and can go.
+    press_on(cx, "settings worn");
+    assert!(place(cx, "button Open the folder").is_some() && place(cx, "button Remove").is_some());
+    press(cx, "escape");
+    press_on(cx, "remove worn");
+    assert!(shell.read_with(cx, |s, _| matches!(&s.overlay, Some(Overlay::RemoveMod(id)) if id == "worn")));
+    assert!(click_seen(cx, "Remove"));
+    assert!(place(cx, "row worn").is_none() && place(cx, "row notes").is_some());
+    // Removed on its page, the list is there again.
+    press_on(cx, "settings notes");
+    cx.update(|window, cx| go_to(SharedString::from("mod remove").into(), window, cx));
+    cx.run_until_parked();
+    press(cx, "enter");
+    assert!(click_seen(cx, "Remove"));
+    assert!(place(cx, "row notes").is_none() && place(cx, "row other").is_some());
+    press(cx, "escape");
+    assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+}
+
 /// AC-6.
 #[gpui::test]
 fn no_more_than_three_agents_of_mods_are_open(cx: &mut TestAppContext) {
@@ -2939,9 +3020,8 @@ fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
         assert!(place(cx, &panel).is_none(), "{id}: too early");
         wait(cx, 20);
         assert_eq!(place(cx, &panel).unwrap().size.width, px(300.));
-        if at_right {
-            assert_eq!(place(cx, &panel).unwrap().intersect(&strip), strip, "{id}: its letters are seen twice");
-        } else {
+        assert!(!place(cx, &panel).unwrap().intersects(&strip), "{id}: it covers its letters");
+        if !at_right {
             assert_eq!(place(cx, &panel).unwrap().left(), list.right(), "{id}: it covers the signs of the list");
         }
         assert_eq!(width_of_terminals(&shell, cx), wide + more, "{id}: a look moved the terminals");
@@ -3299,7 +3379,7 @@ fn letters_at_the_left_stand_beside_the_open_list(cx: &mut TestAppContext) {
     assert_eq!(shell.read_with(cx, |s, _| s.mods.kept("first").size), None, "a small one keeps its size");
     cx.simulate_mouse_move(letters.center(), None, Modifiers::default());
     wait(cx, 200);
-    assert_eq!(four(place(cx, "panel first").unwrap()), (0., 44., 300., 856.));
+    assert_eq!(four(place(cx, "panel first").unwrap()), (46., 44., 300., 856.), "beside its letters, over the list");
 }
 
 /// AC-6: a panel at the bottom made small leaves its letters in one strip there, and is looked at
@@ -3404,8 +3484,8 @@ fn ac_3_a_panel_is_put_at_the_bottom_and_back(cx: &mut TestAppContext) {
     assert_eq!(room(cx), before);
 }
 
-/// The plan's cases: a panel of 48 alone and beside a high one. Its three buttons stand in it, and it
-/// is looked at as high as it is, over the one that stays open.
+/// The plan's cases: a panel of 48 alone and beside a high one. Where its owner wants its three buttons
+/// they stand in it, and it is looked at as high as it is, over the one that stays open.
 #[gpui::test]
 fn a_low_panel_stands_alone_and_beside_a_high_one(cx: &mut TestAppContext) {
     let whole = |id: &str, cx: &mut VisualTestContext| {
@@ -3422,6 +3502,8 @@ fn a_low_panel_stands_alone_and_beside_a_high_one(cx: &mut TestAppContext) {
         let panels = [("lower", "bottom", 48), ("higher", "bottom", 160)];
         let panels = &panels[..if alone { 1 } else { 2 }];
         let (_fake, shell, cx) = at_sides(&home, Settings::default(), panels, &mut cx);
+        right_click_in(cx, "panel lower");
+        press_on(cx, "cut Show its buttons");
         if alone {
             assert_eq!(whole("lower", cx), (268., 852., 1232., 48.));
         } else {
@@ -3446,6 +3528,77 @@ fn a_low_panel_stands_alone_and_beside_a_high_one(cx: &mut TestAppContext) {
         press_on(cx, "pin lower");
         assert!(place(cx, "small lower").is_none());
     }
+}
+
+fn right_click_in(cx: &mut VisualTestContext, selector: &str) {
+    let at = place(cx, selector).unwrap_or_else(|| panic!("no {selector}")).center();
+    right_click(cx, at);
+}
+
+/// Which of its buttons are seen: its menu, small or open, its settings, and hiding it.
+fn buttons_of(id: &str, cx: &mut VisualTestContext) -> usize {
+    let all = ["menu of", "shrink", "pin", "set", "hide"];
+    all.iter().filter(|what| place(cx, &format!("{what} {id}")).is_some()).count()
+}
+
+/// A panel that is a line along the window has all of that line for itself. What its buttons do is in its
+/// menu, and there its owner brings them back.
+#[gpui::test]
+fn a_low_line_has_no_buttons_until_its_owner_wants_them(cx: &mut TestAppContext) {
+    for side in ["bottom", "top"] {
+        let mut cx = cx.clone();
+        let mut later = cx.clone();
+        let home = Home::new(&format!("bare-{side}"));
+        let (_fake, shell, cx) = at_sides(&home, Settings::default(), &[("line", side, 48)], &mut cx);
+        let whole = place(cx, "panel line").unwrap();
+        assert_eq!((buttons_of("line", cx), place(cx, "body of line").unwrap().size.width), (0, whole.size.width), "{side}");
+        // Anywhere on it, for it has no header.
+        right_click_in(cx, "panel line");
+        assert!(["Settings of this mod", "Show its buttons", "Hide it", "Move…"].iter().all(|words| is_offered(cx, words)));
+        press_on(cx, "cut Show its buttons");
+        assert_eq!(buttons_of("line", cx), 3, "{side}");
+        assert_eq!(place(cx, "panel line"), Some(whole), "it is as high as it was");
+        for button in ["menu of line", "set line", "hide line"] {
+            let button = place(cx, button).unwrap();
+            assert_eq!(button.intersect(&whole), button, "{side}");
+        }
+        let (_other, _again, other) = again(&home, Settings::default(), &mut later);
+        assert_eq!(buttons_of("line", other), 3, "{side}: after a restart");
+        press_on(cx, "menu of line");
+        press_on(cx, "cut Hide its buttons");
+        assert_eq!(buttons_of("line", cx), 0, "{side}");
+
+        // In the command list, for whoever has no mouse.
+        shell.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx));
+        cx.simulate_input("the line show its buttons");
+        press(cx, "enter");
+        assert_eq!(buttons_of("line", cx), 3, "{side}");
+        right_click_in(cx, "panel line");
+        press_on(cx, "cut Settings of this mod");
+        let open = shell.read_with(cx, |s, _| s.mods.chosen.as_ref().map(|chosen| chosen.id.clone()));
+        assert!(open.as_deref() == Some("line") && seen(cx, "The line") && seen(cx, "It may:"), "{side}");
+    }
+}
+
+/// Every other one has them, and can be without. While it is looked at nothing else keeps it open, so it
+/// has them then.
+#[gpui::test]
+fn a_panel_at_a_side_can_be_without_its_buttons(cx: &mut TestAppContext) {
+    let home = Home::new("bare-side");
+    let panels = [("board", "right", 300), ("high", "bottom", 80)];
+    let (_fake, _shell, cx) = at_sides(&home, Settings::default(), &panels, cx);
+    assert_eq!((buttons_of("board", cx), buttons_of("high", cx)), (4, 3));
+    press_on(cx, "menu of board");
+    press_on(cx, "cut Hide its buttons");
+    assert_eq!(buttons_of("board", cx), 0);
+    assert!(place(cx, "hold of board").is_some(), "its name stays, and it is taken by that");
+    let header = place(cx, "panel board").unwrap().origin + point(px(100.), px(16.));
+    right_click(cx, header);
+    press_on(cx, "cut Make it small");
+    press_on(cx, "small board");
+    assert_eq!(buttons_of("board", cx), 4);
+    press_on(cx, "pin board");
+    assert_eq!(buttons_of("board", cx), 0, "it is as its owner left it");
 }
 
 /// 3.1: the edge towards the terminals is pulled for all that are open there, with larger text too, and
@@ -3641,9 +3794,8 @@ fn ac_6_a_small_panel_is_looked_at_beside_a_list_at_the_right(cx: &mut TestAppCo
         wait(cx, 160);
         assert!(place(cx, "panel first").is_none(), "too early");
         wait(cx, 20);
-        // Beside the signs of the list, or over the open one.
-        let right = if column { 1500. } else { 1454. };
-        assert_eq!(four(place(cx, "panel first").unwrap()), (right - 300., 44., 300., 856.));
+        // Beside the signs, or beside its letters and over the open list.
+        assert_eq!(four(place(cx, "panel first").unwrap()), (1454. - 300., 44., 300., 856.));
         cx.simulate_mouse_move(point(px(500.), px(400.)), None, Modifiers::default());
         wait(cx, 300);
         assert!(place(cx, "panel first").is_none());
@@ -4057,6 +4209,7 @@ fn a_press_without_moving_does_what_it_did(cx: &mut TestAppContext) {
     let home = Home::new("press");
     let panels = [("first", "right", 260), ("second", "bottom", 48)];
     let (mut fake, shell, cx) = at_sides(&home, Settings { list_side: sides::Side::Right, ..Settings::default() }, &panels, cx);
+    shell.update(cx, |s, cx| s.change_kept("second", cx, |kept| kept.buttons = Some(true)));
     let before = all_places(&shell, cx);
     for part in ["first", "second", "the list"] {
         let at = hold_of(part, cx);

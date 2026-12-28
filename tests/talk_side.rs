@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
@@ -549,32 +550,43 @@ fn ac_14_what_must_be_seen_is_seen_beside_them(cx: &mut TestAppContext) {
     }
 }
 
+/// The messages and two panels at one side, each with a sign there.
+fn three_small<'a>(
+    settings: Settings,
+    home: &Path,
+    cx: &'a mut TestAppContext,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let side = if settings.talk_side == Some(Side::Left) { "left" } else { "right" };
+    let _ = std::fs::remove_dir_all(home);
+    for id in ["first", "second"] {
+        let folder = home.join("mods").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = serde_json::json!({"format": 1, "id": id, "name": id, "panel": {"side": side, "size": 300}});
+        std::fs::write(folder.join("mod.json"), manifest.to_string()).unwrap();
+        std::fs::write(folder.join("main.js"), "weavr.view(() => ui.text(\"here\"));").unwrap();
+    }
+    let (mut fake, shell, cx) = beside(settings, cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_mods(home, window, cx);
+        for id in ["first", "second"] {
+            let kept = s.mods.decided.mods.entry(id.into()).or_default();
+            (kept.on, kept.small) = (true, true);
+        }
+        // Nothing of it has to run here.
+        s.mods.all.iter_mut().for_each(|m| m.view = Some(weavr_app_model::parts::Part::Line));
+    });
+    fake.run(cx);
+    (fake, shell, cx)
+}
+
 /// 3.1: small ones at one side share a strip, the list first, then the messages, then the panels. Each
 /// opens what its sign stands for.
 #[gpui::test]
 fn their_sign_stands_between_the_list_and_the_letters_of_panels(cx: &mut TestAppContext) {
     let home = std::env::temp_dir().join(format!("weavr-talk-side-{}", std::process::id()));
     for (list_side, column) in [(Side::Right, false), (Side::Right, true), (Side::Left, true)] {
-        let _ = std::fs::remove_dir_all(&home);
-        for id in ["first", "second"] {
-            let folder = home.join("mods").join(id);
-            std::fs::create_dir_all(&folder).unwrap();
-            let manifest = serde_json::json!({"format": 1, "id": id, "name": id, "panel": {"side": "right", "size": 300}});
-            std::fs::write(folder.join("mod.json"), manifest.to_string()).unwrap();
-            std::fs::write(folder.join("main.js"), "weavr.view(() => ui.text(\"here\"));").unwrap();
-        }
         let mut cx = cx.clone();
-        let (mut fake, shell, cx) = beside(Settings { list_side, column, ..at(Side::Right, true) }, &mut cx);
-        shell.update_in(cx, |s, window, cx| {
-            s.open_mods(&home, window, cx);
-            for id in ["first", "second"] {
-                let kept = s.mods.decided.mods.entry(id.into()).or_default();
-                (kept.on, kept.small) = (true, true);
-            }
-            // Nothing of it has to run here.
-            s.mods.all.iter_mut().for_each(|m| m.view = Some(weavr_app_model::parts::Part::Line));
-        });
-        fake.run(cx);
+        let (_fake, _shell, cx) = three_small(Settings { list_side, column, ..at(Side::Right, true) }, &home, &mut cx);
         let order = ["small messages", "small first", "small second"].map(|sign| place(cx, sign).expect(sign));
         for (above, below) in order.iter().zip(&order[1..]) {
             assert!(above.bottom() <= below.top() && above.right() == below.right(), "{order:?}");
@@ -593,6 +605,65 @@ fn their_sign_stands_between_the_list_and_the_letters_of_panels(cx: &mut TestApp
             point_at(cx, point(px(500.), px(400.)));
             wait(cx, 300);
             assert!(!has(part, cx));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// What is looked at stands beside the signs, and never over one: from each the pointer goes straight to
+/// the next. Below them it stays what it is.
+#[gpui::test]
+fn from_one_sign_the_pointer_goes_to_the_next(cx: &mut TestAppContext) {
+    let home = std::env::temp_dir().join(format!("weavr-signs-{}", std::process::id()));
+    let lists = BOTH.into_iter().flat_map(|list| [(list, true), (list, false)]);
+    for ((list_side, column), side) in lists.flat_map(|list| BOTH.map(|side| (list, side))) {
+        let mut cx = cx.clone();
+        // As wide as they can be, so that in a narrow window they get what there is.
+        let wide = Settings { list_side, column, talk_width: Some(900), ..at(side, true) };
+        let (_fake, _shell, cx) = three_small(wide, &home, &mut cx);
+        let all = [("small messages", "messages beside"), ("small first", "panel first"), ("small second", "panel second")];
+        for width in [1500., 620.] {
+            cx.simulate_resize(size(px(width), px(800.)));
+            let what = format!("{side:?}, the list {list_side:?} {column}, in {width}");
+            let signs = all.map(|(sign, _)| place(cx, sign).expect(sign));
+            let is_open = |part: &str, cx: &mut VisualTestContext| {
+                for (_, one) in all {
+                    assert_eq!(there(cx, one), one == part, "{one} for {part}: {what}");
+                }
+                let part = place(cx, part).unwrap();
+                assert!(signs.iter().all(|sign| !sign.intersects(&part)), "{part:?} lies over a sign: {what}");
+                let least = px(if width == 1500. { 300. } else { 240. });
+                assert!(part.left() >= px(0.) && part.right() <= px(width) && part.size.width >= least, "{part:?}: {what}");
+                // Nothing between them where the pointer would lose it.
+                let (sign, beside) =
+                    if side == Side::Left { (signs[0].right(), part.left()) } else { (signs[0].left(), part.right()) };
+                assert_eq!(sign, beside, "{what}");
+                if width == 620. {
+                    // The list is small in it, and 80 of the terminals are seen beside what is looked at.
+                    let list = if list_side == side { px(0.) } else { place(cx, "strip").unwrap().size.width + px(1.) };
+                    let rest = if side == Side::Left { px(width) - part.right() } else { part.left() } - list;
+                    assert!(rest >= px(79.), "{rest:?} of the terminals: {what}");
+                }
+            };
+            // Down and up again, without leaving them.
+            for n in [0, 1, 2, 1, 0] {
+                point_at(cx, signs[n].center());
+                wait(cx, 200);
+                is_open(all[n].1, cx);
+            }
+            let below = point(signs[2].center().x, signs[2].bottom() + px(60.));
+            if below.y < px(800.) {
+                for n in [0, 1] {
+                    point_at(cx, signs[n].center());
+                    wait(cx, 200);
+                    point_at(cx, below);
+                    wait(cx, 1_000);
+                    is_open(all[n].1, cx);
+                }
+            }
+            point_at(cx, point(px(width / 2.), px(20.)));
+            wait(cx, 300);
+            assert!(all.iter().all(|(_, part)| !there(cx, part)), "{what}");
         }
     }
     let _ = std::fs::remove_dir_all(&home);

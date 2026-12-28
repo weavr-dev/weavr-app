@@ -1,8 +1,8 @@
-//! The page of the settings for mods and designs: what is on this computer, and the window that says
-//! what a mod may do. The public list is in `gallery_view`.
+//! The page of the settings for mods and designs: what is on this computer, the page of each mod, and
+//! the window that says what one may do. The public list is in `gallery_view`.
 use std::collections::HashMap;
 
-use gpui::{Context, Div, Entity, FontWeight, SharedString, Stateful, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Window, div, prelude::*};
 use serde_json::Value;
 use weavr_app_model::design::Design;
 use weavr_app_model::mods::{Care, Kind as Sort, Manifest, Permissions, Side, Source, Wrong};
@@ -13,17 +13,19 @@ use super::dialogs::{body, buttons, segments};
 use super::field::{Field, FieldEvent};
 use super::mods::Mod;
 use super::mods::Replacing;
-use super::parts::{Kind, button, icon, read, said, small, wrap};
+use super::overlay::Page;
+use super::parts::{Kind, button, cut, icon, read, said, small, wrap};
 use super::settings_view::{note, setting_said, switch};
 use super::shell::Shell;
+use super::stops::{Stops, go_to};
 use super::style::{Style, c, mono_font, t, tf, theme, u};
 use crate::mods::bring::{InTheWay, Wish};
-use crate::mods::store::Found;
+use crate::mods::store::{Found, Kept};
 
 /// The guide for whoever writes one.
 const GUIDE: &str = "https://github.com/weavr-dev/weavr-app/blob/main/docs/mods.md";
 
-/// The mod whose own settings are open, with the fields for its texts.
+/// The mod whose own page is open, with the fields for its texts.
 pub struct Chosen {
     pub id: String,
     fields: HashMap<String, Entity<Field>>,
@@ -48,6 +50,7 @@ pub fn field_box(field: &Entity<Field>, cx: &gpui::App) -> Div {
 impl Shell {
     pub fn load_mods(&mut self, cx: &mut Context<Self>) {
         self.mods.outcome = None;
+        self.mods.chosen = None;
         if self.mods.from.is_none() {
             let from = cx.new(|cx| Field::new(t(cx, "mods.from"), t(cx, "mods.from_hint"), "", false, cx));
             let search = cx.new(|cx| Field::new(t(cx, "mods.search"), t(cx, "mods.search_hint"), "", false, cx));
@@ -63,11 +66,35 @@ impl Shell {
         }
     }
 
-    /// Opens the settings of one mod on the page, or closes them.
+    /// The page of one mod, from its panel or a command.
+    pub fn open_mod_settings(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_page(Page::Mods, window, cx);
+        self.choose_mod(Some(id), cx);
+        go_to("mod back".into(), window, cx);
+    }
+
+    /// Esc: one step back, from the page of an entry or of a mod. `false`: this is the list itself.
+    pub fn leave_mods_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_entry(window, cx) || self.leave_mod(window, cx)
+    }
+
+    fn leave_mod(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.mod_on_page().map(|m| m.id().to_owned()) else { return false };
+        self.choose_mod(None, cx);
+        go_to(SharedString::from(format!("settings {id}")).into(), window, cx);
+        true
+    }
+
+    fn mod_on_page(&self) -> Option<&Mod> {
+        self.mods.get(&self.mods.chosen.as_ref()?.id)
+    }
+
+    /// Opens the page of one mod, or the list again.
     pub fn choose_mod(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         self.mods.chosen = None;
         self.mods.browsing = false;
         self.mods.pages.clear();
+        cx.global::<Stops>().to_top();
         let Some(manifest) = id.and_then(|id| self.mods.get(id)?.now()).cloned() else {
             self.mods.chosen = id.map(|id| Chosen { id: id.to_owned(), fields: HashMap::new(), all_deeds: false });
             return cx.notify();
@@ -122,6 +149,9 @@ impl Shell {
     pub fn draw_mods(&self, cx: &mut Context<Self>) -> Div {
         if let Some(entry) = self.mods.pages.last() {
             return self.draw_entry(entry, cx);
+        }
+        if let Some(m) = self.mod_on_page() {
+            return self.draw_mod_page(m, cx);
         }
         let views = [(true, "mods.browse"), (false, "mods.installed")];
         let views = views.map(|(v, key)| (t(cx, key), self.mods.browsing == v, v)).to_vec();
@@ -200,7 +230,7 @@ impl Shell {
         let by = small(cx).child(wrap(self.by_line(id, &design.version, true, cx)));
         let name = div().flex().flex_wrap().items_baseline().gap(u(8.)).child(wrap(design.name.get(lang).to_owned())).child(by);
         let words = div().flex_1().min_w(u(130.)).child(name);
-        words.children(about.map(|about| small(cx).child(wrap(about)))).children(not_used)
+        words.children(about.map(|about| small(cx).child(cut(about)))).children(not_used)
     }
 
     fn draw_design(
@@ -235,7 +265,7 @@ impl Shell {
     /// Leads to the page of the entry that is newer than this copy.
     fn draw_newer(&self, id: &str, is_design: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let entry = self.mods.newer(id, is_design)?.clone();
-        let id = SharedString::from(format!("newer {is_design} {id}"));
+        let id = newer_id(id, is_design);
         let press = cx.listener(move |this, _, window, cx| this.open_entry(&entry, window, cx));
         Some(button(id, t(cx, "mods.newer_there"), Kind::Plain, cx).on_click(press))
     }
@@ -261,11 +291,11 @@ impl Shell {
         div().flex_1().min_w(u(130.)).child(wrap(printable(id))).child(why)
     }
 
-    fn draw_yours(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn draw_yours(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.mods.all.is_empty() {
-            return vec![div().child(note(t(cx, "mods.none"), cx))];
+            return vec![note(t(cx, "mods.none"), cx).into_any_element()];
         }
-        self.mods.all.iter().map(|m| self.draw_mod(m, cx)).collect()
+        self.mods.all.iter().map(|m| self.draw_mod(m, cx).into_any_element()).collect()
     }
 
     /// One switch over all of them, where there is something to switch.
@@ -277,57 +307,119 @@ impl Shell {
         Some(setting_said(t(cx, "mods.unseen_all"), t(cx, "mods.unseen_all_hint"), all, cx))
     }
 
-    fn draw_mod(&self, m: &Mod, cx: &mut Context<Self>) -> Div {
-        let id = m.id().to_owned();
-        let open = self.mods.chosen.as_ref().is_some_and(|chosen| chosen.id == id);
-        let (lang, kept) = (lang(cx), self.mods.kept(&id));
-        let more = {
-            let id = id.clone();
-            let key = if open { "mods.less" } else { "mods.more" };
-            button(SharedString::from(format!("more {id}")), t(cx, key), Kind::Plain, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_mod((!open).then_some(id.as_str()), cx)))
-        };
-        let manifest = match &m.found.what {
-            Ok(found) => m.now().unwrap_or(found),
-            Err(wrong) => {
-                let row = row(cx).child(self.draw_wrong(&id, wrong, cx)).child(more);
-                return div().child(row).children(open.then(|| self.draw_ways(m, cx)));
-            }
-        };
-        let name = manifest.name.get(lang).to_owned();
-        let by = self.by_line(&id, &manifest.version, false, cx);
-        let state = if kept.on && !self.mods.new_wishes(&id).is_empty() {
-            Some((t(cx, "mods.asks_more"), theme(cx).warning))
+    /// What is wrong with it, in a few words. Its page says the rest.
+    fn state_of_mod(&self, m: &Mod, cx: &gpui::App) -> Option<Div> {
+        let t_ = theme(cx);
+        let (key, tint) = if self.mods.kept(m.id()).on && !self.mods.new_wishes(m.id()).is_empty() {
+            ("mods.asks_more", t_.warning)
         } else if m.stopped.is_some() {
-            Some((t(cx, "mods.is_stopped"), theme(cx).warning))
+            ("mods.is_stopped", t_.warning)
         } else if m.not_started.is_some() {
-            Some((t(cx, "mods.not_started"), theme(cx).warning))
+            ("mods.not_started", t_.warning)
         } else {
-            m.trouble().map(|_| (t(cx, "mods.has_error"), theme(cx).danger))
+            m.trouble()?;
+            ("mods.has_error", t_.danger)
         };
-        let words = div()
-            .flex_1()
-            .min_w(u(130.))
-            .child(
-                div().flex().flex_wrap().items_baseline().gap(u(8.)).child(wrap(name.clone())).child(small(cx).child(wrap(by))),
-            )
-            .child(small(cx).child(wrap(manifest.about.get(lang).to_owned())))
-            .children(state.map(|(words, tint)| small(cx).text_color(c(tint)).child(wrap(words))));
-        let on = kept.on && self.mods.new_wishes(&id).is_empty();
-        let turn = {
-            let id = id.clone();
-            switch(SharedString::from(format!("turn {id}")), on, name.into(), cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.turn_mod(&id, !on, window, cx)))
+        Some(small(cx).text_color(c(tint)).child(wrap(t(cx, key))))
+    }
+
+    /// `None`: it cannot be read, so there is nothing to turn on.
+    fn draw_turn(&self, m: &Mod, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        m.found.what.as_ref().ok()?;
+        let id = m.id().to_owned();
+        let on = self.mods.kept(&id).on && self.mods.new_wishes(&id).is_empty();
+        let name = self.name_of_mod(&id, cx).into();
+        let turn = switch(SharedString::from(format!("turn {id}")), on, name, cx);
+        Some(turn.on_click(cx.listener(move |this, _, window, cx| {
+            if this.steady("mod page") {
+                this.turn_mod(&id, !on, window, cx);
+            }
+        })))
+    }
+
+    /// One low row. What else there is to say and to choose is on its page.
+    fn draw_mod(&self, m: &Mod, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = m.id().to_owned();
+        let name = self.name_of_mod(&id, cx);
+        let words = match &m.found.what {
+            Ok(found) => {
+                let manifest = m.now().unwrap_or(found);
+                let about = Some(manifest.about.get(lang(cx)).to_owned()).filter(|about| !about.is_empty());
+                let by = small(cx).child(wrap(self.by_line(&id, &manifest.version, false, cx)));
+                let name = div().flex().flex_wrap().items_baseline().gap_x(u(8.)).child(wrap(name.clone())).child(by);
+                let words = div().flex_1().min_w(u(130.)).child(name);
+                words.children(about.map(|about| small(cx).child(cut(about)))).children(self.state_of_mod(m, cx))
+            }
+            Err(wrong) => self.draw_wrong(&id, wrong, cx),
         };
-        let newer = self.draw_newer(m.id(), false, cx);
-        div().child(row(cx).child(words).children(newer).child(more).child(turn)).children(open.then(|| self.draw_ways(m, cx)))
+        let press = |what: &str, key: &str| {
+            let id = SharedString::from(format!("{what} {id}"));
+            let label = tf(cx, "part.does", &[("name", &name), ("what", &t(cx, key))]);
+            button(id.clone(), t(cx, key), Kind::Plain, cx).debug_selector(|| id.into()).aria_label(label).h(u(26.)).px(u(10.))
+        };
+        let (of, gone) = (id.clone(), id.clone());
+        let settings = press("settings", "cmd.settings").on_click(cx.listener(move |this, _, window, cx| {
+            this.choose_mod(Some(&of), cx);
+            go_to("mod back".into(), window, cx);
+        }));
+        let remove =
+            press("remove", "mods.remove").on_click(cx.listener(move |this, _, window, cx| this.ask_removal(&gone, window, cx)));
+        let newer = self.draw_newer(&id, false, cx).map(|newer| newer.h(u(26.)).px(u(10.)));
+        let row = row(cx).id(SharedString::from(format!("row {id}"))).debug_selector(|| format!("row {id}"));
+        row.child(words).children(newer).child(settings).child(remove).children(self.draw_turn(m, cx))
+    }
+
+    // ---- one mod ----
+
+    fn draw_mod_page(&self, m: &Mod, cx: &mut Context<Self>) -> Div {
+        let back = button("mod back", t(cx, "mods.back"), Kind::Plain, cx).on_click(cx.listener(|this, _, window, cx| {
+            this.leave_mod(window, cx);
+        }));
+        let name = self.name_of_mod(m.id(), cx);
+        let title = div().text_size(u(17.)).line_height(u(23.)).font_weight(FontWeight::SEMIBOLD);
+        let title = read(title.child(wrap(name.clone())), name.into());
+        let words = match &m.found.what {
+            Ok(found) => {
+                let manifest = m.now().unwrap_or(found);
+                let by = small(cx).child(wrap(self.by_line(m.id(), &manifest.version, false, cx)));
+                let about = Some(manifest.about.get(lang(cx)).to_owned()).filter(|about| !about.is_empty());
+                let about = about.map(|about| read(wrap(about.clone()), about.into()).mt(u(6.)).line_height(u(18.)));
+                div().flex_1().min_w(u(160.)).child(title).child(by).children(self.state_of_mod(m, cx)).children(about)
+            }
+            Err(wrong) => self.draw_wrong(m.id(), wrong, cx),
+        };
+        let head = div().mt(u(12.)).mb(u(4.)).flex().flex_wrap().items_start().gap(u(12.)).child(words);
+        let head = head.children(self.draw_newer(m.id(), false, cx)).children(self.draw_turn(m, cx));
+        div().child(div().pt(u(6.)).flex().child(back)).child(head).child(self.draw_ways(m, cx))
+    }
+
+    /// A choice of its owner that is kept beside the mod.
+    fn draw_kept_switch(
+        &self,
+        (what, id): (&str, &str),
+        on: bool,
+        (title, hint): (&str, &str),
+        change: impl Fn(&mut Kept, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let hint = if hint.is_empty() { "".into() } else { t(cx, hint) };
+        let (title, of) = (t(cx, title), id.to_owned());
+        let control = switch(SharedString::from(format!("{id} {what}")), on, title.clone(), cx).on_click(cx.listener(
+            move |this, _, _, cx| {
+                // Not by the second click on the button that led here.
+                if this.steady("mod page") {
+                    this.change_kept(&of, cx, |kept| change(kept, !on));
+                }
+            },
+        ));
+        setting_said(title, hint, control, cx)
     }
 
     /// Everything about one mod: what it may do, its own settings, and what can be done with it.
     fn draw_ways(&self, m: &Mod, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let (id, lang, kept) = (m.id().to_owned(), lang(cx), self.mods.kept(m.id()));
-        let mut out = div().pl(u(14.)).pb(u(12.)).border_l_2().border_color(c(t_.border));
+        let mut out = div().pb(u(12.));
         let may = self.mods.may(m);
         if let Some(manifest) = m.now() {
             out = out.child(small(cx).mt(u(8.)).child(wrap(t(cx, "mods.may")))).child(self.draw_wishes(&may, Some(&id), cx));
@@ -338,7 +430,11 @@ impl Shell {
                     Sort::Switch => {
                         let (on, of, key) = (value == Value::Bool(true), id.clone(), one.id.clone());
                         switch(SharedString::from(format!("{id} {key}")), on, title.clone(), cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_of_mod(&of, &key, Value::Bool(!on), cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.steady("mod page") {
+                                    this.set_of_mod(&of, &key, Value::Bool(!on), cx);
+                                }
+                            }))
                             .into_any_element()
                     }
                     Sort::Choice => {
@@ -372,17 +468,24 @@ impl Shell {
                 });
                 out = out.child(setting_said(t(cx, "mods.side"), "".into(), sides, cx));
             }
+            let is_beside = self.mods.panel(&id).is_some_and(|panel| panel.side != Side::Window);
+            if is_beside && self.mods.with_panel().any(|one| one.id() == id) {
+                let change = |kept: &mut Kept, on: bool| kept.hidden = !on;
+                out = out.child(self.draw_kept_switch(("panel", &id), !kept.hidden, ("mods.show_panel", ""), change, cx));
+            }
+            if is_beside {
+                let (on, words) = (self.mods.has_buttons(&id), ("part.show_buttons", "mods.buttons_hint"));
+                out = out.child(self.draw_kept_switch(("buttons", &id), on, words, |kept, on| kept.buttons = Some(on), cx));
+            }
             if may.send {
-                let (of, on) = (id.clone(), kept.unasked);
-                let unasked = switch(SharedString::from(format!("{id} unasked")), on, t(cx, "mods.unasked"), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.unasked = !on)));
-                out = out.child(setting_said(t(cx, "mods.unasked"), t(cx, "mods.unasked_hint"), unasked, cx));
+                let words = ("mods.unasked", "mods.unasked_hint");
+                let change = |kept: &mut Kept, on: bool| kept.unasked = on;
+                out = out.child(self.draw_kept_switch(("unasked", &id), kept.unasked, words, change, cx));
             }
             if may.act {
-                let (of, on) = (id.clone(), kept.starts_unasked);
-                let unasked = switch(SharedString::from(format!("{id} starts unasked")), on, t(cx, "mods.starts_unasked"), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.change_kept(&of, cx, |kept| kept.starts_unasked = !on)));
-                out = out.child(setting_said(t(cx, "mods.starts_unasked"), t(cx, "mods.starts_unasked_hint"), unasked, cx));
+                let words = ("mods.starts_unasked", "mods.starts_unasked_hint");
+                let change = |kept: &mut Kept, on: bool| kept.starts_unasked = on;
+                out = out.child(self.draw_kept_switch(("starts unasked", &id), kept.starts_unasked, words, change, cx));
             }
         }
         let deeds = self.draw_deeds(&id, cx);
@@ -527,8 +630,13 @@ impl Shell {
     }
 }
 
+/// The button that leads to a newer version of a copy.
+pub fn newer_id(id: &str, is_design: bool) -> SharedString {
+    format!("newer {is_design} {id}").into()
+}
+
 fn row(cx: &gpui::App) -> Div {
-    let row = div().py(u(9.)).flex().flex_wrap().items_center().gap(u(12.));
+    let row = div().py(u(7.)).flex().flex_wrap().items_center().gap(u(12.));
     row.border_b_1().border_color(c(theme(cx).line))
 }
 
