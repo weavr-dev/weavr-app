@@ -1029,6 +1029,15 @@ impl Shell {
             let inner = inner.when(!matches!(overlay, Overlay::Settings(_)), |d| d.track_scroll(&scroll));
             high(from).child(inner.max_w(u(Self::width(window) - 16.)))
         };
+        // A menu that was opened in the window of a mod lies over it. A press there only leaves the menu.
+        let below = self.mod_below_menu().map(|id| {
+            let window_of_it = over(self.draw_mod_window(id, window, cx), cx).id("below a menu");
+            let height = Self::height(window) - TITLE_HEIGHT - 48.;
+            let window_of_it = window_of_it.max_h(u(height)).max_w(u(Self::width(window) - 16.));
+            let leave = cx.listener(|this, _: &ClickEvent, window, cx| this.leave_overlay(window, cx));
+            let cover = div().id("cover").absolute().inset_0().occlude().on_click(leave);
+            div().absolute().inset_0().child(self::high(40.).child(window_of_it)).child(cover)
+        });
         let (name, what) = self.overlay_words(overlay, cx);
         let named = |part: Stateful<Div>| part.aria_label(name.clone()).aria_description(what.clone());
         let inner = match overlay {
@@ -1056,7 +1065,8 @@ impl Shell {
                 div().absolute().inset_0().flex().items_center().justify_center().child(settings)
             }
             Overlay::Menu { title, items, at, chosen } => {
-                scrim = false;
+                scrim = below.is_some();
+                let title_bar = if scrim { TITLE_HEIGHT } else { 0. };
                 // It opens inside the window whatever was clicked.
                 let length = |v: f32| px(v * Self::scale(window));
                 let height = length(self.menu_height(title, items, cx)).min(size.height - px(8.));
@@ -1065,7 +1075,7 @@ impl Shell {
                 let menu = named(over(self.draw_menu(title, items, *chosen, cx).max_h(height), cx))
                     .track_focus(&self.panel)
                     .role(Role::Menu);
-                div().absolute().left(left).top(top).child(menu)
+                div().absolute().left(left).top(top - length(title_bar)).child(menu)
             }
             Overlay::Questions(_) | Overlay::Team => {
                 scrim = false;
@@ -1085,6 +1095,7 @@ impl Shell {
                 .inset_0()
                 // The title bar stays reachable: the marker of a connected browser is there.
                 .when(scrim, |d| d.top(u(TITLE_HEIGHT)).occlude().child(shade))
+                .children(below)
                 .child(inner.track_focus(&self.over))
                 .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                     // The second of a double click was meant for what opened it.

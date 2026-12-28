@@ -1150,6 +1150,109 @@ fn nothing_happens_without_a_press_or_a_permission(cx: &mut TestAppContext) {
     assert!(shell.read_with(cx, |s, _| s.overlay.is_none() && s.messages.is_empty()));
 }
 
+const CARDS: &str = r#"let did = "nothing"; let n = 0;
+    const card = (name) => ui.column({ press: () => { did = `into ${name}`; }, menu: [
+        { title: "Not now", press: () => { did = "what is off"; }, off: true },
+        { title: "Copy", press: () => { did = `copy ${name}`; weavr.copy(name).catch(() => { did = "no press"; }); } },
+        { title: "Throw away", press: () => { did = `away ${name}`; }, danger: true },
+    ] }, ui.text(name));
+    setInterval(() => { n += 1; }, 1000);
+    weavr.view(() => ui.column({ gap: 8 }, ui.text(`did ${did}`), ui.text(`n ${n}`), card("first card"), card("second card"),
+        ui.row({ menu: [{ title: "Only this", press: () => { did = "only this"; } }] }, ui.text("no press")), ui.row({ menu: [] }, ui.text("no menu"))));"#;
+
+fn right_click_on(cx: &mut VisualTestContext, words: &str) {
+    let place = cx.debug_bounds(format!("words {words}").leak()).unwrap().center();
+    right_click(cx, place);
+}
+
+fn click_row(cx: &mut VisualTestContext, words: &str) {
+    let place = cx.debug_bounds(format!("cut {words}").leak()).unwrap().center();
+    cx.simulate_click(place, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// What the open menu is of, and which of its rows is marked.
+fn menu(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<(String, usize)> {
+    shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Menu { title, chosen, .. }) => Some((title.to_string(), *chosen)),
+        _ => None,
+    })
+}
+
+/// `mods-4` AC-6.
+#[gpui::test]
+fn a_part_of_a_panel_has_a_menu_for_the_mouse_and_the_keyboard(cx: &mut TestAppContext) {
+    let home = Home::new("menu");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("cards", json!({"panel": {"side": "right"}}), CARDS);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "cards", cx);
+    until(&mut fake, &shell, cx, "the cards", |cx| seen(cx, "did nothing"));
+    // To look at it does nothing, and the first row that can be chosen is marked.
+    right_click_on(cx, "second card");
+    assert_eq!(menu(&shell, cx), Some(("second card".to_owned(), 1)));
+    press(cx, "escape");
+    assert!(menu(&shell, cx).is_none());
+    // However long it is open.
+    right_click_on(cx, "second card");
+    until(&mut fake, &shell, cx, "the panel to go on", |cx| seen(cx, "n 3"));
+    assert!(seen(cx, "did nothing"));
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "the copy", |cx| seen(cx, "did copy second card"));
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("second card"));
+    // What is off stays open and does nothing.
+    right_click_on(cx, "first card");
+    click_row(cx, "Not now");
+    assert!(menu(&shell, cx).is_some());
+    click_row(cx, "Throw away");
+    until(&mut fake, &shell, cx, "the row", |cx| seen(cx, "did away first card"));
+    // One without rows opens nothing.
+    right_click_on(cx, "no menu");
+    assert!(menu(&shell, cx).is_none());
+    // The keyboard gets to a part that has only a menu, too.
+    for (part, key, title) in [("mod cards 3", "menu", "second card"), ("mod cards 4", "shift-f10", "no press")] {
+        cx.update(|window, cx| go_to(SharedString::from(part).into(), window, cx));
+        fake.run(cx);
+        press(cx, key);
+        assert_eq!(menu(&shell, cx).map(|(title, _)| title).as_deref(), Some(title), "{key}");
+        let (menu, card) = (cx.debug_bounds("over").unwrap(), cx.debug_bounds(format!("words {title}").leak()).unwrap());
+        assert!(menu.left() < card.right() && menu.right() > card.left(), "it opens somewhere else: {menu:?} {card:?}");
+        press(cx, "escape");
+    }
+}
+
+/// A mod in a window over the terminals: the menu lies over that window and leaves it there.
+#[gpui::test]
+fn the_window_of_a_mod_is_there_after_a_menu_in_it(cx: &mut TestAppContext) {
+    let home = Home::new("menu-over");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    home.a_mod("cards", json!({"panel": {"side": "window"}}), CARDS);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "cards", cx);
+    shell.update_in(cx, |s, window, cx| s.show_panel("cards", true, window, cx));
+    until(&mut fake, &shell, cx, "the cards", |cx| seen(cx, "did nothing"));
+    let is_there =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| matches!(&s.overlay, Some(Overlay::Mod(id)) if id == "cards"));
+    let before = cx.debug_bounds("words first card");
+    right_click_on(cx, "first card");
+    assert_eq!(menu(&shell, cx).map(|(title, _)| title).as_deref(), Some("first card"));
+    assert_eq!(cx.debug_bounds("words first card"), before, "the window is still seen below");
+    press(cx, "escape");
+    assert!(is_there(cx));
+    right_click_on(cx, "first card");
+    // Beside the menu a press only leaves it.
+    let beside = cx.debug_bounds("words second card").unwrap().center() + point(px(-20.), px(200.));
+    cx.simulate_click(beside, Modifiers::default());
+    cx.run_until_parked();
+    assert!(is_there(cx));
+    right_click_on(cx, "first card");
+    click_row(cx, "Copy");
+    assert!(is_there(cx));
+    until(&mut fake, &shell, cx, "the copy", |cx| seen(cx, "did copy first card"));
+}
+
 #[gpui::test]
 fn what_is_typed_in_a_panel_stays_there_while_things_change(cx: &mut TestAppContext) {
     let home = Home::new("typing");
@@ -1859,6 +1962,29 @@ fn what_an_older_one_may_do_is_what_it_asks_for_itself(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     assert_eq!(all.map(|words| seen(cx, words)), [false, false, true]);
+}
+
+/// `mods-4` AC-4: one with the permission knows which login Weavr uses, also when that changes.
+#[gpui::test]
+fn a_mod_with_the_permission_follows_the_login_of_weavr(cx: &mut TestAppContext) {
+    let home = Home::new("login");
+    let (mut fake, shell, cx) = at_work(cx);
+    let script =
+        "weavr.view(() => { try { return ui.text(`it is ${weavr.login()}`); } catch (e) { return ui.text(e.message); } });";
+    home.a_mod("knows", json!({"panel": {"side": "left"}, "permissions": {"logins": true}}), script);
+    home.a_mod("does-not", json!({"panel": {"side": "right"}}), script);
+    fake.look.account = Some(account("deniz", "acc_deniz"));
+    fake.show(cx);
+    open(&shell, &home.0, cx);
+    ["knows", "does-not"].into_iter().for_each(|id| turn_on(&shell, id, cx));
+    until(&mut fake, &shell, cx, "the login", |cx| seen(cx, "it is deniz"));
+    until(&mut fake, &shell, cx, "the refusal", |cx| seen(cx, "the permission `logins` is missing"));
+    fake.look.account = Some(account("elif", "acc_elif"));
+    fake.show(cx);
+    until(&mut fake, &shell, cx, "the other login", |cx| seen(cx, "it is elif"));
+    fake.look.account = None;
+    fake.show(cx);
+    until(&mut fake, &shell, cx, "that there is none", |cx| seen(cx, "it is null"));
 }
 
 /// Which agents there are is asked for the one that runs, and for none that may start no agent.

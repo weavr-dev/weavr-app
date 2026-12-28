@@ -11,6 +11,8 @@ use serde_json::{Map, Value, json};
 use weavr_app_model::calls::{Exec, Fetch};
 use weavr_app_model::readme::SITE;
 
+use crate::gh;
+
 const REQUEST: Duration = Duration::from_secs(20);
 const PROGRAM: Duration = Duration::from_secs(30);
 /// Of the head of an answer.
@@ -199,12 +201,22 @@ fn ask(ask: &Fetch, most: usize) -> Result<Answer, String> {
     }
 }
 
+/// Which logins `gh` has, and the active one.
+pub fn logins() -> Result<Value, String> {
+    let gh::Accounts { logins, active } = gh::accounts().map_err(|why| why.to_string())?;
+    Ok(json!({"logins": logins, "active": active}))
+}
+
 /// Starts a program in `folder` and waits for it.
 pub fn exec(ask: &Exec, folder: &Path) -> Result<Value, String> {
     let mut command = Command::new(&ask.program);
     command.args(&ask.args).current_dir(folder);
     // `weavr` in it answers like in a terminal: nobody has pressed anything there.
     command.env(weavr_types::SESSION_MARKER_ENV, "1");
+    let key = ask.login.as_deref().map(|login| gh::Key::of_login(login, PROGRAM)).transpose().map_err(|why| why.to_string())?;
+    if let Some(key) = &key {
+        key.lend(&mut command);
+    }
     let input = ask.input.clone().unwrap_or_default().into_bytes();
     let done = run(command, input, PROGRAM, MOST).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => format!("the program `{}` was not found", ask.program),
@@ -212,6 +224,9 @@ pub fn exec(ask: &Exec, folder: &Path) -> Result<Value, String> {
     })?;
     if done.cut {
         return Err(format!("`{}` took too long, or said too much", ask.program));
+    }
+    if key.is_some_and(|key| key.is_in(&done.out) || key.is_in(&done.err)) {
+        return Err(format!("what `{}` said is not for mods", ask.program));
     }
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Ok(json!({"code": done.code, "out": text(&done.out), "err": text(&done.err)}))
@@ -298,10 +313,10 @@ mod tests {
     fn a_program_knows_that_nobody_pressed_anything() {
         let (program, args) = if cfg!(windows) { ("cmd", "/c echo %WEAVR_IN_SESSION%") } else { ("sh", "-c echo") };
         let args = args.splitn(2, ' ').map(str::to_owned).collect();
-        let ask = Exec { program: program.into(), args, input: None, folder: None };
+        let ask = Exec { program: program.into(), args, input: None, folder: None, login: None };
         let said = exec(&ask, &std::env::temp_dir()).unwrap();
         assert!(!cfg!(windows) || said["out"].as_str().unwrap().trim() == "1", "{said}");
-        let gone = Exec { program: "weavr-no-such-program".into(), args: Vec::new(), input: None, folder: None };
+        let gone = Exec { program: "weavr-no-such-program".into(), args: Vec::new(), input: None, folder: None, login: None };
         assert!(exec(&gone, &std::env::temp_dir()).unwrap_err().contains("not found"));
     }
 }

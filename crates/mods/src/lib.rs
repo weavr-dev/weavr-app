@@ -70,8 +70,16 @@ pub enum Say {
     World(Value),
     Settings(Value),
     Command(String),
-    Press { what: u32, value: Value },
-    Answer { call: u32, result: Result<Value, String> },
+    Press {
+        what: u32,
+        value: Value,
+    },
+    /// A menu of what is shown now was opened: a press on one of its rows can come much later.
+    Menu,
+    Answer {
+        call: u32,
+        result: Result<Value, String>,
+    },
 }
 
 /// Something went wrong in a script; for its author.
@@ -242,6 +250,7 @@ impl<'js> Api<'js> {
             Say::Settings(settings) => ("settings", json!([settings])),
             Say::Command(id) => ("command", json!([id])),
             Say::Press { what, value } => ("press", json!([what, value])),
+            Say::Menu => ("menu", json!([])),
             Say::Answer { call, result: Ok(value) } => ("answer", json!([call, true, value])),
             Say::Answer { call, result: Err(why) } => ("answer", json!([call, false, why])),
         };

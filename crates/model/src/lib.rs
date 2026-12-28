@@ -7,6 +7,7 @@ pub mod design;
 pub mod drop_place;
 pub mod emojis;
 pub mod gallery;
+pub mod gh;
 pub mod guests;
 pub mod keymap;
 pub mod launch;

@@ -8,6 +8,7 @@ use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::marks::Kind;
 use weavr_app_model::panes::{self, names_after_tab, shown_name};
+use weavr_app_model::parts;
 use weavr_app_model::pinned;
 use weavr_app_model::share::Form;
 use weavr_app_model::team::Theirs;
@@ -79,6 +80,13 @@ pub enum MenuItem {
     },
     /// What is done with the list or the panel of a mod as a whole.
     OfPart(Peeked, Deed),
+    /// What a mod offers for a part of its panel. `over`: the panel is a window over the terminals.
+    OfMod {
+        id: String,
+        run: u64,
+        row: parts::Row,
+        over: bool,
+    },
 }
 
 impl MenuItem {
@@ -87,8 +95,12 @@ impl MenuItem {
     pub fn group(&self) -> u8 {
         let command = match self {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
-            MenuItem::Open(_) | MenuItem::StartOver(..) | MenuItem::Continue(_) | MenuItem::Prompt(..) => return 0,
-            MenuItem::Place(..) => return 0,
+            MenuItem::Open(_)
+            | MenuItem::StartOver(..)
+            | MenuItem::Continue(_)
+            | MenuItem::Prompt(..)
+            | MenuItem::Place(..)
+            | MenuItem::OfMod { .. } => return 0,
             MenuItem::Prompts(..) | MenuItem::PinLine(..) | MenuItem::Places(..) => return 1,
             MenuItem::RenameProject(_) | MenuItem::ShareProject(_) | MenuItem::EndSharing { .. } => return 2,
             MenuItem::MoveProject(..) => return 4,
@@ -267,6 +279,8 @@ impl Shell {
             self.open_settings_page(Page::Updates, window, cx);
         } else if matches!(self.overlay, Some(Overlay::Permit(_) | Overlay::RemoveMod(_) | Overlay::Replace(_))) {
             self.open_mods_page(window, cx);
+        } else if let Some(id) = self.mod_below_menu().map(str::to_owned) {
+            self.open_overlay(Overlay::Mod(id), window, cx);
         } else if self.lies_below_menu(window) {
             // Their menu is left, they are not.
             self.show_messages(window, cx);
@@ -719,7 +733,8 @@ impl Shell {
         self.run_by_key(command, window, cx);
     }
 
-    /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal.
+    /// The menus of the right mouse button. Shift+F10 belongs to the program in a terminal. A part of
+    /// a mod's panel hears these keys itself.
     fn menu_by_key(&mut self, ev: &KeyDownEvent, in_terminal: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let in_tree = self.tree_focus.is_focused(window);
         let key = ev.keystroke.key.as_str();
@@ -737,7 +752,7 @@ impl Shell {
             let at = self.views.get(&id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
             self.open_terminal_menu(&id, true, at, window, cx);
         }
-        true
+        in_tree || in_terminal
     }
 
     /// Tab. What lies behind an open window is passed over: nobody sees it.
@@ -846,8 +861,12 @@ impl Shell {
         self.start_chosen(choice, place, window, cx);
     }
 
-    /// Whether this row of a menu is seen and cannot be chosen: it would close a pinned tab.
+    /// Whether this row of a menu is seen and cannot be chosen: it would close a pinned tab, or its
+    /// mod says so.
     pub fn is_off(&self, item: &MenuItem) -> bool {
+        if let MenuItem::OfMod { row, .. } = item {
+            return row.press.is_none();
+        }
         let Some(open) = &self.open else { return false };
         let (command, what) = match item {
             MenuItem::For(command, id) => (*command, panes::tab_of(&open.layout, id).map(|(_, pane)| Panes::One(pane))),
@@ -897,7 +916,9 @@ impl Shell {
         }
         // What is carried from over the terminals stays there meanwhile, as if its menu was left.
         match item {
-            MenuItem::OfPart(Peeked::Messages, Deed::Carry) => self.leave_overlay(window, cx),
+            MenuItem::OfPart(Peeked::Messages, Deed::Carry) | MenuItem::OfMod { over: true, .. } => {
+                self.leave_overlay(window, cx)
+            }
             _ => self.close_overlay(window, cx),
         }
         match item {
@@ -918,6 +939,11 @@ impl Shell {
             }
             MenuItem::EndSharing { grants, .. } => self.end_shares(&grants, window, cx),
             MenuItem::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
+            MenuItem::OfMod { id, run, row, .. } => {
+                if let Some(press) = row.press {
+                    self.press_mod_row(&id, run, press, cx);
+                }
+            }
             MenuItem::RenameProject(path) => self.open_rename_project(path, window, cx),
             MenuItem::ShareProject(path) => self.open_share_project(&path, window, cx),
             MenuItem::MoveProject(path, side) => self.move_project(&path, side, window, cx),

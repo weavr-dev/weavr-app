@@ -147,6 +147,7 @@ fn commands_of_teammates_are_offered_with_their_owners(cx: &mut TestAppContext) 
     fake.run(cx);
     cx.simulate_input("/");
     assert!(bounds(cx, "offered /deploy, @deniz").is_some() && bounds(cx, "offered /review, @elif").is_some());
+    assert!(bounds(cx, "offered /own, yours").is_some());
     for not in ["offered /own, @Can", "offered /left-the-team, @zeynep"] {
         assert!(bounds(cx, not).is_none(), "{not}");
     }
@@ -159,6 +160,52 @@ fn commands_of_teammates_are_offered_with_their_owners(cx: &mut TestAppContext) 
     assert!(bounds(cx, "offered /deploy, @deniz").is_none(), "only those of who reads it");
     press(cx, "enter");
     assert_eq!(written(&shell, "acc_elif", cx), "/review ");
+}
+
+/// Nobody else shows a command: one's own stands in the list all the same, is sent, and waits below
+/// the message for the same press as a teammate's.
+#[gpui::test]
+fn ones_own_command_is_offered_and_leads_to_the_press(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    shell.update(cx, |s, _| s.settings.commands = vec![command("review")]);
+    fake.stage(&[(1, "idle")]);
+    fake.shows(&[]);
+    fake.show(cx);
+    fake.run(cx);
+    cx.simulate_input("/");
+    assert!(bounds(cx, "words Nobody here shows a command yet.").is_none(), "there is one's own");
+    assert!(bounds(cx, "offered /review, yours").is_some());
+    press(cx, "enter");
+    cx.simulate_input("the prices");
+    press(cx, "enter");
+    fake.run(cx);
+    assert_eq!(sent(&fake), ["@can /review the prices"]);
+    fake.wrote(&[("can", true, "@can /review the prices")]);
+    let talk = fake.look.talk.as_mut().unwrap();
+    talk.messages.as_mut().unwrap().iter_mut().for_each(|m| (m.mine, m.unread) = (true, false));
+    fake.show(cx);
+    fake.run(cx);
+    assert!(bounds(cx, "button Give it to the agent").is_some());
+    assert_eq!(fake.typed(1), "", "nothing goes before the press");
+}
+
+/// Two of the same name: each stands with its owner, and what is picked calls that one alone.
+#[gpui::test]
+fn of_two_commands_with_one_name_the_picked_one_is_called(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    shell.update(cx, |s, _| s.settings.commands = vec![command("review")]);
+    fake.shows(&[("elif", &["review"])]);
+    fake.show(cx);
+    fake.run(cx);
+    cx.simulate_input("/rev");
+    let (own, elif) = (bounds(cx, "offered /review, yours").unwrap(), bounds(cx, "offered /review, @elif").unwrap());
+    assert!(own.top() > elif.top());
+    press(cx, "enter");
+    assert_eq!(there(&shell, cx), "@elif /review |");
+    cx.simulate_input("and /rev");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(there(&shell, cx), "@elif /review and @can /review |");
 }
 
 /// W-6, AC-8: a service from before the names, and one that knows of none.
@@ -262,7 +309,7 @@ fn the_buttons_write_their_sign_and_open_its_list(cx: &mut TestAppContext) {
     assert!(click(cx, "Name somebody (@)"));
     assert_eq!(there(&shell, cx), "ask @|", "it is open already");
     press(cx, "enter");
-    assert!(click(cx, "Commands of your teammates (/)"));
+    assert!(click(cx, "Call a command (/)"));
     assert_eq!(there(&shell, cx), "ask @deniz /|");
     assert!(bounds(cx, "offered").is_some());
 }

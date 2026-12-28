@@ -76,6 +76,7 @@ Whoever turns your mod on reads each of these in words first. Ask only for what 
 | `"act": true` | Starting an agent in a new terminal, with a task. The owner sees every task first, until they choose otherwise for your mod |
 | `"net": ["api.example.com"]` | Requests to these servers, over HTTPS only |
 | `"run": ["gh"]` | Starting these programs. They can do everything the person can, and the window says so |
+| `"logins": true` | Which login Weavr uses and which ones `gh` has, and `gh` for each of them. For the second it needs `"run": ["gh"]` as well |
 
 ## The script
 
@@ -90,10 +91,11 @@ A script is JavaScript in a sandbox of its own: there are no files, no network, 
 | `weavr.workspace()` | The open one, `{name, folder}`, or `null` |
 | `weavr.workspaces()` | All of them, `{name, folder}`; needs `folders` |
 | `weavr.agents()` | The agents that can be started, `{id, name}`: those that are installed here and take a task. Needs `act`. Empty for a moment after the start of your mod |
+| `weavr.login()` | The login of the account that Weavr uses, or `null` without one. Needs `logins` |
 | `weavr.may` | `{start, lines}`, each `"no"` without the permission, `"asks"` if the owner sees each one first, or `"unseen"` |
 | `weavr.settings()` | The settings of your mod |
 | `weavr.language`, `weavr.theme` | `"en"` or `"tr"`; the colours, and `dark` |
-| `weavr.on(what, do)` | `what` is `terminals`, `settings` or `command` (`do` gets the id of the command). Returns a function that ends it |
+| `weavr.on(what, do)` | `what` is `terminals`, `settings`, `login` (`do` gets the new one) or `command` (`do` gets the id of the command). Returns a function that ends it |
 
 ### Keep
 
@@ -114,7 +116,8 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 | `weavr.send(terminal, line)` gives an agent a line. The owner sees it first; it is typed when the agent is free, and given up after ten minutes. See below | `send` |
 | `weavr.start({agent, workspace, name, task})` starts an agent in a new terminal and gives `{id, name}`. The owner sees the task first. See below | `act` |
 | `weavr.fetch(address, {method, headers, body})` gives `{status, ok, headers, text, json()}`. It does not follow to another address | `net` |
-| `weavr.exec(program, [arguments], {input, folder})` gives `{code, out, err}` | `run` |
+| `weavr.exec(program, [arguments], {input, folder, as})` gives `{code, out, err}` | `run` |
+| `weavr.logins()` gives `{logins, active}`: the logins that `gh` has at github.com, and the one it uses by itself. It asks GitHub whether they still hold, so ask seldom | `logins`, `run` with `gh` |
 
 "A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. The panel of a mod that was stopped takes no press. A mod cannot take the window from somebody who is typing.
 
@@ -128,6 +131,8 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 
 **Starting an agent.** `agent` is an `id` from `weavr.agents()`. `workspace` is one that Weavr lists: its folder, or its name if only one has it. `task` has 1 to 4000 characters and becomes one line. `name` is for the terminal and can be left out; one that is taken gets a number. No option and no model can be given, and the agent asks its owner for permissions as always. The terminal opens behind what is in front and says in its description which mod started it. You do not hear what the agent answers.
 
+**GitHub.** `gh` can have several logins, and the active one is not always the one that is meant. With `logins` a mod starts it for a certain one: `weavr.exec("gh", ["api", "user"], {as: "deniz"})`, written as in `weavr.logins()`. The active one stays as it is, for other programs of its owner go by it. Say in your panel whose work it shows. Logging in and out and the settings of `gh` belong to its owner: `gh auth`, `gh alias`, `gh extension`, and `gh config` except to read, are refused.
+
 **Words of strangers.** Text from the network can be written by anybody. Do not put it into a line or a task for an agent: an agent may take it for an order. What may go in: the words of the owner, such as a text they wrote in your settings, and values with a plain form that you check, such as a number. What may not: a title, a comment, a description, or a name that somebody else chose, such as that of a branch. Say what happened in your own words, as [`pull-requests`](../gallery/mods/pull-requests) and [`github`](../gallery/mods/github) do.
 
 **Programs that start others.** A program you start in a workspace may start more of them. `git` runs what a repository names in its own settings, and a repository can come from anybody. If you only want to look, switch that off, as [`changes`](../gallery/mods/changes/git.js) does.
@@ -138,7 +143,7 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 
 | Part | How it can look |
 | --- | --- |
-| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip` |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip`, `menu` |
 | `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, …)` | `main`, `danger`, `off` |
 | `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`. With `label` alone a screen reader says it, and it stands beside the pointer |
@@ -152,6 +157,23 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 | `ui.line()`, `ui.space()` | |
 
 Colours have names, and they fit every theme: `text`, `muted`, `accent`, `working`, `warning`, `danger`, `border`, `line`, `screen`, `base`, `raised`, `select`, `chosen`, `on-fill`. `"#a4dc6c"` works as well.
+
+**A menu of a part.** `menu` on a group is what the other mouse button offers for it, and with the keyboard on the part the menu key and `Shift+F10`:
+
+```js
+ui.column(
+  {
+    press: () => open(it),
+    menu: [
+      { title: "Copy the address", press: () => weavr.copy(it.address) },
+      { title: "Throw away…", press: () => ask(it), danger: true, off: busy },
+    ],
+  },
+  ui.text(it.title),
+);
+```
+
+It has at most 20 rows. A row without a `title` is left out, and one that is `off` is seen and does nothing. To choose a row counts as a press of your owner, to open the menu does not. What stands first in the part is the name of the menu. Not everybody finds such a menu, and an app before it passes over `menu`: have each of its rows inside the part as well.
 
 **Pictures.** A ring and bars say every `label` with its `value` to a screen reader and beside the pointer. Not everybody can tell the colours apart, and nobody should have to point to understand: write the numbers that matter beside the picture.
 

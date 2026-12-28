@@ -77,7 +77,8 @@ jobs:
           missing=$(jq -c --argjson has "$has" --arg v "$version" \
             '[.[] | select("weavr-app-\($v)-macos-\(.cpu).tar.gz.sha256" as $f | $has | index($f) | not)]' <<< "$both")
           if [ "$missing" = '[]' ]; then echo "app-$version has both"; exit 0; fi
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          # release.yml ends more than once for a release: when it brings it out, and after the tests.
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             since=$(gh release view "app-$version" --json publishedAt --jq .publishedAt)
             for run in $(gh api "repos/$GH_REPO/actions/workflows/mac.yml/runs?branch=main&status=failure&per_page=50&created=%3E%3D$since" --jq '.workflow_runs[].id'); do
               # A job without a machine has no steps.
@@ -125,7 +126,8 @@ jobs:
         timeout-minutes: 5
         run: cargo fetch --locked
 
-      # Those of an Intel Mac ran in build.yml before this could be released.
+      # Those of an Intel Mac ran in build.yml before this could be released, for main or for the pull
+      # request with the same files (packaging/ready.py).
       - name: Tests
         if: matrix.cpu == 'aarch64'
         run: cargo test --workspace --locked --no-fail-fast
