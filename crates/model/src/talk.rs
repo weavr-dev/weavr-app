@@ -49,9 +49,9 @@ pub struct Message {
     pub written_on: Option<String>,
 }
 
-/// What a paired phone is called beside a message: without the words that Weavr's own app puts
+/// What a paired phone is called in a sentence: without the words that Weavr's own app puts
 /// around its name when it is paired.
-fn device(label: &str) -> String {
+pub fn device(label: &str) -> String {
     let label = printable(label).replace(['\n', '\t'], " ");
     let named = [("Weavr app on ", ""), ("", " üzerindeki Weavr")];
     let bare = |(before, after): (&str, &str)| label.strip_prefix(before)?.strip_suffix(after);

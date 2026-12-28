@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{Context, Div, FontWeight, div, prelude::*};
+use weavr_app_model::talk::device;
 use weavr_client::{PairState, RemoteBrowser, Request};
 
 use super::overlay::{Overlay, Page};
@@ -62,7 +63,8 @@ impl Shell {
     pub fn draw_phone_messages(&self, browser: &RemoteBrowser, cx: &mut Context<Self>) -> Option<Div> {
         let on = browser.remote_messages?;
         let asks = self.phone_messages.asks.as_ref().filter(|(id, _)| *id == browser.id && !on);
-        let (id, name) = (browser.id.clone(), tf(cx, "remote.messages_on", &[("browser", &browser.label)]));
+        let name = tf(cx, "remote.messages_on", &[("browser", &device(&browser.label))]);
+        let id = browser.id.clone();
         let switch = switch(format!("messages {id}"), on, name, cx).on_click(cx.listener(move |this, _, window, cx| {
             if !this.steady("messages") {
                 return;
@@ -84,8 +86,8 @@ impl Shell {
     }
 
     fn draw_before_messages(&self, browser: &RemoteBrowser, paired: bool, cx: &mut Context<Self>) -> Div {
-        let id = browser.id.clone();
-        let named = |key: &str| tf(cx, key, &[("browser", &browser.label)]);
+        let (id, name) = (browser.id.clone(), device(&browser.label));
+        let named = |key: &str| tf(cx, key, &[("browser", &name)]);
         let title = if paired { "remote.messages_paired" } else { "remote.messages_ask" };
         let title = div().font_weight(FontWeight::SEMIBOLD).line_height(u(18.)).child(wrap(named(title)));
         let text = ["remote.messages_can", "remote.messages_who", "remote.messages_not_here"].map(|key| note(named(key), cx));

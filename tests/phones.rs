@@ -210,6 +210,7 @@ fn the_switch_is_there_in_turkish_too(cx: &mut TestAppContext) {
 // ---- messages of the team on a phone (`conversation-9`) ----
 
 const PHONE: &str = "Weavr app on Pixel 8";
+const NAME: &str = "Pixel 8";
 const YES: &str = "Let it read and write";
 const TEXT: [&str; 3] = [
     "you will be able to read the messages of your teams that are kept on this computer, and to write in your name",
@@ -271,7 +272,7 @@ fn text_is_there(cx: &mut VisualTestContext) -> bool {
 fn a_device_gets_the_messages_only_after_its_text_and_a_yes(cx: &mut TestAppContext) {
     let two = vec![device("web_1", PHONE, Some(false)), device("web_2", "Safari", Some(false))];
     let (mut fake, shell, cx) = devices(two, cx);
-    let switch = format!("switch Read and write messages of my teams on {PHONE}");
+    let switch = format!("switch Read and write messages of my teams on {NAME}");
     assert!(!text_is_there(cx));
     read_it(cx);
     press_on(&switch, &mut fake, cx);
@@ -283,7 +284,7 @@ fn a_device_gets_the_messages_only_after_its_text_and_a_yes(cx: &mut TestAppCont
     });
     for (text, said) in TEXT.iter().zip(said) {
         assert!(said.contains(text), "{text}: {said}");
-        let said = said.replace("{browser}", PHONE);
+        let said = said.replace("{browser}", NAME);
         assert!(is_there(&format!("words {said}"), cx), "{said}");
     }
     // Not yet, and then after all.
@@ -315,7 +316,7 @@ fn a_device_gets_the_messages_only_after_its_text_and_a_yes(cx: &mut TestAppCont
 fn an_older_service_has_no_switch_for_messages(cx: &mut TestAppContext) {
     let (_, _, cx) = devices(vec![device("web_1", PHONE, None)], cx);
     assert!(is_there(&format!("cut {PHONE}"), cx));
-    assert!(!is_there(&format!("switch Read and write messages of my teams on {PHONE}"), cx));
+    assert!(!is_there(&format!("switch Read and write messages of my teams on {NAME}"), cx));
 }
 
 /// The page with a code that a phone uses now.
@@ -344,7 +345,7 @@ fn right_after_the_pairing_it_is_asked_once(cx: &mut TestAppContext) {
     assert!(!text_is_there(cx));
     is_paired("web_2", &mut fake, cx);
     assert!(text_is_there(cx));
-    assert!(is_there(&format!("words {PHONE} is paired. Should it have the messages of your teams, too?"), cx));
+    assert!(is_there(&format!("words {NAME} is paired. Should it have the messages of your teams, too?"), cx));
     // Whoever pressed something else in that moment said no yes.
     press_on(&format!("button {YES}"), &mut fake, cx);
     assert_eq!(lets(&fake), []);
@@ -380,6 +381,12 @@ fn it_is_not_asked_where_nobody_expects_it(cx: &mut TestAppContext) {
     fake.look.remote.as_mut().unwrap().offer = 5;
     is_paired("web_1", &mut fake, cx);
     assert!(!text_is_there(cx));
+    // Also after one that was made here.
+    let (mut fake, shell, cx) = devices(Vec::new(), cx);
+    pairs(1, &mut fake, &shell, cx);
+    fake.look.remote.as_mut().unwrap().offer = 2;
+    is_paired("web_1", &mut fake, cx);
+    assert!(!text_is_there(cx));
 }
 
 /// Whoever has no team has no messages to give away.
@@ -394,7 +401,7 @@ fn without_a_team_nothing_is_asked(cx: &mut TestAppContext) {
     pairs(1, &mut fake, &shell, cx);
     is_paired("web_1", &mut fake, cx);
     assert!(!text_is_there(cx));
-    assert!(is_there(&format!("switch Read and write messages of my teams on {PHONE}"), cx));
+    assert!(is_there(&format!("switch Read and write messages of my teams on {NAME}"), cx));
 }
 
 /// Turned on somewhere else, or the pairing gone: the text about it goes, too.
@@ -403,7 +410,7 @@ fn the_text_stands_only_while_it_is_about_something(cx: &mut TestAppContext) {
     for gone in [false, true] {
         let (mut fake, _, cx) = devices(vec![device("web_1", PHONE, Some(false))], cx);
         read_it(cx);
-        press_on(&format!("switch Read and write messages of my teams on {PHONE}"), &mut fake, cx);
+        press_on(&format!("switch Read and write messages of my teams on {NAME}"), &mut fake, cx);
         assert!(text_is_there(cx));
         let remote = fake.look.remote.as_mut().unwrap();
         match gone {
@@ -429,7 +436,7 @@ fn a_switch_for_messages_that_was_not_saved_says_so(cx: &mut TestAppContext) {
         let (mut fake, _, cx) = devices(vec![device("web_1", PHONE, Some(on))], cx);
         fake.refuse = Some(code);
         read_it(cx);
-        press_on(&format!("switch Read and write messages of my teams on {PHONE}"), &mut fake, cx);
+        press_on(&format!("switch Read and write messages of my teams on {NAME}"), &mut fake, cx);
         if !on {
             read_it(cx);
             press_on(&format!("button {YES}"), &mut fake, cx);
