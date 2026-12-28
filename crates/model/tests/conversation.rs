@@ -20,6 +20,7 @@ fn wrote(login: &str, at_ms: i64) -> Message {
         unread: false,
         state: TalkState::Sent,
         waits_for: Vec::new(),
+        written_on: None,
     }
 }
 

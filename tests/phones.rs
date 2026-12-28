@@ -16,7 +16,7 @@ use weavr_app::ui::overlay::Page;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::here::EVERY;
 use weavr_app_model::text::Lang;
-use weavr_client::{RemoteStatus, Request};
+use weavr_client::{PairCode, PairState, RemoteBrowser, RemoteStatus, Request, Response};
 
 fn told(fake: &mut Fake, cx: &mut VisualTestContext) -> usize {
     fake.run(cx);
@@ -205,4 +205,257 @@ fn the_switch_is_there_in_turkish_too(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("switch Bir ajan bitince telefonlarıma haber ver").is_some());
+}
+
+// ---- messages of the team on a phone (`conversation-9`) ----
+
+const PHONE: &str = "Weavr app on Pixel 8";
+const YES: &str = "Let it read and write";
+const TEXT: [&str; 3] = [
+    "you will be able to read the messages of your teams that are kept on this computer, and to write in your name",
+    "So can whoever holds that device",
+    "an agent that runs here could use it to write to people",
+];
+
+fn device(id: &str, label: &str, messages: Option<bool>) -> RemoteBrowser {
+    RemoteBrowser {
+        id: id.into(),
+        label: label.into(),
+        paired_at_ms: 1,
+        last_used_at_ms: 1,
+        remote_approval: None,
+        remote_messages: messages,
+    }
+}
+
+/// The page with these devices, of somebody who has a team.
+fn devices(browsers: Vec<RemoteBrowser>, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", true, "hello")]);
+        fake.look.remote = Some(RemoteStatus { on: true, browsers, ..RemoteStatus::default() });
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| !s.desk.teams().is_empty()));
+    (fake, shell, cx)
+}
+
+fn lets(fake: &Fake) -> Vec<(bool, Option<String>)> {
+    let one = |r: &Request| {
+        if let Request::RemoteMessages { on, browser } = r { Some((*on, browser.clone())) } else { None }
+    };
+    fake.asked.iter().filter_map(one).collect()
+}
+
+/// Presses it at once, whether or not somebody can have read what is there.
+fn press_on(what: &str, fake: &mut Fake, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let place = cx.debug_bounds(what.to_owned().leak()).unwrap_or_else(|| panic!("no {what}")).center();
+    cx.simulate_click(place, Modifiers::default());
+    fake.run(cx);
+    fake.show(cx);
+}
+
+fn is_there(what: &str, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(what.to_owned().leak()).is_some()
+}
+
+/// The words of the text before a yes, as the window has them.
+fn text_is_there(cx: &mut VisualTestContext) -> bool {
+    is_there(&format!("button {YES}"), cx)
+}
+
+#[gpui::test]
+fn a_device_gets_the_messages_only_after_its_text_and_a_yes(cx: &mut TestAppContext) {
+    let two = vec![device("web_1", PHONE, Some(false)), device("web_2", "Safari", Some(false))];
+    let (mut fake, shell, cx) = devices(two, cx);
+    let switch = format!("switch Read and write messages of my teams on {PHONE}");
+    assert!(!text_is_there(cx));
+    read_it(cx);
+    press_on(&switch, &mut fake, cx);
+    assert!(text_is_there(cx));
+    assert_eq!(lets(&fake), [], "the text comes first");
+    let said = shell.read_with(cx, |_, cx| {
+        let of = |key| weavr_app::ui::style::t(cx, key).to_string();
+        ["remote.messages_can", "remote.messages_who", "remote.messages_not_here"].map(of)
+    });
+    for (text, said) in TEXT.iter().zip(said) {
+        assert!(said.contains(text), "{text}: {said}");
+        let said = said.replace("{browser}", PHONE);
+        assert!(is_there(&format!("words {said}"), cx), "{said}");
+    }
+    // Not yet, and then after all.
+    read_it(cx);
+    press_on("button Not now", &mut fake, cx);
+    assert!(!text_is_there(cx));
+    read_it(cx);
+    press_on(&switch, &mut fake, cx);
+    read_it(cx);
+    press_on(&switch, &mut fake, cx);
+    assert!(!text_is_there(cx), "the switch takes it away, too");
+    read_it(cx);
+    press_on(&switch, &mut fake, cx);
+    // It has just come: this press was meant for what was there before.
+    press_on(&format!("button {YES}"), &mut fake, cx);
+    assert_eq!(lets(&fake), []);
+    read_it(cx);
+    press_on(&format!("button {YES}"), &mut fake, cx);
+    assert_eq!(lets(&fake), [(true, Some("web_1".into()))]);
+    assert!(!text_is_there(cx));
+    // To take it back needs no text.
+    read_it(cx);
+    press_on(&switch, &mut fake, cx);
+    assert_eq!(lets(&fake)[1..], [(false, Some("web_1".into()))]);
+    assert!(!text_is_there(cx));
+}
+
+#[gpui::test]
+fn an_older_service_has_no_switch_for_messages(cx: &mut TestAppContext) {
+    let (_, _, cx) = devices(vec![device("web_1", PHONE, None)], cx);
+    assert!(is_there(&format!("cut {PHONE}"), cx));
+    assert!(!is_there(&format!("switch Read and write messages of my teams on {PHONE}"), cx));
+}
+
+/// The page with a code that a phone uses now.
+fn pairs(offer: u64, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update_in(cx, |s, window, cx| s.new_browser_code(window, cx));
+    let mut asked = fake.hold(|r| matches!(r, Request::RemotePair), cx);
+    let code = PairCode("7K3M-Q2XV-9TBD-H4NE".into());
+    asked.remove(0).answer(Response::RemoteCode { code, offer, expires_in_secs: 300 }, cx);
+    let remote = fake.look.remote.as_mut().unwrap();
+    (remote.offer, remote.pairing) = (offer, PairState::Waiting { expires_in_secs: 290 });
+    fake.show(cx);
+}
+
+fn is_paired(id: &str, fake: &mut Fake, cx: &mut VisualTestContext) {
+    let remote = fake.look.remote.as_mut().unwrap();
+    remote.browsers.push(device(id, PHONE, Some(false)));
+    remote.pairing = PairState::Paired { browser_id: id.into(), label: PHONE.into() };
+    fake.show(cx);
+}
+
+/// One press while the phone is in the hand, and never on by itself.
+#[gpui::test]
+fn right_after_the_pairing_it_is_asked_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = devices(vec![device("web_1", "Safari", Some(false))], cx);
+    pairs(1, &mut fake, &shell, cx);
+    assert!(!text_is_there(cx));
+    is_paired("web_2", &mut fake, cx);
+    assert!(text_is_there(cx));
+    assert!(is_there(&format!("words {PHONE} is paired. Should it have the messages of your teams, too?"), cx));
+    // Whoever pressed something else in that moment said no yes.
+    press_on(&format!("button {YES}"), &mut fake, cx);
+    assert_eq!(lets(&fake), []);
+    cx.executor().advance_clock(Duration::from_secs(60));
+    fake.show(cx);
+    assert_eq!(lets(&fake), [], "it waits for its person");
+    press_on(&format!("button {YES}"), &mut fake, cx);
+    assert_eq!(lets(&fake), [(true, Some("web_2".into()))]);
+
+    // The next phone is asked about anew, and a no is not asked about again.
+    pairs(2, &mut fake, &shell, cx);
+    is_paired("web_3", &mut fake, cx);
+    read_it(cx);
+    press_on("button Not now", &mut fake, cx);
+    fake.show(cx);
+    assert!(!text_is_there(cx));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    fake.show(cx);
+    assert!(!text_is_there(cx));
+    assert_eq!(lets(&fake).len(), 1);
+}
+
+#[gpui::test]
+fn it_is_not_asked_where_nobody_expects_it(cx: &mut TestAppContext) {
+    // Another page is open when the phone uses the code.
+    let (mut fake, shell, cx) = devices(Vec::new(), cx);
+    pairs(1, &mut fake, &shell, cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx));
+    is_paired("web_1", &mut fake, cx);
+    assert!(shell.read_with(cx, |s, _| s.phone_messages_shown().starts_with("None")));
+    // The code was made elsewhere, by the command for example.
+    let (mut fake, _, cx) = devices(Vec::new(), cx);
+    fake.look.remote.as_mut().unwrap().offer = 5;
+    is_paired("web_1", &mut fake, cx);
+    assert!(!text_is_there(cx));
+}
+
+/// Whoever has no team has no messages to give away.
+#[gpui::test]
+fn without_a_team_nothing_is_asked(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.look.remote = Some(RemoteStatus { on: true, ..RemoteStatus::default() });
+    });
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
+    shell.update(cx, |s, _| s.desk = Default::default());
+    pairs(1, &mut fake, &shell, cx);
+    is_paired("web_1", &mut fake, cx);
+    assert!(!text_is_there(cx));
+    assert!(is_there(&format!("switch Read and write messages of my teams on {PHONE}"), cx));
+}
+
+/// Turned on somewhere else, or the pairing gone: the text about it goes, too.
+#[gpui::test]
+fn the_text_stands_only_while_it_is_about_something(cx: &mut TestAppContext) {
+    for gone in [false, true] {
+        let (mut fake, _, cx) = devices(vec![device("web_1", PHONE, Some(false))], cx);
+        read_it(cx);
+        press_on(&format!("switch Read and write messages of my teams on {PHONE}"), &mut fake, cx);
+        assert!(text_is_there(cx));
+        let remote = fake.look.remote.as_mut().unwrap();
+        match gone {
+            true => remote.browsers.clear(),
+            false => remote.browsers[0].remote_messages = Some(true),
+        }
+        fake.show(cx);
+        assert!(!text_is_there(cx));
+    }
+}
+
+#[gpui::test]
+fn a_switch_for_messages_that_was_not_saved_says_so(cx: &mut TestAppContext) {
+    let said = [
+        (
+            false,
+            "remote_messages_failed",
+            "Nothing was turned on, for it could not be saved. Check the free disk space and try again.",
+        ),
+        (true, "remote_messages_not_saved", "It is off now, but this could not be saved: after a restart it may be on again."),
+    ];
+    for (on, code, words) in said {
+        let (mut fake, _, cx) = devices(vec![device("web_1", PHONE, Some(on))], cx);
+        fake.refuse = Some(code);
+        read_it(cx);
+        press_on(&format!("switch Read and write messages of my teams on {PHONE}"), &mut fake, cx);
+        if !on {
+            read_it(cx);
+            press_on(&format!("button {YES}"), &mut fake, cx);
+        }
+        assert!(is_there(&format!("words {words}"), cx), "{code}");
+    }
+}
+
+/// M-7: only beside one's own, and together with how far it came.
+#[gpui::test]
+fn a_message_written_on_a_phone_says_so(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("can", true, "I look at it"), ("can", true, "Is anybody there?"), ("elif", true, "Yes")]);
+        let messages = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+        for (m, waits) in messages.iter_mut().zip([false, true, false]) {
+            m.mine = m.login == "can";
+            // What a service would never say of somebody else.
+            m.written_on = Some(PHONE.into());
+            m.waits_for = if waits { vec!["acc_elif".into()] } else { Vec::new() };
+        }
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    assert!(is_there("words from Pixel 8", cx));
+    assert!(is_there("words from Pixel 8 · waits until this computer is on: @elif", cx));
+    let marks = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| m.written_on.is_some()).collect::<Vec<_>>());
+    assert_eq!(marks, [true, true, false]);
 }

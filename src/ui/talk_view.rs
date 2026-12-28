@@ -210,9 +210,14 @@ impl Shell {
         let text = text.when(is_large(&m.text), |d| {
             d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))
         });
-        let state = self
-            .state_of_message(m, cx)
-            .map(|(text, trouble)| small(cx).mt(u(3.)).when(trouble, |d| d.text_color(c(t_.warning))).child(wrap(text)));
+        let on = m.written_on.as_ref().map(|device| tf(cx, "talk.written_on", &[("device", device)]));
+        let state = match (on.clone(), self.state_of_message(m, cx)) {
+            (Some(on), Some((state, trouble))) => Some((format!("{on} · {state}").into(), trouble)),
+            (on, state) => state.or(on.map(|on| (on, false))),
+        };
+        let state = state.map(|(text, trouble): (SharedString, bool)| {
+            small(cx).mt(u(3.)).when(trouble, |d| d.text_color(c(t_.warning))).child(wrap(text))
+        });
         let called = self.called_by(m).cloned().map(|command| self.draw_called(m, &command, "strip", cx));
         let actions = chosen.then(|| self.draw_actions(m, panel.all_terminals, cx));
         let body = div().flex_1().min_w_0().children(top).child(text).children(state).children(called).children(actions);
@@ -221,7 +226,10 @@ impl Shell {
             .id(SharedString::from(m.id.clone()))
             .debug_selector(|| format!("message {}", m.id))
             .role(Role::ListItem)
-            .aria_label(format!("{who}, {when}: {}", m.text))
+            .aria_label(match &on {
+                Some(on) => format!("{who}, {when}, {on}: {}", m.text),
+                None => format!("{who}, {when}: {}", m.text),
+            })
             .group("message")
             .relative()
             .flex()

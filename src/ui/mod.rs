@@ -43,6 +43,7 @@ pub mod part_menu;
 pub mod parts;
 pub mod pasting;
 pub mod peek;
+pub mod phone_messages;
 pub mod pins;
 pub mod pulling;
 pub mod questions_view;
