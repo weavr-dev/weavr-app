@@ -1,10 +1,13 @@
 //! The panel for the team: rooms, messages, what can be done with one, and the team commands.
 //! A message is somebody else's text: it is shown as plain text and does nothing by itself.
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, HighlightStyle, MouseButton, Role, SharedString, Stateful, StyledText,
-    Window, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton, Role,
+    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
+use weavr_app_model::numbers::{Number, numbers_in, shortened};
 use weavr_app_model::talk::{Message, Room, TeamCommand};
 use weavr_app_model::time::DAY;
 use weavr_client::TalkState;
@@ -23,6 +26,8 @@ use crate::clock::{local, time_of_day};
 
 /// More of a room is not drawn: whoever looks for older ones asks their author.
 const DRAWN: usize = 200;
+/// Of so many numbers in a message the actions are offered.
+const NUMBERS: usize = 3;
 /// The circle at the left of what somebody writes.
 const CIRCLE: f32 = 28.;
 
@@ -184,19 +189,23 @@ impl Shell {
         } else {
             (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
         };
-        let marks = marks(&m.text, &known.me, &known.people, &known.commands);
+        let (shown, numbers) = shortened(&m.text);
+        let marks = marks(&shown, &known.me, &known.people, &known.commands);
         let for_me = !m.mine && marks.iter().any(|(_, mark)| *mark == Mark::Me);
         let (ground, behind_name) = t_.called();
+        let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
         let looks = marks.into_iter().map(|(at, mark)| {
-            let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..HighlightStyle::default() };
             let look = match mark {
                 Mark::Me => HighlightStyle { color: Some(c(t_.text)), background_color: Some(c(behind_name)), ..bold },
                 Mark::Person | Mark::Command => HighlightStyle { color: Some(c(t_.accent)), ..bold },
             };
             (at, look)
         });
-        let text = StyledText::new(m.text.clone()).with_highlights(looks);
-        let text = div().min_w_0().debug_selector(|| format!("words {}", m.text)).line_height(u(19.)).child(text);
+        let number = HighlightStyle { color: Some(c(t_.accent)), ..bold };
+        let mut looks: Vec<_> = looks.chain(numbers.iter().map(|(at, _)| (at.clone(), number))).collect();
+        looks.sort_by_key(|(at, _)| at.start);
+        let text = StyledText::new(shown).with_highlights(looks);
+        let text = self.draw_text_of(m, text, numbers, cx);
         let text = text.when(is_large(&m.text), |d| {
             d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))
         });
@@ -228,6 +237,32 @@ impl Shell {
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.choose_message(&id, cx)))
             .child(gutter)
             .child(body)
+    }
+
+    /// The numbers in it can be pressed. What they are called whole is said beside the pointer.
+    fn draw_text_of(&self, m: &Message, text: StyledText, numbers: Vec<(Range<usize>, Number)>, cx: &mut Context<Self>) -> Div {
+        let out = div().min_w_0().debug_selector(|| format!("words {}", m.text)).line_height(u(19.));
+        if numbers.is_empty() {
+            return out.child(text);
+        }
+        let layout = text.layout().clone();
+        let numbers = std::rc::Rc::new(numbers);
+        let (names, places) = (numbers.clone(), numbers.iter().map(|(at, _)| at.clone()).collect());
+        // Its own clicks are of every button of the mouse, and the right one opens the actions: from
+        // it comes only the look of the pointer.
+        let text = InteractiveText::new("text", text).on_click(places, |_, _, _| {}).tooltip(move |at, window, cx| {
+            let (_, number) = names.iter().find(|(place, _)| place.contains(&at))?;
+            Some(tip(number.written())(window, cx))
+        });
+        let press = cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            let ClickEvent::Mouse(ev) = ev else { return };
+            let at = |place| layout.index_for_position(place).ok();
+            let (Some(from), Some(to)) = (at(ev.down.position), at(ev.up.position)) else { return };
+            if let Some((_, number)) = numbers.iter().find(|(place, _)| place.contains(&from) && place.contains(&to)) {
+                this.open_link(&number.address(), cx);
+            }
+        });
+        out.child(div().id(SharedString::from(format!("text {}", m.id))).child(text).on_click(press))
     }
 
     /// How far a message came, and whether that is worth a look.
@@ -335,6 +370,23 @@ impl Shell {
         if let Some(address) = m.link().map(str::to_owned) {
             let open = button("message-link", t(cx, "talk.open_link"), Kind::Plain, cx);
             buttons = buttons.child(open.on_click(cx.listener(move |this, _, _, cx| this.open_link(&address, cx))));
+        }
+        let mut numbers: Vec<Number> = Vec::new();
+        for (_, number) in numbers_in(&m.text) {
+            if numbers.len() < NUMBERS && !numbers.contains(&number) {
+                numbers.push(number);
+            }
+        }
+        for (n, number) in numbers.into_iter().enumerate() {
+            let (short, address) = (number.short(), number.address());
+            let open = button(("number-open", n), tf(cx, "numbers.open", &[("number", &short)]), Kind::Plain, cx);
+            let to = address.clone();
+            buttons = buttons.child(open.on_click(cx.listener(move |this, _, _, cx| this.open_link(&to, cx))));
+            let copy = button(("number-copy", n), tf(cx, "numbers.copy", &[("number", &short)]), Kind::Plain, cx);
+            buttons = buttons.child(copy.on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                this.say(t(cx, "team.copied"), None, false, cx);
+            })));
         }
         let text = m.text.clone();
         let copy = button("message-copy", t(cx, "talk.copy"), Kind::Plain, cx).on_click(cx.listener(move |this, _, _, cx| {

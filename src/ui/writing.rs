@@ -8,11 +8,13 @@ use gpui::{
     Stateful, Window, div, prelude::*,
 };
 use weavr_app_model::emojis::{self, Emoji, Shelf, Step, find, shelves, step};
+use weavr_app_model::numbers::{Kind as Of, Open, filter};
 use weavr_app_model::talk::{Person, Room, people as people_in};
 use weavr_app_model::writing::{Begun, List, Shown, Written, begun, commands, people, shown_in, with_sign};
 use weavr_client::{Request, Response};
 
 use super::field::{Field, FieldEvent};
+use super::numbers::kind_words;
 use super::palette::{hints, row};
 use super::parts::{Kind, button, cut, icon, said_chosen, small, tip, wrap};
 use super::peek::Peeked;
@@ -56,6 +58,13 @@ pub struct Writing {
     picker: Option<Picker>,
 }
 
+impl Writing {
+    pub fn choose(&mut self, at: usize) {
+        self.at = at;
+        self.scroll.scroll_to_item(at);
+    }
+}
+
 pub struct Picker {
     search: Entity<Field>,
     at: usize,
@@ -70,7 +79,7 @@ pub struct Offered {
     text: String,
     cursor: usize,
     to_all: bool,
-    /// Empty only where nobody shows a command and there is none of one's own.
+    /// Empty only where there is nothing to choose from at all, and that is said.
     pub items: Vec<Item>,
     pub chosen: usize,
 }
@@ -78,6 +87,7 @@ pub struct Offered {
 pub enum Item {
     Person(Person),
     Command(Shown),
+    Number(Open),
     Emoji(&'static Emoji),
 }
 
@@ -87,6 +97,7 @@ impl Offered {
         Some(match self.items.get(n)? {
             Item::Person(person) => begun.person(&person.login),
             Item::Command(command) => begun.command(command, self.to_all),
+            Item::Number(open) => begun.number(&open.number),
             Item::Emoji(emoji) => begun.emoji(emoji.sign),
         })
     }
@@ -161,9 +172,15 @@ impl Shell {
         let items: Vec<Item> = match begun.list {
             List::People => people(typed, self.people_of(&room.team), me).into_iter().cloned().map(Item::Person).collect(),
             List::Commands => commands(typed, &shown).into_iter().cloned().map(Item::Command).collect(),
+            List::Numbers => filter(typed, self.numbers.all()).into_iter().cloned().map(Item::Number).collect(),
             List::Emojis => find(typed, cx.global::<Style>().texts.lang).into_iter().take(FEW).map(Item::Emoji).collect(),
         };
-        if items.is_empty() && !(begun.list == List::Commands && shown.is_empty()) {
+        let none_at_all = match begun.list {
+            List::Commands => shown.is_empty(),
+            List::Numbers => self.numbers.all().is_empty(),
+            List::People | List::Emojis => false,
+        };
+        if items.is_empty() && !none_at_all {
             return None;
         }
         let chosen = panel.writing.at.min(items.len().saturating_sub(1));
@@ -178,9 +195,8 @@ impl Shell {
         let field = field.read(cx);
         let word = begun(field.text(), field.cursor()).map(|b| b.at);
         if let Some(panel) = self.team_panel() {
-            panel.writing.at = 0;
             panel.writing.closed = panel.writing.closed.filter(|at| Some(*at) == word);
-            panel.writing.scroll.scroll_to_item(0);
+            panel.writing.choose(0);
         }
         cx.global::<Stops>().again();
         cx.notify();
@@ -232,8 +248,7 @@ impl Shell {
             _ => return false,
         };
         if let Some(panel) = self.team_panel() {
-            panel.writing.at = at;
-            panel.writing.scroll.scroll_to_item(at);
+            panel.writing.choose(at);
         }
         cx.notify();
         true
@@ -369,12 +384,22 @@ impl Shell {
         let offered = Rc::new(self.offered(window, cx)?);
         let panel = self.open_panel()?;
         let AtField { height, roomy, below } = self.place_at_field(window, cx);
+        let numbers = offered.list == List::Numbers;
+        if numbers {
+            cx.defer_in(window, |this, window, cx| this.look_at_numbers(window, cx));
+        }
         if offered.items.is_empty() {
-            let own = stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
-                .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)));
-            let words = t(cx, if self.names_are_known() { "talk.none_shown" } else { "talk.commands_unknown" });
+            let own = (!numbers).then(|| {
+                stays(button("own-commands", t(cx, "talk.commands"), Kind::Plain, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_command(None, window, cx)))
+            });
+            let words = match numbers {
+                true => self.numbers.nothing(cx),
+                false => t(cx, if self.names_are_known() { "talk.none_shown" } else { "talk.commands_unknown" }),
+            };
             let line = wrap(words.clone()).flex_1().min_w(u(140.)).line_height(u(18.)).text_color(c(theme(cx).muted));
-            let line = div().id("none-offered").px(u(10.)).flex().flex_wrap().items_center().gap(u(10.)).child(line).child(own);
+            let line =
+                div().id("none-offered").px(u(10.)).flex().flex_wrap().items_center().gap(u(10.)).child(line).children(own);
             // With little room there is not a pixel to spare.
             let most = if below.is_some() { height } else { height - 14. };
             let line = line.py(u(if height < 110. { 0. } else { 6. })).max_h(u(most)).overflow_y_scroll();
@@ -383,13 +408,17 @@ impl Shell {
         let name = match offered.list {
             List::People => "talk.people",
             List::Commands => "talk.commands",
+            List::Numbers => "numbers.list",
             List::Emojis => "talk.emojis",
         };
+        // Whose list it is stands below it, or as its last row where there is no room for that.
+        let login = self.numbers.login(cx).filter(|_| numbers);
+        let foot = if roomy { 46. } else { 14. } + if roomy && login.is_some() { 20. } else { 0. };
         let mut list = div()
             .id("offered-list")
             .role(Role::ListBox)
             .aria_label(t(cx, name))
-            .max_h(u((height - if roomy { 46. } else { 14. }).min(232.)))
+            .max_h(u((height - foot).min(232.)))
             .overflow_y_scroll()
             .track_scroll(&panel.writing.scroll);
         for (n, item) in offered.items.iter().enumerate() {
@@ -398,9 +427,13 @@ impl Shell {
             let press = cx.listener(move |this, _, window, cx| this.pick(&offered, n, window, cx));
             list = list.child(part.debug_selector(|| format!("offered {words}")).aria_label(words).on_click(press));
         }
+        let note = |words| small(cx).px(u(12.)).py(u(2.)).child(wrap(words));
+        list = list.children(self.numbers.trouble(cx).filter(|_| numbers).map(note));
+        list = list.children(login.clone().filter(|_| !roomy).map(note));
+        let login = login.filter(|_| roomy).map(|words| small(cx).h(u(20.)).px(u(12.)).pt(u(4.)).child(cut(words)));
         let chosen = offered.items.get(offered.chosen).map(|item| said_chosen(Self::item_words(item, cx)));
         let keys = roomy.then(|| hints(&["hint.move", "hint.pick", "hint.close"], cx));
-        Some(sheet("offered", below, cx).child(list).children(chosen).children(keys).into_any_element())
+        Some(sheet("offered", below, cx).child(list).children(login).children(chosen).children(keys).into_any_element())
     }
 
     fn item_words(item: &Item, cx: &gpui::App) -> SharedString {
@@ -408,6 +441,11 @@ impl Shell {
             Item::Person(person) => format!("@{}", person.login).into(),
             Item::Command(Shown { name, mine: true, .. }) => tf(cx, "talk.own_command", &[("command", name)]),
             Item::Command(Shown { owner, name, .. }) => format!("/{name}, @{}", owner.login).into(),
+            Item::Number(Open { number, kind, title, author, .. }) => {
+                let kind = kind_words(*kind, cx);
+                let author = author.as_ref().map(|login| format!("@{login}, ")).unwrap_or_default();
+                format!("{kind} #{}, {title}, {author}{}", number.number, number.repository.name()).into()
+            }
             Item::Emoji(emoji) => emoji.name(cx.global::<Style>().texts.lang).into(),
         }
     }
@@ -421,6 +459,19 @@ impl Shell {
                 part.child(cut(format!("/{name}")).flex_1().font_weight(FontWeight::SEMIBOLD))
                     .child(circle(&owner.login, 18., cx))
                     .child(small(cx).max_w(u(150.)).child(cut(whose)))
+            }
+            Item::Number(Open { number, kind, title, author, .. }) => {
+                let t_ = theme(cx);
+                let (picture, colour) = match kind {
+                    Of::PullRequest => ("pull-request", t_.accent),
+                    Of::Draft => ("draft", t_.muted),
+                    Of::Issue => ("issue", t_.working),
+                };
+                let id = div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("#{}", number.number));
+                let from = author.as_ref().map(|login| format!(" · @{login}")).unwrap_or_default();
+                let from = small(cx).child(cut(format!("{}{from}", number.repository.name())));
+                let top = div().flex().gap(u(6.)).child(id).child(cut(title.clone()).flex_1());
+                part.h(u(42.)).child(icon(picture, 16., c(colour))).child(div().flex_1().min_w_0().child(top).child(from))
             }
             Item::Emoji(emoji) => part.child(face(emoji.sign, 18.)).child(cut(words.clone()).flex_1()),
         };
@@ -516,9 +567,11 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| this.press_sign(List::People, window, cx)));
         let slash = sign("sign-commands", "slash", "talk.call_command")
             .on_click(cx.listener(|this, _, window, cx| this.press_sign(List::Commands, window, cx)));
+        let hash = sign("sign-numbers", "hash", "numbers.name_one")
+            .on_click(cx.listener(|this, _, window, cx| this.press_sign(List::Numbers, window, cx)));
         let smile = sign("sign-emojis", "smile", "talk.emojis")
             .on_click(cx.listener(|this, _, window, cx| this.press_picker(window, cx)));
-        div().flex().items_center().gap(u(2.)).child(at).child(slash).child(smile)
+        div().flex().items_center().gap(u(2.)).child(at).child(slash).child(hash).child(smile)
     }
 }
 

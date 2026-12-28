@@ -232,6 +232,7 @@ pub struct Shell {
     pub keyboard: Keyboard,
     pub mods: super::mods::Mods,
     pub talks: super::talk::Talks,
+    pub numbers: super::numbers::Numbers,
     /// Teammates at terminals of this computer.
     pub visits: super::guests::Visits,
     /// How much of what a share means was on the screen.
@@ -503,6 +504,7 @@ impl Shell {
             keyboard: Keyboard::default(),
             mods: Default::default(),
             talks,
+            numbers: Default::default(),
             visits: Default::default(),
             read: Default::default(),
             covers: Default::default(),
