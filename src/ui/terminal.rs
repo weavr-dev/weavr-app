@@ -11,7 +11,9 @@ use gpui::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 use vt100::MouseProtocolMode;
+use weavr_app_model::open_paste;
 use weavr_app_model::theme::Theme;
+use weavr_types::Provider;
 
 use super::history_bar::Bar;
 use super::keys::{self, Press};
@@ -64,6 +66,8 @@ pub struct TerminalView {
     pub grid: (u16, u16),
     /// Something is held (`Shell::holds_sizes`): the program keeps the size it has.
     pub sizes_held: bool,
+    /// Claude Code shows a paste of some lines as it was written (`session-12`).
+    pub open_pastes: bool,
     pub bounds: Bounds<Pixels>,
     cell: Size<Pixels>,
     selection: Option<(Cell, Cell)>,
@@ -182,6 +186,7 @@ impl TerminalView {
             // Not known before the first layout; `fit` then tells it.
             grid: (0, 0),
             sizes_held: false,
+            open_pastes: true,
             bounds: Bounds::default(),
             cell: size(px(8.), px(19.)),
             selection: None,
@@ -408,7 +413,14 @@ impl TerminalView {
         }
         // An escape in the pasted text must not end the bracket early.
         let text = text.replace("\r\n", "\r").replace('\n', "\r").replace('\x1b', "");
-        let text = if self.takes_whole() { format!("\x1b[200~{text}\x1b[201~") } else { text };
+        let text = if self.takes_whole() {
+            let open = self.open_pastes && self.agent.as_deref() == Some(Provider::ClaudeCode.name());
+            let pieces = if open { open_paste::pieces(&text) } else { None };
+            let one = |piece: &str| format!("\x1b[200~{piece}\x1b[201~");
+            pieces.map_or_else(|| one(&text), |pieces| pieces.into_iter().map(one).collect())
+        } else {
+            text
+        };
         self.input(text.into_bytes(), cx);
         true
     }

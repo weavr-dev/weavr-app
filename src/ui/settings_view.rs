@@ -167,6 +167,7 @@ impl Shell {
         div()
             .child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
             .child(setting("terminals.closing", "terminals.closing_hint", ways, cx))
+            .child(self.flag("open-pastes", "terminals.open_pastes", "terminals.open_pastes_hint", |s| &mut s.open_pastes, cx))
             .child(self.flag("copy-marks", "terminals.copy_marks", "terminals.copy_marks_hint", |s| &mut s.copy_marks, cx))
     }
 
