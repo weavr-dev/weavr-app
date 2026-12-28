@@ -210,6 +210,7 @@ pub struct Shell {
     pub opened: u64,
     pub updates: Updates,
     pub count: super::count::Count,
+    pub here: weavr_app_model::here::Here,
     pub restarting: super::restarting::Restarting,
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
@@ -267,6 +268,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("program_missing", "refused.program"),
     ("count_other_question", "count.other_question"),
     ("count_not_saved", "count.not_saved"),
+    ("remote_notices_failed", "remote.notices_failed"),
+    ("remote_notices_not_saved", "remote.notices_not_saved"),
     ("update_not_a_release", "updates.not_a_release"),
     ("update_managed", "updates.managed"),
     ("update_busy", "updates.busy"),
@@ -488,6 +491,7 @@ impl Shell {
             opened: 0,
             updates: Updates::default(),
             count: Default::default(),
+            here: Default::default(),
             restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
@@ -1290,6 +1294,7 @@ impl Shell {
     }
 
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_front(window);
         notify_if_seen(window, cx);
         self.keep_pace(window);
         if !window.is_window_active() && self.holds_sizes() {

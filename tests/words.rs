@@ -25,6 +25,10 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("kill", run(Command::EndProgram)),
         ("invite", Act::Page(Page::Team)),
         ("phone", Act::Page(Page::Remote)),
+        ("phone notifications", Act::Page(Page::Remote)),
+        ("tell my phones", Act::Page(Page::Remote)),
+        ("push", Act::Page(Page::Remote)),
+        ("notifications", Act::Page(Page::Alerts)),
         ("folder", run(Command::OpenProject)),
         ("open a workspace", run(Command::OpenProject)),
         ("project", run(Command::OpenProject)),
@@ -40,6 +44,9 @@ fn everyday() -> Vec<(Lang, &'static str, Act)> {
         ("calisma alani ac", run(Command::OpenProject)),
         ("workspace", run(Command::OpenProject)),
         ("proje", run(Command::OpenProject)),
+        ("telefona bildirim", Act::Page(Page::Remote)),
+        ("telefonlarıma haber", Act::Page(Page::Remote)),
+        ("bildirim", Act::Page(Page::Alerts)),
         ("quit", Act::Leave),
     ];
     out.extend(en.into_iter().map(|(word, act)| (Lang::En, word, act)));
