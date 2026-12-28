@@ -6,6 +6,7 @@ use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 use weavr_client::ShownCommands;
 
+use crate::numbers::Number;
 use crate::search;
 use crate::talk::{Person, Room, TeamCommand, names, part_of_name};
 
@@ -13,6 +14,8 @@ use crate::talk::{Person, Room, TeamCommand, names, part_of_name};
 pub enum List {
     People,
     Commands,
+    /// Pull requests and issues (`conversation-7`).
+    Numbers,
     Emojis,
 }
 
@@ -21,13 +24,14 @@ impl List {
         match self {
             List::People => '@',
             List::Commands => '/',
+            List::Numbers => '#',
             List::Emojis => ':',
         }
     }
 
     /// Whether its sign opens it after this character: only at the beginning of a word, so not in
     /// an address, a path or a time.
-    fn opens_after(self, before: Option<char>) -> bool {
+    pub(crate) fn opens_after(self, before: Option<char>) -> bool {
         match before {
             None => true,
             Some(c) if c.is_whitespace() => true,
@@ -71,9 +75,9 @@ pub fn begun(text: &str, cursor: usize) -> Option<Begun<'_>> {
     let typed = &before[after_sign..];
     let mut signs = before[..after_sign].char_indices().rev();
     let (at, sign) = signs.next()?;
-    let list = [List::People, List::Commands, List::Emojis].into_iter().find(|list| list.sign() == sign)?;
+    let list = [List::People, List::Commands, List::Numbers, List::Emojis].into_iter().find(|list| list.sign() == sign)?;
     let fits = match list {
-        List::People => true,
+        List::People | List::Numbers => true,
         List::Commands => typed.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
         // A smiley and a time are none.
         List::Emojis => typed.chars().take(2).filter(|c| c.is_alphabetic()).count() == 2,
@@ -97,6 +101,10 @@ impl Begun<'_> {
         let Shown { owner, name, mine } = command;
         let named = !to_all && !mine || names(self.text, &owner.login);
         self.word(name, &if named { format!("/{name}") } else { format!("@{} /{name}", owner.login) })
+    }
+
+    pub fn number(&self, number: &Number) -> Written {
+        self.word(&number.number.to_string(), &number.written())
     }
 
     pub fn emoji(&self, sign: &str) -> Written {

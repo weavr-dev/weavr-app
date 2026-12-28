@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #[path = "support/gallery.rs"]
 mod gallery;
+#[path = "support/github.rs"]
+mod github;
 mod support;
 
 use std::collections::HashMap;
@@ -1813,6 +1815,19 @@ fn look_at_a_readme(room: &mut Room, shell: &Entity<Shell>, home: &std::path::Pa
     shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
 }
 
+type Change = fn(&mut github::FakeGithub);
+
+/// What `gh` can say to somebody who writes `#`, and the text for it. The last one is a list again.
+const NUMBERS: &[(&str, &str, Change)] = &[
+    ("team, no program for numbers", "numbers.no_program", |g| g.accounts = Err(weavr_app::gh::Missing::Program)),
+    ("team, no login for numbers", "numbers.no_login", |g| g.accounts = Ok(Default::default())),
+    ("team, no answer about numbers", "numbers.no_answer", |g| g.open = None),
+    ("team, no repository", "numbers.no_repository", |g| g.repositories.clear()),
+    ("team, no numbers", "numbers.none", |g| g.open = Some(Vec::new())),
+    ("team, one repository is missing", "numbers.missing", |g| g.repositories.push("example/hidden-from-this-login")),
+    ("team, numbers", "numbers.as", |g| g.repositories = vec!["somebody-with-a-long-name/a-repository-with-a-very-long-name"]),
+];
+
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
 fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
@@ -1823,6 +1838,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         s.settings.commands = vec![command("review", None), command("ask-the-one-who-knows-the-ledger", Some(there))];
     });
     let long = "could you look at my three pull requests in the ledger, please? ".repeat(4);
+    let long = format!("somebody-with-a-long-name/a-repository-with-a-very-long-name#4294967296 {long}");
     let long = format!("@can {long}https://example.com/{} /review", "pull/".repeat(14));
     fake.wrote(&[("elif", true, "Good morning"), ("elif", true, &long), ("elif", false, "/ask-the-one-who-knows-the-ledger?")]);
     fake.stage(&[(1, "idle")]);
@@ -1848,6 +1864,25 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     for (typed, place) in [("@", "team, people to name"), (" /", "team, commands to call"), (" :he", "team, emojis by name")] {
         cx.simulate_input(typed);
         above(room, place, "offered", cx);
+    }
+    cx.simulate_input(" #");
+    let open = [
+        (4_294_967_296, "pull", "Prices with a discount are shown twice when the cart is opened again from another computer"),
+        (7, "issue", "Ledger"),
+    ];
+    for (place, key, change) in NUMBERS {
+        let github = github::Shared::new(&open);
+        change(&mut github.0.lock().unwrap());
+        shell.update(cx, |s, cx| {
+            s.numbers = weavr_app::ui::numbers::Numbers::from(Arc::new(github));
+            cx.notify();
+        });
+        above(room, place, "offered", cx);
+        let values = [("login", "Can"), ("repository", "example/hidden-from-this-login")];
+        let text = Texts::new(room.lang).with(key, &values);
+        if ["words", "cut"].iter().all(|how| cx.debug_bounds(format!("{how} {text}").leak()).is_none()) {
+            room.tell(place, &format!("it does not say {text}"));
+        }
     }
     fake.shows(&[]);
     fake.show(cx);

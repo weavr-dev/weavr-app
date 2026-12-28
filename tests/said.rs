@@ -571,7 +571,8 @@ fn what_is_offered_while_writing_is_said(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
     fake.run(cx);
     let said = Said::now(&shell, cx);
-    for words in ["Name somebody (@)", "Call a command (/)", "Emojis", "Whom you write to"] {
+    for words in ["Name somebody (@)", "Call a command (/)", "Name a pull request or an issue (#)", "Emojis", "Whom you write to"]
+    {
         assert!(said.has(&[words]), "{words}: {}", said.all());
     }
     assert!(said.has(&["@elif, ", ": Anybody here?"]), "also one without a head of its own: {}", said.all());
