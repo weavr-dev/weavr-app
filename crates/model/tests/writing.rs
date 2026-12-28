@@ -129,7 +129,7 @@ fn a_pick_takes_the_place_of_what_was_typed() {
 }
 
 fn command(owner: &str, name: &str) -> Shown {
-    Shown { owner: person(owner), name: name.into() }
+    Shown { owner: person(owner), name: name.into(), mine: false }
 }
 
 fn room(id: &str, to_all: bool) -> Room {
@@ -147,7 +147,7 @@ fn commands_are_those_of_whoever_reads_the_room() {
         [of("deniz", &["deploy", "review"]), of("elif", &["Prices", "review"]), of("zeynep", &["left"]), of("can", &["own"])];
     let people = ["can", "deniz", "elif"].map(person);
     let found = |typed: &str, room: &Room| {
-        let shown = shown_in(room, &people, "acc_can", &all);
+        let shown = shown_in(room, &people, &person("can"), &all, &[]);
         commands(typed, &shown).iter().map(|c| format!("{} {}", c.name, c.owner.login)).collect::<Vec<_>>()
     };
     let team = room("team_1", true);
@@ -155,6 +155,65 @@ fn commands_are_those_of_whoever_reads_the_room() {
     assert_eq!(found("re", &team), ["review deniz", "review elif"]);
     assert_eq!(found("", &room("acc_elif", false)), ["Prices elif", "review elif"]);
     assert_eq!(found("", &room("acc_zeynep", false)), [""; 0]);
+}
+
+fn kept(name: &str, shown: bool) -> TeamCommand {
+    TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown }
+}
+
+/// One's own come from this computer: also those that nobody else sees, and whatever the server
+/// says of one's other computers. They stand after those of the people one writes to.
+#[test]
+fn ones_own_commands_stand_among_those_of_the_readers() {
+    let all = [
+        ShownCommands { account: "acc_deniz".into(), names: vec!["deploy".into(), "review".into()] },
+        ShownCommands { account: "acc_can".into(), names: vec!["review".into(), "elsewhere".into()] },
+    ];
+    let own = [kept("review", true), kept("Notes", false)];
+    let people = ["can", "deniz"].map(person);
+    for (id, to_all) in [("team_1", true), ("acc_deniz", false)] {
+        let shown = shown_in(&room(id, to_all), &people, &person("can"), &all, &own);
+        let seen: Vec<_> = shown.iter().map(|c| (c.name.as_str(), c.owner.login.as_str(), c.mine)).collect();
+        let expected = [("deploy", "deniz", false), ("review", "deniz", false), ("Notes", "can", true), ("review", "can", true)];
+        assert_eq!(seen, expected);
+    }
+}
+
+/// A command is for whom the message names; one that names nobody is for the other in a room of
+/// two, and in the team's room for whoever writes it. So one of two with the same name is called.
+#[test]
+fn ones_own_command_is_called_by_ones_own_message() {
+    let own = [kept("review", false)];
+    let calls = |room: &str, mine: bool, me: &str, text: &str| {
+        let message = Message { mine, login: "can".into(), ..message(room, text) };
+        called(&message, me, &own).is_some()
+    };
+    let mine = |room: &str, text: &str| calls(room, true, "can", text);
+    let elif = |room: &str, text: &str| calls(room, false, "elif", text);
+    let (team, two) = ("team_1", "acc_elif");
+    for (room, text, for_me, for_elif) in [
+        (team, "/review the prices", true, false),
+        (team, "/review what me@example.com sent", true, false),
+        (team, "@elif /review", false, true),
+        (team, "@deniz /review", false, false),
+        (team, "@Can /review", true, false),
+        (team, "@Can /review what @elif wrote", true, true),
+        (two, "/review", false, true),
+        (two, "@can /review", true, false),
+        (two, "@elif /review", false, true),
+        (two, "@can and @elif /review", true, true),
+        (team, "no command", false, false),
+    ] {
+        assert_eq!((mine(room, text), elif(room, text)), (for_me, for_elif), "{room}: {text}");
+    }
+    let review = Shown { mine: true, ..command("can", "review") };
+    for text in ["/|", "look? /re|", "@elif /|", "@can /r|", "/| @deniz wrote this"] {
+        for (room, to_all) in [(team, true), (two, false)] {
+            let written = picked(text, |b| b.command(&review, to_all)).replace('|', "");
+            assert!(mine(room, &written), "{room}: {written}");
+        }
+    }
+    assert_eq!(picked("/re|", |b| b.command(&review, false)), "@can /review |");
 }
 
 /// AC-3: also if the message named nobody before; and what the owner's computer makes of it.

@@ -37,9 +37,8 @@ pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
 struct Known {
     me: String,
     people: Vec<String>,
-    /// Those that readers of the room show, and with them one's own.
-    shown: Vec<String>,
-    all: Vec<String>,
+    /// The commands that readers of the room show, and one's own.
+    commands: Vec<String>,
 }
 
 impl Shell {
@@ -156,9 +155,8 @@ impl Shell {
         people.extend(messages.iter().map(|m| m.login.clone()));
         people.sort_unstable();
         people.dedup();
-        let shown: Vec<String> = self.shown_in(room).into_iter().map(|c| c.name).collect();
-        let all = self.settings.commands.iter().map(|c| c.name.clone()).chain(shown.iter().cloned()).collect();
-        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, shown, all }
+        let commands = self.shown_in(room).into_iter().map(|c| c.name).collect();
+        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, commands }
     }
 
     fn draw_written(&self, m: &Message, head: bool, panel: &TeamPanel, known: &Known, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -186,9 +184,7 @@ impl Shell {
         } else {
             (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
         };
-        // One's own command is called by others, not by oneself.
-        let commands = if m.mine { &known.shown } else { &known.all };
-        let marks = marks(&m.text, &known.me, &known.people, commands);
+        let marks = marks(&m.text, &known.me, &known.people, &known.commands);
         let for_me = !m.mine && marks.iter().any(|(_, mark)| *mark == Mark::Me);
         let (ground, behind_name) = t_.called();
         let looks = marks.into_iter().map(|(at, mark)| {

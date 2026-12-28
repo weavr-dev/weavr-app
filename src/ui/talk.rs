@@ -419,10 +419,11 @@ impl Shell {
         let who = quoted(&m.login);
         match command {
             Some(command) => {
+                let key = if m.mine { "talk.line_skill_own" } else { "talk.line_skill" };
                 let file = command.skill.display().to_string();
-                tf(cx, "talk.line_skill", &[("who", &who), ("command", &command.name), ("file", &file), ("text", &text)])
+                tf(cx, key, &[("who", &who), ("command", &command.name), ("file", &file), ("text", &text)])
             }
-            None => tf(cx, "talk.line", &[("who", &who), ("text", &text)]),
+            None => tf(cx, if m.mine { "talk.line_own" } else { "talk.line" }, &[("who", &who), ("text", &text)]),
         }
     }
 
