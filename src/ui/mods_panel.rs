@@ -22,7 +22,7 @@ use super::mac;
 use super::mods::Mod;
 use super::mods_list::sign_of;
 use super::mods_pictures::{draw_bars, draw_ring};
-use super::overlay::{Overlay, Page};
+use super::overlay::Overlay;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
 use super::peek::Peeked;
 use super::pulling::Line;
@@ -153,35 +153,32 @@ impl Shell {
         small || self.dock(window).0.iter().any(|docked| docked.id == id)
     }
 
-    /// Where a small panel lies while it is peeked at: over its strip, but beside that of the list
-    /// and above one at the bottom.
+    /// Where a small panel lies while it is peeked at: beside its strip, or above one at the bottom.
     fn peeked_room(&self, id: &str, window: &Window) -> Option<(sides::Side, Room)> {
         let small = self.small_panels(window).into_iter().find(|small| small.ids.iter().any(|one| one == id))?;
         let (strip, size) = (small.letters, f32::from(self.mods.panel(id)?.size));
-        let main = self.sides(window).rooms.main;
         if small.side == sides::Side::Bottom {
-            let height = size.min(main.height - LEAST_BESIDE);
+            let height = size.min(self.sides(window).rooms.main.height - LEAST_BESIDE);
             return Some((small.side, Room { y: strip.y - height, height, ..strip }));
         }
-        let width = size.min(self.main_width(window) - self.list_from_right(window) - LEAST_BESIDE);
-        let beside = if small.below_list { strip.width } else { 0. };
-        let x = if small.side == sides::Side::Left { strip.x + beside } else { strip.x + strip.width - beside - width };
-        let height = strip.y + strip.height - main.y;
-        Some((small.side, Room { x, y: main.y, width, height }))
+        Some((small.side, self.beside_its_strip(&Peeked::Panel(id.to_owned()), size, window)?))
     }
 
     /// The small panel that is meant at this place in the window: the one that lies there, or the one
-    /// whose letters are nearest.
-    pub fn small_panel_at(&self, x: f32, y: f32, window: &Window) -> Option<String> {
+    /// whose letters are nearest. Beside all of them nothing else is meant than what is open.
+    pub fn small_panel_at(&self, x: f32, y: f32, window: &Window) -> Option<Peeked> {
         let within = |room: &Room| (room.x..room.x + room.width).contains(&x) && (room.y..room.y + room.height).contains(&y);
         if let Some(id) = self.peeked_panel()
             && self.peeked_room(id, window).is_some_and(|(_, room)| within(&room))
         {
-            return Some(id.to_owned());
+            return Some(Peeked::Panel(id.to_owned()));
         }
         let small = self.small_panels(window).into_iter().find(|small| within(&small.letters))?;
         let along = if small.side == sides::Side::Bottom { x - small.letters.x } else { y - small.letters.y };
-        small.ids.get(((along / LETTERS) as usize).min(small.ids.len() - 1)).cloned()
+        let at = (along / LETTERS) as usize;
+        let is_here = |part: &&Peeked| self.sides(window).strip_of(part).is_some_and(|signs| signs.side == small.side);
+        let stays = self.looked_at_now().filter(|_| at >= small.ids.len()).filter(is_here).cloned();
+        stays.or_else(|| small.ids.get(at).or(small.ids.last()).cloned().map(Peeked::Panel))
     }
 
     fn draw_small_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -290,6 +287,7 @@ impl Shell {
     /// One panel with its name, for a side of the window or over the terminals. A `flat` one lies
     /// along the window: its buttons are beside what it shows, and a line for its name is saved. There
     /// is room for three: to make an open one small, and to hide one that is looked at, is in its menu.
+    /// Its owner can do without them where it stands; that menu opens from all of a flat one.
     /// Its name begins `from` further to the right.
     pub fn draw_panel(&self, m: &Mod, flat: bool, form: Option<Form>, from: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
@@ -299,10 +297,8 @@ impl Shell {
         let (hide, settings) = (id.clone(), id.clone());
         let menu = icon_button(SharedString::from(format!("set {id}")), "settings", t(cx, "mods.settings"), cx)
             .tooltip(tip(t(cx, "mods.settings")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_settings_page(Page::Mods, window, cx);
-                this.choose_mod(Some(&settings), cx);
-            }));
+            .debug_selector(|| format!("set {id}"))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_mod_settings(&settings, window, cx)));
         let close = icon_button(SharedString::from(format!("hide {id}")), "close", t(cx, "mods.hide_panel"), cx)
             .debug_selector(|| format!("hide {id}"))
             .tooltip(tip(t(cx, "mods.hide_panel")))
@@ -333,12 +329,20 @@ impl Shell {
         let more = more.map(|more| if flat { self.takes_part(more, &part, cx) } else { more });
         let hold =
             |d: Div, cx: &Context<Self>| self.takes_part(d, &part, cx).debug_selector(|| format!("hold of {id}")).cursor_grab();
-        let below = if beside { self.opens_part_menu(hold(div().flex_1(), cx), &part, cx) } else { div() };
+        let below = if beside { hold(div().flex_1(), cx) } else { div() };
         let close = (!flat || form.is_none()).then_some(close);
         let tools = tools.children(more).children(shrink).child(menu).children(close);
-        let tools = if beside && flat { self.opens_part_menu(tools, &part, cx) } else { tools };
         let drawing = Drawing { of: m, count: Cell::new(0) };
-        let body = div().id("mod body").flex_1().min_h_0().min_w_0().overflow_y_scroll().flex().flex_col();
+        let is_bare = (flat && form.is_none() || form == Some(Form::Open)) && !self.mods.has_buttons(&id);
+        let body = div()
+            .id("mod body")
+            .debug_selector(|| format!("body of {id}"))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
         let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
         let title = cut(name.clone()).flex_1().pl(u(12. + from)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
         let title = div().flex_1().min_w_0().h(u(HEADER)).flex().items_center().child(title);
@@ -378,15 +382,12 @@ impl Shell {
             .flex_col()
             .overflow_hidden()
             .map(|d| match flat {
-                true => d.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(body.h_full())
-                        .child(div().flex_none().flex().flex_col().child(tools).child(below)),
-                ),
-                false => d.child(header.child(tools)).child(body),
+                true => {
+                    let all = self.opens_part_menu(div().flex_1().min_h_0().flex(), &part, cx).child(body.h_full());
+                    let tools = div().flex_none().flex().flex_col().child(tools).child(below);
+                    d.child(all.when(!is_bare, |d| d.child(tools)))
+                }
+                false => d.child(header.when(!is_bare, |d| d.child(tools))).child(body),
             })
             .children(trouble)
             .children(stopped)

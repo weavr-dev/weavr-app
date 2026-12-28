@@ -319,6 +319,7 @@ fn a_broken_place_of_a_panel_loses_no_other_decision() {
         ("size", serde_json::json!("wide")),
         ("small", serde_json::json!("yes")),
         ("hidden", serde_json::json!(null)),
+        ("buttons", serde_json::json!("some")),
     ] {
         let mut now = written.clone();
         now["mods"]["notes"][what] = broken.clone();

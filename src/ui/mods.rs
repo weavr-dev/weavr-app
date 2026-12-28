@@ -213,7 +213,7 @@ pub struct Mods {
     pub nearby: Option<PathBuf>,
     /// What came of bringing something in.
     pub outcome: Option<(SharedString, bool)>,
-    /// The mod whose own settings are open on the page.
+    /// The mod whose own page is open in the settings.
     pub chosen: Option<super::mods_view::Chosen>,
     /// The page shows the public list, and not what is here.
     pub browsing: bool,
@@ -325,6 +325,12 @@ impl Mods {
     /// At a side of the window; above the terminals and in a window over them it is always whole.
     pub fn is_small(&self, id: &str) -> bool {
         self.kept(id).small && self.panel(id).is_some_and(|panel| side_of(panel.side).is_some())
+    }
+
+    /// Whether its panel has the buttons of the app while it stands open beside the terminals.
+    pub fn has_buttons(&self, id: &str) -> bool {
+        let usual = || !self.panel(id).is_some_and(Panel::is_a_line);
+        self.kept(id).buttons.unwrap_or_else(usual)
     }
 
     /// The panels that stand beside the terminals, small or not, in their order there.
@@ -539,6 +545,7 @@ impl Shell {
     pub fn remove_mod(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.turn_mod(id, false, window, cx);
         self.mods.decided.mods.remove(id);
+        self.mods.chosen.take_if(|chosen| chosen.id == id);
         self.mods.forget_deeds(id);
         self.keep_decisions(cx);
         let gone = self.mods.store.as_ref().map(|store| store.remove::<Manifest>(id));
@@ -1220,9 +1227,11 @@ impl Shell {
         all
     }
 
-    /// From a notice, a message or the command list to the page of the settings.
+    /// Back to the page of the settings, as it was left.
     pub fn open_mods_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.mods.chosen.take();
         self.open_settings_page(Page::Mods, window, cx);
+        self.mods.chosen = chosen;
     }
 }
 

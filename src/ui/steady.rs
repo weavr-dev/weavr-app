@@ -63,8 +63,10 @@ impl Shell {
             Some(Overlay::Dialog(_)) => {
                 now.insert("dialog", window.to_string());
             }
-            // The button takes the place of a card, and then of the button before it.
+            // The button takes the place of a card, and then of the button before it. The switches of a
+            // mod take that of the rows.
             Some(Overlay::Settings(Page::Mods)) => {
+                now.insert("mod page", format!("{window} {:?}", self.mods.chosen.as_ref().map(|chosen| &chosen.id)));
                 let open = self.mods.pages.last();
                 now.extend(open.map(|entry| ("entry", format!("{window} {} {:?}", entry.from.words(), self.mods.next(entry)))));
                 now.extend(self.mods.opened.as_ref().map(|opened| ("readme", opened.what())));

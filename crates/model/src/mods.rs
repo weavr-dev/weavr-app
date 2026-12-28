@@ -181,6 +181,16 @@ pub struct Panel {
     pub size: u16,
 }
 
+/// A panel along the window that is not as high as this is a line.
+const HIGHER_THAN_A_LINE: u16 = 80;
+
+impl Panel {
+    /// Buttons at its end would take from what it says, and make it higher than its words.
+    pub fn is_a_line(self) -> bool {
+        matches!(self.side, Side::Top | Side::Bottom) && self.size < HIGHER_THAN_A_LINE
+    }
+}
+
 /// What a mod may do beyond drawing and keeping its own data.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
