@@ -15,6 +15,9 @@ use weavr_app_model::keymap::Command;
 use weavr_app_model::marks::Kind;
 use weavr_app_model::text::Lang;
 
+/// How somebody goes to a place.
+type Way<'a> = &'a dyn Fn(&mut VisualTestContext);
+
 const PROMPT: &str = "look at the refunds table";
 
 fn print(fake: &Fake, text: &str, cx: &mut VisualTestContext) {
@@ -208,7 +211,7 @@ fn ac_13_the_line_somebody_went_to_lights_up_once(cx: &mut TestAppContext) {
     assert_eq!(light(&shell, cx), None, "scrolling and pinning light nothing");
     let marks = view(&shell, cx, TerminalView::marks);
     let place = |kind| marks.iter().find(|mark| mark.0 == kind).unwrap().2.center();
-    let ways: [(&dyn Fn(&mut VisualTestContext), (Kind, usize)); 4] = [
+    let ways: [(Way<'_>, (Kind, usize)); 4] = [
         (&|cx| press_at(cx, place(Kind::Pin), MouseButton::Left), (Kind::Pin, 150)),
         (&|cx| press_at(cx, place(Kind::Prompt), MouseButton::Left), (Kind::Prompt, 100)),
         (&|cx| run(Command::EarlierPrompt, &shell, cx), (Kind::Prompt, 100)),
