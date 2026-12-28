@@ -25,6 +25,8 @@ fn told(fake: &mut Fake, cx: &mut VisualTestContext) -> usize {
     before
 }
 
+type Act = fn(&mut VisualTestContext);
+
 fn at(x: f32) -> Point<Pixels> {
     point(px(x), px(400.))
 }
@@ -46,7 +48,7 @@ fn quiet(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContex
 #[gpui::test]
 fn every_use_of_the_window_is_told(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = quiet(cx);
-    let uses: [(&str, fn(&mut VisualTestContext)); 5] = [
+    let uses: [(&str, Act); 5] = [
         ("a key", |cx| cx.simulate_keystrokes("a")),
         ("a command", |cx| cx.simulate_keystrokes("f1")),
         ("the pointer", |cx| pointer(cx, 500.)),
