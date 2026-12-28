@@ -37,7 +37,7 @@ use super::keyboard::{Keyboard, Offer};
 use super::layouts::Stored;
 use super::left_behind::LookedAt;
 use super::moving::{Grip, Order, Thing};
-use super::overlay::{Dialog, Overlay, Page};
+use super::overlay::{Dialog, MenuItem, Overlay, Page};
 use super::peek::Peeked;
 use super::steady::Shown;
 use super::style::{REM, Style, t, tf, ui_font};
@@ -782,6 +782,12 @@ impl Shell {
         if command == Command::PinTab && self.open.as_ref().and_then(|open| open.layout.active()).is_some_and(|tab| tab.pinned) {
             return t(cx, "cmd.unpin_tab");
         }
+        if command == Command::PinLine
+            && let Some((view, _)) = about.and_then(|id| self.views.get(id))
+            && view.read(cx).line_to_pin(None).is_some_and(|row| view.read(cx).is_pinned(row))
+        {
+            return t(cx, "cmd.unpin_line");
+        }
         t(cx, TABLE.iter().find(|e| e.command == command).map(|e| e.text).unwrap_or_default())
     }
 
@@ -1227,11 +1233,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// In which terminals an agent is, for what their keys mean.
+    /// In which terminals an agent is, for what their keys mean, and whether copied text has marks.
     fn tell_views(&self, cx: &mut Context<Self>) {
         for (id, (view, _)) in &self.views {
             let agent = self.watch.agent(id);
-            view.update(cx, |view, _| view.set_agent(agent));
+            view.update(cx, |view, _| {
+                view.set_agent(agent);
+                view.mark_copies(self.settings.copy_marks);
+            });
         }
     }
 
@@ -1252,6 +1261,9 @@ impl Shell {
                 // The menu takes the keyboard before the terminal can say that it had it.
                 self.on_terminal(id, &TerminalEvent::Focused, window, cx);
                 self.open_terminal_menu(id, true, *at, window, cx);
+            }
+            TerminalEvent::MarkMenu(row, at) => {
+                self.open_menu(vec![MenuItem::PinLine(id.to_owned(), *row)], *at, window, cx);
             }
             TerminalEvent::Open(address) => self.open_link(address, cx),
             TerminalEvent::OpenCut => self.say(t(cx, "link.cut"), None, false, cx),
@@ -1584,6 +1596,7 @@ impl Shell {
     pub fn set(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         self.save_settings(cx);
+        self.tell_views(cx);
         self.restyle(window, cx);
     }
 
@@ -1883,6 +1896,8 @@ impl Shell {
             command,
             Command::ClosePane
                 | Command::Find
+                | Command::PinLine
+                | Command::Places
                 | Command::Copy
                 | Command::Pin
                 | Command::CarryPane
@@ -1921,6 +1936,21 @@ impl Shell {
                     view.update(cx, |view, cx| view.step_prompt(command == Command::EarlierPrompt, cx));
                 }
                 self.focus_terminal(window, cx);
+            }
+            Command::PinLine => {
+                if let Some((view, _)) = self.views.get(id) {
+                    view.update(cx, |view, cx| {
+                        if let Some(row) = view.line_to_pin(None) {
+                            view.turn_line_pin(row, cx);
+                        }
+                    });
+                }
+                self.focus_terminal(window, cx);
+            }
+            Command::Places => {
+                self.focus_terminal(window, cx);
+                let at = self.views.get(id).map(|(view, _)| view.read(cx).place().0).unwrap_or_default();
+                self.open_places(id, at, window, cx);
             }
             Command::Copy | Command::Paste => {
                 if let Some(view) = self.views.get(id).map(|(view, _)| view.clone()) {

@@ -69,7 +69,7 @@ impl TerminalView {
             self.bar.held = Some(Held::new(rail, self.scrolled(), self.height_at(ev.position.y)));
             self.bar.oldest = self.screen.gone();
             cx.notify();
-        } else if self.mark_at(ev.position).is_none() {
+        } else if !self.is_mark(ev.position) {
             self.read_back(ev.position.y < thumb.top(), cx);
         }
     }

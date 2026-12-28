@@ -65,7 +65,8 @@ fn asked_in(lang: Lang, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut V
 
 fn marks(n: u8, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<(usize, Bounds<Pixels>)> {
     cx.run_until_parked();
-    shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).marks())
+    let all = shell.read_with(cx, |s, cx| s.views[&id(n)].0.read(cx).marks());
+    all.into_iter().map(|(_, row, place)| (row, place)).collect()
 }
 
 fn prompts(n: u8, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {

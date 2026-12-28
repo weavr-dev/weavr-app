@@ -4,6 +4,7 @@ use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::launch::Choice;
 
 use super::closing::Leaving;
+use super::marks::kind_key;
 use super::overlay::{About, Dialog, MenuItem, NewTerminal, Overlay};
 use super::palette::{hints, row, still_row};
 use super::parts::{Kind, button, cut, icon, icon_button, said, said_chosen, small, wrap};
@@ -299,6 +300,15 @@ impl Shell {
             MenuItem::Open(address) => return tf(cx, "link.open", &[("address", address)]).into(),
             MenuItem::Prompts(..) => return t(cx, "menu.prompts").into(),
             MenuItem::Prompt(_, _, text) => return text.clone().into(),
+            MenuItem::Places(..) => return t(cx, "cmd.places").into(),
+            MenuItem::Place(_, kind, _, text) => {
+                return MenuWords { hint: Some(t(cx, kind_key(*kind))), ..text.clone().into() };
+            }
+            MenuItem::PinLine(id, row) => {
+                let pinned = self.views.get(id).is_some_and(|(view, _)| view.read(cx).is_pinned(*row));
+                let words = t(cx, if pinned { "cmd.unpin_line" } else { "cmd.pin_line" });
+                return MenuWords { keys: Command::PinLine.shortcut().into(), ..words.into() };
+            }
             MenuItem::Continue(id) => return SharedString::from(self.agent_name(id)).into(),
             MenuItem::RenameProject(_) => return t(cx, "menu.rename").into(),
             MenuItem::ShareProject(_) => return t(cx, "menu.share").into(),

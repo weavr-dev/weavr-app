@@ -155,3 +155,12 @@ fn ac_9_what_the_list_shows_is_kept() {
     let read = |n: u8| Settings::read(&format!(r#"{{"group_work": {n}}}"#)).group_work;
     assert_eq!([read(0), read(21)], [Some(1), Some(MOST_WORK)]);
 }
+
+/// `marks-1` AC-10.
+#[test]
+fn ac_10_marks_for_copied_text_are_on_until_somebody_turns_them_off() {
+    assert!(Settings::read("{}").copy_marks, "in a file of before");
+    assert!(Settings::read(r#"{"copy_marks": "no"}"#).copy_marks);
+    let off = Settings { copy_marks: false, ..Settings::default() };
+    assert_eq!(Settings::read(&off.write()), off);
+}
