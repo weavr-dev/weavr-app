@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::BackgroundExecutor;
-use weavr_client::RemoteStatus;
+use weavr_client::{LinkState, RemoteStatus};
 
 use super::overlay::{Overlay, Page};
 use super::shell::Shell;
@@ -79,6 +79,9 @@ impl Shell {
                 let remote = self.look.remote.as_ref();
                 let browsers = |r: &RemoteStatus| r.browsers.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
                 now.insert("remote", format!("{:?}", remote.map(|r| (r.on, browsers(r)))));
+                // The line about an account comes and goes above it.
+                let logged_in = !matches!(self.look.link, None | Some(LinkState::Local));
+                now.insert("notices", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices))));
             }
             Some(Overlay::Questions(panel)) => {
                 let question = self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref());

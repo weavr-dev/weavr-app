@@ -649,6 +649,7 @@ impl Shell {
     /// Every key press, before the terminal gets it.
     pub fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.touch();
+        self.note_use(window);
         if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }

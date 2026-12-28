@@ -211,8 +211,11 @@ impl Shell {
             }
         }));
         let page = div().child(setting("remote.title", "remote.what", switch, cx));
+        let page = page.children((!on && !logged_in).then(|| note(t(cx, "remote.needs_account"), cx)));
+        // It does not depend on the switch above. `None`: the service is from before it.
+        let page = page.children(remote.notices.map(|on| self.draw_notices(on, cx)));
         if !on {
-            return page.children((!logged_in).then(|| note(t(cx, "remote.needs_account"), cx)));
+            return page;
         }
         let mut page =
             page.child(div().mt(u(14.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "remote.browsers"))));
@@ -251,6 +254,16 @@ impl Shell {
                 None => beside.child(sight),
             }
         }))
+    }
+
+    /// Whether this computer may tell its owner's phones that an agent has finished.
+    fn draw_notices(&self, on: bool, cx: &mut Context<Self>) -> Div {
+        let switch = switch("notices", on, t(cx, "remote.notices"), cx).on_click(cx.listener(move |this, _, window, cx| {
+            if this.steady("notices") {
+                this.ask(Request::RemoteNotices { on: !on }, window, cx, |_, _, _, _| {});
+            }
+        }));
+        setting("remote.notices", "remote.notices_hint", switch, cx)
     }
 
     fn draw_browser(&self, browser: &RemoteBrowser, connected: bool, cx: &mut Context<Self>) -> Div {

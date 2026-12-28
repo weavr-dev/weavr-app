@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Task, Window, canvas, prelude::*,
+    Bounds, Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, Task, Window, canvas,
+    prelude::*,
 };
 use weavr_app_model::sides::Side;
 
@@ -81,11 +82,16 @@ impl Shell {
     /// it comes and goes: the window does.
     pub fn follow_pointer(&self, cx: &mut Context<Self>) -> Canvas<()> {
         let moved = cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+            this.note_pointer(ev, window);
             this.point_at(Some(ev.position), ev.pressed_button.is_some(), window, cx);
             this.pull_part(ev, window, cx);
         });
         let left = cx.listener(|this, _: &MouseExitEvent, window, cx| this.point_at(None, false, window, cx));
-        let pressed = cx.listener(|this, ev: &MouseDownEvent, window, cx| this.press_at(ev.position, window, cx));
+        let pressed = cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+            this.note_use(window);
+            this.press_at(ev.position, window, cx);
+        });
+        let scrolled = cx.listener(|this, _: &ScrollEvent, window, _| this.note_use(window));
         let listen = move |_, _, window: &mut Window, _: &mut gpui::App| {
             window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                 if phase.capture() {
@@ -100,6 +106,11 @@ impl Shell {
             window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
                 if phase.capture() {
                     pressed(ev, window, cx);
+                }
+            });
+            window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                if phase.capture() {
+                    scrolled(ev, window, cx);
                 }
             });
         };

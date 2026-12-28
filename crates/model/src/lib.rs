@@ -9,6 +9,7 @@ pub mod emojis;
 pub mod gallery;
 pub mod gh;
 pub mod guests;
+pub mod here;
 pub mod keymap;
 pub mod launch;
 pub mod live_code;

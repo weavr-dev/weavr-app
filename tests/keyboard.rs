@@ -92,6 +92,7 @@ fn does_something(r: &Request) -> bool {
             | Request::TeamMembers { .. }
             | Request::TeamSessions
             | Request::UpdateStatus { look: false }
+            | Request::PersonHere
     )
 }
 

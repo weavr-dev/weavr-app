@@ -297,6 +297,12 @@ impl Fake {
                 Some(status) => Response::Remote(Box::new(status.clone())),
                 None => Response::Error { code: "invalid_request".into() },
             },
+            Request::RemoteNotices { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::RemoteNotices { on } => {
+                self.look.remote.as_mut().unwrap().notices = Some(*on);
+                Response::Saved
+            }
+            Request::PersonHere => Response::Json { value: serde_json::Value::Null },
             Request::Questions => match &self.look.questions {
                 Some(questions) => Response::Questions { questions: questions.clone() },
                 None => Response::Error { code: "invalid_request".into() },
