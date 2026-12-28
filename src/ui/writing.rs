@@ -172,12 +172,12 @@ impl Shell {
         let items: Vec<Item> = match begun.list {
             List::People => people(typed, self.people_of(&room.team), me).into_iter().cloned().map(Item::Person).collect(),
             List::Commands => commands(typed, &shown).into_iter().cloned().map(Item::Command).collect(),
-            List::Numbers => filter(typed, self.numbers.all()).into_iter().cloned().map(Item::Number).collect(),
+            List::Numbers => filter(typed, self.numbers.all(me)).into_iter().cloned().map(Item::Number).collect(),
             List::Emojis => find(typed, cx.global::<Style>().texts.lang).into_iter().take(FEW).map(Item::Emoji).collect(),
         };
         let none_at_all = match begun.list {
             List::Commands => shown.is_empty(),
-            List::Numbers => self.numbers.all().is_empty(),
+            List::Numbers => self.numbers.all(me).is_empty(),
             List::People | List::Emojis => false,
         };
         if items.is_empty() && !none_at_all {

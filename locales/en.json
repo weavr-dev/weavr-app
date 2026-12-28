@@ -1061,7 +1061,7 @@
   "numbers.issue": "Issue",
   "numbers.as": "From GitHub, as @{login}",
   "numbers.asking": "Asking GitHub…",
-  "numbers.none": "Nothing is open at GitHub in the projects of your workspaces.",
+  "numbers.none": "Nothing is open at GitHub for your workspaces.",
   "numbers.missing": "GitHub does not show {repository} to @{login}.",
   "numbers.no_repository": "None of your workspaces belongs to a repository at github.com.",
   "numbers.no_program": "For this list Weavr asks GitHub's program gh, which is not on this computer. You find it at cli.github.com.",

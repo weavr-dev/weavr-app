@@ -114,7 +114,7 @@ fn it_is_said_what_is_missing(cx: &mut TestAppContext) {
         fake.run(cx);
         assert_eq!(written(&shell, cx), "", "it was sent: {words}");
     };
-    fails(&|_| {}, "Nothing is open at GitHub in the projects of your workspaces.", cx);
+    fails(&|_| {}, "Nothing is open at GitHub for your workspaces.", cx);
     fails(&|g| g.repositories.push("example/hidden"), "GitHub does not show example/hidden to @Can.", cx);
     fails(&|g| g.open = None, "GitHub did not answer. Is this computer online, and is gh still logged in?", cx);
     let none = "GitHub's program gh is not logged in. Type gh auth login in a terminal.";
@@ -168,7 +168,7 @@ fn a_reader_opens_it_with_one_press(cx: &mut TestAppContext) {
     fake.run(cx);
     cx.run_until_parked();
     let at = cx.debug_bounds(format!("words {text}").leak()).unwrap();
-    let on_number = point(at.left() + px(20.), at.top() + px(9.));
+    let on_number = point(at.left() + px(2.), at.top() + px(9.));
     cx.simulate_mouse_down(on_number, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(on_number, MouseButton::Right, Modifiers::default());
     assert_eq!(cx.opened_url(), None, "the right button opens what can be done");
@@ -176,7 +176,7 @@ fn a_reader_opens_it_with_one_press(cx: &mut TestAppContext) {
         assert!(seen(cx, what), "{what}");
     }
     assert!(!seen(cx, "button Open b#3"));
-    cx.simulate_click(point(at.left() + px(150.), at.top() + px(9.)), Modifiers::default());
+    cx.simulate_click(point(at.left() + px(200.), at.top() + px(9.)), Modifiers::default());
     assert_eq!(cx.opened_url(), None, "beside it");
     cx.simulate_click(on_number, Modifiers::default());
     assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/example/shop/issues/12"));

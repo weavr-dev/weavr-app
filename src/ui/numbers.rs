@@ -39,8 +39,9 @@ impl Numbers {
         Numbers { github, account: String::new(), asked: None, runs: false, listed: None, trouble: None }
     }
 
-    pub fn all(&self) -> &[Open] {
-        self.listed.as_ref().map(|listed| listed.all.as_slice()).unwrap_or_default()
+    /// Nothing for another account: what one sees is not shown to the next.
+    pub fn all(&self, account: &str) -> &[Open] {
+        self.listed.as_ref().filter(|_| self.account == account).map(|listed| listed.all.as_slice()).unwrap_or_default()
     }
 
     /// Instead of a list, or below it: what is missing.
@@ -99,6 +100,7 @@ impl Shell {
         if numbers.account != account {
             numbers.account = account.clone();
             (numbers.asked, numbers.listed, numbers.trouble) = (None, None, None);
+            cx.notify();
         }
         let good_for = if numbers.trouble.is_some() { NOT_AGAIN } else { GOOD_FOR };
         let is_good = |(at, of): &(Instant, Vec<PathBuf>)| *of == folders && now.saturating_duration_since(*at) < good_for;

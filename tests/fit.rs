@@ -1798,15 +1798,17 @@ fn look_at_a_readme(room: &mut Room, shell: &Entity<Shell>, home: &std::path::Pa
     shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
 }
 
-/// What `gh` can say to somebody who writes `#`. The last one is a list again.
-const NUMBERS: &[(&str, fn(&mut github::FakeGithub))] = &[
-    ("team, no program for numbers", |g| g.accounts = Err(weavr_app::gh::Missing::Program)),
-    ("team, no login for numbers", |g| g.accounts = Ok(Default::default())),
-    ("team, no answer about numbers", |g| g.open = None),
-    ("team, no repository", |g| g.repositories.clear()),
-    ("team, no numbers", |g| g.open = Some(Vec::new())),
-    ("team, one repository is missing", |g| g.repositories.push("example/hidden-from-this-login")),
-    ("team, numbers", |g| g.repositories = vec!["somebody-with-a-long-name/a-repository-with-a-very-long-name"]),
+type Change = fn(&mut github::FakeGithub);
+
+/// What `gh` can say to somebody who writes `#`, and the text for it. The last one is a list again.
+const NUMBERS: &[(&str, &str, Change)] = &[
+    ("team, no program for numbers", "numbers.no_program", |g| g.accounts = Err(weavr_app::gh::Missing::Program)),
+    ("team, no login for numbers", "numbers.no_login", |g| g.accounts = Ok(Default::default())),
+    ("team, no answer about numbers", "numbers.no_answer", |g| g.open = None),
+    ("team, no repository", "numbers.no_repository", |g| g.repositories.clear()),
+    ("team, no numbers", "numbers.none", |g| g.open = Some(Vec::new())),
+    ("team, one repository is missing", "numbers.missing", |g| g.repositories.push("example/hidden-from-this-login")),
+    ("team, numbers", "numbers.as", |g| g.repositories = vec!["somebody-with-a-long-name/a-repository-with-a-very-long-name"]),
 ];
 
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
@@ -1851,7 +1853,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         (4_294_967_296, "pull", "Prices with a discount are shown twice when the cart is opened again from another computer"),
         (7, "issue", "Ledger"),
     ];
-    for (place, change) in NUMBERS {
+    for (place, key, change) in NUMBERS {
         let github = github::Shared::new(&open);
         change(&mut github.0.lock().unwrap());
         shell.update(cx, |s, cx| {
@@ -1859,10 +1861,11 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
             cx.notify();
         });
         above(room, place, "offered", cx);
-    }
-    let from = Texts::new(room.lang).with("numbers.as", &[("login", "Can")]);
-    if cx.debug_bounds(format!("words {from}").leak()).or(cx.debug_bounds(format!("cut {from}").leak())).is_none() {
-        room.tell("team, numbers", "whose list it is");
+        let values = [("login", "Can"), ("repository", "example/hidden-from-this-login")];
+        let text = Texts::new(room.lang).with(key, &values);
+        if ["words", "cut"].iter().all(|how| cx.debug_bounds(format!("{how} {text}").leak()).is_none()) {
+            room.tell(place, &format!("it does not say {text}"));
+        }
     }
     fake.shows(&[]);
     fake.show(cx);
