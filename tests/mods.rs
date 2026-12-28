@@ -1861,6 +1861,29 @@ fn what_an_older_one_may_do_is_what_it_asks_for_itself(cx: &mut TestAppContext) 
     assert_eq!(all.map(|words| seen(cx, words)), [false, false, true]);
 }
 
+/// `mods-4` AC-4: one with the permission knows which login Weavr uses, also when that changes.
+#[gpui::test]
+fn a_mod_with_the_permission_follows_the_login_of_weavr(cx: &mut TestAppContext) {
+    let home = Home::new("login");
+    let (mut fake, shell, cx) = at_work(cx);
+    let script =
+        "weavr.view(() => { try { return ui.text(`it is ${weavr.login()}`); } catch (e) { return ui.text(e.message); } });";
+    home.a_mod("knows", json!({"panel": {"side": "left"}, "permissions": {"logins": true}}), script);
+    home.a_mod("does-not", json!({"panel": {"side": "right"}}), script);
+    fake.look.account = Some(account("deniz", "acc_deniz"));
+    fake.show(cx);
+    open(&shell, &home.0, cx);
+    ["knows", "does-not"].into_iter().for_each(|id| turn_on(&shell, id, cx));
+    until(&mut fake, &shell, cx, "the login", |cx| seen(cx, "it is deniz"));
+    until(&mut fake, &shell, cx, "the refusal", |cx| seen(cx, "the permission `logins` is missing"));
+    fake.look.account = Some(account("elif", "acc_elif"));
+    fake.show(cx);
+    until(&mut fake, &shell, cx, "the other login", |cx| seen(cx, "it is elif"));
+    fake.look.account = None;
+    fake.show(cx);
+    until(&mut fake, &shell, cx, "that there is none", |cx| seen(cx, "it is null"));
+}
+
 /// Which agents there are is asked for the one that runs, and for none that may start no agent.
 #[gpui::test]
 fn agents_are_looked_for_when_one_that_runs_may_start_them(cx: &mut TestAppContext) {

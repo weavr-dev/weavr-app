@@ -3,6 +3,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::text::printable;
+
 /// No name of an account on GitHub is longer.
 const LONGEST: usize = 39;
 
@@ -19,6 +21,37 @@ pub struct Accounts {
 pub fn login_is_good(login: &str) -> bool {
     let signs = login.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
     signs && login.len() <= LONGEST && login.starts_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+/// Whether a program that a mod names is this one.
+pub fn is_gh(program: &str) -> bool {
+    let name = program.to_ascii_lowercase();
+    [".exe", ".cmd"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name) == "gh"
+}
+
+/// A mod works on GitHub. Who is logged in, and how `gh` itself is set up, stays with its owner.
+pub fn for_a_mod(args: &[String]) -> Result<(), String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let is_let = match words[..] {
+        [] | ["--version" | "--help"] => true,
+        ["auth" | "alias" | "extension" | "extensions" | "ext", ..] => false,
+        ["config", "get" | "list", ..] => !words.contains(&"oauth_token"),
+        ["config", ..] => false,
+        // Else a command could hide behind an option.
+        [first, ..] => !first.is_empty() && !first.starts_with('-'),
+    };
+    if !is_let {
+        let name = words.iter().find(|word| !word.starts_with('-')).unwrap_or(&"");
+        return Err(format!("`gh {}` is not for mods; weavr.logins() says which logins there are", printable(name)));
+    }
+    let short = |word: &str| word.starts_with('-') && !word.starts_with("--") && word.contains('q');
+    let picks = words.iter().any(|word| word.starts_with("--jq") || short(word));
+    let of_ours =
+        |word: &str| word.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.eq_ignore_ascii_case("env"));
+    if picks && words.iter().any(|word| of_ours(word)) {
+        return Err("`env` in a jq expression is not for mods".to_owned());
+    }
+    Ok(())
 }
 
 impl Accounts {

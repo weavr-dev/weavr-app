@@ -1,7 +1,7 @@
-//! Whose logins `gh` has.
+//! Whose logins `gh` has, and what a mod may start it with.
 #![allow(clippy::unwrap_used)]
 use serde_json::json;
-use weavr_app_model::gh::{Accounts, login_is_good};
+use weavr_app_model::gh::{Accounts, for_a_mod, is_gh, login_is_good};
 
 fn accounts(logins: &[&str], active: Option<&str>) -> Accounts {
     Accounts { logins: logins.iter().map(|login| (*login).to_owned()).collect(), active: active.map(str::to_owned) }
@@ -39,4 +39,54 @@ fn an_earlier_gh_says_it_in_words() {
     let old = "github.com\n  ✓ Logged in to github.com as deniz (keyring)\n";
     assert_eq!(Accounts::read_words(old), accounts(&["deniz"], Some("deniz")));
     assert_eq!(Accounts::read_words("You are not logged into any GitHub hosts."), accounts(&[], None));
+}
+
+#[test]
+fn it_is_known_under_each_of_its_names() {
+    assert!(["gh", "GH", "gh.exe", "Gh.EXE", "gh.cmd"].into_iter().all(is_gh));
+    assert!(!["git", "ghx", "gh2.exe", "x.gh", ""].into_iter().any(is_gh));
+}
+
+/// Logging in and out, and what `gh` itself is like, stay with its owner.
+#[test]
+fn a_mod_works_on_github_and_leaves_gh_as_it_is() {
+    let may = |line: &str| for_a_mod(&line.split(' ').map(str::to_owned).collect::<Vec<_>>()).is_ok();
+    for good in [
+        "api graphql -f query=x",
+        "api user --jq .login",
+        "pr merge 12 --repo deniz/shop --squash --match-head-commit abc",
+        "pr edit 12 --add-reviewer elif",
+        "pr list --repo deniz/env --json title",
+        "pr list --search author:auth --label alias",
+        "run rerun 7 --failed",
+        "config get user -h github.com",
+        "config list",
+        "--version",
+    ] {
+        assert!(may(good), "{good}");
+    }
+    for no in [
+        "auth status",
+        "auth switch --user elif",
+        "auth logout",
+        "--hostname github.com auth status",
+        "alias set x api",
+        "extension install elif/gh-x",
+        "extensions list",
+        "ext list",
+        "config set pager x",
+        "config clear-cache",
+        "config -h github.com get user",
+        "config get oauth_token",
+        "config",
+        "api user --jq env",
+        "api user --jq=$ENV|keys",
+        "api user -q .x+env.y",
+        "api user -iq env",
+        "pr list -q=[env]",
+        "",
+    ] {
+        assert!(!may(no), "{no}");
+    }
+    assert!(for_a_mod(&[]).is_ok(), "it says what it can do");
 }

@@ -820,6 +820,9 @@ impl Shell {
         if may.act {
             world["agents"] = self.mods.tools.iter().map(|tool| json!({"id": tool.id, "name": tool.name})).collect();
         }
+        if may.logins {
+            world["login"] = self.look.account.as_ref().filter(|_| self.logged_in()).map(|a| a.login.as_str()).into();
+        }
         let folder = |path: &Path| may.folders.then(|| path.display().to_string());
         if may.terminals || may.folders {
             let open = self.open.as_ref();
@@ -1031,6 +1034,7 @@ impl Shell {
                 Ok(()) => return cx.notify(),
                 Err(why) => Err(why),
             },
+            Call::Logins => return self.go_outside(id, run, call, window, cx, outside::logins),
             Call::Fetch(ask) => return self.go_outside(id, run, call, window, cx, move || outside::fetch(&ask)),
             Call::Exec(ask) => match self.folder_for(id, ask.folder.as_deref(), &may) {
                 Ok(folder) => return self.go_outside(id, run, call, window, cx, move || outside::exec(&ask, &folder)),
