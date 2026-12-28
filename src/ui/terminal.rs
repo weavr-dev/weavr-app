@@ -15,6 +15,7 @@ use weavr_app_model::theme::Theme;
 
 use super::history_bar::Bar;
 use super::keys::{self, Press};
+use super::margin::{self, Light};
 use super::marks::Marks;
 use super::mouse::{self, Act};
 use super::parts::said;
@@ -65,7 +66,7 @@ pub struct TerminalView {
     /// Something is held (`Shell::holds_sizes`): the program keeps the size it has.
     pub sizes_held: bool,
     pub bounds: Bounds<Pixels>,
-    cell: Size<Pixels>,
+    pub(super) cell: Size<Pixels>,
     selection: Option<(Cell, Cell)>,
     selecting: bool,
     /// The program gets the mouse until the button is let go; the last cell told.
@@ -84,6 +85,7 @@ pub struct TerminalView {
     looking: bool,
     /// The cells of the address under the mouse while Ctrl is held.
     pub over_link: Vec<Cell>,
+    pub(super) light: Option<Light>,
     /// When it was seen that the program ended.
     ended: Option<Instant>,
     /// Text was typed after that: the Enter that ends it is not one to start again.
@@ -195,6 +197,7 @@ impl TerminalView {
             find: None,
             looking: false,
             over_link: Vec::new(),
+            light: None,
             ended: None,
             begun: false,
             told: Told::default(),
@@ -417,7 +420,6 @@ impl TerminalView {
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((from, to)) = self.selected() else { return false };
         let text = self.screen.parser().screen().contents_between(from.0, from.1, to.0, to.1 + 1);
-        self.note_copied(from, to);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.selection = None;
         cx.notify();
@@ -713,6 +715,7 @@ impl TerminalView {
                 window.paint_quad(fill(area(p.row, p.col, p.width), bg));
             }
         }
+        self.paint_light(bounds, window, cx);
         if let Some((from, to)) = self.selected() {
             for row in from.0..=to.0 {
                 let left = if row == from.0 { from.1 } else { 0 };
@@ -801,6 +804,7 @@ impl Render for TerminalView {
             .aria_label(self.name.clone())
             .size_full()
             .p(PADDING)
+            .pl(margin::WIDTH)
             .bg(c(t.screen))
             .when(self.frozen, |d| d.opacity(0.65))
             .track_focus(&self.focus)
@@ -844,7 +848,8 @@ impl Render for TerminalView {
         self.look_for_marks(window, cx);
         let bar = self.draw_bar(window, cx);
         let (marks, card) = self.draw_marks(window, cx);
-        div().relative().size_full().child(terminal).children(bar).children(marks).children(card).children(told)
+        let signs = self.draw_signs(cx);
+        div().relative().size_full().child(terminal).children(signs).children(bar).children(marks).children(card).children(told)
     }
 }
 

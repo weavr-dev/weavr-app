@@ -1,11 +1,9 @@
-//! Where marks stand on the rail beside a terminal: of the last prompts to an agent, of pinned
-//! places and of places somebody copied from (`marks-1`).
+//! Where marks stand on the rail beside a terminal: of the last prompts to an agent and of
+//! pinned lines; and how long the line is lit that somebody went to (`marks-1`).
 use crate::rail::Rail;
 
 /// So many of the last prompts have a mark.
 pub const MOST: usize = 20;
-/// So many of the last places that text was copied from have one.
-pub const COPIES: usize = 5;
 /// From one mark to the next, in pixels, at least: each can be pressed.
 pub const APART: f32 = 6.;
 
@@ -13,7 +11,6 @@ pub const APART: f32 = 6.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Pin,
-    Copy,
     Prompt,
 }
 
@@ -38,4 +35,14 @@ pub fn stand(rail: &Rail, mut marks: Vec<(Kind, usize)>) -> Vec<(Kind, usize, f3
         most = *at - APART;
     }
     at
+}
+
+/// So strong the line is lit that somebody went to, so many milliseconds ago; `None` when that is
+/// over. `still` is for a person who asked for less motion: it does not fade.
+pub fn light(ago: u64, still: bool) -> Option<f32> {
+    const FULL: u64 = 600;
+    const OVER: u64 = 1_300;
+    let left = OVER.checked_sub(ago).filter(|left| *left > 0)?;
+    let part = if still { 1. } else { left.min(OVER - FULL) as f32 / (OVER - FULL) as f32 };
+    Some(0.3 * part)
 }

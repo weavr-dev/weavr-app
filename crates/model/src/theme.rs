@@ -129,7 +129,6 @@ impl Theme {
         match kind {
             Kind::Prompt => self.accent,
             Kind::Pin => self.warning,
-            Kind::Copy => self.ansi[5],
         }
     }
 

@@ -301,25 +301,38 @@ impl Earlier {
         });
     }
 
-    /// Scrolls so that `prompt` is the first row in sight, or as near to it as the terminal goes.
-    /// `false` when it is not there any more; then the next reading begins anew.
-    pub fn show(&mut self, screen: &Screen, prompt: &Prompt) -> bool {
-        let mut parser = screen.parser();
-        let oldest = screen.gone();
-        let screen = parser.screen_mut();
-        let look = self.seen.as_ref().and_then(|seen| Look::of(&seen.agent));
-        let Some(look) = look.filter(|_| !screen.alternate_screen() && prompt.row >= oldest) else { return false };
+    /// The first row of the screen, if `prompt` stands where it was found. The view is as before.
+    fn finds(&self, screen: &mut vt100::Screen, oldest: usize, prompt: &Prompt) -> Option<usize> {
+        let look = Look::of(&self.seen.as_ref()?.agent)?;
+        if screen.alternate_screen() || prompt.row < oldest {
+            return None;
+        }
         let (top, page) = (oldest + screen.scrollback_len(), usize::from(screen.size().0.get()));
         let was = screen.scrollback();
         let mut rows = Rows { screen, look, oldest, top, page, from: prompt.row };
         let there = prompt.row < rows.end()
             && rows.begins(prompt.row)
             && rows.prompt(prompt.row).is_some_and(|now| now.text == prompt.text);
-        screen.set_scrollback(if there { top.saturating_sub(prompt.row) } else { was });
-        if !there {
-            *self = Earlier::default();
+        screen.set_scrollback(was);
+        there.then_some(top)
+    }
+
+    /// Whether `prompt` stands where it was found.
+    pub fn is_there(&self, screen: &Screen, prompt: &Prompt) -> bool {
+        let mut parser = screen.parser();
+        self.finds(parser.screen_mut(), screen.gone(), prompt).is_some()
+    }
+
+    /// Scrolls so that `prompt` is the first row in sight, or as near to it as the terminal goes.
+    /// `false` when it is not there any more; then the next reading begins anew.
+    pub fn show(&mut self, screen: &Screen, prompt: &Prompt) -> bool {
+        let mut parser = screen.parser();
+        let found = self.finds(parser.screen_mut(), screen.gone(), prompt);
+        match found {
+            Some(top) => parser.screen_mut().set_scrollback(top.saturating_sub(prompt.row)),
+            None => *self = Earlier::default(),
         }
-        there
+        found.is_some()
     }
 }
 

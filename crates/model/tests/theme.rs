@@ -64,9 +64,9 @@ fn the_sixteen_terminal_colours_can_be_read() {
 
 /// `marks-1` AC-8: also on the thumb of the bar, for they have an edge in the colour of the terminal.
 #[test]
-fn ac_8_the_three_kinds_of_marks_differ_and_can_be_seen() {
+fn ac_8_the_kinds_of_marks_differ_and_can_be_seen() {
     for theme in [&DARK, &LIGHT] {
-        let marks = [Kind::Prompt, Kind::Pin, Kind::Copy].map(|kind| theme.mark(kind));
+        let marks = [Kind::Prompt, Kind::Pin].map(|kind| theme.mark(kind));
         for (i, mark) in marks.iter().enumerate() {
             let c = contrast(*mark, theme.screen);
             assert!(c >= 3.0, "{}: {mark:06X} is {c:.2}", theme.name);
