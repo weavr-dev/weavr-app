@@ -124,6 +124,8 @@ def ready(ask, repo, commit, seen=None):
     tests = on_main(ask, repo, "build.yml", commit, seen)
     if any(run["conclusion"] == "success" for run in tests):
         return built[0]["id"], "the tests of main passed"
+    if not tests:
+        return None, "the tests of main have not started"
     wrong = red(ask, tests)
     if wrong:
         return None, wrong

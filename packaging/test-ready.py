@@ -164,6 +164,11 @@ class Ready(unittest.TestCase):
         self.github.runs[3]["conclusion"] = "startup_failure"
         self.waits("startup_failure")
 
+    # Without them nobody would hear of it if the release was a mistake.
+    def test_the_tests_of_main_have_to_run_beside_the_release(self):
+        del self.github.runs[3]
+        self.waits("have not started")
+
     def test_tests_that_were_started_again_and_passed_count(self):
         self.github.runs[3]["conclusion"] = "failure"
         self.github.runs[4] = run(4, "build.yml", MAIN, "workflow_dispatch", head_branch="main")
