@@ -119,7 +119,8 @@ fn own(program: &Path) -> Command {
     command
 }
 
-fn said(command: Command, limit: Duration) -> Result<Output, Failure> {
+fn said(mut command: Command, limit: Duration) -> Result<Output, Failure> {
+    outside::full_path(&mut command);
     let done = outside::run(command, Vec::new(), limit, MOST).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => Failure::NoProgram,
         why => Failure::NotStarted(why),
@@ -266,6 +267,15 @@ mod tests {
         let begun = Instant::now();
         assert_eq!(run_of(&gh.0, None, &["api"], Duration::from_millis(300)), Err(Failure::TooLong));
         assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn it_and_what_it_starts_are_looked_for_where_the_person_has_theirs() {
+        let gh = StandIn::new("path", "", "printf %s \"$PATH\"");
+        let path = outside::absolute(weavr_client::search_path()).into_string().unwrap();
+        assert_eq!(run_of(&gh.0, None, &["api"], LIMIT).unwrap().out, path);
+        assert_eq!(said(own(&gh.0), LIMIT).unwrap().out, path);
     }
 
     /// With the real one, read-only: `cargo test gh -- --ignored`.

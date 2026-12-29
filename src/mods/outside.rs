@@ -1,5 +1,7 @@
 //! Requests and programs of a mod, once it is decided that it may. All of it waits, so it belongs
 //! on another thread than the window's.
+#[cfg(unix)]
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,6 +36,22 @@ pub fn of_windows(name: &str) -> PathBuf {
         Some(root) => Path::new(&root).join("System32").join(format!("{name}.exe")),
         None => name.into(),
     }
+}
+
+/// An app that was started from its icon has a short `PATH`. With this the person's own programs,
+/// such as `gh`, are found, and they find theirs. The first time may wait for the person's shell.
+pub fn full_path(command: &mut Command) {
+    // On Windows the own `PATH` is the whole one, and naming it would change where is looked first.
+    #[cfg(unix)]
+    command.env("PATH", absolute(weavr_client::search_path()));
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+/// The folders of `path` without those that are named from the current one.
+#[cfg(unix)]
+pub(crate) fn absolute(path: &OsStr) -> OsString {
+    std::env::join_paths(std::env::split_paths(path).filter(|folder| folder.is_absolute())).unwrap_or_default()
 }
 
 /// Runs a program to its end, but no longer than `time` and with no more output than `most`.
@@ -211,6 +229,7 @@ pub fn logins() -> Result<Value, String> {
 pub fn exec(ask: &Exec, folder: &Path) -> Result<Value, String> {
     let mut command = Command::new(&ask.program);
     command.args(&ask.args).current_dir(folder);
+    full_path(&mut command);
     // `weavr` in it answers like in a terminal: nobody has pressed anything there.
     command.env(weavr_types::SESSION_MARKER_ENV, "1");
     let key = ask.login.as_deref().map(|login| gh::Key::of_login(login, PROGRAM)).transpose().map_err(|why| why.to_string())?;
@@ -318,5 +337,22 @@ mod tests {
         assert!(!cfg!(windows) || said["out"].as_str().unwrap().trim() == "1", "{said}");
         let gone = Exec { program: "weavr-no-such-program".into(), args: Vec::new(), input: None, folder: None, login: None };
         assert!(exec(&gone, &std::env::temp_dir()).unwrap_err().contains("not found"));
+    }
+
+    /// A program runs in a project's folder: what is there must not be taken for the person's `gh`.
+    #[cfg(unix)]
+    #[test]
+    fn no_folder_is_looked_in_that_depends_on_where_one_is() {
+        assert_eq!(absolute(std::ffi::OsStr::new("/a:./bin:b:.:/c")), "/a:/c");
+    }
+
+    /// An app from its icon has only the folders of the system in its `PATH`, and `gh` is in none.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_looked_for_where_the_person_has_theirs() {
+        let args = vec!["-c".into(), "printf %s \"$PATH\"".into()];
+        let ask = Exec { program: "sh".into(), args, input: None, folder: None, login: None };
+        let said = exec(&ask, &std::env::temp_dir()).unwrap();
+        assert_eq!(said["out"].as_str(), absolute(weavr_client::search_path()).to_str());
     }
 }
