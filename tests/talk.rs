@@ -5,10 +5,11 @@ mod support;
 
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window};
 use support::*;
 use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::shell::Shell;
+use weavr_app::ui::talk::TELLS_OWN;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{Place, TeamCommand};
 use weavr_client::{PairState, RemoteShared, RemoteStatus, Request};
@@ -549,8 +550,86 @@ fn a_command_is_made_changed_and_removed(cx: &mut TestAppContext) {
 
 /// The names that the service was told, each time.
 fn told_names(fake: &Fake) -> Vec<Vec<String>> {
-    let names = |r: &Request| if let Request::TalkCommands { names } = r { Some(names.clone()) } else { None };
+    let names = |r: &Request| if let Request::TalkCommands { names, .. } = r { Some(names.clone()) } else { None };
     fake.asked.iter().filter_map(names).collect()
+}
+
+/// The same of all that this person has.
+fn told_own(fake: &Fake) -> Vec<Vec<String>> {
+    let own = |r: &Request| if let Request::TalkCommands { own, .. } = r { Some(own.clone()) } else { None };
+    fake.asked.iter().filter_map(own).collect()
+}
+
+/// `conversation-9` AC-11: the service hears of a command that teammates do not see, and of a change
+/// of it alone. An older one is told as before.
+#[gpui::test]
+fn the_service_hears_of_hidden_commands_for_ones_own_phone(cx: &mut TestAppContext) {
+    let skill = Skill::new("hidden");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    assert_eq!((told_names(&fake), told_own(&fake)), (vec![vec![]], vec![vec!["review".to_owned()]]));
+    let change = |fake: &mut Fake, cx: &mut VisualTestContext, change: fn(&mut Shell, &mut Window, &mut Context<Shell>)| {
+        fake.asked.clear();
+        shell.update_in(cx, change);
+        fake.run(cx);
+        fake.show(cx);
+        (told_names(fake), told_own(fake))
+    };
+    let names = |names: &[&str]| vec![names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>()];
+    let shown = change(&mut fake, cx, |s, window, cx| s.show_command("review", true, window, cx));
+    assert_eq!(shown, (names(&["review"]), names(&["review"])));
+    let hidden = change(&mut fake, cx, |s, window, cx| {
+        let new = TeamCommand { name: "diary".into(), shown: false, ..s.settings.commands[0].clone() };
+        s.settings.commands.push(new);
+        s.tell_names(window, cx);
+    });
+    assert_eq!(hidden, (names(&["review"]), names(&["diary", "review"])), "only a hidden one is new");
+    let same = change(&mut fake, cx, |s, window, cx| s.let_run("diary", false, window, cx));
+    assert_eq!(same, (vec![], vec![]), "nothing that has to do with names");
+    let gone = change(&mut fake, cx, |s, window, cx| s.forget_command("diary", window, cx));
+    assert_eq!(gone, (names(&["review"]), names(&["review"])));
+
+    // A service that does not know the field is told what teammates see, and only when that changed.
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.look.contract = TELLS_OWN - 1;
+    let older = change(&mut fake, cx, |_, _, _| {});
+    assert_eq!(older, (names(&["review"]), names(&[])));
+    let hidden = change(&mut fake, cx, |s, window, cx| {
+        let new = TeamCommand { name: "diary".into(), shown: false, ..s.settings.commands[0].clone() };
+        s.settings.commands.push(new);
+        s.tell_names(window, cx);
+    });
+    assert_eq!(hidden, (vec![], vec![]));
+    // It was replaced by one that does.
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.look.contract = TELLS_OWN;
+    let newer = change(&mut fake, cx, |_, _, _| {});
+    assert_eq!(newer, (names(&["review"]), names(&["diary", "review"])));
+}
+
+/// What went wrong is said where teammates are concerned: nobody else misses anything.
+#[gpui::test]
+fn a_hidden_command_that_was_not_told_disturbs_nobody(cx: &mut TestAppContext) {
+    let skill = Skill::new("quiet");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    let complaints =
+        |cx: &mut VisualTestContext| told(&shell, cx).iter().filter(|m| m.starts_with("Your teammates may not see")).count();
+    fake.refuse = Some("invalid_command_name");
+    let new = |name: &str, shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext| {
+        let command = TeamCommand { name: name.into(), skill: skill.0.clone(), to: None, shown: false, by_itself: false };
+        shell.update_in(cx, |s, window, cx| {
+            s.settings.commands.push(command);
+            s.tell_names(window, cx);
+        });
+        fake.run(cx);
+    };
+    new("diary", &shell, &mut fake, cx);
+    assert_eq!(complaints(cx), 0, "nobody was shown any");
+    shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));
+    fake.run(cx);
+    assert_eq!(complaints(cx), 1);
+    shell.update(cx, |s, _| s.messages.clear());
+    new("notes", &shell, &mut fake, cx);
+    assert_eq!(complaints(cx), 0, "teammates see what they saw");
 }
 
 fn shown_of(shell: &Entity<Shell>, name: &str, cx: &VisualTestContext) -> bool {
