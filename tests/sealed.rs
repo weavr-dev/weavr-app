@@ -35,7 +35,7 @@ fn own(case: &str) -> Value {
     json!({"case": case, "at_ms": now_ms() - 1000, "account": "acc_1", "login": "can", "device": "dev_9", "computer": "Laptop"})
 }
 
-fn at_work_sealed<'a>(lines: Value, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+fn at_work_sealed(lines: Value, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     at_work_after(cx, |fake| {
         fake.log_in();
         fake.wrote(&[("elif", true, "Good morning")]);
@@ -44,7 +44,7 @@ fn at_work_sealed<'a>(lines: Value, cx: &'a mut TestAppContext) -> (Fake, Entity
 }
 
 /// With the room of the team open.
-fn in_room<'a>(lines: Value, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+fn in_room(lines: Value, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work_sealed(lines, cx);
     open(&mut fake, &shell, "team_1", cx);
     (fake, shell, cx)
@@ -464,7 +464,7 @@ fn people() -> Vec<weavr_client::KnownPerson> {
     serde_json::from_value(all).unwrap()
 }
 
-fn on_page<'a>(lines: Value, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+fn on_page(lines: Value, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work_sealed(lines, cx);
     fake.people = people();
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
