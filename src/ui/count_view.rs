@@ -113,7 +113,7 @@ impl Shell {
                     }
                 }))
                 .into_any_element(),
-            (_, false) => fixed(name.clone(), cx).into_any_element(),
+            (_, false) => fixed("count-fixed", name.clone(), cx).into_any_element(),
         });
         let row = setting_said(name.clone(), question(cx), div().flex_none().children(flip), cx).border_b_0().pb(u(6.));
         let part = part.child(row);
@@ -156,11 +156,11 @@ impl Shell {
     }
 }
 
-/// The switch where it cannot be moved from here. It is off then.
-fn fixed(name: SharedString, cx: &gpui::App) -> Stateful<Div> {
+/// A switch where it cannot be moved from here. It is off then.
+pub fn fixed(id: &'static str, name: SharedString, cx: &gpui::App) -> Stateful<Div> {
     let picture = svg().path("switch-off").w(u(34.)).h(u(18.)).text_color(c(theme(cx).border));
     div()
-        .id("count-fixed")
+        .id(id)
         .debug_selector(|| format!("fixed {name}"))
         .role(gpui::Role::Switch)
         .aria_label(name)

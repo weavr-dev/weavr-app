@@ -38,6 +38,19 @@ if ($key) { $key.DeleteSubKeyTree($appName, $false); $key.Close() }
 $names = if ($env:WEAVR_TEST_KEY) { "$env:WEAVR_TEST_KEY\AppUserModelId" } else { "Software\Classes\AppUserModelId" }
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($names, $true)
 if ($key) { $key.DeleteSubKeyTree("dev.weavr.app", $false); $key.Close() }
+# With which it starts when the person signs in, if they turned that on; one of a copy in another
+# folder stays. Windows notes beside it whether they turned it off in its settings.
+$starts, $notes = if ($env:WEAVR_TEST_KEY) { "$env:WEAVR_TEST_KEY\Run", "$env:WEAVR_TEST_KEY\StartupApproved\Run" }
+    else { "Run", "Explorer\StartupApproved\Run" | ForEach-Object { "Software\Microsoft\Windows\CurrentVersion\$_" } }
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($starts, $true)
+if ($key) {
+    if (([string]$key.GetValue("Weavr")).StartsWith("`"$dir\weavr-app.exe`"", [StringComparison]::OrdinalIgnoreCase)) {
+        $key.DeleteValue("Weavr", $false)
+        $note = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($notes, $true)
+        if ($note) { $note.DeleteValue("Weavr", $false); $note.Close() }
+    }
+    $key.Close()
+}
 
 if ($busy) {
     Say "still running, so left where it is: {0}. Delete it when your terminals have ended." "h\u00e2l\u00e2 \u00e7al\u0131\u015ft\u0131\u011f\u0131 i\u00e7in yerinde kald\u0131: {0}. Terminallerin bitince silebilirsin." (($busy | ForEach-Object { "$dir\$_" }) -join ", ")

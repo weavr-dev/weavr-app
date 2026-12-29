@@ -14,6 +14,7 @@ use std::sync::Arc;
 use gpui::{Bounds, Entity, Pixels, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px, size};
 use serde_json::{Value, json};
 use support::*;
+use weavr_app::at_sign_in::{Here, System};
 use weavr_app::door::Shut;
 use weavr_app::link::End;
 use weavr_app::mods::bring::{InTheWay, Wish};
@@ -29,6 +30,7 @@ use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::stops::go_to;
 use weavr_app::ui::style::ui_font;
 use weavr_app::ui::work_view::Looked;
+use weavr_app_model::at_sign_in::{Found, Starts};
 use weavr_app_model::calls::Start;
 use weavr_app_model::gallery::Entry;
 use weavr_app_model::keymap::{Command, Side};
@@ -812,6 +814,17 @@ fn accounts_here() -> Vec<AccountView> {
     vec![kept("deniz"), needs]
 }
 
+/// Weavr would start with the computer, but for the settings of the system.
+struct TurnedOff;
+
+impl System for TurnedOff {
+    fn read(&self) -> std::io::Result<Found> {
+        Ok(Found { starts: Starts::Service, off: true })
+    }
+
+    fn write(&self, _: Starts) {}
+}
+
 fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
     let scale = room.scale;
     {
@@ -1056,10 +1069,15 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     }
     shell.update_in(cx, |s, window, cx| s.open_ask(theirs(&fake.shared).remove(0), window, cx));
     room.look("ask", cx);
+    shell.update(cx, |s, _| s.sign_in.here = Here::Yes(Arc::new(TurnedOff)));
     for page in PAGES {
         shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
+        if page == Page::Terminals {
+            let there = format!("button {}", Texts::new(room.lang).get("sign_in.open_settings"));
+            assert!(cx.debug_bounds(there.leak()).is_some());
+        }
         if page == Page::Updates {
             let restart = format!("button {}", Texts::new(room.lang).get("updates.restart"));
             assert!(cx.debug_bounds(restart.leak()).is_some());

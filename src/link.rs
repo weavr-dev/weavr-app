@@ -3,6 +3,7 @@
 //! channels and shared screens. In tests the other ends of the channels are the service.
 use std::collections::HashMap;
 use std::num::NonZeroU16;
+use std::path::Path;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -430,6 +431,16 @@ async fn answer(paths: &StatePaths, open: &mut Option<Connection>, request: Requ
         *open = None;
     }
     reply.map_err(|e| e.to_string())
+}
+
+/// Starts the service as the window does, and waits until it answers. One that runs is left alone,
+/// whatever its version.
+pub fn start_service(paths: &StatePaths, program: &Path) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    match runtime.block_on(connect_or_start(paths, program)) {
+        Ok(_) | Err(ConnectError::Incompatible { .. }) => Ok(()),
+        Err(e) => Err(std::io::Error::other(e.to_string())),
+    }
 }
 
 async fn start(paths: &StatePaths) -> Result<Connection, Trouble> {
