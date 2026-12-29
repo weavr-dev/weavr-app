@@ -143,13 +143,13 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 
 | Part | How it can look |
 | --- | --- |
-| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip`, `menu` |
+| `ui.column(…)`, `ui.row(…)`, `ui.scroll(…)` | `gap`, `pad`, `width`, `height`, `grow`, `wrap`, `align` (`stretch`, `start`, `middle`, `end`), `spread` (`start`, `middle`, `end`, `between`), `back`, `border`, `radius`, `press`, `tip`, `menu`. A column also `order`; see below |
 | `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, …)` | `main`, `danger`, `off` |
 | `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`. With `label` alone a screen reader says it, and it stands beside the pointer |
 | `ui.field(id, …)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text |
 | `ui.switch(label, on, press)` | |
-| `ui.choice(id, …)` | One of several. `label`; `value`, the id of the chosen one; `choices`, a list of `{id, title}`; `change`, which gets the id. Without a chosen one it shows the `label`. In a list of more than ten one can type to find |
+| `ui.choice(id, …)` | One of several. `label`; `value`, the id of the chosen one; `choices`, a list of `{id, title}`; `change`, which gets the id. Without a chosen one it shows the `label`. In a list of more than ten one can type to find. With `many: true` it is several of them; see below. A row can also have `group`, `about`, `state` and `colour` |
 | `ui.sign(state)` | The sign of an agent, for `terminal.state` |
 | `ui.bar(value, …)` | From 0 to 1; `colour` |
 | `ui.ring([{value, label, colour}], …)` | A ring that is cut by its values, from the top the way a clock goes. `size`, from 40 to 200; `text`, a few signs in its middle |
@@ -174,6 +174,48 @@ ui.column(
 ```
 
 It has at most 20 rows. A row without a `title` is left out, and one that is `off` is seen and does nothing. To choose a row counts as a press of your owner, to open the menu does not. What stands first in the part is the name of the menu. Not everybody finds such a menu, and an app before it passes over `menu`: have each of its rows inside the part as well.
+
+**Several of a list.** With `many`, each row has a box to tick, and the list stays open until its owner leaves it. `value` is a list of ids, and `change` gets the whole new list, in the order of `choices`:
+
+```js
+ui.choice("labels", {
+  many: true,
+  label: "Labels",
+  value: chosen,
+  choices: [
+    { id: "bug", title: "bug", colour: "#d73a4a" },
+    { id: "docs", title: "documentation", colour: "accent" },
+  ],
+  change: (ids) => { chosen = ids; },
+});
+```
+
+An id in `value` that is no choice is passed over, and `change` does not hand it back: have all that is chosen among the `choices`, also what your source does not name any more. One id alone is a list of one. What your next view has as `value` is what counts, so you may refuse a tick. An app before 1.0.50 passes over `many`: it lets one choose a single one, and `change` gets its id and not a list. Say `needs`.
+
+**Rows of a choice.** Rows with the same `group` stand together below its name, and rows without one stand before all groups. `about` is a second, muted text. `state` draws the sign of an agent, as `ui.sign`. `colour` is a dot before the title, also where the list is closed; the title keeps its own colour. GitHub gives the colours of labels without the `#`: put it before them. Who types to find something finds it by title, `about` and `group`.
+
+```js
+ui.choice("who", {
+  label: "Who does it",
+  value: who,
+  choices: [
+    { id: "any", title: "Any agent" },
+    ...weavr.terminals().map((one) => ({ id: one.id, title: one.name, group: one.workspace, about: one.agent, state: one.state })),
+  ],
+  change: (id) => { who = id; },
+});
+```
+
+**Another order.** With `order` on a column, Weavr draws a handle before each thing in it. Its owner drags it to another place, or goes to the handle and presses `Alt+Up` or `Alt+Down`:
+
+```js
+ui.column(
+  { gap: 6, order: (from, to) => { steps.splice(to, 0, ...steps.splice(from, 1)); } },
+  steps.map((step) => ui.text(step)),
+);
+```
+
+`from` and `to` count what is drawn in the column, from 0, and `to` is where the thing stands afterwards. `false` and `null` draw nothing and do not count. So give the things that can be moved a column of their own. It counts as a press. What is put back in its place calls nothing, and one thing alone has no handle. If your view has another number of things there meanwhile, or the one in hand begins with other words, it is let go and nothing is called: do not begin it with a text that changes by itself. A row and a scroll pass over `order`, and so does an app before 1.0.50: keep another way there, or say `needs`.
 
 **Pictures.** A ring and bars say every `label` with its `value` to a screen reader and beside the pointer. Not everybody can tell the colours apart, and nobody should have to point to understand: write the numbers that matter beside the picture.
 
@@ -257,7 +299,7 @@ Without the gallery it works too: at the end of **Installed** one writes `accoun
 | Memory | 32 MB |
 | Errors in a row | the third one stops the mod |
 | One panel | 3000 parts, and each part of a ring and each bar is one |
-| `ui.choice`, `ui.ring`, `ui.bars` | 200 choices, 12 parts, 60 bars; more are an error, so that no picture leaves something out unseen |
+| `ui.choice`, `ui.ring`, `ui.bars` | 200 choices, with `many` as well, 12 parts, 60 bars; more are an error, so that no picture leaves something out unseen |
 | A request | 20 seconds; a program 30 seconds; 2 MB of answer |
 | Lines and new agents | 8 that wait at once. Without being seen first 20 lines and 6 agents an hour, and 3 agents open, from all mods together |
 | A folder | 400 files, 20 MB |

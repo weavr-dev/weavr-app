@@ -1,11 +1,11 @@
 //! The panels of mods: where they stand, and their parts drawn with those of the app. A mod says
 //! what is there and never draws itself.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Stateful, Window, WindowControlArea, canvas, deferred, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Stateful, Window, WindowControlArea, canvas, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
 use weavr_app_model::design::{Room, dock};
@@ -21,6 +21,7 @@ use weavr_app_mods::Why;
 use super::mac;
 use super::mods::Mod;
 use super::mods_list::sign_of;
+use super::mods_order::has_order;
 use super::mods_pictures::{draw_bars, draw_ring};
 use super::overlay::Overlay;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, tip, wrap};
@@ -94,6 +95,10 @@ pub fn mark_of(state: &str) -> Option<Mark> {
 struct Drawing<'a> {
     of: &'a Mod,
     count: Cell<usize>,
+    /// The columns until now whose order can be changed.
+    ordered: Cell<usize>,
+    /// What scrolls around the part that is drawn now, if there is such a column in it.
+    scroll: RefCell<Option<ScrollHandle>>,
 }
 
 impl Drawing<'_> {
@@ -233,7 +238,7 @@ impl Shell {
         if let Some((m, (side, room))) = peeked {
             let has_room = self.has_room(&Peeked::Panel(m.id().to_owned()), window);
             let form = if has_room { Form::Small } else { Form::NoRoom };
-            let panel = self.draw_panel(m, side == sides::Side::Bottom, Some(form), 0., cx).size_full();
+            let panel = self.draw_panel(m, side == sides::Side::Bottom, Some(form), 0., window, cx).size_full();
             let place = lined(placed(room).bg(c(t_.base)).border_color(c(t_.border)), side).occlude().shadow_lg();
             out.push(deferred(place.debug_selector(|| format!("panel {}", m.id())).child(panel)).into_any_element());
         }
@@ -278,7 +283,8 @@ impl Shell {
             );
             // Beside the strip of the list it begins at the top, where a Mac has the window's buttons.
             let from = if room.y == 0. { beside_strip(MAC, window.is_fullscreen(), room.x) } else { 0. };
-            let panel = self.draw_panel(m, !side.is_beside(), side.is_beside().then_some(Form::Open), from, cx).size_full();
+            let panel =
+                self.draw_panel(m, !side.is_beside(), side.is_beside().then_some(Form::Open), from, window, cx).size_full();
             out.push(place.debug_selector(|| format!("panel {id}")).child(panel).child(grip).into_any_element());
         }
         out
@@ -289,7 +295,15 @@ impl Shell {
     /// is room for three: to make an open one small, and to hide one that is looked at, is in its menu.
     /// Its owner can do without them where it stands; that menu opens from all of a flat one.
     /// Its name begins `from` further to the right.
-    pub fn draw_panel(&self, m: &Mod, flat: bool, form: Option<Form>, from: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn draw_panel(
+        &self,
+        m: &Mod,
+        flat: bool,
+        form: Option<Form>,
+        from: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t_ = theme(cx);
         let id = m.id().to_owned();
         let lang = cx.global::<Style>().texts.lang;
@@ -332,7 +346,9 @@ impl Shell {
         let below = if beside { hold(div().flex_1(), cx) } else { div() };
         let close = (!flat || form.is_none()).then_some(close);
         let tools = tools.children(more).children(shrink).child(menu).children(close);
-        let drawing = Drawing { of: m, count: Cell::new(0) };
+        let ordered = m.view.as_ref().is_some_and(has_order);
+        let scroll = ordered.then(|| self.mods.columns.scroll(format!("body of {id}").into()));
+        let drawing = Drawing { of: m, count: Cell::new(0), ordered: Cell::new(0), scroll: RefCell::new(scroll.clone()) };
         let is_bare = (flat && form.is_none() || form == Some(Form::Open)) && !self.mods.has_buttons(&id);
         let body = div()
             .id("mod body")
@@ -341,9 +357,10 @@ impl Shell {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
+            .when_some(scroll, |d, scroll| d.track_scroll(&scroll))
             .flex()
             .flex_col();
-        let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, cx)));
+        let body = body.children(m.view.as_ref().map(|view| self.draw_part(&drawing, view, window, cx)));
         let title = cut(name.clone()).flex_1().pl(u(12. + from)).text_color(c(t_.muted)).font_weight(FontWeight::SEMIBOLD);
         let title = div().flex_1().min_w_0().h(u(HEADER)).flex().items_center().child(title);
         let title = if beside { hold(title, cx) } else { title };
@@ -394,11 +411,11 @@ impl Shell {
             .children(self.faded(&part, cx))
     }
 
-    fn draw_part(&self, drawing: &Drawing, part: &Part, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_part(&self, drawing: &Drawing, part: &Part, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t_ = theme(cx);
         let of = drawing.of;
         match part {
-            Part::Group(group) => self.draw_group(drawing, group, cx),
+            Part::Group(group) => self.draw_group(drawing, group, window, cx),
             Part::Text(text) => draw_text(text, cx).into_any_element(),
             Part::Badge(text) => {
                 let edge = text.colour.map_or(t_.muted, |named| colour(&t_, named));
@@ -473,10 +490,22 @@ impl Shell {
         })
     }
 
-    fn draw_group(&self, drawing: &Drawing, group: &Group, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_group(&self, drawing: &Drawing, group: &Group, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t_ = theme(cx);
         let id = drawing.next();
-        let inner: Vec<AnyElement> = group.of.iter().map(|part| self.draw_part(drawing, part, cx)).collect();
+        let nth = drawing.ordered.get();
+        drawing.ordered.set(nth + usize::from(group.order.is_some()));
+        let scroll = (group.scroll && group.of.iter().any(has_order)).then(|| self.mods.columns.scroll(id.clone()));
+        let around = drawing.scroll.borrow().clone();
+        if scroll.is_some() {
+            drawing.scroll.replace(scroll.clone());
+        }
+        let inner: Vec<AnyElement> = group.of.iter().map(|part| self.draw_part(drawing, part, window, cx)).collect();
+        let inner = match group.order {
+            Some(_) => self.draw_ordered((drawing.of.id().to_owned(), nth), group, inner, around.clone(), window, cx),
+            None => inner,
+        };
+        drawing.scroll.replace(around);
         let d = div().id(id.clone()).flex().min_w_0().gap(u(group.gap)).p(u(group.pad));
         let d = if group.down { d.flex_col() } else { d.flex_row() };
         let d = d.when(group.wrap, |d| d.flex_wrap()).when(group.grow, |d| d.flex_1().min_h_0());
@@ -502,6 +531,7 @@ impl Shell {
             .when_some(group.border, |d, named| d.border_1().border_color(c(colour(&t_, named))))
             .rounded(u(group.radius))
             .when(group.scroll, |d| d.overflow_y_scroll())
+            .when_some(scroll, |d, scroll| d.track_scroll(&scroll))
             // One that was on its way would come over a menu.
             .when_some(group.tip.clone().filter(|_| !matches!(self.overlay, Some(Overlay::Menu { .. }))), |d, words| {
                 d.tooltip(tip(words))
@@ -559,7 +589,7 @@ pub fn opens_menu(ev: &KeyDownEvent) -> bool {
     key == "menu" || key == "f10" && ev.keystroke.modifiers.shift
 }
 
-fn first_words(group: &Group) -> Option<String> {
+pub fn first_words(group: &Group) -> Option<String> {
     group.of.iter().find_map(|part| match part {
         Part::Text(text) if !text.text.is_empty() => Some(text.text.clone()),
         Part::Group(inner) => first_words(inner),

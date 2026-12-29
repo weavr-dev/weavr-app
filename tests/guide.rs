@@ -35,6 +35,21 @@ fn the_picture_of_the_guide_is_drawn() {
     assert!(view.contains("Ring") && view.contains("\"Passed\"") && view.contains("\"1 failed\""), "{view}");
 }
 
+/// `mods-5`: the examples of the parts for forms.
+#[test]
+fn the_choices_and_the_order_of_the_guide_are_drawn() {
+    let of = |with: &str, begin: &str, world: Value| {
+        shown(format!("{begin} weavr.view(() => {});", example("js", with).trim().trim_end_matches(';')), world)
+    };
+    let view = of("many: true", "let chosen = ['docs'];", json!({}));
+    assert!(view.contains("many: true, ticked: [\"docs\"]") && view.contains("Written(14105162)"), "{view}");
+    let terminal = json!({"id": "1", "name": "refunds", "workspace": "shop", "agent": "Demo Agent", "state": "waiting"});
+    let view = of("group: one.workspace", "let who = 'any';", json!({"terminals": [terminal]}));
+    assert!(view.contains("group: \"shop\", about: \"Demo Agent\", state: Some(\"waiting\")"), "{view}");
+    let view = of("order: (from, to)", "let steps = ['one', 'two'];", json!({}));
+    assert!(view.contains("order: Some(") && view.contains("\"two\""), "{view}");
+}
+
 /// What a mod with this script shows first.
 fn shown(script: String, world: Value) -> String {
     let files = BTreeMap::from([("main.js".to_owned(), script)]);

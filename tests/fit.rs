@@ -204,7 +204,7 @@ impl Room {
             Shown::Text(text) => (if text.cut { "cut" } else { "words" }, &text.text, 40.),
             Shown::Badge(text) => ("cut", &text.text, 40.),
             Shown::Button(button) => ("button", &button.text, 40.),
-            Shown::Choice(choice) => ("cut", choice.title().map_or(&choice.label, |_| &choice.choices[0].title), 40.),
+            Shown::Choice(choice) => ("cut", choice.chosen().first().map_or(&choice.label, |one| &one.title), 40.),
             Shown::Ring(ring) => ("cut", &ring.text, 40.),
             Shown::Bars(bars) => {
                 for bar in bars.words() {
@@ -2054,6 +2054,76 @@ fn a_choice_and_the_pictures_have_their_room() {
             room.tell("the list", &format!("{list:?} of {part:?} with {first:?} in {whole:?}"));
         }
         room.whole("the list", format!("cut {}", title(1)), &title(1), cx);
+        cx.quit();
+        let _ = std::fs::remove_dir_all(&home);
+        problems.append(&mut room.problems);
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// `mods-5` AC-7: labels in their colours, steps with a handle, and the rows of an agent, from the
+/// narrowest panel to twice the size of text.
+#[test]
+fn the_parts_of_a_form_have_their_room() {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let all = gallery::all();
+    let one = all.iter().find(|one| one.id == "to-do").unwrap();
+    let labels = ["needs a second look", "documentation", "bug", "good first issue"];
+    let labels: Vec<_> = labels.iter().map(|name| json!({"id": name, "title": name, "colour": "#d73a4a"})).collect();
+    let agents: Vec<_> = (0..14)
+        .map(|n| {
+            let (group, about) = ([("shop", "Demo Agent"), ("till-and-receipts", "Another agent with a long name")])[n % 2];
+            json!({"id": n, "title": format!("refunds-of-split-orders-{n}"), "group": group, "about": about, "state": "waiting"})
+        })
+        .collect();
+    let step = |name: &str| {
+        json!({"is": "column", "pad": 9, "border": "line", "of": [
+            {"is": "row", "gap": 6, "of": [{"is": "text", "text": name, "cut": true, "grow": true}, {"is": "icon", "name": "bin", "label": "Remove", "press": 3}]},
+            {"is": "choice", "id": name, "label": "Which one", "choices": [{"id": "a", "title": "A"}], "change": 1}]})
+    };
+    let view = json!({"is": "scroll", "pad": 12, "gap": 8, "of": [
+        {"is": "choice", "id": "labels", "label": "Labels", "many": true, "change": 1, "choices": labels,
+         "value": ["needs a second look", "documentation", "bug", "good first issue"]},
+        {"is": "choice", "id": "who", "label": "Who does it", "value": 1, "change": 1, "choices": agents},
+        {"is": "column", "gap": 8, "order": 2, "of": [step("Write a line to an agent"), step("Put a label on it")]},
+    ]});
+    let view = weavr_app_model::parts::read(&view, &mut Default::default()).unwrap();
+    let mut problems = Vec::new();
+    for (scale, width, window) in [(1., 300, 1440.), (1., 160, 1440.), (1.25, 200, 1440.), (1.5, 240, 1440.), (2., 200, 1920.)] {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        let mut room = Room { lang: Lang::Tr, scale, problems: Vec::new(), behind: HashMap::new() };
+        let home = std::env::temp_dir().join(format!("weavr-fit-form-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let cx = show_panel(&mut room, one, width, window, &view, &home, &mut cx);
+        let panel = cx.debug_bounds("panel to-do").unwrap();
+        let mut within = |outer: Bounds<Pixels>, inner: &str, cx: &mut VisualTestContext| {
+            let found = cx.debug_bounds(inner.to_owned().leak());
+            if !found.is_some_and(|b| b.left() >= outer.left() && b.right() <= outer.right() + px(0.5) && b.size.width > px(4.)) {
+                room.problems.push(format!("x{scale} {width}: {inner} has {found:?} in {outer:?}"));
+            }
+        };
+        // The first label is there with its dot, whatever the others leave.
+        let closed = cx.debug_bounds("choose labels").unwrap();
+        for part in ["dot needs a second look", "cut needs a second look"] {
+            within(closed, part, cx);
+        }
+        for part in ["handle 0", "handle 1", "ordered 0", "ordered 1", "cut Write a line to an agent", "choose Put a label on it"]
+        {
+            within(panel, part, cx);
+        }
+        let part = cx.debug_bounds("choose who").unwrap();
+        cx.simulate_click(part.center(), Default::default());
+        cx.run_until_parked();
+        let row = cx.debug_bounds("one 1").unwrap();
+        for part in ["sign waiting", "cut refunds-of-split-orders-1", "cut Another agent with a long name"] {
+            within(row, part, cx);
+        }
+        let (title, about) = ["cut refunds-of-split-orders-1", "cut Another agent with a long name"]
+            .map(|part| cx.debug_bounds(part).unwrap())
+            .into();
+        if title.right() > about.left() || title.size.width < about.size.width / 3. {
+            room.tell("a row", &format!("{title:?} {about:?}"));
+        }
         cx.quit();
         let _ = std::fs::remove_dir_all(&home);
         problems.append(&mut room.problems);

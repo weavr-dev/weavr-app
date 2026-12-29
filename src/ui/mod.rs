@@ -28,6 +28,7 @@ pub mod marks;
 pub mod mods;
 pub mod mods_choice;
 pub mod mods_list;
+pub mod mods_order;
 pub mod mods_panel;
 pub mod mods_pictures;
 pub mod mods_start;

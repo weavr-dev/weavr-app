@@ -1708,6 +1708,206 @@ fn the_rows_of_a_choice_stand_in_groups_and_say_more(cx: &mut TestAppContext) {
     until(&mut fake, &shell, cx, "both", |cx| there(cx, "dot bug") && there(cx, "dot docs"));
 }
 
+/// Steps that can be put in another order, more than there is room for, below something else.
+const STEPS: &str = r#"let steps = Array.from({ length: MANY }, (_, n) => `step ${n}`); let calls = 0; let n = 0; let other = 0; let allowed = 0;
+weavr.on("command", (id) => { if (id === "less") steps.pop(); else n += 1; });
+const step = (name, i) => ui.column({ pad: 10, border: "line", radius: 6, press: () => { other += 1; } }, ui.text(name),
+    ui.choice(`of ${name}`, { label: `Of ${name}`, choices: [{ id: "a" }], change: () => {} }), i === 1 && ui.text("more in the second"));
+weavr.view(() => ui.scroll({ pad: 12, gap: 8 }, ui.text(`now ${steps.slice(0, 4).join("+")}`), ui.text(`calls ${calls} ${allowed}`), ui.text(`n ${n} ${other}`),
+    ui.column({ gap: 8, order: (from, to) => {
+        calls += 1;
+        steps.splice(to, 0, ...steps.splice(from, 1));
+        weavr.copy(`${from} ${to}`).then(() => { allowed += 1; });
+    } }, false, steps.map(step))));"#;
+
+fn steps<'a>(
+    home: &Home,
+    many: usize,
+    side: &str,
+    cx: &'a mut TestAppContext,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let commands = json!([{"id": "less", "title": "Less"}, {"id": "go", "title": "Go"}]);
+    let wants = json!({"panel": {"side": side}, "commands": commands});
+    home.a_mod("steps", wants, &STEPS.replace("MANY", &many.to_string()));
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "steps", cx);
+    if side == "window" {
+        shell.update_in(cx, |s, window, cx| s.show_panel("steps", true, window, cx));
+    }
+    until(&mut fake, &shell, cx, "the steps", |cx| seen(cx, "calls 0 0"));
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+fn handle(n: usize, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    place(cx, &format!("handle {n}")).unwrap_or_else(|| panic!("no handle {n}")).center()
+}
+
+/// A point near the end of that step, or near its beginning.
+fn beside_step(n: usize, end: bool, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let (step, x) = (place(cx, &format!("ordered {n}")).unwrap(), handle(n, cx).x);
+    point(x, if end { step.bottom() - px(3.) } else { step.top() + px(3.) })
+}
+
+/// `mods-5` O-3 to O-6.
+#[gpui::test]
+fn what_is_in_a_column_is_dragged_to_another_place(cx: &mut TestAppContext) {
+    for side in ["right", "window"] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("order-{side}"));
+        let (mut fake, shell, cx) = steps(&home, 4, side, &mut cx);
+        // The handle stands before each one, at its start.
+        let (hold, first) = (place(cx, "handle 0").unwrap(), place(cx, "words step 0").unwrap());
+        assert!(hold.right() <= first.left() && there(cx, "handle 3") && !there(cx, "handle 4"), "{side}");
+        // Down over two: a line shows where it lands, and it lands there.
+        let to = beside_step(2, true, cx);
+        take_at(handle(0, cx), cx);
+        pull_to(handle(0, cx) + point(px(0.), px(2.)), cx);
+        assert!(!there(cx, "drop mark"), "that is no more than a press");
+        pull_to(to, cx);
+        let (mark, below) = (place(cx, "drop mark").unwrap(), place(cx, "ordered 3").unwrap());
+        assert!(mark.bottom() <= below.top() + px(1.) && mark.top() >= place(cx, "ordered 2").unwrap().bottom() - px(1.));
+        assert!(there(cx, "carried name"));
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "the new order", |cx| seen(cx, "now step 1+step 2+step 0+step 3") && seen(cx, "calls 1 1"));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("0 2"), "it counts as a press");
+        assert!(!there(cx, "drop mark") && told(cx).contains("step 0 is now 3 of 4"));
+        // Up to the first place, and to the last.
+        let (from, to) = (handle(2, cx), beside_step(0, false, cx));
+        take_at(from, cx);
+        pull_to(to, cx);
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "back", |cx| seen(cx, "now step 0+step 1+step 2+step 3") && seen(cx, "calls 2 2"));
+        let (from, to) = (handle(1, cx), beside_step(3, true, cx));
+        take_at(from, cx);
+        pull_to(to, cx);
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "last", |cx| seen(cx, "now step 0+step 2+step 3+step 1") && seen(cx, "calls 3 3"));
+        // The part itself was not pressed by any of it.
+        assert!(seen(cx, "n 0 0"));
+        assert_eq!(fake.typed(1), "");
+    }
+}
+
+/// `mods-5` O-4, O-7: nothing is called where nothing changes, or where nobody can tell what is meant.
+#[gpui::test]
+fn what_is_not_put_anywhere_stays_in_its_order(cx: &mut TestAppContext) {
+    let home = Home::new("order-stays");
+    let (mut fake, shell, cx) = steps(&home, 4, "right", cx);
+    let quiet = |fake: &mut Fake, cx: &mut VisualTestContext, why: &str| {
+        for _ in 0..5 {
+            shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+            fake.run(cx);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(seen(cx, "calls 0 0") && !there(cx, "drop mark") && shell.read_with(cx, |s, _| s.drag.is_none()), "{why}");
+    };
+    let (from, own, below) = (handle(1, cx), beside_step(1, true, cx), beside_step(2, false, cx));
+    for (to, why) in [
+        (from, "a press"),
+        (own, "its own place"),
+        (below, "still its own place"),
+        (point(px(400.), below.y), "beside the panel"),
+    ] {
+        take_at(from, cx);
+        pull_to(from + point(px(0.), px(90.)), cx);
+        pull_to(to, cx);
+        assert!(!there(cx, "drop mark"), "{why}");
+        let_go(to, &mut fake, cx);
+        quiet(&mut fake, cx, why);
+    }
+    let last = beside_step(3, true, cx);
+    take_at(from, cx);
+    pull_to(last, cx);
+    assert!(there(cx, "drop mark"));
+    press(cx, "escape");
+    let_go(last, &mut fake, cx);
+    quiet(&mut fake, cx, "Esc");
+    assert!(told(cx).contains("step 1 is back in its place"));
+    // Let go outside of the window, where nobody saw it.
+    take_at(from, cx);
+    pull_to(last, cx);
+    cx.simulate_mouse_move(last, None, Modifiers::default());
+    quiet(&mut fake, cx, "let go outside");
+    // A view that comes meanwhile changes nothing, if it has the same things in it.
+    take_at(from, cx);
+    pull_to(last, cx);
+    shell.update(cx, |s, cx| s.command_mod("steps", "go", cx));
+    until(&mut fake, &shell, cx, "another view", |cx| seen(cx, "n 1 0"));
+    assert!(there(cx, "drop mark"));
+    shell.update(cx, |s, cx| s.command_mod("steps", "less", cx));
+    until(&mut fake, &shell, cx, "one less", |cx| !there(cx, "handle 3"));
+    let_go(last, &mut fake, cx);
+    quiet(&mut fake, cx, "one less");
+    // The panel goes with something in hand.
+    take_at(from, cx);
+    pull_to(from + point(px(0.), px(60.)), cx);
+    assert!(there(cx, "carried name"));
+    shell.update_in(cx, |s, window, cx| s.show_panel("steps", false, window, cx));
+    assert!(!there(cx, "carried name"));
+    let_go(from + point(px(0.), px(60.)), &mut fake, cx);
+    shell.update_in(cx, |s, window, cx| s.show_panel("steps", true, window, cx));
+    quiet(&mut fake, cx, "the panel was hidden");
+}
+
+/// `mods-5` O-8.
+#[gpui::test]
+fn what_is_in_a_column_is_moved_with_the_keyboard(cx: &mut TestAppContext) {
+    let home = Home::new("order-keys");
+    let (mut fake, shell, cx) = steps(&home, 4, "right", cx);
+    assert!(told(cx).contains("Move step 0, 1 of 4"), "{}", told(cx));
+    cx.update(|window, cx| go_to(SharedString::from("order of steps: 0 0").into(), window, cx));
+    // Both at once: the keyboard goes along, so it is the same one that is moved twice.
+    press(cx, "alt-down");
+    press(cx, "alt-down");
+    until(&mut fake, &shell, cx, "two places on", |cx| seen(cx, "now step 1+step 2+step 0+step 3") && seen(cx, "calls 2 2"));
+    press(cx, "alt-up");
+    until(&mut fake, &shell, cx, "one back", |cx| seen(cx, "now step 1+step 0+step 2+step 3") && seen(cx, "calls 3 3"));
+    assert!(told(cx).contains("step 0 is now 2 of 4"));
+    // At the end there is nothing further, and other keys do nothing here.
+    press(cx, "alt-up");
+    until(&mut fake, &shell, cx, "the first", |cx| seen(cx, "now step 0+step 1+step 2+step 3") && seen(cx, "calls 4 4"));
+    for key in ["alt-up", "up", "down", "enter", "space", "ctrl-alt-shift-x"] {
+        press(cx, key);
+    }
+    shell.update(cx, |s, cx| s.command_mod("steps", "go", cx));
+    until(&mut fake, &shell, cx, "a view after it", |cx| seen(cx, "n 1 0"));
+    assert!(seen(cx, "calls 4 4"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` O-9: near an end of the panel it scrolls, and with the keyboard what is moved stays in sight.
+#[gpui::test]
+fn a_long_panel_scrolls_while_something_is_dragged(cx: &mut TestAppContext) {
+    let home = Home::new("order-long");
+    let (mut fake, shell, cx) = steps(&home, 16, "right", cx);
+    let body = place(cx, "body of steps").unwrap();
+    let last = |cx: &mut VisualTestContext| place(cx, "ordered 15").unwrap().bottom();
+    assert!(last(cx) > body.bottom() + px(300.));
+    let end = point(handle(0, cx).x, body.bottom() - px(4.));
+    take_at(handle(0, cx), cx);
+    pull_to(end, cx);
+    for _ in 0..400 {
+        if last(cx) <= body.bottom() {
+            break;
+        }
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    assert!(last(cx) <= body.bottom(), "{:?} {body:?}", last(cx));
+    let_go(end, &mut fake, cx);
+    until(&mut fake, &shell, cx, "the end", |cx| seen(cx, "now step 1+step 2+step 3+step 4"));
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("0 15"));
+    // From there on with the keyboard, back up to what is out of sight.
+    let at = "order of steps: 0 1";
+    cx.update(|window, cx| go_to(SharedString::from(at).into(), window, cx));
+    cx.run_until_parked();
+    let seen_one = place(cx, "handle 1").unwrap();
+    assert!(seen_one.top() >= body.top() && seen_one.bottom() <= body.bottom(), "{seen_one:?} {body:?}");
+}
+
 #[gpui::test]
 fn a_picture_says_its_words(cx: &mut TestAppContext) {
     let home = Home::new("picture");
