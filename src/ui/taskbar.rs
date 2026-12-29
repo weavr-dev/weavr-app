@@ -3,20 +3,12 @@
 //! something is drawn.
 use std::rc::Rc;
 
-use gpui::{Context, SharedString, Window};
+use gpui::{Context, Window};
 use weavr_app_model::taskbar::{self, Look, Wanted};
+pub use weavr_app_taskbar::Icon;
 
 use super::shell::{Service, Shell, in_front};
 use super::style::tf;
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Icon {
-    pub look: Look,
-    /// How many pixels wide the picture with the number is on this screen.
-    pub size: u32,
-    /// The number in words, for a screen reader.
-    pub words: SharedString,
-}
 
 /// Tells the system. It must not wait for it.
 pub type Tell = Rc<dyn Fn(&Icon)>;
@@ -26,6 +18,14 @@ pub struct Taskbar {
     /// `None`: there is nothing to tell here.
     pub tell: Option<Tell>,
     told: Icon,
+}
+
+impl Taskbar {
+    /// The icon that belongs to this window, where the system has one that can say something.
+    pub fn of(window: &Window) -> Taskbar {
+        let tell = weavr_app_taskbar::Taskbar::of(window).map(|icon| Rc::new(move |new: &Icon| icon.show(new)) as Tell);
+        Taskbar { tell, told: Icon::default() }
+    }
 }
 
 impl Shell {
@@ -43,7 +43,7 @@ impl Shell {
             n => Icon {
                 look,
                 size: (16. * window.scale_factor()).round() as u32,
-                words: tf(cx, "taskbar.finished", &[("n", &n.to_string())]),
+                words: tf(cx, "taskbar.finished", &[("n", &n.to_string())]).to_string(),
             },
         };
         if icon != self.taskbar.told {

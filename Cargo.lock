@@ -5516,6 +5516,7 @@ dependencies = [
  "vt100",
  "weavr-app-model",
  "weavr-app-mods",
+ "weavr-app-taskbar",
  "weavr-client",
  "weavr-types",
  "windows 0.62.2",
@@ -5539,6 +5540,17 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "weavr-app-model",
+]
+
+[[package]]
+name = "weavr-app-taskbar"
+version = "1.0.1"
+dependencies = [
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "weavr-app-model",
+ "windows 0.62.2",
 ]
 
 [[package]]
