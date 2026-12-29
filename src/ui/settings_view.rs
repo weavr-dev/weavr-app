@@ -339,6 +339,7 @@ impl Shell {
             .child(note(t(cx, "about.keeps_running"), cx))
             .child(note(t(cx, "about.licence"), cx))
             .child(div().mt(u(4.)).flex().child(licences))
+            .child(super::star::star_line(cx))
     }
 
     fn flag(&self, id: &'static str, label: &str, hint: &str, flag: Flag, cx: &mut Context<Self>) -> Div {

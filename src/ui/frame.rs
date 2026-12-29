@@ -65,6 +65,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_readme(window, cx);
         self.stand_back();
+        self.star_stands_back();
         if self.has_count_band() {
             self.measure_count(window, cx);
         }
@@ -377,7 +378,8 @@ impl Shell {
             let new = self.has_new_app().then(|| self.draw_new_app(window, cx)).flatten();
             let go_on = || self.offers().then(|| self.draw_offer(window, cx));
             let teach = new.or_else(go_on).or_else(|| self.draw_teaching(window, cx));
-            return teach.or_else(|| self.has_count_band().then(|| self.draw_count_band(window, cx)));
+            let count = teach.or_else(|| self.has_count_band().then(|| self.draw_count_band(window, cx)));
+            return count.or_else(|| self.has_star_band().then(|| self.draw_star_band(window, cx)));
         };
         let old = match since.map_or(0, |s| s.elapsed().as_secs() / 60) {
             0 => t(cx, "service.just_now"),
