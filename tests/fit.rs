@@ -2002,6 +2002,7 @@ fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
         ("other_account", theirs.to_vec()),
         ("key_lost", vec![texts.get("sealed.log_in")]),
         ("key_unreadable", none()),
+        ("list_unreadable", none()),
         ("own_not_joined", vec![texts.get("sealed.show_code")]),
         ("new_computer_alone", theirs.to_vec()),
         ("first_key_late", theirs.to_vec()),
@@ -2016,7 +2017,9 @@ fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
         within(room, &format!("team, {case}"), ["line above".to_owned()].into_iter().chain(buttons).collect(), cx);
     }
     let quiet = ["not_locked", "not_locked_here", "no_key", "server_too_old", "new_person", "new_computer", "other_login"];
-    for case in quiet.into_iter().chain(["computer_removed", "computer_not_named", "compared"]) {
+    for case in
+        quiet.into_iter().chain(["computer_removed", "computer_not_named", "compared", "not_sent_here", "no_key_here", "went_on"])
+    {
         fake.says(json!([line(case, "acc_elif")]));
         fake.show(cx);
         let line = weavr_app_model::sealed::lines(&[serde_json::from_value(line(case, "acc_elif")).unwrap()]).remove(0);

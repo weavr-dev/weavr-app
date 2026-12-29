@@ -736,6 +736,18 @@ pub enum LineCase {
     KeyLost,
     /// The relay cannot carry locked messages, and a key of a reader is known.
     ServerTooOld,
+    /// This computer cannot keep a key and its person has another one that does, so nobody takes
+    /// what is written here. What others write still comes, until the last day.
+    NotSentHere,
+    /// This computer cannot keep a key, and the last day is over: nothing goes out or comes in.
+    NoKeyHere,
+    /// Which computers are known cannot be read here, so everything waits.
+    ListUnreadable,
+    /// The code that this computer shows does not work any more: five wrong ones were tried.
+    CodeUsedUp,
+    /// The server gave this login another account, and it goes on with the list of the one before
+    /// (N-13).
+    WentOn,
     /// One that this surface has no words for; it shows nothing.
     #[serde(other)]
     Unknown,
@@ -1760,6 +1772,11 @@ mod tests {
             "key_unreadable",
             "key_lost",
             "server_too_old",
+            "not_sent_here",
+            "no_key_here",
+            "list_unreadable",
+            "code_used_up",
+            "went_on",
         ];
         for name in names {
             let case: LineCase = serde_json::from_value(name.into()).unwrap();

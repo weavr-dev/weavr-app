@@ -90,6 +90,8 @@ pub struct Fake {
     pub people: Vec<KnownPerson>,
     /// It does not know the request for them.
     pub no_computers: bool,
+    /// The code with which it refuses it.
+    pub refuse_computers: Option<&'static str>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -303,6 +305,9 @@ impl Fake {
                 if self.no_computers || self.look.talk.as_ref().is_none_or(|talk| talk.lines.is_none()) =>
             {
                 Response::Error { code: "unsupported_request".into() }
+            }
+            Request::Computers { .. } if self.refuse_computers.is_some() => {
+                Response::Error { code: self.refuse_computers.unwrap().into() }
             }
             Request::Computers { team } => {
                 let is_me = |p: &&KnownPerson| self.look.account.as_ref().is_some_and(|a| a.account_id == p.account);
@@ -733,6 +738,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_answer: None,
         people: Vec::new(),
         no_computers: false,
+        refuse_computers: None,
     };
     (fake, shell, cx)
 }

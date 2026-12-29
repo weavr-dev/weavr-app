@@ -1,7 +1,7 @@
 //! The people of the team and their computers, and how each is known here (`conversation-10`, 3.2): a
 //! part of the team's page in the settings. A service that encrypts nothing is not asked for it.
 use gpui::{Context, Div, FontWeight, SharedString, Window, div, prelude::*};
-use weavr_app_model::sealed::{Line, known_words, name, people};
+use weavr_app_model::sealed::{Line, known_words, name, people, refused};
 use weavr_app_model::talk::Person;
 use weavr_client::{KnownBy, KnownComputer, KnownPerson, LineCase, Request, Response};
 
@@ -23,7 +23,13 @@ impl Shell {
         }
         let team = self.desk.team().map(|team| team.id.clone());
         self.ask_as_now(Request::Computers { team: None }, window, cx, move |this, reply, window, cx| {
-            // One that does not know them has no list, and nothing is wrong with the page.
+            // One that does not know them has no list, and nothing is wrong with the page. Where it says
+            // why, that stands in place of the list.
+            let why = reply.as_ref().err().and_then(|code| refused(code)).map(|key| t(cx, key));
+            if why.is_some() {
+                this.desk.computers.clear();
+            }
+            this.desk.no_computers = why;
             let Ok(Response::Computers { people: own }) = reply else { return };
             let Some(team) = team else {
                 this.desk.computers = people(own, Vec::new());
@@ -39,11 +45,12 @@ impl Shell {
 
     pub fn draw_computers(&self, cx: &mut Context<Self>) -> Option<Div> {
         let all = &self.desk.computers;
-        if all.is_empty() || !self.locks() {
+        let why = self.desk.no_computers.clone();
+        if all.is_empty() && why.is_none() || !self.locks() {
             return None;
         }
         let title = div().mt(u(18.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "sealed.computers")));
-        let out = div().child(title).child(note(t(cx, "sealed.computers_what"), cx));
+        let out = div().child(title).child(note(why.unwrap_or_else(|| t(cx, "sealed.computers_what")), cx));
         Some(out.children(all.iter().map(|person| self.draw_person(person, cx)).collect::<Vec<_>>()))
     }
 
