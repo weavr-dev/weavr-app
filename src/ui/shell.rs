@@ -216,6 +216,7 @@ pub struct Shell {
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
     pub teaching: super::teaching::Teaching,
+    pub sign_in: super::sign_in::SignIn,
     pub taskbar: super::taskbar::Taskbar,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
@@ -500,6 +501,7 @@ impl Shell {
             restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
+            sign_in: Default::default(),
             taskbar: Default::default(),
             offering: false,
             elsewhere: Default::default(),
@@ -1321,6 +1323,10 @@ impl Shell {
         self.tell_team_shares(window, cx);
         self.refresh(window);
         self.tell_taskbar(window, cx);
+        if matches!(self.overlay, Some(Overlay::Settings(Page::Terminals))) {
+            // Perhaps from the settings of the system.
+            self.look_at_sign_in(cx);
+        }
         if matches!(self.service, Service::Up) {
             self.look_at_layout(window, cx);
             self.look_at_the_count(window, cx);

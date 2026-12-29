@@ -84,6 +84,10 @@ impl Shell {
                 let logged_in = !matches!(self.look.link, None | Some(LinkState::Local));
                 now.insert("notices", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices))));
             }
+            // The system is asked again whenever the window comes to the front.
+            Some(Overlay::Settings(Page::Terminals)) => {
+                now.insert("sign-in", self.sign_in.moved.to_string());
+            }
             Some(Overlay::Questions(panel)) => {
                 let question = self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref());
                 let asked = self.asked.iter().find(|a| Some(&a.id) == panel.chosen.as_ref());

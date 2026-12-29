@@ -503,3 +503,35 @@ async fn a_workspace_goes_on_without_being_opened() {
     assert!(paths.wait_until_stopped(Duration::from_secs(20)));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// The program as the computer starts it when its owner signs in (`session-13`).
+fn at_sign_in(root: &std::path::Path) -> Option<i32> {
+    let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_weavr-app"));
+    program.arg("--service").env("WEAVR_HOME", root);
+    let done = weavr_app::mods::outside::run(program, Vec::new(), Duration::from_secs(60), 1 << 16).unwrap();
+    assert!(!done.cut, "it did not end");
+    done.code
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ac_3_at_sign_in_one_service_starts_and_no_window() {
+    if std::env::var_os("WEAVR_CORE").is_none() {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: the test of a start at sign-in against a real core; WEAVR_CORE names none");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("weavr-app-sign-in-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = StatePaths::at(&root);
+    let _stop = Stop(paths.clone());
+    assert_eq!(at_sign_in(&root), Some(0));
+    assert!(paths.service_alive(), "it goes on when what started it has ended");
+    let first = std::fs::read_to_string(&paths.daemon_file).unwrap();
+    // The person was faster, or signs in again: the one that runs is left alone.
+    assert_eq!(at_sign_in(&root), Some(0));
+    assert_eq!(std::fs::read_to_string(&paths.daemon_file).unwrap(), first);
+    assert!(!root.join("app.lock").exists() && !root.join("app.json").exists(), "a window was there");
+
+    shutdown(&paths).await.unwrap();
+    assert!(paths.wait_until_stopped(Duration::from_secs(20)));
+    std::fs::remove_dir_all(root).unwrap();
+}

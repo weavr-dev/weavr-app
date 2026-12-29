@@ -640,6 +640,7 @@ impl Shell {
             }
             Page::Updates => self.load_updates(window, cx),
             Page::Mods => self.load_mods(cx),
+            Page::Terminals => self.look_at_sign_in(cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }

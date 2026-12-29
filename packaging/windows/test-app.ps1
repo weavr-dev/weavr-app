@@ -140,11 +140,23 @@ try {
 
     # The app writes this one when it runs, so that Windows shows its messages under its name.
     foreach ($app in "dev.weavr.app", "org.example.other") { [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$testKey\AppUserModelId\$app").Close() }
+    # The app writes this one when its owner wants it to start with the computer; Windows notes its own.
+    foreach ($where in "Run", "StartupApproved\Run") {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$testKey\$where")
+        foreach ($name in "Weavr", "Other") { $k.SetValue($name, "`"$dir\weavr-app.exe`" --service") }
+        $k.Close()
+    }
+    function Get-Starts($where) { $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$testKey\$where"); ($k.GetValueNames() | Sort-Object) -join ","; $k.Close() }
     [IO.File]::WriteAllText("$dir\mine.txt", "a file of the person")
     Invoke-It $common "& '$dir\uninstall.ps1'"
     Check "uninstalling takes the app, the shortcut, the entry and the PATH" (-not (Test-Path "$dir\weavr-app.exe") -and -not (Test-Path "$menu\Weavr.lnk") -and -not (Get-Entry) -and (Get-TestPath) -eq "%USERPROFILE%\tools")
     $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$testKey\AppUserModelId"); $left = $k.GetSubKeyNames() -join ","; $k.Close()
     Check "it takes the app's name for messages, and no other program's" ($left -eq "org.example.other")
+    Check "nothing of it starts with the computer any more, and what others have there does" ((Get-Starts "Run") -eq "Other" -and (Get-Starts "StartupApproved\Run") -eq "Other")
+    $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$testKey\Run"); $k.SetValue("Weavr", "`"C:\Tools\weavr\weavr-app.exe`""); $k.Close()
+    Copy-Item "$PSScriptRoot\uninstall.ps1" "$dir\uninstall.ps1"
+    Invoke-It $common "& '$dir\uninstall.ps1'"
+    Check "the entry of a copy in another folder stays" ((Get-Starts "Run") -eq "Other,Weavr")
     Check "it says where workspaces and settings are" ($said.Replace("`r`n", "") -match "%LOCALAPPDATA%\\weavr\\weavr\\data")
     Check "it says which file still runs" ($code -eq 0 -and $said -match "weavr-core\.old-\d+\.exe")
     Check "it neither ends the service nor deletes other files" (-not $running[0].HasExited -and (Test-Path "$dir\mine.txt"))

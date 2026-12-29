@@ -1,6 +1,7 @@
 //! What the Weavr app decides without a window. Nothing here draws, waits or talks to the core,
 //! so all of it is tested quickly.
 pub mod asked;
+pub mod at_sign_in;
 pub mod calls;
 pub mod conversation;
 pub mod design;
