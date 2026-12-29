@@ -202,6 +202,13 @@ pub fn not_named_any_more<'a>(lines: &'a [Line], of: &Line) -> Vec<&'a Line> {
     all
 }
 
+/// Whether something about this very computer holds back what is written here. Then no message is on its
+/// way, and it waits for nobody else's computer.
+pub fn holds_back(lines: &[Line]) -> bool {
+    use LineCase::{KeyLost, KeyUnreadable, ListUnreadable, NoKeyHere, NotSentHere};
+    lines.iter().any(|line| matches!(line.case, KeyLost | KeyUnreadable | ListUnreadable | NoKeyHere | NotSentHere))
+}
+
 /// Why a message waits for somebody, where it is not that their computer is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Waits {
@@ -268,6 +275,7 @@ pub fn refused(code: &str) -> Option<&'static str> {
         "computer_not_confirmable" => "sealed.not_confirmable",
         "computer_not_saved" => "sealed.not_saved",
         "key_not_kept" => "sealed.key_not_kept",
+        "nobody_to_compare" => "sealed.nobody_to_compare",
         "list_unreadable" => "sealed.list_unreadable",
         _ => return None,
     })

@@ -431,6 +431,10 @@ fn a_code_that_cannot_be_had_says_why(cx: &mut TestAppContext) {
             "This computer is not connected to the server, and without it two computers cannot be compared. Try again when it is.",
         ),
         ("server_too_old", "The server does not know this yet, so nothing changed. Try again later."),
+        (
+            "nobody_to_compare",
+            "There is no other computer that could take a code: none is logged in, or Weavr is old there or cannot keep a key.",
+        ),
     ];
     let (mut fake, shell, cx) = in_room(json!([line("new_computer_alone")]), cx);
     for (code, words) in cases {
@@ -596,6 +600,32 @@ fn a_message_says_that_it_was_not_encrypted_and_who_left(cx: &mut TestAppContext
     fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[4].state = refused("not_a_member");
     says(&mut fake, json!([]), cx);
     assert!(seen(cx, "words The server did not take it. Are you both still in the team?"));
+}
+
+/// While something here holds the messages back, none of them is on its way, and it is not somebody
+/// else's computer that they wait for.
+#[gpui::test]
+fn a_message_that_is_held_back_here_waits(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = in_room(json!([]), cx);
+    fake.wrote(&[("can", true, "One"), ("can", true, "Two")]);
+    let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+    all.iter_mut().for_each(|m| m.mine = true);
+    all[0].state = weavr_client::TalkState::Sending;
+    all[1].waits_for = vec!["acc_elif".into()];
+    let (goes, off, waits) = ("words on its way…", "words waits until this computer is on: @elif", "words waits");
+    for (case, held) in [
+        ("compared", false),
+        ("own_not_joined", false),
+        ("not_locked_here", false),
+        ("list_unreadable", true),
+        ("key_unreadable", true),
+        ("key_lost", true),
+        ("not_sent_here", true),
+        ("no_key_here", true),
+    ] {
+        says(&mut fake, json!([own(case)]), cx);
+        assert_eq!([goes, off, waits].map(|words| seen(cx, words)), [!held, !held, held], "{case}");
+    }
 }
 
 // ---- the list in the settings ----

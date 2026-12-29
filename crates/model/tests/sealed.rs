@@ -196,7 +196,13 @@ fn everybody_stands_in_the_list_once_and_this_person_first() {
 #[test]
 fn ac_26_every_code_has_its_words() {
     let codes = ["key_unreadable", "key_lost", "not_confirmed", "reader_too_old", "too_many_computers", "code_not_accepted"];
-    let codes = codes.into_iter().chain(["computer_not_confirmable", "computer_not_saved", "key_not_kept", "list_unreadable"]);
+    let codes = codes.into_iter().chain([
+        "computer_not_confirmable",
+        "computer_not_saved",
+        "key_not_kept",
+        "nobody_to_compare",
+        "list_unreadable",
+    ]);
     let codes: Vec<_> = codes.collect();
     for lang in [Lang::En, Lang::Tr] {
         assert!(codes.iter().all(|code| refused(code).is_some_and(|key| Texts::new(lang).has(key))), "{lang:?}");

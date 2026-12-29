@@ -274,6 +274,7 @@ fn a_refusal_changes_nothing(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = two_accounts(cx);
     for (code, says) in [
         ("credential_unreadable", "cannot be read from the system's store"),
+        ("keyring_locked", "in the keyring of this desktop"),
         ("switch_failed: disk full", "could not be written"),
         ("no_answer", ""),
     ] {
