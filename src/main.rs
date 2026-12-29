@@ -19,6 +19,7 @@ use weavr_app::ui::mac;
 use weavr_app::ui::shell::{Shell, style_for};
 use weavr_app::ui::shut_view;
 use weavr_app::ui::style::Assets;
+use weavr_app::ui::taskbar::Taskbar;
 use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::Settings;
 use weavr_client::StatePaths;
@@ -80,6 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let opened = cx.open_window(options, |window, cx| {
             let own = settings_file.parent().map(std::path::Path::to_path_buf);
             let shell = cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx));
+            shell.update(cx, |shell, _| shell.taskbar = Taskbar::of(window));
             if let Some(own) = own {
                 shell.update(cx, |shell, cx| {
                     shell.open_mods(&own, window, cx);

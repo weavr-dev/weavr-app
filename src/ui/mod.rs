@@ -65,6 +65,7 @@ pub mod tabs;
 pub mod talk;
 pub mod talk_side;
 pub mod talk_view;
+pub mod taskbar;
 pub mod teaching;
 pub mod team_shares;
 pub mod team_view;

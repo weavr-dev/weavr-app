@@ -19,6 +19,17 @@ fn pins_and_the_offer_of_the_skill_are_kept() {
     assert!(Settings::read("{}").offer_skill, "also in a file of before");
 }
 
+/// `arrange-7` AC-6.
+#[test]
+fn ac_6_the_icon_says_both_until_somebody_turns_that_off() {
+    let before = Settings::read(r#"{"tell_finished": false}"#);
+    assert!(before.icon_works && before.icon_finished);
+    for (icon_works, icon_finished) in [(true, false), (false, true), (false, false)] {
+        let chosen = Settings { icon_works, icon_finished, ..Settings::default() };
+        assert_eq!(Settings::read(&chosen.write()), chosen);
+    }
+}
+
 #[test]
 fn sizes_are_kept_and_go_back_to_what_they_were() {
     let chosen = Settings { column_width: Some(311), shares_height: Some(140), ..Settings::default() };

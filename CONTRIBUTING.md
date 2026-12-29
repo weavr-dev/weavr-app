@@ -6,6 +6,7 @@ What is particular to this repository:
 
 - **The app carries no rules.** It asks the core and words the answer. If something can only be done by reaching around the core, the core lacks a request; say so in an issue there.
 - **Only `weavr-types` and `weavr-client`** may be used from the core. A test checks this. [`core/`](core/README.md) is a copy: what is missing there is changed in the `weavr` repository, and the copy is renewed.
+- **No unsafe code,** but for the calls to the taskbar in `crates/taskbar/src/windows.rs` ([ADR-0027](https://github.com/weavr-dev/weavr/blob/main/docs/kb/adr/0027-a-package-for-the-taskbar.md)). A test looks for it.
 - **Every text a person reads is in `locales/en.json` and `locales/tr.json`.** A test compares the two.
 - **Every shortcut is in one table,** `crates/model/src/keymap.rs`.
 - **Tests first.** What can be decided without a window lives in `crates/model` and has tests there.

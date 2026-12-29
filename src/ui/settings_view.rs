@@ -176,6 +176,12 @@ impl Shell {
             .child(self.flag("waiting", "alerts.waiting", "", |s| &mut s.tell_waiting, cx))
             .child(self.flag("asked", "alerts.questions", "", |s| &mut s.tell_questions, cx))
             .child(self.flag("finished", "alerts.finished", "", |s| &mut s.tell_finished, cx))
+            // A Mac has a number and no strip, and elsewhere there is neither.
+            .children(cfg!(windows).then(|| self.flag("icon-works", "alerts.icon_works", "", |s| &mut s.icon_works, cx)))
+            .children(
+                (cfg!(windows) || MAC)
+                    .then(|| self.flag("icon-finished", "alerts.icon_finished", "", |s| &mut s.icon_finished, cx)),
+            )
             .child(self.flag("messages", "alerts.messages", "alerts.messages_hint", |s| &mut s.messages, cx))
             .child(self.flag("skill", "alerts.skill", "alerts.skill_hint", |s| &mut s.offer_skill, cx))
             .child(note(t(cx, "alerts.never"), cx))

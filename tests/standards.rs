@@ -20,21 +20,51 @@ fn packages() -> Vec<serde_json::Value> {
 fn only_the_two_contract_crates_of_the_core_are_used() {
     let packages = packages();
     let ours: BTreeSet<&str> = packages.iter().filter_map(|p| p["name"].as_str()).filter(|n| n.starts_with("weavr")).collect();
-    assert_eq!(ours, BTreeSet::from(["weavr-app", "weavr-app-model", "weavr-app-mods", "weavr-client", "weavr-types"]));
+    assert_eq!(
+        ours,
+        BTreeSet::from(["weavr-app", "weavr-app-model", "weavr-app-mods", "weavr-app-taskbar", "weavr-client", "weavr-types"])
+    );
+}
+
+fn files(folder: &Path, into: &mut Vec<PathBuf>) {
+    for path in std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()) {
+        if path.is_dir() {
+            files(&path, into);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            into.push(path);
+        }
+    }
+}
+
+/// WR-RS-08, ADR-0027: the calls to the taskbar are in one file of one small package. Everything
+/// else, and so everything a mod can reach, keeps `forbid`, which no file can take back.
+#[test]
+fn unsafe_code_is_in_one_file_alone() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut manifests = vec![root.join("Cargo.toml")];
+    manifests.extend(std::fs::read_dir(root.join("crates")).unwrap().map(|package| package.unwrap().path().join("Cargo.toml")));
+    assert!(std::fs::read_to_string(&manifests[0]).unwrap().contains("[workspace.lints.rust]\nunsafe_code = \"forbid\""));
+    let takes_over =
+        |file: &PathBuf| std::fs::read_to_string(file).unwrap().replace('\r', "").contains("[lints]\nworkspace = true");
+    let others: Vec<_> = manifests.iter().filter(|file| !takes_over(file)).collect();
+    assert_eq!(others, [&root.join("crates").join("taskbar").join("Cargo.toml")]);
+
+    let mut all = vec![root.join("build.rs")];
+    ["src", "crates", "tests"].iter().for_each(|folder| files(&root.join(folder), &mut all));
+    // Words of the language, and not a name with that word in it. Lines of comments do not count.
+    let word = |line: &str| {
+        let words = line.split(|c: char| !c.is_alphanumeric() && c != '_');
+        !line.trim_start().starts_with("//") && words.into_iter().any(|word| word == "unsafe" || word == "unsafe_code")
+    };
+    let has = |file: &&PathBuf| std::fs::read_to_string(file).unwrap().lines().any(word);
+    let itself = root.join("tests").join("standards.rs");
+    let with: Vec<_> = all.iter().filter(has).filter(|file| **file != itself).collect();
+    assert_eq!(with, [&root.join("crates").join("taskbar").join("src").join("windows.rs")]);
 }
 
 /// AC-15 of `mods-2`: somebody who wants a mod installs it. Nothing looks built in.
 #[test]
 fn no_mod_and_no_design_is_in_the_program() {
-    fn files(folder: &Path, into: &mut Vec<PathBuf>) {
-        for path in std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()) {
-            if path.is_dir() {
-                files(&path, into);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                into.push(path);
-            }
-        }
-    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut all = vec![root.join("build.rs")];
     ["src", "crates/model/src", "crates/mods/src"].iter().for_each(|folder| files(&root.join(folder), &mut all));

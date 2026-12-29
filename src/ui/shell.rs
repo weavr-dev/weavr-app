@@ -216,6 +216,7 @@ pub struct Shell {
     /// Starts the app that is installed now; `false` if it did not work.
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
     pub teaching: super::teaching::Teaching,
+    pub taskbar: super::taskbar::Taskbar,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
     pub elsewhere: super::elsewhere::Elsewhere,
@@ -499,6 +500,7 @@ impl Shell {
             restarting: Default::default(),
             start_again: None,
             teaching: Default::default(),
+            taskbar: Default::default(),
             offering: false,
             elsewhere: Default::default(),
             closings: Default::default(),
@@ -568,6 +570,7 @@ impl Shell {
         self.leave_empty_visits(window, cx);
         // A hidden window draws no frames.
         self.watch_finished(window, cx);
+        self.tell_taskbar(window, cx);
         notify_if_seen(window, cx);
     }
 
@@ -1240,6 +1243,7 @@ impl Shell {
             self.find = None;
         }
         self.refresh(window);
+        self.tell_taskbar(window, cx);
         self.tell_views(cx);
         cx.notify();
     }
@@ -1306,6 +1310,7 @@ impl Shell {
             self.drop_it(window, cx);
         }
         if !in_front(window) {
+            self.tell_taskbar(window, cx);
             return self.forget_enter();
         }
         self.touch();
@@ -1315,6 +1320,7 @@ impl Shell {
         self.read_answer(window, cx);
         self.tell_team_shares(window, cx);
         self.refresh(window);
+        self.tell_taskbar(window, cx);
         if matches!(self.service, Service::Up) {
             self.look_at_layout(window, cx);
             self.look_at_the_count(window, cx);
@@ -1611,6 +1617,7 @@ impl Shell {
         self.save_settings(cx);
         self.tell_views(cx);
         self.restyle(window, cx);
+        self.tell_taskbar(window, cx);
     }
 
     /// Remembers where the window is; written when something else changes and when it closes.
