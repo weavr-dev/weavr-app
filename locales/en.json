@@ -410,6 +410,7 @@
   "pane.mark": "{kind}: {text}",
   "pane.menu": "What can be done with this terminal",
   "pane.more_above": "There is more above.",
+  "pane.newest": "Go to the newest line",
   "pane.no_screen": "Its last screen is gone: the local service keeps it only while it runs.",
   "pane.places": "Pinned lines",
   "pane.prompts": "Earlier prompts",

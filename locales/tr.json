@@ -410,6 +410,7 @@
   "pane.mark": "{kind}: {text}",
   "pane.menu": "Bu terminalle yapılabilecekler",
   "pane.more_above": "Yukarıda daha fazlası var.",
+  "pane.newest": "En yeni satıra git",
   "pane.no_screen": "Son ekranı artık yok: yerel servis onu yalnızca çalıştığı sürece saklar.",
   "pane.places": "Sabitlenen satırlar",
   "pane.prompts": "Önceki istekler",

@@ -2,8 +2,9 @@
 //! them. The terminals keep their size whatever is opened.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Role,
-    ScrollHandle, SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, Role, ScrollHandle, SharedString, Stateful, Svg, Window, WindowControlArea, deferred, div, prelude::*,
+    px,
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch;
@@ -30,8 +31,9 @@ use super::questions_view::title_of;
 use super::share_view::what_words;
 use super::shell::{Service, Shell, TITLE_HEIGHT, at};
 use super::sides::placed;
-use super::stops::{Stops, into_sight};
+use super::stops::{Stops, into_sight, stop};
 use super::style::{Style, TITLE_FONT, c, t, tf, theme, u, ui_font};
+use super::terminal::TerminalView;
 use super::work_view::FROM_TOP;
 use crate::link::{End, Trouble};
 
@@ -574,15 +576,7 @@ impl Shell {
         };
         let end = view.read(cx).end().filter(|_| matches!(self.service, Service::Up));
         let scrolled = view.read(cx).scrolled();
-        let above = (scrolled > 0).then(|| {
-            let label = small(cx).absolute().right(u(12.)).bottom(u(8.)).px(u(8.)).py(u(3.)).bg(c(t_.raised));
-            let label = label.debug_selector(|| "lines up".into());
-            label.border_1().border_color(c(t_.border)).rounded(u(4.)).child(tf(
-                cx,
-                "pane.scrolled",
-                &[("n", &scrolled.to_string())],
-            ))
-        });
+        let above = (scrolled > 0).then(|| draw_way_back(pane, scrolled, &view, cx));
         let find = self.draw_find_bar(&id, &view, cx);
         // Beside the bar with which one goes through the history, as the words below.
         let find = find.map(|bar| div().absolute().top(u(8.)).left(u(8.)).right(u(12.)).flex().justify_end().child(bar));
@@ -1155,6 +1149,36 @@ fn control(id: &'static str, picture: &'static str, area: WindowControlArea, nam
 }
 
 /// What is wrong with the service, and what to do.
+/// Over a terminal that is scrolled up: by how much, and the way back to its newest line. A press
+/// there is not for the program under it.
+fn draw_way_back(pane: PaneId, up: usize, view: &Entity<TerminalView>, cx: &gpui::App) -> Stateful<Div> {
+    let (t_, name, id) = (theme(cx), t(cx, "pane.newest"), ElementId::from(("newest", pane.0 as usize)));
+    let view = view.clone();
+    let way = small(cx)
+        .id(id.clone())
+        .debug_selector(|| "lines up".into())
+        .role(Role::Button)
+        .aria_label(name.clone())
+        .tooltip(tip(name))
+        .px(u(8.))
+        .py(u(3.))
+        .flex()
+        .items_center()
+        .gap(u(5.))
+        .bg(c(t_.raised))
+        .border_1()
+        .border_color(c(t_.border))
+        .rounded(u(4.))
+        .hover(|d| d.bg(c(t_.select)).text_color(c(t_.text)))
+        .focus_visible(|d| d.border_color(c(t_.text)))
+        .cursor_pointer()
+        .block_mouse_except_scroll()
+        .on_click(move |_, window, cx| view.update(cx, |view, cx| view.go_to_newest(window, cx)))
+        .child(icon("down", 12., c(t_.muted)))
+        .child(tf(cx, "pane.scrolled", &[("n", &up.to_string())]));
+    stop(way, id, cx).absolute().right(u(12.)).bottom(u(8.))
+}
+
 fn trouble_words(trouble: &Trouble, cx: &gpui::App) -> (SharedString, SharedString) {
     match trouble {
         Trouble::NoCore => (t(cx, "service.no_core"), t(cx, "service.no_core_what")),

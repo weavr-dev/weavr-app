@@ -280,10 +280,7 @@ impl TerminalView {
         let next = if earlier { rows.rfind(|row| *row < first) } else { rows.find(|row| *row > first) };
         match next {
             Some(row) => self.go_to_prompt(row, cx),
-            None if !earlier && self.has_prompt(false) => {
-                self.screen().screen_mut().set_scrollback(0);
-                self.scrolled_away(cx);
-            }
+            None if !earlier && self.has_prompt(false) => self.to_newest(cx),
             None => {}
         }
     }
