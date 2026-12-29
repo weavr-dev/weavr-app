@@ -32,10 +32,34 @@ pub enum What {
     Computer,
 }
 
+/// A teammate as they are shown before a yes (`conversation-10` N-14). Another name of theirs, or the
+/// same name of another account, is another choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Teammate {
+    pub account: String,
+    /// The one that this computer knows them by.
+    pub login: String,
+    /// What the server calls them now, if that is another one.
+    pub called: Option<String>,
+}
+
+impl Teammate {
+    /// The name by which the server finds them.
+    pub fn grantee(&self) -> &str {
+        self.called.as_deref().unwrap_or(&self.login)
+    }
+}
+
+/// Somebody of whom nothing but the login is known.
+impl From<&str> for Teammate {
+    fn from(login: &str) -> Teammate {
+        Teammate { account: String::new(), login: login.to_owned(), called: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
-    /// A teammate's login.
-    One(String),
+    One(Teammate),
     Everyone,
 }
 
@@ -202,10 +226,10 @@ impl Form {
 
     /// The active team and who is in it, as known now. The first teammate is suggested once; from
     /// then on only a person puts somebody in the place of another. Everyone is never suggested.
-    pub fn settle(&mut self, team: Option<&str>, teammates: &[String]) {
+    pub fn settle(&mut self, team: Option<&str>, teammates: &[Teammate]) {
         let before = (self.who.clone(), self.gone);
         let other_team = self.team.is_some() && self.team.as_deref() != team;
-        let left = matches!(&self.who, Some(Who::One(login)) if !teammates.contains(login));
+        let left = matches!(&self.who, Some(Who::One(one)) if !teammates.contains(one));
         if other_team || left {
             self.who = None;
             self.gone = true;

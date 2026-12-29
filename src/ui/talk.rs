@@ -62,6 +62,8 @@ pub struct Talks {
     revision: Option<u64>,
     /// What was begun in each room.
     pub begun: HashMap<String, Entity<Field>>,
+    /// The name under which the person of a room was shown when that was begun.
+    pub begun_to: HashMap<String, String>,
     pub given: Given,
     pub scroll: ScrollHandle,
     /// All of what is drawn while they stand beside the terminals, and their keyboard there.
@@ -112,6 +114,7 @@ impl Talks {
             messages: Vec::new(),
             revision: None,
             begun: HashMap::new(),
+            begun_to: HashMap::new(),
             given: given.map(|text| Given::read(&text)).unwrap_or_default(),
             scroll: ScrollHandle::default(),
             beside: ScrollHandle::default(),
@@ -150,7 +153,7 @@ impl Shell {
     pub fn rooms(&self) -> Vec<Room> {
         let Some((me, _)) = self.me() else { return Vec::new() };
         let active = self.desk.team().map(|t| t.id.as_str()).unwrap_or_default();
-        rooms(self.desk.teams(), active, self.desk.people(), me, &self.talks.messages)
+        rooms(self.desk.teams(), active, self.desk.people(), self.desk.unknown(), me, &self.talks.messages)
     }
 
     pub fn unread_messages(&self) -> usize {
@@ -210,7 +213,12 @@ impl Shell {
     /// Who, never what (WR-UI-09).
     fn tell_message(&mut self, m: &Message, window: &mut Window, cx: &mut Context<Self>) {
         let team = self.desk.teams().iter().find(|t| t.id == m.team).map(|t| t.name.clone()).unwrap_or_default();
-        let key = if m.to_all() { "told.wrote_team" } else { "told.wrote" };
+        let key = match (m.to_all(), m.not_locked) {
+            (true, false) => "told.wrote_team",
+            (false, false) => "told.wrote",
+            (true, true) => "told.wrote_team_open",
+            (false, true) => "told.wrote_open",
+        };
         let text = tf(cx, key, &[("who", &m.login), ("team", &team)]);
         if in_front(window) {
             // The card says it already.
@@ -291,7 +299,9 @@ impl Shell {
     /// Whoever comes to an open room writes there.
     pub fn go_to_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let room = self.open_room().map(str::to_owned);
-        if let Some(room) = room.filter(|_| matches!(self.carried(), Carried::Yes)) {
+        let writes =
+            matches!(self.carried(), Carried::Yes) && !self.rooms().iter().any(|r| Some(&r.id) == room.as_ref() && r.is_unknown);
+        if let Some(room) = room.filter(|_| writes) {
             let field = self.message_field(&room, cx);
             window.focus(&field.read(cx).focus.clone(), cx);
         }
@@ -328,12 +338,34 @@ impl Shell {
         self.hear_unsent(&field, cx);
         cx.subscribe(&field, |this, field, _: &FieldEvent, cx| this.on_written(&field, cx)).detach();
         self.talks.begun.insert(room.to_owned(), field.clone());
+        if !begun.is_empty() {
+            self.name_again(room);
+        }
         field
+    }
+
+    /// What is written there from now on is for whoever the room shows now.
+    fn name_again(&mut self, room: &str) {
+        let name = self.rooms().into_iter().find(|r| r.id == room && !r.to_all).map(|r| r.name);
+        match name {
+            Some(name) => drop(self.talks.begun_to.insert(room.to_owned(), name)),
+            None => drop(self.talks.begun_to.remove(room)),
+        }
+    }
+
+    /// A text was begun, or taken away: the name of its room counts from the first letter on.
+    pub fn note_name(&mut self, field: &Entity<Field>, cx: &gpui::App) {
+        let Some(room) = self.talks.begun.iter().find(|(_, one)| *one == field).map(|(room, _)| room.clone()) else { return };
+        if field.read(cx).text().is_empty() {
+            self.talks.begun_to.remove(&room);
+        } else if !self.talks.begun_to.contains_key(&room) {
+            self.name_again(&room);
+        }
     }
 
     pub fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.open_room().map(str::to_owned) else { return };
-        let Some(room) = self.rooms().into_iter().find(|r| r.id == id) else { return };
+        let Some(room) = self.rooms().into_iter().find(|r| r.id == id && !r.is_unknown) else { return };
         let Some(field) = self.talks.begun.get(&id).cloned() else { return };
         let text = field.read(cx).text().trim().to_owned();
         if text.is_empty() {
@@ -342,13 +374,22 @@ impl Shell {
         if text.len() > LONGEST {
             return self.say(t(cx, "refused.message_long"), None, true, cx);
         }
+        // The service refuses it if somebody else is known there by now.
+        let login = (!room.to_all).then(|| self.talks.begun_to.get(&id).unwrap_or(&room.name).clone());
+        let seen = login.clone();
+        self.talks.begun_to.remove(&id);
         // Enter again does not send it twice, and a refusal brings it back.
         field.update(cx, |field, cx| field.set("", cx));
-        let request = Request::TalkSend { team: room.team, to: (!room.to_all).then_some(room.id), text: text.clone() };
+        let request = Request::TalkSend { team: room.team, to: (!room.to_all).then_some(room.id), login, text: text.clone() };
         self.try_ask(request, window, cx, move |this, reply, _, cx| {
             if let Err(code) = reply {
                 if field.read(cx).text().is_empty() {
                     field.update(cx, |field, cx| field.set(&text, cx));
+                    match (seen, code == "other_person") {
+                        (Some(seen), false) => drop(this.talks.begun_to.insert(id.clone(), seen)),
+                        // Whoever sends it again was told to look, and the name of now stands there.
+                        _ => this.name_again(&id),
+                    }
                 }
                 this.say_refusal(&code, cx);
             }
@@ -416,6 +457,13 @@ impl Shell {
     pub fn called_card(&self) -> Option<(&Message, &TeamCommand)> {
         let unread = self.talks.messages.iter().rev().filter(|m| m.unread);
         unread.filter_map(|m| Some((m, self.called_by(m)?))).next()
+    }
+
+    /// The card about it for whoever hears the screen.
+    pub fn called_words(&self, cx: &gpui::App) -> Option<SharedString> {
+        let (m, command) = self.called_card()?;
+        let title = tf(cx, "talk.card_title", &[("who", &m.login), ("command", &command.name)]);
+        Some(if m.not_locked { format!("{title}, {}", t(cx, "sealed.mark")).into() } else { title })
     }
 
     /// The terminal in front, if an agent is open in it.

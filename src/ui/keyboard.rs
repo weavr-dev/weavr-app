@@ -9,6 +9,7 @@ use weavr_types::workspace_key;
 
 use super::closing::{Part, Spot};
 use super::overlay::Overlay;
+use super::sealed_view::Back;
 use super::shell::{MESSAGE_SHOWN, Shell, in_front};
 use super::style::{t, tf};
 
@@ -64,6 +65,8 @@ pub enum Offer {
     Read(SharedString, Vec<SharedString>),
     /// What a teammate shares live, by the id of the terminal.
     Watch(String),
+    /// To take a computer out of the account once more, by its id and name.
+    TakeOut(String, String),
 }
 
 impl Shell {
@@ -243,6 +246,9 @@ impl Shell {
             Offer::Unpin(spot) => self.pin_tab(&spot, false, window, cx),
             Offer::Watch(id) => self.watch_theirs(&id, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
+            Offer::TakeOut(device, name) => {
+                self.open_overlay(Overlay::TakeOut { device, name, back: Back::Messages }, window, cx);
+            }
         }
     }
 }

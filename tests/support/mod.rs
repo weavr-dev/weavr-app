@@ -88,6 +88,12 @@ pub struct Fake {
     pub refuse_answer: Option<&'static str>,
     /// The people whose computers it knows. It says nothing of them unless it encrypts messages.
     pub people: Vec<KnownPerson>,
+    /// What it says of a member besides, by the name in `members`: another login, or how the server
+    /// calls them now.
+    pub about_member: HashMap<&'static str, serde_json::Value>,
+    /// The code with which it refuses to share, and that for taking a computer out of the account.
+    pub refuse_grant: Option<&'static str>,
+    pub refuse_removal: Option<&'static str>,
     /// It does not know the request for them.
     pub no_computers: bool,
     /// The code with which it refuses it.
@@ -261,7 +267,13 @@ impl Fake {
             Request::TeamMembers { .. } => {
                 let account = |login: &str| if login == "Can" { "acc_1".to_owned() } else { format!("acc_{login}") };
                 let member = |login: &str, role: &str| json!({"login": login, "role": role, "account_id": account(login)});
-                let others = self.members.iter().map(|login| member(login, "member"));
+                let other = |login: &&'static str| {
+                    let mut one = member(login, "member");
+                    let more = self.about_member.get(login).and_then(|more| more.as_object()).cloned();
+                    one.as_object_mut().unwrap().extend(more.unwrap_or_default());
+                    one
+                };
+                let others = self.members.iter().map(other);
                 Response::Json { value: std::iter::once(member("Can", "owner")).chain(others).collect() }
             }
             Request::TeamInvite { .. } => {
@@ -295,6 +307,10 @@ impl Fake {
             }
             Request::CountStatus | Request::CountAsk | Request::CountAnswer { .. } | Request::CountApp { .. } => {
                 self.reply_about_count(request)
+            }
+            Request::Grant { .. } if self.refuse_grant.is_some() => Response::Error { code: self.refuse_grant.unwrap().into() },
+            Request::DeviceRemove { .. } if self.refuse_removal.is_some() => {
+                Response::Error { code: self.refuse_removal.unwrap().into() }
             }
             // Today's service answers all of these so (`conversation-10`).
             Request::TalkGiven { .. }
@@ -737,6 +753,9 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         question_shown: false,
         refuse_answer: None,
         people: Vec::new(),
+        about_member: HashMap::new(),
+        refuse_grant: None,
+        refuse_removal: None,
         no_computers: false,
         refuse_computers: None,
     };

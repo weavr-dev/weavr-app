@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::share::{APPROVALS, Form, LENGTHS, May, Read, What, Who};
+use weavr_app_model::share::{APPROVALS, Form, LENGTHS, May, Read, Teammate, What, Who};
 use weavr_types::{ApprovalMode, Capability};
 
 fn form() -> Form {
@@ -22,7 +22,7 @@ fn read(words: &str) -> Read {
     read
 }
 
-fn team() -> Vec<String> {
+fn team() -> Vec<Teammate> {
     vec!["elif".into(), "deniz".into()]
 }
 
@@ -40,7 +40,7 @@ fn it_starts_narrow_one_terminal_one_person_one_hour_and_asks_each_time() {
 /// From the moment it is shown, only a person puts somebody else in this place.
 #[test]
 fn who_is_shown_stays_whoever_comes_and_goes() {
-    let list = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let list = |names: &[&str]| names.iter().map(|n| Teammate::from(*n)).collect::<Vec<_>>();
     let mut form = form();
     form.settle(Some("team_1"), &list(&["arda", "elif", "deniz"]));
     assert_eq!((form.who(), form.moved), (Some(&Who::One("elif".into())), 1));
@@ -60,6 +60,24 @@ fn another_team_is_another_choice() {
         let mut form = form();
         form.choose(who);
         form.settle(Some("team_2"), &team());
+        assert_eq!((form.who(), form.gone), (None, true));
+    }
+}
+
+/// `conversation-10` N-14: what would be sent changes, so it is chosen anew.
+#[test]
+fn another_name_of_the_same_person_is_another_choice() {
+    let elif = |account: &str, called: Option<&str>| Teammate {
+        account: account.into(),
+        login: "elif".into(),
+        called: called.map(str::to_owned),
+    };
+    assert_eq!((elif("a", None).grantee(), elif("a", Some("elif-k")).grantee()), ("elif", "elif-k"));
+    for then in [elif("a", Some("elif-k")), elif("b", None)] {
+        let mut form = Form::new(vec![What::Computer], Vec::new());
+        form.settle(Some("team_1"), &[elif("a", None)]);
+        assert_eq!(form.who(), Some(&Who::One(elif("a", None))));
+        form.settle(Some("team_1"), &[then]);
         assert_eq!((form.who(), form.gone), (None, true));
     }
 }

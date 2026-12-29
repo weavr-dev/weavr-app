@@ -127,6 +127,8 @@ impl Line {
             LineCase::NoKeyHere => "sealed.no_key_here",
             LineCase::ListUnreadable => "sealed.list_unreadable",
             LineCase::WentOn => "sealed.went_on",
+            LineCase::OwnFirstSeen => "sealed.own_first_seen",
+            LineCase::FirstDayAgain => "sealed.first_day_again",
             LineCase::CodeUsedUp => "sealed.code_over",
             // Those without words never become a line.
             LineCase::ServerTooOld | LineCase::Unknown => "sealed.server_too_old",
@@ -276,6 +278,8 @@ pub fn refused(code: &str) -> Option<&'static str> {
         "computer_not_saved" => "sealed.not_saved",
         "key_not_kept" => "sealed.key_not_kept",
         "nobody_to_compare" => "sealed.nobody_to_compare",
+        "other_person" => "sealed.other_person",
+        "person_not_known" => "sealed.person_not_known",
         "list_unreadable" => "sealed.list_unreadable",
         _ => return None,
     })

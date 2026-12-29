@@ -150,7 +150,7 @@ impl Shell {
         let list = div().id("messages").flex_1().min_h(u(if over { 110. } else { 60. })).overflow_y_scroll().track_scroll(scroll);
         if shown.is_empty() {
             let none = tf(cx, if room.to_all { "talk.none_team" } else { "talk.none" }, &[("who", &room.name)]);
-            let news = news.into_iter().map(|line| self.draw_news(line, cx));
+            let news: Vec<_> = news.into_iter().map(|line| self.draw_news(line, cx)).collect();
             return list.child(wrap(none).line_height(u(19.)).text_color(c(theme(cx).muted))).children(news);
         }
         let known = self.known_in(room, shown);
@@ -464,6 +464,9 @@ impl Shell {
             let words = wrap(t(cx, why)).flex_1().line_height(u(18.)).text_color(c(t_.muted));
             return out.child(div().flex().gap(u(8.)).child(sign).child(words));
         }
+        if room.is_unknown {
+            return out.child(wrap(t(cx, "sealed.not_alone")).line_height(u(18.)).text_color(c(t_.muted)));
+        }
         let Some(field) = self.talks.begun.get(&room.id) else { return out };
         let writes = self.writes_in(window, cx).is_some();
         let focus = field.read(cx).focus.clone();
@@ -515,8 +518,9 @@ impl Shell {
         let text = div().id("card line").mt(u(8.)).p(u(10.)).max_h(u(180.)).overflow_y_scroll().rounded(u(5.)).bg(c(t_.screen));
         let text = text.font(mono_font(false, false, cx)).child(wrap(line_));
         let card = div().id("message card").w(u(440.)).max_w_full().p(u(14.));
-        let card = card.child(wrap(title.clone()).font_weight(FontWeight::SEMIBOLD)).child(text);
-        Some((card.child(self.draw_called(m, command, "card", cx)), title))
+        let mark = m.not_locked.then(|| small(cx).mt(u(4.)).text_color(c(t_.warning)).child(wrap(t(cx, "sealed.mark"))));
+        let card = card.child(wrap(title).font_weight(FontWeight::SEMIBOLD)).children(mark).child(text);
+        Some((card.child(self.draw_called(m, command, "card", cx)), self.called_words(cx)?))
     }
 
     // ---- the commands ----

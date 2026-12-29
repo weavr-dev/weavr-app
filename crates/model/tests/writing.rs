@@ -139,7 +139,7 @@ fn command(owner: &str, name: &str) -> Shown {
 }
 
 fn room(id: &str, to_all: bool) -> Room {
-    Room { id: id.into(), team: "team_1".into(), name: "Shop".into(), to_all, unread: 0 }
+    Room { id: id.into(), team: "team_1".into(), name: "Shop".into(), to_all, unread: 0, is_unknown: false }
 }
 
 /// W-2, D-1: also nobody who left the team, though their names stay known for a while.

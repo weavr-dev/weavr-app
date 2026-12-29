@@ -12,7 +12,11 @@ fn teams_members_and_shares_are_read_and_names_cannot_steer_the_screen() {
     let list = teams(&reply);
     assert_eq!(list.iter().map(|t| (t.name.as_str(), t.invites)).collect::<Vec<_>>(), [("shop", true), ("notes", false)]);
     let list = members(&json!([{"login": "elif", "role": "owner"}, {"login": "deniz", "role": "new-role"}, {"role": "admin"}]));
-    assert_eq!(list, [("elif".to_owned(), "team.owner"), ("deniz".to_owned(), "team.member")]);
+    let seen: Vec<_> = list.iter().map(|m| (m.login.as_str(), m.role, m.called.as_deref())).collect();
+    assert_eq!(seen, [("elif", "team.owner", None), ("deniz", "team.member", None)]);
+    let list = members(&json!([{"login": "elif", "called": "elif\u{202e}-k"}, {"login": "mert", "called_is_another": true}]));
+    assert_eq!((list[0].called.as_deref(), list[0].called_is_another), (Some("elif-k"), false));
+    assert_eq!((list[1].called.as_deref(), list[1].called_is_another), (None, true));
     let list = theirs(&json!([{"owner": "elif", "alias": "payments", "device": "desk", "state": "blocked"}, {"owner": "deniz"},
         {"owner": "deniz", "provider": "codex", "state": "new-state"}]));
     assert_eq!((list[0].name.as_str(), list[0].state), ("payments", "team.state_blocked"));

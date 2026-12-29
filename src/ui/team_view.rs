@@ -1,13 +1,16 @@
 //! The account and the team: a page of the settings. Nothing here is needed for local work
 //! (WR-PRD-01), and without an account nothing is asked of the server before a person opens this
 //! page or shares.
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use serde_json::Value;
 use weavr_app_model::guests::BETWEEN;
 use weavr_app_model::live_code::LiveCode;
-use weavr_app_model::talk::{Person, people};
-use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
+use weavr_app_model::share::Teammate;
+use weavr_app_model::talk::{Person, known, people};
+use weavr_app_model::team::{Member, Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
 use weavr_app_model::time::from_iso;
 use weavr_client::{AccountView, KnownPerson, LinkState, Request, Response};
@@ -49,7 +52,9 @@ pub struct Desk {
     waits: u64,
     teams: Vec<Team>,
     active: Option<String>,
-    members: Vec<(String, &'static str)>,
+    members: Vec<Member>,
+    /// The accounts that this computer does not know yet, of every team it was told about.
+    unknown: HashSet<String>,
     /// The same people, as messages know them.
     people: Vec<Person>,
     /// The team they are in.
@@ -100,6 +105,21 @@ impl Desk {
 
     pub fn people(&self) -> &[Person] {
         &self.people
+    }
+
+    pub fn unknown(&self) -> &HashSet<String> {
+        &self.unknown
+    }
+
+    /// What the service says of the members of a team, whichever it is.
+    pub fn know(&mut self, reply: &Value) {
+        for (account, is_known) in known(reply) {
+            if is_known {
+                self.unknown.remove(account);
+            } else {
+                self.unknown.insert(account.to_owned());
+            }
+        }
     }
 
     /// What gives the buttons of the page their places.
@@ -168,13 +188,15 @@ impl Shell {
         self.heard = false;
     }
 
-    /// Everybody else in the team.
-    pub fn teammates(&self) -> Vec<String> {
-        let me = self.look.account.as_ref().map(|a| a.login.to_lowercase());
+    /// Everybody else in the team whom the server can be told of by name.
+    pub fn teammates(&self) -> Vec<Teammate> {
+        let me = self.look.account.as_ref().map(|a| (a.account_id.clone(), a.login.to_lowercase()));
+        let is_me = |m: &Member| me.as_ref().is_some_and(|(id, login)| m.account == *id || m.login.to_lowercase() == *login);
         // Those of another team are nobody to choose from in this one.
         let known = self.desk.team().is_some_and(|team| self.desk.members_of.as_ref() == Some(&team.id));
-        let others = self.desk.members.iter().filter(|_| known).map(|(login, _)| login);
-        others.filter(|login| Some(login.to_lowercase()) != me).cloned().collect()
+        let others = self.desk.members.iter().filter(|m| known && !is_me(m) && !m.called_is_another);
+        let one = |m: &Member| Teammate { account: m.account.clone(), login: m.login.clone(), called: m.called.clone() };
+        others.map(one).collect()
     }
 
     /// Asks the server for the teams, then for the members of the active one and what is shared.
@@ -202,6 +224,7 @@ impl Shell {
             this.ask_as_now(Request::TeamMembers { team: team.clone() }, window, cx, |this, reply, window, cx| {
                 match reply {
                     Ok(Response::Json { value }) => {
+                        this.desk.know(&value);
                         this.desk.people = people(&value);
                         this.on_members(team, members(&value), cx);
                         this.load_computers(window, cx);
@@ -240,6 +263,7 @@ impl Shell {
                 if let Ok(Ok(Response::Json { value })) = reply
                     && same
                 {
+                    this.desk.know(&value);
                     this.desk.people = people(&value);
                     this.on_members(team, members(&value), cx);
                     this.desk.seen_ms = Some(now_ms());
@@ -250,14 +274,16 @@ impl Shell {
     }
 
     /// Says who is new, and takes away the link that they used.
-    fn on_members(&mut self, team: String, list: Vec<(String, &'static str)>, cx: &mut Context<Self>) {
+    fn on_members(&mut self, team: String, list: Vec<Member>, cx: &mut Context<Self>) {
         if self.desk.members == list && self.desk.members_of.as_ref() == Some(&team) {
             return;
         }
         let before = std::mem::replace(&mut self.desk.members, list);
         if self.desk.members_of.replace(team.clone()) == Some(team) {
-            let new = |login: &String| before.iter().all(|(old, _)| old != login);
-            let new: Vec<String> = self.desk.members.iter().map(|(login, _)| login).filter(|l| new(l)).cloned().collect();
+            // Another name of somebody who was there is nobody new.
+            let same = |a: &Member, b: &Member| a.login == b.login || !a.account.is_empty() && a.account == b.account;
+            let new = |m: &&Member| before.iter().all(|old| !same(old, m));
+            let new: Vec<String> = self.desk.members.iter().filter(new).map(|m| m.login.clone()).collect();
             let name = self.desk.team().map(|t| t.name.clone()).unwrap_or_default();
             for login in new {
                 let used = |invite: &mut Invite| invite.login.as_ref().is_none_or(|l| l.eq_ignore_ascii_case(&login));
@@ -536,9 +562,12 @@ impl Shell {
         match team {
             Some(team) => {
                 out = out.child(heading_text(team.name.clone().into(), cx));
-                for (login, role) in &self.desk.members {
-                    let row = div().h(u(28.)).flex().items_center().gap(u(10.)).child(cut(format!("@{login}")).flex_1());
-                    out = out.child(row.child(small(cx).flex_none().child(wrap(t(cx, role)))));
+                for m in &self.desk.members {
+                    let name = name_words(&m.login, m.called.as_deref(), cx);
+                    // Of two names neither is cut away.
+                    let name = if m.called.is_some() { wrap(name) } else { cut(name) };
+                    let row = div().min_h(u(28.)).flex().items_center().gap(u(10.)).child(name.flex_1());
+                    out = out.child(row.child(small(cx).flex_none().child(wrap(t(cx, m.role)))));
                 }
                 if team.invites {
                     actions.insert(0, self.act_button("invite", "team.invite", Kind::Plain, cx, Self::open_invite));
@@ -616,6 +645,14 @@ impl Shell {
         let row = div().py(u(7.)).flex().flex_wrap().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
         let buttons = div().flex().flex_wrap().gap(u(8.)).children(watch).children(ask);
         row.child(icon("terminal", 14., c(t_.muted))).child(words).child(buttons)
+    }
+}
+
+/// Somebody under the name that this computer knows, and what the server calls them now beside it.
+pub fn name_words(login: &str, called: Option<&str>, cx: &gpui::App) -> SharedString {
+    match called {
+        Some(called) => tf(cx, "team.now_called", &[("login", login), ("called", called)]),
+        None => format!("@{login}").into(),
     }
 }
 

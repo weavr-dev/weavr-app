@@ -1,5 +1,6 @@
 //! What people of a team write to each other, and what of it becomes work for an agent
 //! (`conversation-4`). Everything a message says was written by somebody else.
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -25,10 +26,21 @@ pub struct Person {
     pub login: String,
 }
 
+/// Whether this computer knows a member: whoever it does not know yet cannot be written to alone
+/// (`conversation-10` N-11).
+fn is_known(member: &Value) -> bool {
+    member["known"] != false
+}
+
+/// The accounts of the members, and whether each is known.
+pub fn known(reply: &Value) -> impl Iterator<Item = (&str, bool)> {
+    reply.as_array().into_iter().flatten().filter_map(|m| Some((m["account_id"].as_str()?, is_known(m))))
+}
+
 /// The members of a team that can be written to.
 pub fn people(reply: &Value) -> Vec<Person> {
     let text = |m: &Value, name: &str| printable(m[name].as_str().unwrap_or_default()).replace(['\n', '\t'], " ");
-    let all = reply.as_array().into_iter().flatten();
+    let all = reply.as_array().into_iter().flatten().filter(|m| is_known(m));
     let all = all.map(|m| Person { account: text(m, "account_id"), login: text(m, "login") });
     all.filter(|p| !p.account.is_empty() && !p.login.is_empty()).collect()
 }
@@ -156,14 +168,31 @@ pub struct Room {
     pub name: String,
     pub to_all: bool,
     pub unread: usize,
+    /// Its person is not known here yet: it can be read, and nothing written in it.
+    pub is_unknown: bool,
 }
 
 /// The teams, the one that is worked in first, then people by name. Whoever is no member any
-/// more stays for as long as there are messages, and `team` is then that of the last one.
-pub fn rooms(teams: &[Team], active: &str, people: &[Person], me: &str, messages: &[Message]) -> Vec<Room> {
+/// more stays for as long as there are messages, and `team` is then that of the last one. `unknown`: the
+/// accounts that this computer does not know yet. They are not among the people, so that their rooms are
+/// those of messages.
+pub fn rooms(
+    teams: &[Team],
+    active: &str,
+    people: &[Person],
+    unknown: &HashSet<String>,
+    me: &str,
+    messages: &[Message],
+) -> Vec<Room> {
     let unread = |room: &str| messages.iter().filter(|m| m.room == room && m.unread).count();
-    let of_team =
-        |t: &Team| Room { id: t.id.clone(), team: t.id.clone(), name: t.name.clone(), to_all: true, unread: unread(&t.id) };
+    let of_team = |t: &Team| Room {
+        id: t.id.clone(),
+        team: t.id.clone(),
+        name: t.name.clone(),
+        to_all: true,
+        unread: unread(&t.id),
+        is_unknown: false,
+    };
     let mut all: Vec<Room> = teams.iter().map(of_team).collect();
     all.sort_by_key(|room| room.id != active);
     let person = |id: &str, team: &str, name: &str| Room {
@@ -172,6 +201,7 @@ pub fn rooms(teams: &[Team], active: &str, people: &[Person], me: &str, messages
         name: name.to_owned(),
         to_all: false,
         unread: unread(id),
+        is_unknown: unknown.contains(id),
     };
     let others = people.iter().filter(|p| p.account != me);
     let mut two: Vec<Room> = others.map(|p| person(&p.account, active, &p.login)).collect();
@@ -530,7 +560,7 @@ mod tests {
         let people = [person("acc_me", "deniz"), person("acc_2", "Zeynep"), person("acc_1", "can")];
         let left = Message { login: "elif".into(), ..message("acc_9", "bye") };
         let teams = [team("team_2", "Shop"), team("team_1", "Pay")];
-        let all = rooms(&teams, "team_1", &people, "acc_me", &[message("team_1", "hi"), left]);
+        let all = rooms(&teams, "team_1", &people, &HashSet::new(), "acc_me", &[message("team_1", "hi"), left]);
         let seen: Vec<_> = all.iter().map(|r| (r.name.as_str(), r.to_all, r.unread)).collect();
         assert_eq!(seen, [("Pay", true, 1), ("Shop", true, 0), ("can", false, 0), ("elif", false, 1), ("Zeynep", false, 0)]);
     }

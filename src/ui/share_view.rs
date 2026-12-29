@@ -22,6 +22,7 @@ use super::questions_view::left;
 use super::shell::{Shell, now_ms, refusal};
 use super::stops::draw_again;
 use super::style::{c, mono_font, t, tf, theme, u};
+use super::team_view::name_words;
 use crate::link::SAYS_WHO;
 use crate::shares::{Place, may_ask, place};
 
@@ -103,7 +104,7 @@ impl Shell {
         let Some(Overlay::Share(form)) = &mut self.overlay else { return };
         let (Some(who), Some(what), false) = (shown.who().cloned(), shown.what().cloned(), form.busy) else { return };
         form.busy = true;
-        let whom = who_words(&who, &everyone);
+        let whom = who_words(&who, &everyone, cx);
         let (what, name) = match what {
             What::Terminal { id, name } => (ShareWhat::Session(id), name.into()),
             What::Project { folder, name } => (ShareWhat::Workspace(folder), SharedString::from(name)),
@@ -111,7 +112,7 @@ impl Shell {
         };
         let request = Request::Grant {
             grantee: match who {
-                Who::One(login) => Some(login),
+                Who::One(one) => Some(one.grantee().to_owned()),
                 Who::Everyone => None,
             },
             what,
@@ -132,6 +133,10 @@ impl Shell {
             }
             // Not one that was opened for something else meanwhile.
             let open = this.opened == number && matches!(&this.overlay, Some(Overlay::Share(_)));
+            if matches!(&reply, Err(code) if code == "login_changed") {
+                // What the server calls whom is asked for anew, to be read before the next yes.
+                this.load_team(window, cx);
+            }
             match reply {
                 Ok(()) => {
                     if open {
@@ -234,14 +239,14 @@ impl Shell {
         // Many people do not fit in one line of words: they wrap.
         let mut people: Vec<_> = teammates
             .iter()
-            .map(|login| Who::One(login.clone()))
+            .map(|one| Who::One(one.clone()))
             .map(|one| (one.clone(), who.as_ref() == Some(&one)))
-            .map(|(one, chosen)| (who_words(&one, &everyone), chosen, one))
+            .map(|(one, chosen)| (who_words(&one, &everyone, cx), chosen, one))
             .collect();
         people.push((everyone.clone(), who == Some(Who::Everyone), Who::Everyone));
         let people = segments("who", people, cx, |this, who, _, cx| this.change_form(cx, |f| f.choose(who)));
         let nobody = form.gone.then(|| small(cx).mt(u(4.)).child(wrap(t(cx, "share.nobody"))));
-        let people = div().child(div().flex().child(people)).children(nobody);
+        let people = div().min_w_0().child(div().flex().child(people.min_w_0())).children(nobody);
         let places = form.places.iter().enumerate().map(|(i, what)| (what_words(what, cx), form.place() == i, i)).collect();
         let places = segments("what", places, cx, |this, i, _, cx| this.change_form(cx, |f| f.choose_place(i)));
         let (offered, chosen) = form.lengths();
@@ -266,7 +271,7 @@ impl Shell {
             let words = said(div().id("why-not").mt(u(14.)), why.clone()).child(wrap(why).line_height(u(19.)));
             return body.child(words).child(buttons);
         };
-        let who_said = who_words(&who, &everyone);
+        let who_said = who_words(&who, &everyone, cx);
         let shown = form.clone();
         let (preview, words) = self.draw_preview(form, &who_said, cx);
         let unread = form.unread && !self.read.borrow().whole(&words);
@@ -539,9 +544,9 @@ fn live_reply(reply: Result<Response, String>) -> (Result<(), String>, Option<Li
     }
 }
 
-fn who_words(who: &Who, everyone: &SharedString) -> SharedString {
+fn who_words(who: &Who, everyone: &SharedString, cx: &gpui::App) -> SharedString {
     match who {
-        Who::One(login) => format!("@{login}").into(),
+        Who::One(one) => name_words(&one.login, one.called.as_deref(), cx),
         Who::Everyone => everyone.clone(),
     }
 }

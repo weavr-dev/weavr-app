@@ -137,6 +137,7 @@ impl Shell {
         let team = team.to_owned();
         self.try_ask(Request::TeamMembers { team: team.clone() }, window, cx, move |this, reply, _, cx| {
             if let Ok(Response::Json { value }) = reply {
+                this.desk.know(&value);
                 this.talks.people.insert(team, people_in(&value));
                 cx.notify();
             }
@@ -203,6 +204,7 @@ impl Shell {
     pub fn on_written(&mut self, field: &Entity<Field>, cx: &mut Context<Self>) {
         // Beside the terminals nothing else keeps the keyboard here, as when one of them has started.
         self.note_typed();
+        self.note_name(field, cx);
         let field = field.read(cx);
         let word = begun(field.text(), field.cursor()).map(|b| b.at);
         if let Some(panel) = self.team_panel() {
