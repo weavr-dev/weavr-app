@@ -5084,3 +5084,59 @@ fn a_design_that_was_removed_does_not_come_back(cx: &mut TestAppContext) {
         assert_eq!(shell.read_with(cx, |s, _| s.mods.decided.design.clone()), None);
     }
 }
+
+/// Whoever writes a task for an agent reads what they wrote; it is one line of text all the same.
+#[gpui::test]
+fn a_long_text_in_a_field_that_wraps_is_seen_whole(cx: &mut TestAppContext) {
+    let home = Home::new("wrapping");
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let script = r#"let told = "nothing"; let wrap = true;
+        weavr.view(() => ui.column(
+            ui.field("task", {label: "Task", wrap, enter: (text) => { told = text; if (text === "narrow") wrap = false; }}),
+            ui.field("name", {label: "Name"}),
+            ui.row({gap: 6}, ui.field("why", {label: "Why", wrap: true, value: "because ".repeat(60)}), ui.button("Add", () => {})),
+            ui.text(`told ${told}`), ui.text(wrap ? "wraps" : "one row")));"#;
+    home.a_mod("list", json!({"panel": {"side": "right"}}), script);
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "list", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "told nothing"));
+    let field = shell.read_with(cx, |s, _| s.mods.get("list").unwrap().field("task").cloned()).unwrap();
+    cx.update(|window, cx| window.focus(&field.read(cx).focus.clone(), cx));
+    let high = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        f32::from(cx.debug_bounds("field Task").unwrap().size.height)
+    };
+    let text = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.text().to_owned());
+    let row = f32::from(cx.debug_bounds("field Name").unwrap().size.height);
+    // Beside something it leaves that its room.
+    let (panel, why, add) = ["panel list", "field Why", "button Add"].map(|part| cx.debug_bounds(part).unwrap()).into();
+    assert!(why.right() < add.left() && add.right() <= panel.right(), "{why:?} {add:?} in {panel:?}");
+    assert!(f32::from(why.size.height) > row);
+    assert_eq!(high(cx), row, "one row while there is little in it");
+    cx.simulate_input(&"look at the cart again and ".repeat(6));
+    let some = high(cx);
+    assert!(some > 2. * row && some < 8. * row, "{some}");
+    let name = cx.debug_bounds("field Name").unwrap();
+    assert!(name.top() > cx.debug_bounds("field Task").unwrap().bottom(), "what is below makes room");
+    field.update(cx, |field, cx| field.set(&"look at the cart again and ".repeat(40), cx));
+    assert_eq!(high(cx), 8. * row, "then it is scrolled");
+    // What is pasted has no lines of its own, and Enter begins none.
+    field.update(cx, |field, cx| field.select_all(cx));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("fix\r\nthe cart\nand\tship".into()));
+    press(cx, if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
+    assert_eq!(text(cx), "fix the cart and ship");
+    cx.simulate_keystrokes("enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent { keystroke, is_held: true, prefer_character_input: false });
+    until(&mut fake, &shell, cx, "the text", |cx| seen(cx, "told fix the cart and ship"));
+    assert_eq!(text(cx), "fix the cart and ship");
+    // A view may change its mind; what is written stays.
+    field.update(cx, |field, cx| field.set("narrow", cx));
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "one row", |cx| seen(cx, "one row"));
+    let now = shell.read_with(cx, |s, _| s.mods.get("list").unwrap().field("task").cloned()).unwrap();
+    cx.simulate_input(&" and longer than one row".repeat(9));
+    assert_eq!((now == field, high(cx)), (true, row));
+    assert!(text(cx).starts_with("narrow and longer"));
+}

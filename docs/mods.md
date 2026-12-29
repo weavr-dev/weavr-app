@@ -147,7 +147,7 @@ A group takes how it looks first, if at all, and then what is in it. A list is t
 | `ui.text(text, …)`, `ui.badge(text, …)` | `size`, `colour`, `weight: "bold"`, `mono`, `cut` (one line), `grow` |
 | `ui.button(text, press, …)` | `main`, `danger`, `off` |
 | `ui.icon(name, …)` | `size`, `colour`; with `label` and `press` it is a button. Names: `close`, `split`, `plus`, `find`, `settings`, `right`, `down`, `up`, `column`, `folder`, `people`, `question`, `pin`, `back`, `terminal`, `menu`, `pull-request`, `draft`, `merged`, `branch`, `check`, `cross`, `clock`, `comment`, `tag`, `bolt`, `filter`, `play`, `pause`, `bell`, `bin`. With `label` alone a screen reader says it, and it stands beside the pointer |
-| `ui.field(id, …)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text |
+| `ui.field(id, …)` | `label`, `hint`, `value`, `change`, `enter`. The two functions get the text. With `wrap: true` a long text is shown in up to eight rows and is scrolled after that. It stays one line: Enter calls `enter`, and a line break that is pasted becomes a space. An app from before `wrap` passes over it and shows one row |
 | `ui.switch(label, on, press)` | |
 | `ui.choice(id, …)` | One of several. `label`; `value`, the id of the chosen one; `choices`, a list of `{id, title}`; `change`, which gets the id. Without a chosen one it shows the `label`. In a list of more than ten one can type to find. With `many: true` it is several of them; see below. A row can also have `group`, `about`, `state` and `colour` |
 | `ui.sign(state)` | The sign of an agent, for `terminal.state` |

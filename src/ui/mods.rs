@@ -1006,10 +1006,17 @@ impl Shell {
         let mut now = HashMap::new();
         for field in fields {
             let typed = match kept.remove(&field.id) {
-                Some(typed) => Typed { change: field.change, enter: field.enter, ..typed },
+                Some(typed) => {
+                    typed.entity.update(cx, |entity, cx| entity.wrap(field.wrap, cx));
+                    Typed { change: field.change, enter: field.enter, ..typed }
+                }
                 None => {
                     let (label, hint) = (field.label.clone(), field.hint.clone());
-                    let entity = cx.new(|cx| Field::new(label.into(), hint.into(), &field.value, false, cx));
+                    let entity = cx.new(|cx| {
+                        let mut entity = Field::new(label.into(), hint.into(), &field.value, false, cx);
+                        entity.wrap(field.wrap, cx);
+                        entity
+                    });
                     let (of, key) = (id.to_owned(), field.id.clone());
                     let heard = cx.subscribe_in(&entity, window, move |this, entity, _: &FieldEvent, _, cx| {
                         let text = entity.read(cx).text().to_owned();

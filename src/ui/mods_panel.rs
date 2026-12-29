@@ -457,7 +457,9 @@ impl Shell {
                 whole.child(div().h_full().w(gpui::relative(b.value)).rounded(u(3.)).bg(c(tint))).into_any_element()
             }
             Part::Field(field) => {
-                let place = div().h(u(30.)).flex_none().min_w_0().px(u(8.)).flex().items_center().bg(c(t_.screen));
+                let place = div().min_w_0().px(u(8.)).flex().items_center().bg(c(t_.screen));
+                // As high as the others while it has one row, and no wider than what is beside it allows.
+                let place = if field.wrap { place.py(u(4.)) } else { place.flex_none().h(u(30.)) };
                 let place = place.border_1().border_color(c(t_.border)).rounded(u(5.));
                 place.children(of.field(&field.id).cloned()).into_any_element()
             }
