@@ -69,6 +69,10 @@ pub struct Settings {
     pub tell_waiting: bool,
     pub tell_questions: bool,
     pub tell_finished: bool,
+    /// What the icon in the taskbar says: that agents work or wait, and how many have finished. The
+    /// second one is for the Dock of a Mac, too.
+    pub icon_works: bool,
+    pub icon_finished: bool,
     /// Lines inside the window.
     pub messages: bool,
     /// Agents without the Weavr skill are offered it.
@@ -123,6 +127,8 @@ impl Default for Settings {
             tell_waiting: true,
             tell_questions: true,
             tell_finished: false,
+            icon_works: true,
+            icon_finished: true,
             messages: true,
             offer_skill: true,
             goes_on: true,
@@ -183,6 +189,8 @@ impl Settings {
         take(&mut from, "tell_waiting", &mut s.tell_waiting);
         take(&mut from, "tell_questions", &mut s.tell_questions);
         take(&mut from, "tell_finished", &mut s.tell_finished);
+        take(&mut from, "icon_works", &mut s.icon_works);
+        take(&mut from, "icon_finished", &mut s.icon_finished);
         take(&mut from, "messages", &mut s.messages);
         take(&mut from, "offer_skill", &mut s.offer_skill);
         take(&mut from, "goes_on", &mut s.goes_on);
