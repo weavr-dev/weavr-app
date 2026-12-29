@@ -989,6 +989,8 @@ impl Shell {
                 (title, lines.join(" ").into())
             }
             Overlay::RemoveAccount(account) => Self::remove_account_words(account, cx),
+            Overlay::Code(code) => self.code_words(code, cx),
+            Overlay::TakeOut { name, .. } => Self::take_out_words(name, cx),
             Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
             Overlay::RemoveMod(id) => {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))
@@ -1049,6 +1051,8 @@ impl Shell {
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::EndLive(to, ends) => high(40., named(over(self.draw_end_live(to, ends, cx), cx))),
             Overlay::RemoveAccount(account) => high(40., named(over(self.draw_remove_account(account, cx), cx))),
+            Overlay::Code(code) => high(40., named(over(self.draw_code_window(code, cx), cx))),
+            Overlay::TakeOut { device, name, back } => high(40., named(over(self.draw_take_out(device, name, *back, cx), cx))),
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
             Overlay::Replace(asked) => high(40., named(over(self.draw_replacing(asked, cx), cx))),

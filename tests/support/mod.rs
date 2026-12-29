@@ -12,8 +12,8 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, AccountView, CONTRACT, CountView, GoingOnView, LinkState, RelayError, RemoteStatus, Request, Response, SessionView,
-    ShownCommands, StageView, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    Account, AccountView, CONTRACT, CountView, GoingOnView, KnownPerson, LinkState, PairCode, RelayError, RemoteStatus, Request,
+    Response, SessionView, ShownCommands, StageView, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
@@ -85,6 +85,10 @@ pub struct Fake {
     pub question_shown: bool,
     /// The code with which it refuses an answer to it.
     pub refuse_answer: Option<&'static str>,
+    /// The people whose computers it knows. It says nothing of them unless it encrypts messages.
+    pub people: Vec<KnownPerson>,
+    /// It does not know the request for them.
+    pub no_computers: bool,
 }
 
 /// A request whose answer comes when the test says so.
@@ -289,6 +293,32 @@ impl Fake {
             Request::CountStatus | Request::CountAsk | Request::CountAnswer { .. } | Request::CountApp { .. } => {
                 self.reply_about_count(request)
             }
+            // Today's service answers all of these so (`conversation-10`).
+            Request::TalkGiven { .. }
+            | Request::Computers { .. }
+            | Request::ComputerConfirm { .. }
+            | Request::CodeShow { .. }
+            | Request::CodeEnter { .. }
+                if self.no_computers || self.look.talk.as_ref().is_none_or(|talk| talk.lines.is_none()) =>
+            {
+                Response::Error { code: "unsupported_request".into() }
+            }
+            Request::Computers { team } => {
+                let is_me = |p: &&KnownPerson| self.look.account.as_ref().is_some_and(|a| a.account_id == p.account);
+                Response::Computers { people: self.people.iter().filter(|p| team.is_some() || is_me(p)).cloned().collect() }
+            }
+            Request::ComputerConfirm { .. } | Request::CodeShow { .. } | Request::CodeEnter { .. } if self.refuse.is_some() => {
+                Response::Error { code: self.refuse.unwrap().into() }
+            }
+            Request::CodeShow { .. } => {
+                Response::CodeShown { code: PairCode("7K3M-Q2XV-9TBD-H4NE".into()), expires_in_secs: 300 }
+            }
+            Request::CodeEnter { account, .. } => {
+                let account = account.clone().unwrap_or_else(|| "acc_1".into());
+                let computer = json!({"device": "dev_1", "name": "Desktop", "known": "code", "has_key": true, "by_press": false});
+                let login = account.trim_start_matches("acc_").to_owned();
+                Response::Compared { account, login, computer: serde_json::from_value(computer).unwrap() }
+            }
             Request::Work { id } => match self.works.get(id) {
                 Some(work) => Response::Work { work: work.clone() },
                 None => Response::NotFound,
@@ -474,11 +504,22 @@ impl Fake {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: None,
+            account: None,
+            locked: None,
+            may_run: None,
+            left: Vec::new(),
         };
         let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
         let messages = Some(messages.iter().enumerate().map(one).collect());
-        let commands = self.look.talk.take().and_then(|t| t.commands);
-        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands });
+        let (commands, lines) = self.look.talk.take().map(|t| (t.commands, t.lines)).unwrap_or_default();
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands, lines });
+    }
+
+    /// A service that encrypts messages between computers: what it says about them.
+    pub fn says(&mut self, lines: serde_json::Value) {
+        let talk = self.look.talk.as_mut().unwrap();
+        talk.revision += 1;
+        talk.lines = Some(serde_json::from_value(lines).unwrap());
     }
 
     /// The commands that teammates show, by the login of their owner.
@@ -689,6 +730,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         count: None,
         question_shown: false,
         refuse_answer: None,
+        people: Vec::new(),
+        no_computers: false,
     };
     (fake, shell, cx)
 }

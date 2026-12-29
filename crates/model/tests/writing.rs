@@ -34,6 +34,8 @@ fn person(login: &str) -> Person {
 fn message(room: &str, text: &str) -> Message {
     Message {
         id: "msg_1".into(),
+        sent_id: "msg_1".into(),
+        account: None,
         team: "team_1".into(),
         room: room.into(),
         login: "can".into(),
@@ -44,6 +46,9 @@ fn message(room: &str, text: &str) -> Message {
         state: TalkState::Sent,
         waits_for: Vec::new(),
         written_on: None,
+        not_locked: false,
+        may_run: None,
+        left: Vec::new(),
     }
 }
 

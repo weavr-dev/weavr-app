@@ -10,7 +10,7 @@ use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
 use weavr_app_model::time::from_iso;
-use weavr_client::{AccountView, LinkState, Request, Response};
+use weavr_client::{AccountView, KnownPerson, LinkState, Request, Response};
 
 use super::accounts_view::Accounts;
 use super::column::ago;
@@ -65,6 +65,9 @@ pub struct Desk {
     /// An invite that was just made here and that nobody has used yet.
     pub invite: Option<Invite>,
     asking_members: bool,
+    /// The people and their computers, as this computer knows them; none from a service that does not
+    /// say.
+    pub computers: Vec<KnownPerson>,
 }
 
 pub struct Invite {
@@ -98,7 +101,8 @@ impl Desk {
         let teams = self.teams.iter().map(|team| &team.id).collect::<Vec<_>>();
         let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
         let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same);
-        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {}", self.active, self.members, self.accounts.as_drawn())
+        let accounts = self.accounts.as_drawn();
+        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {accounts} {:?}", self.active, self.members, self.computers)
     }
 
     /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).
@@ -185,6 +189,7 @@ impl Shell {
             }
             let Some(team) = this.desk.team().map(|t| t.id.clone()) else {
                 this.desk.members.clear();
+                this.load_computers(window, cx);
                 return this.team_seen();
             };
             this.ask_as_now(Request::TeamMembers { team: team.clone() }, window, cx, |this, reply, window, cx| {
@@ -192,6 +197,7 @@ impl Shell {
                     Ok(Response::Json { value }) => {
                         this.desk.people = people(&value);
                         this.on_members(team, members(&value), cx);
+                        this.load_computers(window, cx);
                     }
                     Ok(_) => {}
                     Err(code) => return this.team_trouble(&code, cx),
@@ -274,13 +280,24 @@ impl Shell {
         self.start_login(request, window, cx);
     }
 
+    /// The key of this computer is gone, and a new login brings another (`conversation-10` K-1). The
+    /// account works meanwhile, so that its person has to go on only where they press.
+    pub fn log_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let server = self.look.account.as_ref().map_or_else(|| self.desk.server(), |account| account.server.clone());
+        let request = Request::LoginStart { server, name: computer(), dev: None, replace_removed: true, change: true };
+        self.open_settings_page(Page::Team, window, cx);
+        self.start_login(request, window, cx);
+    }
+
     /// The account that is active is kept, and stays active until the other one is confirmed.
     pub fn add_account(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
         self.start_login(Request::AccountAdd { server, name: computer(), dev: None }, window, cx);
     }
 
     fn start_login(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        let stays = self.look.account.as_ref().filter(|_| self.logged_in()).map(|a| printable(&a.login));
+        // A login that brings a new key is of the same account: none has to be told apart.
+        let is_other = matches!(request, Request::AccountAdd { .. });
+        let stays = self.look.account.as_ref().filter(|_| is_other && self.logged_in()).map(|a| printable(&a.login));
         let before = self.accounts_here();
         (self.desk.trouble, self.desk.same) = (None, false);
         self.desk.waits += 1;
@@ -451,7 +468,7 @@ impl Shell {
         if let Some(LinkState::Disconnected { .. }) = self.look.link {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
-        page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx));
+        page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx)).children(self.draw_computers(cx));
         let theirs: Vec<_> = self.their_shares().iter().map(|s| self.draw_theirs(s, cx)).collect();
         let held = self.draw_held(self.shares.all(), cx);
         let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));

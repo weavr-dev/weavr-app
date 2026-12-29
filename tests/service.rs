@@ -269,7 +269,7 @@ async fn messages_are_there_when_the_service_knows_them() {
     assert_eq!(seen.older, seen.contract < CONTRACT);
     assert!(seen.account.is_some() && seen.link.is_some());
     // The same connection goes on, and a surface that asks all the same is told why not.
-    let reply = link.ask(Request::Talk { known: None }).await.unwrap().unwrap();
+    let reply = link.ask(Request::Talk { known: None, sealed: false }).await.unwrap().unwrap();
     let refused = matches!(&reply, Response::Error { code } if code == "unsupported_request");
     assert_eq!(refused, seen.contract < 10, "{reply:?}");
     assert!(matches!(link.ask(Request::ListSessions).await.unwrap(), Ok(Response::Sessions { .. })));

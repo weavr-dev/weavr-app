@@ -5,6 +5,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::emojis;
+use crate::sealed;
 use crate::talk::{ALL, Message, command_word, named_at};
 use crate::time::{DAY, date};
 
@@ -20,26 +21,44 @@ pub enum Line<'a> {
         /// Whether it says who wrote it, and when.
         head: bool,
     },
+    /// Something about a computer or a person, at its time.
+    News(&'a sealed::Line),
 }
 
 /// `local` gives a time as the clock on the wall shows it, for each time by itself: an hour is
-/// added or taken away twice a year.
-pub fn lines<'a>(messages: &[&'a Message], local: impl Fn(i64) -> i64) -> Vec<Line<'a>> {
+/// added or taken away twice a year. `news`: the oldest first.
+pub fn lines<'a>(messages: &[&'a Message], news: &[&'a sealed::Line], local: impl Fn(i64) -> i64) -> Vec<Line<'a>> {
     let mut out = Vec::with_capacity(messages.len() + 1);
     let mut last_day = None;
     let mut above: Option<&Message> = None;
+    let mut news = news.iter().peekable();
+    let mut begins = |at_ms: i64, out: &mut Vec<Line<'a>>| {
+        let day = local(at_ms).div_euclid(DAY);
+        let is_new = last_day.replace(day) != Some(day);
+        out.extend(is_new.then_some(Line::Day(day)));
+        is_new
+    };
     for m in messages {
-        let day = local(m.at_ms).div_euclid(DAY);
-        if last_day.replace(day) != Some(day) {
-            out.push(Line::Day(day));
+        while let Some(line) = news.next_if(|line| line.at_ms <= m.at_ms) {
+            begins(line.at_ms, &mut out);
+            out.push(Line::News(line));
             above = None;
         }
-        let same = |h: &Message| (h.mine, &h.login) == (m.mine, &m.login) && (m.at_ms - h.at_ms).abs() < TOGETHER;
+        if begins(m.at_ms, &mut out) {
+            above = None;
+        }
+        let same = |h: &Message| {
+            (h.mine, &h.login, &h.account) == (m.mine, &m.login, &m.account) && (m.at_ms - h.at_ms).abs() < TOGETHER
+        };
         let head = !above.is_some_and(same);
         if head {
             above = Some(m);
         }
         out.push(Line::Message { of: m, head });
+    }
+    for line in news {
+        begins(line.at_ms, &mut out);
+        out.push(Line::News(line));
     }
     out
 }

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
+use weavr_app_model::sealed;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
     AN_HOUR, Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, own_names,
@@ -14,6 +15,7 @@ use weavr_client::Request;
 
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
+use super::sealed_view::Chosen;
 use super::shell::{Service, Shell, in_front, now_ms, refusal};
 use super::stops::{Stops, go_to, page};
 use super::style::{t, tf};
@@ -71,6 +73,11 @@ pub struct Talks {
     /// The people of other teams than the one that is worked with, by team.
     pub people: HashMap<String, Vec<Person>>,
     pub told: Option<ToldNames>,
+    /// What the rooms say about computers (`conversation-10`), and which of it was gone on to.
+    pub lines: Vec<sealed::Line>,
+    pub line: Option<Chosen>,
+    /// The computer whose confirmation is on its way.
+    pub confirming: Option<String>,
 }
 
 /// The names of commands that the service was told, and as whom.
@@ -94,6 +101,7 @@ impl Talks {
     /// What somebody else reads: nothing of it is for another account.
     pub fn forget_account(&mut self) {
         (self.messages, self.revision) = (Vec::new(), None);
+        (self.lines, self.line, self.confirming) = (Vec::new(), None, None);
         self.people.clear();
     }
 
@@ -112,6 +120,9 @@ impl Talks {
             rooms_scroll: ScrollHandle::default(),
             people: HashMap::new(),
             told: None,
+            lines: Vec::new(),
+            line: None,
+            confirming: None,
         }
     }
 }
@@ -165,13 +176,16 @@ impl Shell {
             return;
         }
         let new = messages(talk.messages.as_deref().unwrap_or_default());
+        self.talks.lines = sealed::lines(talk.lines.as_deref().unwrap_or_default());
         let first = self.talks.revision.replace(talk.revision).is_none();
         if first {
             // Their rooms have names only then.
             self.load_team(window, cx);
         }
+        self.load_computers(window, cx);
+        self.talks.given.name_writers(&new);
         let before = std::mem::replace(&mut self.talks.messages, new);
-        let new = |m: &&Message| !before.iter().any(|b| b.id == m.id);
+        let new = |m: &&Message| !before.iter().any(|b| m.is_same(b));
         let news: Vec<Message> = self.talks.messages.iter().filter(new).cloned().collect();
         // What came before the window did waits for its owner.
         for m in news.iter().filter(|_| !first) {
@@ -453,7 +467,7 @@ impl Shell {
 
     /// A message whose command its owner lets run by itself goes without a press, if it may now.
     fn run_alone(&mut self, m: &Message, cx: &mut Context<Self>) {
-        let Some(command) = self.called_by(m).filter(|command| command.goes_alone()) else { return };
+        let Some(command) = self.called_by(m).filter(|command| command.goes_alone() && m.may_run_alone()) else { return };
         let Ok(terminal) = self.target_of(command) else { return };
         let line = self.line_of(m, Some(command), cx).to_string();
         self.put_message_alone(&m.id, &terminal, line, cx);
@@ -462,7 +476,7 @@ impl Shell {
     /// Whether this line still is what its owner let go: they may have turned it off or changed the
     /// command since.
     pub fn goes_alone(&self, message: &str, terminal: &str, line: &str, cx: &gpui::App) -> bool {
-        let Some(m) = self.talks.messages.iter().find(|m| m.id == message) else { return false };
+        let Some(m) = self.talks.messages.iter().find(|m| m.id == message && m.may_run_alone()) else { return false };
         let command = self.me().and_then(|(_, me)| called(m, me, &self.settings.commands));
         command.filter(|command| command.goes_alone() && command.skill.is_file()).is_some_and(|command| {
             self.target_of(command).is_ok_and(|there| there == terminal) && self.line_of(m, Some(command), cx) == line
@@ -498,6 +512,12 @@ impl Shell {
             && !command.skill.is_file()
         {
             return self.say(tf(cx, "talk.no_file", &[("command", &command.name)]), None, true, cx);
+        }
+        // From now on commands from the computer that wrote it may run by themselves. One that the
+        // service did not hear of is asked about once more, and nothing else comes of it.
+        if command.is_some() && m.may_run.is_some() {
+            let request = Request::TalkGiven { message: m.sent_id.clone(), account: m.account.clone() };
+            drop(self.link.ask(request));
         }
         let line = self.line_of(&m, command.as_ref(), cx).to_string();
         self.put_message(id, terminal, line, cx);

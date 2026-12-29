@@ -2084,6 +2084,9 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
     if code == "not_found" {
         return t(cx, "told.gone");
     }
+    if let Some(key) = weavr_app_model::sealed::refused(code) {
+        return t(cx, key);
+    }
     match REFUSALS.iter().find(|(known, _)| code.starts_with(known)) {
         Some((_, key)) => t(cx, key),
         // Its word is the server's, not ours: it is not shown.
