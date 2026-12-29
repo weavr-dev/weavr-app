@@ -290,16 +290,19 @@ impl Shell {
         cx.notify();
     }
 
-    /// The other computer took the code: the service says so among its lines.
-    fn has_compared(&self, code: &CodeWindow) -> Option<&'static str> {
+    /// What came of a code that is shown. That the other computer took it is only what the service says
+    /// among its lines; that nobody asks for it any more can also mean that this computer was logged out.
+    fn fate_of_code(&self, code: &CodeWindow, cx: &gpui::App) -> Option<SharedString> {
         let since = code.shown.as_ref()?.since_ms;
-        let has = |is: &dyn Fn(&Line) -> bool| self.talks.lines.iter().any(is);
-        match &code.with {
-            Some(with) => {
-                let is = |line: &Line| line.case == LineCase::Compared && line.at_ms >= since;
-                has(&|line| is(line) && line.account.as_ref() == Some(&with.account)).then_some("sealed.compared")
-            }
-            None => (!has(&|line| line.case == LineCase::OwnNotJoined)).then_some("sealed.joined"),
+        let whose = code.with.as_ref().map(|with| with.account.as_str()).or(self.me().map(|(me, _)| me));
+        let is_it = |line: &&Line| line.case == LineCase::Compared && line.at_ms >= since && line.account.as_deref() == whose;
+        let line = self.talks.lines.iter().filter(is_it).max_by_key(|line| line.at_ms);
+        let waits = || self.talks.lines.iter().any(|line| line.case == LineCase::OwnNotJoined);
+        match (line, &code.with) {
+            (Some(line), Some(_)) => Some(line_words(line, cx)),
+            (Some(_), None) => Some(t(cx, "sealed.joined")),
+            (None, None) if !waits() => Some(t(cx, "sealed.code_unwanted")),
+            _ => None,
         }
     }
 
@@ -328,11 +331,7 @@ impl Shell {
         };
         // What became of it is said, also to whoever only hears the screen.
         let fate = |words: SharedString| said(div().id("code-fate"), words.clone()).child(text(words));
-        if let Some(key) = self.has_compared(code) {
-            let its =
-                |line: &&Line| line.case == LineCase::Compared && line.account == code.with.as_ref().map(|w| w.account.clone());
-            let line = self.talks.lines.iter().filter(its).max_by_key(|line| line.at_ms);
-            let words = line.map_or_else(|| t(cx, key), |line| line_words(line, cx));
+        if let Some(words) = self.fate_of_code(code, cx) {
             return out.child(fate(words)).child(buttons().child(close("button.close", cx)));
         }
         if let Some(wrong) = &code.wrong {

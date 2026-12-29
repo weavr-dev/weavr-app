@@ -867,6 +867,47 @@ fn a_service_that_begins_to_name_writers_makes_no_message_new(cx: &mut TestAppCo
     assert_eq!(waits, [true, false]);
 }
 
+/// And back: an earlier service takes its place, and does not name them any more.
+#[gpui::test]
+fn a_service_that_stops_naming_writers_makes_no_message_new(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-ends");
+    let (mut fake, shell, cx) = with_review(&skill, Some(cart()), cx);
+    fake.wrote(&[("elif", false, "/review"), ("elif", false, "/review again")]);
+    decides(&mut fake, &[("acc_elif", Some(true)), ("acc_elif", Some(true))]);
+    fake.show(cx);
+    shell.update(cx, |s, cx| s.put_message_aside("acc_elif msg_1", cx));
+    shell.update_in(cx, |s, window, cx| s.let_run("review", true, window, cx));
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.typed(3);
+    let talk = fake.look.talk.as_mut().unwrap();
+    talk.revision += 1;
+    talk.messages.as_mut().unwrap().iter_mut().for_each(|m| (m.account, m.may_run) = (None, None));
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    let waits = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| s.called_by(m).is_some()).collect::<Vec<_>>());
+    assert_eq!(waits, [true, false]);
+}
+
+/// The press is for the computer that wrote, so it counts for every command that runs by itself: the
+/// card says so also where the command in it does not.
+#[gpui::test]
+fn m_8_the_card_says_what_the_press_means_for_other_commands(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-other");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    let next = "words If you give it, the next commands from this computer of @elif run by themselves.";
+    fake.wrote(&[("elif", false, "/review")]);
+    decides(&mut fake, &[("acc_elif", Some(false))]);
+    fake.show(cx);
+    assert!(is_called(cx) && !seen(cx, next), "none does");
+    let ship = TeamCommand { name: "ship".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true };
+    shell.update(cx, |s, cx| {
+        s.settings.commands.push(ship);
+        cx.notify();
+    });
+    assert!(is_called(cx) && seen(cx, next));
+}
+
 /// Today's service, word for word: the window asks it for nothing that it does not know.
 #[gpui::test]
 fn a_service_that_locks_nothing_is_asked_nothing_new(cx: &mut TestAppContext) {

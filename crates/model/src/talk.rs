@@ -114,9 +114,10 @@ impl Message {
         self.may_run != Some(false)
     }
 
-    /// Whether `before` is this very message, also as a service told it that did not name writers yet.
-    pub fn is_same(&self, before: &Message) -> bool {
-        self.sent_id == before.sent_id && (self.account == before.account || before.account.is_none())
+    /// Whether `other` is this very message, also as told by a service that does not name writers.
+    pub fn is_same(&self, other: &Message) -> bool {
+        let same = self.account == other.account || self.account.is_none() || other.account.is_none();
+        self.sent_id == other.sent_id && same
     }
 
     /// The first address in it that may be opened.
@@ -333,12 +334,14 @@ impl Given {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// The service names the writers from now on: what was kept without them is found again.
+    /// What was kept is found again when a service begins to name the writers, or stops it.
     pub fn name_writers(&mut self, messages: &[Message]) {
-        for m in messages.iter().filter(|m| m.id != m.sent_id) {
+        for m in messages {
+            let with_writer = format!(" {}", m.sent_id);
+            let is_it = |id: &str| id == m.sent_id || m.account.is_none() && id.ends_with(&with_writer);
             let given = self.given.iter_mut().map(|(id, _)| id);
             let ids = given.chain(self.alone.iter_mut().map(|(id, _)| id)).chain(&mut self.aside);
-            ids.filter(|id| **id == m.sent_id).for_each(|id| id.clone_from(&m.id));
+            ids.filter(|id| is_it(id)).for_each(|id| id.clone_from(&m.id));
         }
     }
 

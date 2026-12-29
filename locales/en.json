@@ -1288,6 +1288,8 @@
   "sealed.code_over": "This code does not work any more.",
   "sealed.code_new": "Show a new code",
   "sealed.joined": "Your other computer took the code. Messages come here too from now on.",
+  "sealed.code_unwanted": "This computer does not wait for this code any more. Look at the team messages.",
+  "sealed.no_new_key": "This computer got no new key: the login counts as the one you had. Log out below, then log in again. What you share from here ends with that.",
   "sealed.code_label": "The code",
   "sealed.code_hint": "16 letters and digits",
   "sealed.type_title": "The code of {who}",

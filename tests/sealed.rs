@@ -395,8 +395,27 @@ fn n_5_the_new_computer_shows_its_code(cx: &mut TestAppContext) {
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::CodeShow { account: None })), 1);
     assert!(seen(cx, &format!("words {CODE}")));
-    says(&mut fake, json!([]), cx);
+    // Only the service's word is a yes.
+    let mut compared = own("compared");
+    compared["at_ms"] = json!(now_ms() + 1);
+    says(&mut fake, json!([compared]), cx);
     assert!(seen(cx, "words Your other computer took the code. Messages come here too from now on."));
+}
+
+/// The question goes also when the other computer logs this one out: that is no yes.
+#[gpui::test]
+fn that_nobody_asks_for_the_code_any_more_is_no_yes(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room(json!([own("own_not_joined")]), cx);
+    let took = "words Your other computer took the code. Messages come here too from now on.";
+    let over = "words This computer does not wait for this code any more. Look at the team messages.";
+    assert!(click(cx, "Show the code"));
+    fake.run(cx);
+    says(&mut fake, json!([]), cx);
+    assert!(!seen(cx, took) && seen(cx, over) && !seen(cx, &format!("words {CODE}")));
+    fake.look.link = Some(weavr_client::LinkState::Removed);
+    fake.show(cx);
+    assert!(shell.read_with(cx, |s, _| s.talks.lines.is_empty()));
+    assert!(!seen(cx, took) && seen(cx, over));
 }
 
 #[gpui::test]
@@ -407,6 +426,15 @@ fn a_lost_key_leads_to_a_new_login(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::LoginStart { change: true, .. })), 1);
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Team)))));
     assert!(seen(cx, "words Waiting for you to confirm.") && seen(cx, "button Open the page"));
+    // A service that takes this login for the one it has made no key. The way out stands there.
+    let account = Box::new(fake.look.account.clone().unwrap());
+    fake.logins = vec![Response::LoggedIn { account, same: true, relay: None }];
+    cx.executor().advance_clock(Duration::from_secs(6));
+    fake.run(cx);
+    let texts = Texts::new(Lang::En);
+    assert!(seen(cx, &format!("words {}", texts.get("sealed.no_new_key"))));
+    assert!(!seen(cx, "button Try again"), "it would add another account");
+    assert!(!seen(cx, &format!("words {}", texts.with("team.same_again", &[("login", "can")]))));
 }
 
 // ---- the messages ----

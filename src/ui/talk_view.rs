@@ -375,8 +375,10 @@ impl Shell {
                 this.open_if_message(&id, window, cx);
             }))
         });
-        // What the press means beyond this one (M-8). What came without being encrypted never runs so.
-        let next = m.may_run == Some(false) && !m.not_locked && command.goes_alone() && target.is_ok();
+        // What the press means beyond this one (M-8): it counts for all that runs by itself. What came
+        // without being encrypted never runs so.
+        let some_run = self.settings.commands.iter().any(TeamCommand::goes_alone);
+        let next = m.may_run == Some(false) && !m.not_locked && some_run && target.is_ok();
         let next = next.then(|| small(cx).mt(u(4.)).child(wrap(tf(cx, "sealed.runs_next", &[("who", &m.login)]))));
         let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(no).children(read);
         if let Ok(terminal) = target {

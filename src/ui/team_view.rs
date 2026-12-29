@@ -35,6 +35,8 @@ pub struct Login {
     stays: Option<String>,
     /// The accounts that were here before it.
     before: Vec<AccountView>,
+    /// It is to bring this computer another key.
+    for_a_key: bool,
 }
 
 /// What is known of the account's teams. It is what the server said at `seen_ms`.
@@ -62,6 +64,8 @@ pub struct Desk {
     pub trouble: Option<SharedString>,
     /// Another account was wanted, and the one that is here was confirmed again.
     same: bool,
+    /// A login was to bring this computer another key, and the service took it for the one it has.
+    no_new_key: bool,
     /// An invite that was just made here and that nobody has used yet.
     pub invite: Option<Invite>,
     asking_members: bool,
@@ -100,7 +104,7 @@ impl Desk {
     pub fn as_drawn(&self) -> String {
         let teams = self.teams.iter().map(|team| &team.id).collect::<Vec<_>>();
         let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
-        let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same);
+        let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same, self.no_new_key);
         let accounts = self.accounts.as_drawn();
         format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {accounts} {:?}", self.active, self.members, self.computers)
     }
@@ -296,16 +300,17 @@ impl Shell {
 
     fn start_login(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         // A login that brings a new key is of the same account: none has to be told apart.
-        let is_other = matches!(request, Request::AccountAdd { .. });
-        let stays = self.look.account.as_ref().filter(|_| is_other && self.logged_in()).map(|a| printable(&a.login));
+        let (is_other, stays_logged_in) = (matches!(request, Request::AccountAdd { .. }), self.logged_in());
+        let stays = self.look.account.as_ref().filter(|_| is_other && stays_logged_in).map(|a| printable(&a.login));
         let before = self.accounts_here();
-        (self.desk.trouble, self.desk.same) = (None, false);
+        let for_a_key = !is_other && stays_logged_in;
+        (self.desk.trouble, self.desk.same, self.desk.no_new_key) = (None, false, false);
         self.desk.waits += 1;
         let number = self.desk.waits;
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
             Ok(Response::LoginStarted { login, user_code, verification_uri }) if this.desk.waits == number => {
                 let (code, address) = (printable(&user_code), printable(&verification_uri));
-                this.desk.login = Some(Login { code, address, stays, before });
+                this.desk.login = Some(Login { code, address, stays, before, for_a_key });
                 this.open_address(cx);
                 this.wait_for_login(login, number, 1000, window, cx);
             }
@@ -339,7 +344,12 @@ impl Shell {
                     match reply {
                         Ok(Response::LoginWaiting { again_in_ms }) => this.wait_for_login(login, number, again_in_ms, window, cx),
                         Ok(Response::LoggedIn { account, same, relay }) => {
-                            let changed = this.desk.login.take().is_some_and(|login| login.stays.is_some());
+                            let login = this.desk.login.take();
+                            let changed = login.as_ref().is_some_and(|login| login.stays.is_some());
+                            if same && login.is_some_and(|login| login.for_a_key) {
+                                this.desk.no_new_key = true;
+                                return cx.notify();
+                            }
                             if same {
                                 return this.same_again(&account.login, cx);
                             }
@@ -464,7 +474,11 @@ impl Shell {
             let row = div().mb(u(8.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).flex().items_center().gap(u(12.));
             row.child(wrap(text).flex_1().min_w_0().line_height(u(18.))).child(again)
         });
-        let mut page = page.children(same).child(note(tf(cx, "team.logged_in_as", &who), cx));
+        let no_key = self.desk.no_new_key.then(|| {
+            let row = div().mb(u(8.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.));
+            row.child(wrap(t(cx, "sealed.no_new_key")).line_height(u(18.)))
+        });
+        let mut page = page.children(same).children(no_key).child(note(tf(cx, "team.logged_in_as", &who), cx));
         if let Some(LinkState::Disconnected { .. }) = self.look.link {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
