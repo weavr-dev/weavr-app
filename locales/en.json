@@ -506,6 +506,7 @@
   "refused.login_denied": "The login was refused in the browser.",
   "refused.login_expired": "The code ran out. Start again to get a new one.",
   "refused.name": "A name has at most 64 signs, without spaces, @ or /.",
+  "refused.name_is_id": "This looks like the id of a terminal (ses_…), so it cannot be a name. Write another one, for example api.",
   "refused.no_agent": "No agent is open in that terminal. Open one there and say Yes again; the question keeps waiting.",
   "refused.no_answer": "The service did not answer. Look before you do it again: it may have been done.",
   "refused.not_a_person": "Only a person can do this, not a program in a terminal.",

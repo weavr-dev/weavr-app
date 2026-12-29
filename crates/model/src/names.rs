@@ -3,7 +3,7 @@
 //! interface; commands and teammates keep using the terminal's own name.
 use std::collections::{HashMap, HashSet};
 
-use weavr_types::{Alias, Provider, default_name};
+use weavr_types::{Alias, AliasError, Provider, default_name};
 
 use crate::tree::Terminal;
 
@@ -11,6 +11,16 @@ use crate::tree::Terminal;
 /// where there is little room.
 pub fn short_browser(label: &str) -> &str {
     label.split(" · ").next().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(label)
+}
+
+/// Why this cannot be the name of a terminal, as a text of the catalog. The service has the same rule
+/// and gives one reason for all of it.
+pub fn why_no_name(text: &str) -> Option<&'static str> {
+    match Alias::given(text) {
+        Ok(_) => None,
+        Err(AliasError::LooksLikeId) => Some("refused.name_is_id"),
+        Err(_) => Some("refused.name"),
+    }
 }
 
 /// Two letters for a thing that has a name and no picture: `SA` for `shop-api`, `DO` for `docs`.

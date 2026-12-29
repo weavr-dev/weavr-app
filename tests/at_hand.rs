@@ -10,7 +10,7 @@ use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::What;
 use weavr_app_model::text::Lang;
-use weavr_client::SessionView;
+use weavr_client::{Request, Response, SessionView};
 use weavr_types::{Continues, SessionState, default_name};
 
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
@@ -169,6 +169,46 @@ fn an_agent_that_was_typed_in_a_shell_gives_it_its_name(cx: &mut TestAppContext)
         _ => String::new(),
     });
     assert_eq!(typed, shell_name);
+}
+
+/// Text with the shape of an id would reach another terminal. The window says so and stays open, and
+/// asks for nothing; one that has such a name from before keeps it.
+#[gpui::test]
+fn a_terminal_is_not_called_like_an_id(cx: &mut TestAppContext) {
+    let (one, other) = (format!("ses_{}", "0a".repeat(16)), format!("ses_{}", "0b".repeat(16)));
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| fake.look.sessions[0].alias = one);
+    let renames = |fake: &Fake| fake.count(|r| matches!(r, Request::Rename { .. }));
+    let write = |text: &str, cx: &mut VisualTestContext| {
+        let field = shell.update(cx, |s, _| s.dialog_mut().unwrap().field.clone());
+        field.update(cx, |field, cx| field.set(text, cx));
+    };
+    shell.update_in(cx, |s, window, cx| s.run(Command::RenameTerminal, window, cx));
+    write(&other, cx);
+    press(cx, "enter");
+    fake.run(cx);
+    let why = "This looks like the id of a terminal (ses_…), so it cannot be a name. Write another one, for example api.";
+    assert!(there(cx, &format!("words {why}")));
+    assert_eq!(renames(&fake), 0);
+    write("a b", cx);
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(there(cx, "words A name has at most 64 signs, without spaces, @ or /."));
+    // A program in a terminal may not rename one that is shared live: that has words.
+    write("api", cx);
+    press(cx, "enter");
+    let mut asked = fake.hold(|r| matches!(r, Request::Rename { .. }), cx);
+    asked.remove(0).answer(Response::Error { code: "refused_from_session".into() }, cx);
+    assert!(there(cx, "words Only a person can do this, not a program in a terminal."));
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+    // Enter on what is there already changes nothing, and is no mistake.
+    let before = renames(&fake);
+    shell.update_in(cx, |s, window, cx| s.run(Command::RenameTerminal, window, cx));
+    press(cx, "enter");
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| s.overlay.is_none()));
+    assert_eq!(renames(&fake), before);
 }
 
 #[test]

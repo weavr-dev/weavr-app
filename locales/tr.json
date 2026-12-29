@@ -506,6 +506,7 @@
   "refused.login_denied": "Giriş tarayıcıda reddedildi.",
   "refused.login_expired": "Kodun süresi doldu. Yenisi için baştan başla.",
   "refused.name": "Ad en çok 64 işarettir; boşluk, @ ve / içermez.",
+  "refused.name_is_id": "Bu, bir terminalin kimliğine benziyor (ses_…), ad olamaz. Başka bir ad yaz, örneğin api.",
   "refused.no_agent": "O terminalde açık ajan yok. Orada bir ajan açıp yeniden Evet de; soru beklemeyi sürdürür.",
   "refused.no_answer": "Servis yanıt vermedi. Yinelemeden önce bak: yapılmış olabilir.",
   "refused.not_a_person": "Bunu yalnızca bir kişi yapabilir, terminaldeki bir program yapamaz.",
