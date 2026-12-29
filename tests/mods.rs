@@ -1832,6 +1832,9 @@ fn what_is_not_put_anywhere_stays_in_its_order(cx: &mut TestAppContext) {
         let_go(to, &mut fake, cx);
         quiet(&mut fake, cx, why);
     }
+    take_at(from, cx);
+    let_go(from, &mut fake, cx);
+    quiet(&mut fake, cx, "a press without moving");
     let last = beside_step(3, true, cx);
     take_at(from, cx);
     pull_to(last, cx);
