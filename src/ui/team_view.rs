@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
@@ -143,6 +144,7 @@ impl Shell {
         accounts.now_active(self.look.account.as_ref());
         self.desk = Desk { server: desk.server, login: desk.login, accounts, waits: desk.waits, ..Desk::default() };
         self.talks.forget_account();
+        self.live_code.iter_mut().for_each(LiveCode::leave);
         self.phone_messages = Default::default();
         // Its rooms are those of another person.
         (self.talks.panel.room, self.talks.panel.chosen) = (None, None);

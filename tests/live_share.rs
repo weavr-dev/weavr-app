@@ -17,8 +17,10 @@ use weavr_client::{PairCode, PairState, RemoteShared, RemoteStatus, Request, Res
 use weavr_types::{ApprovalMode, Capability, iso8601_utc};
 
 const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
+const WATCH: &str = "watch the whole terminal live, without typing";
+const TYPE: &str = "watch the whole terminal live and type in it";
 /// So high that all of the window fits, and a note at the foot reaches into it.
-const HIGH: f32 = 620.;
+const HIGH: f32 = 740.;
 
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.run_until_parked();
@@ -115,7 +117,7 @@ fn waiting() -> RemoteStatus {
 /// Shares `api` live with deniz, and answers.
 fn share(fake: &mut Fake, reply: Response, cx: &mut VisualTestContext) {
     choose(cx, "@deniz");
-    choose(cx, "watch only");
+    choose(cx, WATCH);
     assert!(click(cx, "Share"));
     let asked = fake.hold(|r| matches!(r, Request::Grant { .. }), cx).pop().expect("nothing was asked");
     asked.answer(reply, cx);
@@ -138,7 +140,7 @@ fn ac_12_the_window_offers_only_what_a_release_opens(cx: &mut TestAppContext) {
     read_it(cx);
     choose(cx, "@deniz");
     assert!(there(cx, "choice only see it and its state"));
-    for (may, choice) in [(May::Watch, "watch only"), (May::Type, "watch and type")] {
+    for (may, choice) in [(May::Watch, WATCH), (May::Type, TYPE)] {
         assert_eq!(there(cx, &format!("choice {choice}")), OPENS.contains(&may), "{choice}");
     }
     assert!(!there(cx, "choice 15 minutes"));
@@ -158,20 +160,108 @@ fn ac_12_where_only_watching_is_open_nobody_is_let_type(cx: &mut TestAppContext)
     });
     open_with(&[May::Watch], &mut fake, &shell, cx);
     choose(cx, "@deniz");
-    assert!(there(cx, "choice watch only") && !there(cx, "choice watch and type"));
+    assert!(there(cx, &format!("choice {WATCH}")) && !there(cx, &format!("choice {TYPE}")));
     shell.update(cx, |s, cx| {
         let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
         form.choose_may(May::Type);
         assert_eq!(form.may(), May::See);
         cx.notify();
     });
-    choose(cx, "watch only");
+    choose(cx, WATCH);
     assert!(says(cx, "They cannot type.") && !says(cx, "type in it"));
     assert!(click(cx, "Share"));
     fake.run(cx);
     let asked = grants(&fake);
     let [Request::Grant { capabilities, .. }] = &asked[..] else { panic!("{asked:?}") };
     assert_eq!(capabilities, &[Capability::Discover, Capability::Status, Capability::View]);
+}
+
+/// AC-8: this build opens watching. Where it cannot be had it is seen all the same, with the reason,
+/// and a press on it chooses nothing.
+#[gpui::test]
+fn ac_8_what_cannot_be_watched_says_why(cx: &mut TestAppContext) {
+    for (lang, watch, project, everyone, reasons) in [
+        (
+            Lang::En,
+            WATCH,
+            "All of shop-api",
+            "Everyone in Shop",
+            ["Only for a single terminal: choose it above.", "Only for one person, not for everyone."],
+        ),
+        (
+            Lang::Tr,
+            "tüm terminali canlı izlesin, yazamasın",
+            "shop-api çalışma alanı",
+            "Shop ekibindeki herkes",
+            ["Yalnızca tek bir terminal için: yukarıdan onu seç.", "Yalnızca bir kişi için; herkesle olmaz."],
+        ),
+    ] {
+        let (mut fake, shell, cx) = at_work_as(lang, cx, Fake::log_in);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        shell.update_in(cx, |s, window, cx| s.run(Command::Share, window, cx));
+        fake.run(cx);
+        choose(cx, "@deniz");
+        let closed: &'static str = format!("closed {watch}").leak();
+        assert!(there(cx, &format!("choice {watch}")) && !there(cx, closed));
+        choose(cx, project);
+        assert!(there(cx, closed) && !there(cx, &format!("choice {watch}")) && says(cx, reasons[0]));
+        choose(cx, everyone);
+        assert!(says(cx, &reasons.join(" ")));
+        let may = |cx: &mut VisualTestContext| {
+            shell.read_with(cx, |s, _| match &s.overlay {
+                Some(Overlay::Share(form)) => form.may(),
+                _ => panic!("no window"),
+            })
+        };
+        let place = cx.debug_bounds(closed).unwrap().center();
+        cx.simulate_click(place, Modifiers::default());
+        assert_eq!(may(cx), May::Ask);
+    }
+}
+
+/// The window of a workspace has no terminal in it, and says where one is shared.
+#[gpui::test]
+fn ac_8_the_window_of_a_workspace_says_where_a_terminal_is_shared(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, Fake::log_in);
+    shell.update_in(cx, |s, window, cx| s.open_share_project(std::path::Path::new(API), window, cx));
+    fake.run(cx);
+    assert!(there(cx, &format!("closed {WATCH}")));
+    assert!(says(cx, "Only for a single terminal: right-click the one you mean and choose Share…"));
+}
+
+/// R-15: who minimises the window ends the watching. That is said before it is shared.
+#[gpui::test]
+fn r_15_before_sharing_it_says_that_the_window_has_to_stay(cx: &mut TestAppContext) {
+    let (_fake, _, cx) = sharing(cx);
+    let stays =
+        "After you share it you get a code to tell them. They see the screen only while Weavr is open here and not minimised.";
+    choose(cx, "@deniz");
+    assert!(!says(cx, stays));
+    choose(cx, WATCH);
+    assert!(says(cx, stays));
+}
+
+/// A service or a server from before watching was open.
+#[gpui::test]
+fn who_does_not_know_this_kind_of_sharing_is_named(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = sharing(cx);
+    share(&mut fake, Response::Error { code: "server:capability_unavailable".into() }, cx);
+    let words = "The local service or the server does not know this kind of sharing yet, so nothing is shared. Update Weavr and try again.";
+    assert!(says(cx, words) && !says(cx, CODE));
+}
+
+/// The service forgets what the account before shared, and says nothing of its code any more.
+#[gpui::test]
+fn the_code_goes_with_the_account_that_shared_it(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = sharing(cx);
+    share(&mut fake, shared_live(), cx);
+    fake.look.remote = Some(waiting());
+    fake.show(cx);
+    assert!(says(cx, CODE));
+    fake.log_in_as("elif", "acc_elif");
+    fake.look.remote = Some(RemoteStatus::default());
+    fake.show(cx);
+    assert!(!says(cx, CODE) && says(cx, "The sharing ended before anybody used the code. Nothing is shared."));
 }
 
 /// AC-5, R-8: before the service has told of it, too.
@@ -242,7 +332,7 @@ fn r_1_a_terminal_is_shared_live_with_one_person(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1440.), px(900.)));
     choose(cx, "@deniz");
     assert!(!says(cx, seen), "nothing of it is chosen by itself");
-    for (choice, says_this, not_this) in [("watch only", watches, types), ("watch and type", types, watches)] {
+    for (choice, says_this, not_this) in [(WATCH, watches, types), (TYPE, types, watches)] {
         choose(cx, choice);
         assert!(says(cx, seen) && says(cx, says_this) && !says(cx, not_this), "{choice}");
         assert!(there(cx, "choice 15 minutes") && there(cx, "choice 1 hour") && !there(cx, "choice 4 hours"));
@@ -250,8 +340,8 @@ fn r_1_a_terminal_is_shared_live_with_one_person(cx: &mut TestAppContext) {
         // Nothing is approved piece by piece, and the list does not say what is not so any more.
         assert!(!there(cx, "choice each question") && !says(cx, "watch a terminal or type into it"));
         // For whoever may type it lists nothing that they cannot do.
-        assert_eq!(says(cx, "type in it, or see your other terminals"), choice == "watch only");
-        assert_eq!(says(cx, "type in it"), choice == "watch and type");
+        assert_eq!(says(cx, "type in it, or see your other terminals"), choice == WATCH);
+        assert_eq!(says(cx, "type in it"), choice == TYPE);
     }
     choose(cx, "1 hour");
     assert!(click(cx, "Share"));
@@ -343,7 +433,7 @@ fn ac_4_the_whole_warning_fits_the_usual_window(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = sharing_in(Lang::Tr, cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
     shell.update(cx, |_, cx| cx.notify());
-    choose(cx, "izleme ve yazma");
+    choose(cx, "tüm terminali canlı izlesin ve ona yazsın");
     assert!(click(cx, "Paylaş"));
     assert_eq!(fake.hold(|r| matches!(r, Request::Grant { .. }), cx).len(), 1);
 }
@@ -359,7 +449,7 @@ fn the_code_is_there_until_it_was_used(cx: &mut TestAppContext) {
     assert!(says(cx, "The code for @deniz") && says(cx, CODE));
     let until = weavr_app::clock::time_of_day(weavr_app_model::time::from_iso(&end()).unwrap());
     let how = format!(
-        "api is shared with @deniz, until {until}. In a browser at https://weavr.example, they open it under \"Shared with me\" and type this code:"
+        "api is shared with @deniz, until {until}. They open it in Weavr under \"Team shares\", or in a browser at https://weavr.example under \"Sharing\", \"With me\". There they type this code:"
     );
     assert!(says(cx, &how), "{how}");
     assert!(says(
@@ -441,7 +531,7 @@ fn the_code_window_closes_by_its_cross(cx: &mut TestAppContext) {
 fn the_code_waits_for_the_window_that_is_open(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = sharing(cx);
     choose(cx, "@deniz");
-    choose(cx, "watch only");
+    choose(cx, WATCH);
     assert!(click(cx, "Share"));
     let asked = fake.hold(|r| matches!(r, Request::Grant { .. }), cx).pop().expect("nothing was asked");
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx));
@@ -467,7 +557,7 @@ fn ac_15_a_window_does_not_warn_of_its_own_sharing(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = sharing(cx);
     for (reply, warns) in [(shared_live(), false), (Response::Error { code: "share_failed".into() }, true)] {
         choose(cx, "@deniz");
-        choose(cx, "watch only");
+        choose(cx, WATCH);
         assert!(click(cx, "Share"));
         let asked = fake.hold(|r| matches!(r, Request::Grant { .. }), cx).pop().expect("nothing was asked");
         let mut status = waiting();
@@ -493,7 +583,7 @@ fn r_15_an_older_service_is_not_asked(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = sharing(cx);
     fake.look.contract = 11;
     fake.show(cx);
-    choose(cx, "watch only");
+    choose(cx, WATCH);
     assert!(click(cx, "Share"));
     fake.run(cx);
     assert_eq!(grants(&fake), [] as [&Request; 0]);
@@ -505,7 +595,7 @@ fn r_15_an_older_service_is_not_asked(cx: &mut TestAppContext) {
 fn what_is_refused_is_said_and_no_code_is_shown(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = sharing(cx);
     choose(cx, "@deniz");
-    choose(cx, "watch and type");
+    choose(cx, TYPE);
     for (code, words) in [
         (
             "share_failed",

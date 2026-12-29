@@ -566,7 +566,7 @@ fn ac_14_the_list_says_whether_and_when_the_code_was_used(cx: &mut TestAppContex
         (vec![typed], "code used 5 min ago · last connected 3 min ago · typed there"),
     ] {
         told(&mut fake, known(shared), cx);
-        assert!(sees(cx, "cut watch only · ends in 9 min") || sees(cx, "cut watch only · ends in 10 min"));
+        assert!(sees(cx, "cut watch live, without typing · ends in 9 min") || sees(cx, "cut watch live, without typing · ends in 10 min"));
         assert!(sees(cx, &format!("cut {says}")), "{says}");
     }
 }

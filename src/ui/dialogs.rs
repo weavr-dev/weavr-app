@@ -423,6 +423,56 @@ impl Shell {
     }
 }
 
+/// A choice between sentences, one below the other. `closed`: those that cannot be chosen now; they
+/// are seen all the same, with the reason.
+pub fn sentences<T: Clone + 'static>(
+    id: &'static str,
+    options: Vec<(SharedString, bool, T)>,
+    closed: Vec<(SharedString, SharedString)>,
+    cx: &mut Context<Shell>,
+    choose: impl Fn(&mut Shell, T, &mut Window, &mut Context<Shell>) + Copy + 'static,
+) -> Div {
+    let t_ = theme(cx);
+    let ring = |chosen: bool, colour: u32| {
+        let ring = div().mt(u(3.)).flex_none().size(u(12.)).rounded_full().border_1().border_color(c(colour));
+        let dot = || div().size(u(6.)).rounded_full().bg(c(t_.accent));
+        ring.flex().items_center().justify_center().children(chosen.then(dot))
+    };
+    let row = |id: ElementId| {
+        let row = div().id(id).role(Role::RadioButton).px(u(9.)).py(u(5.)).flex().gap(u(8.));
+        row.line_height(u(18.)).border_1().border_color(gpui::transparent_black())
+    };
+    let mut out = div().flex_1().min_w_0().border_1().border_color(c(t_.border)).rounded(u(5.)).overflow_hidden();
+    for (label, chosen, value) in options {
+        let id: ElementId = SharedString::from(format!("{id} {label}")).into();
+        let option = row(id.clone())
+            .debug_selector(|| format!("choice {label}"))
+            .aria_label(label.clone())
+            .aria_selected(chosen)
+            .focus_visible(|d| d.border_color(c(t_.text)))
+            .cursor_pointer()
+            .when(chosen, |d| d.bg(c(t_.select)).font_weight(FontWeight::SEMIBOLD))
+            .when(!chosen, |d| d.text_color(c(t_.muted)))
+            .child(ring(chosen, if chosen { t_.accent } else { t_.border }))
+            .child(wrap(label).flex_1())
+            .on_click(cx.listener(move |this, _, window, cx| choose(this, value.clone(), window, cx)));
+        out = out.child(stop(option, id, cx));
+    }
+    for (label, why) in closed {
+        // No stop for the keyboard: there is nothing to press. A screen reader reads why.
+        let words = div().flex_1().min_w_0().child(wrap(label.clone())).child(small(cx).child(wrap(why.clone())));
+        let option = row(SharedString::from(format!("{id} closed {label}")).into())
+            .debug_selector(|| format!("closed {label}"))
+            .aria_label(format!("{label}. {why}"))
+            .aria_selected(false)
+            .text_color(c(t_.muted))
+            .child(ring(false, t_.line))
+            .child(words);
+        out = out.child(option);
+    }
+    out
+}
+
 /// A choice between a few words side by side.
 pub fn segments<T: Clone + 'static>(
     id: &'static str,
