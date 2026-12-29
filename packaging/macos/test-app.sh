@@ -77,7 +77,7 @@ app() { # version, SHA-256 or nothing, address or nothing, what the program does
 run() { # script
     status=0
     curl -fsSL "$base/$1" | env LC_ALL="${speak:-en_US.UTF-8}" WEAVR_RELEASES_URL="${from:-$base/releases}" \
-        WEAVR_INSTALL_DIR="$dir" WEAVR_APPLICATIONS="$applications" WEAVR_LAUNCH_AGENTS="$root/Agents" sh > "$root/said" 2>&1 || status=$?
+        WEAVR_INSTALL_DIR="$dir" WEAVR_APPLICATIONS="$applications" WEAVR_LAUNCH_AGENTS="$root/LaunchAgents" sh > "$root/said" 2>&1 || status=$?
 }
 
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" > /dev/null 2>&1 &
@@ -138,7 +138,7 @@ speak=
 
 echo mine > "$dir/other"; echo old > "$dir/weavr-app.old-20260101000000000"
 # The app writes this one when its owner wants it to start at login.
-agents="$root/Agents"; mkdir "$agents"
+agents="$root/LaunchAgents"; mkdir "$agents"
 starts() { printf '<array>\n        <string>%s</string>\n        <string>--service</string>\n</array>\n' "$1" > "$agents/$2.plist"; }
 starts "$dir/weavr-app" dev.weavr.app; starts "$dir/weavr-app" org.example.other
 run app-uninstall.sh
