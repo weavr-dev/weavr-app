@@ -58,13 +58,12 @@ fn cases<'a>(all: impl IntoIterator<Item = &'a Line>) -> Vec<LineCase> {
 fn ac_26_every_case_has_its_words_and_one_place() {
     let mut words = Vec::new();
     for name in CASES {
-        let line = of(&[name]).remove(0);
-        let places = [above(&[line.clone()], Some("team_1")).len(), among(&[line.clone()], "team_1", true).len()];
-        let places = places.iter().sum::<usize>() + at_field(&[line.clone()], "team_1").len();
+        let one = of(&[name]);
+        let places = above(&one, Some("team_1")).len() + among(&one, "team_1", true).len() + at_field(&one, "team_1").len();
         assert_eq!(places, 1, "{name}");
-        words.push(line.words());
+        words.push(one[0].words());
         for lang in [Lang::En, Lang::Tr] {
-            assert!(Texts::new(lang).has(line.words()), "{name}");
+            assert!(Texts::new(lang).has(one[0].words()), "{name}");
         }
     }
     words.sort_unstable();
@@ -145,6 +144,7 @@ fn a_message_says_what_it_waits_for() {
     assert_eq!(waits_for(&all, "acc_elif"), Waits::ForAConfirmation);
     assert_eq!(waits_for(&all, "acc_mert"), Waits::ForTheirComputer);
     assert_eq!(waits_for(&of(&["no_key"]), "acc_elif"), Waits::ForAnUpdate);
+    assert_eq!(waits_for(&of(&["new_computer"]), "acc_elif"), Waits::ForTheirComputer, "the earlier one is off");
     assert_eq!(waits_for(&of(&["not_locked", "compared"]), "acc_elif"), Waits::ForTheirComputer);
 }
 

@@ -774,6 +774,8 @@ fn m_8_a_command_that_may_not_run_shows_its_card_although_it_runs_by_itself(cx: 
     later(&mut fake, cx);
     assert_eq!((fake.typed(3), pressed(&fake)), (String::new(), Vec::new()));
     assert!(is_called(cx));
+    let next = "words If you give it, the next commands from this computer of @elif run by themselves.";
+    assert!(seen(cx, next), "what the press means beyond this one");
     assert!(click_seen(cx, "Give it to the agent"));
     later(&mut fake, cx);
     assert!(fake.typed(3).ends_with("\"/review\"\r"));
@@ -815,6 +817,7 @@ fn m_8_what_may_run_still_needs_its_owners_yes_and_without_a_word_all_is_as_befo
         later(&mut fake, cx);
         assert_eq!((!fake.typed(3).is_empty(), is_called(cx)), (goes, !goes), "{word:?} {lets}");
         if !goes {
+            assert!(!seen(cx, "words If you give it, the next commands from this computer of @elif run by themselves."));
             assert!(click_seen(cx, "Give it to the agent"));
             later(&mut fake, cx);
             assert_eq!(pressed(&fake).len(), usize::from(word.is_some()), "{word:?}");

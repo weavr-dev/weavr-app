@@ -144,7 +144,8 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
 /// One at a time, the gravest first, and the others within reach. Nothing shuts a line.
 #[gpui::test]
 fn one_line_stands_above_the_room_and_the_others_are_within_reach(cx: &mut TestAppContext) {
-    let (mut fake, _, cx) = in_room(json!([line("clocks_differ"), line("new_computer_alone"), line("other_key")]), cx);
+    let all = [line("clocks_differ"), line("new_computer_alone"), line("other_key")];
+    let (mut fake, _, cx) = in_room(json!(all), cx);
     let now = |cx: &mut VisualTestContext| {
         let words = [("key", "The key of elif's"), ("new", "Somebody writes as"), ("clocks", "The clocks here")];
         let texts = Texts::new(Lang::En);
@@ -163,7 +164,8 @@ fn one_line_stands_above_the_room_and_the_others_are_within_reach(cx: &mut TestA
     // A graver one that comes stands there at once.
     let grave = json!({"case": "other_key", "at_ms": now_ms(), "room": "team_1", "account": "acc_deniz", "login": "deniz",
         "device": "dev_5", "computer": "Tower"});
-    says(&mut fake, json!([line("clocks_differ"), line("new_computer_alone"), line("other_key"), grave]), cx);
+    let [clocks, new, key] = all;
+    says(&mut fake, json!([clocks, new, key, grave]), cx);
     let words =
         "words The key of deniz's computer “Tower” is not the one we know. Nothing is sent there. Tell deniz, not in Weavr.";
     assert!(seen(cx, words) && seen(cx, "button Next (1 of 4)"));
@@ -172,23 +174,19 @@ fn one_line_stands_above_the_room_and_the_others_are_within_reach(cx: &mut TestA
     assert!(!seen(cx, "line above"));
 }
 
-/// N-4: that the server stopped naming an earlier computer stands beside the press that it brought.
+/// N-4: that the server stopped naming an earlier computer stands with the press that this brought, also
+/// if it was told in another room.
 #[gpui::test]
 fn n_4_the_reason_to_call_stands_with_the_press(cx: &mut TestAppContext) {
     let mut missing = line("computer_not_named");
-    (missing["device"], missing["computer"]) = (json!("dev_1"), json!("Desktop"));
+    (missing["device"], missing["computer"], missing["room"]) = (json!("dev_1"), json!("Desktop"), json!("acc_elif"));
     let (_, _, cx) = in_room(json!([missing, line("new_computer_alone")]), cx);
-    let reason = "words elif's computer “Desktop” is no longer in the server's list.";
-    let (reason, yes) = (reason.to_owned().leak(), "button It is elif");
-    cx.run_until_parked();
-    let above = cx.debug_bounds("line above").unwrap();
-    assert!(seen(cx, ALONE) && above.contains(&cx.debug_bounds(yes).unwrap().center()));
-    let reasons = cx.debug_bounds(reason).unwrap();
-    let is_above = above.contains(&reasons.center());
-    // It also stands among the messages; the last one that is drawn is found.
-    assert!(is_above || reasons.top() > above.bottom());
-    let words = cx.debug_bounds(yes).unwrap().top() - above.top();
-    assert!(words > px(55.), "two sentences stand above the button: {words:?}");
+    assert!(seen(cx, ALONE));
+    let place = |selector: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(selector).unwrap();
+    let above = place("line above", cx);
+    let reason = place("words elif's computer “Desktop” is no longer in the server's list.", cx);
+    let yes = place("button It is elif", cx);
+    assert!(above.contains(&reason.center()) && reason.bottom() <= yes.top());
 }
 
 #[gpui::test]
@@ -382,6 +380,7 @@ fn n_5_ones_own_new_computer_is_confirmed_by_its_code_or_logged_out(cx: &mut Tes
     assert!(out(&fake) == 0 && overlay_is_team(&shell, cx), "Enter is on Cancel");
     assert!(click_seen(cx, "Log it out"));
     assert!(click(cx, "Log it out"));
+    fake.run(cx);
     assert_eq!(out(&fake), 0, "the question has just come");
     assert!(click_seen(cx, "Log it out"));
     fake.run(cx);

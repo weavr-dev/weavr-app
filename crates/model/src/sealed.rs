@@ -187,10 +187,12 @@ pub enum Waits {
     ForAnUpdate,
 }
 
+/// One that a new computer waits for beside an earlier one is not here: the earlier one gets messages,
+/// so it is off.
 pub fn waits_for(lines: &[Line], account: &str) -> Waits {
     let has =
         |cases: &[LineCase]| lines.iter().any(|line| line.account.as_deref() == Some(account) && cases.contains(&line.case));
-    let new = [LineCase::NewComputer, LineCase::NewComputerAlone, LineCase::FirstKeyLate, LineCase::OtherAccount];
+    let new = [LineCase::NewComputerAlone, LineCase::FirstKeyLate, LineCase::OtherAccount];
     match () {
         () if has(&new) => Waits::ForAConfirmation,
         () if has(&[LineCase::NoKey]) => Waits::ForAnUpdate,
