@@ -905,6 +905,7 @@
   "window.close": "Close the window",
   "window.maximise": "Maximise or restore",
   "window.minimise": "Minimise",
+  "window.watched": "Somebody is watching",
   "words.about": "version licence license",
   "words.again": "restart rerun repeat",
   "words.alerts": "notification notifications popup toast bell quiet mute beep",

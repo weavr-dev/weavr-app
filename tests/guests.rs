@@ -13,6 +13,7 @@ use weavr_app::ui::stops::Stops;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::sides::Side;
+use weavr_app_model::text::Lang;
 use weavr_client::{PairState, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, Response};
 use weavr_types::iso8601_utc;
 
@@ -169,19 +170,22 @@ fn wr_ui_10_the_terminal_itself_says_who_is_there(cx: &mut TestAppContext) {
     assert!(sees(cx, "guests sign"));
 }
 
-/// Where the window lies behind others its title says it, in the taskbar and between the windows.
+/// Where the window lies behind others its title says it, in the taskbar and between the windows. The
+/// system gets no names (`arrange-7` 1.2): who it is says the window itself.
 #[gpui::test]
-fn wr_ui_10_the_title_of_the_window_says_who_is_there(cx: &mut TestAppContext) {
-    let (mut fake, _, cx) = at_work_told(RemoteStatus::default(), cx);
+fn wr_ui_10_the_title_of_the_window_says_that_somebody_is_there(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_told(RemoteStatus::default(), cx);
     let before = cx.window_title();
     cx.deactivate_window();
     told(&mut fake, there(vec![deniz(false), elif()]), cx);
-    assert_eq!(cx.window_title().as_deref(), Some("@deniz is watching api · @elif is watching cart - Weavr"));
+    assert_eq!(cx.window_title().as_deref(), Some("Somebody is watching - Weavr"));
     told(&mut fake, known(vec![was_there(false)]), cx);
     assert_eq!(cx.window_title().as_deref(), Some("Weavr"), "{before:?}");
     // Nobody is there through a service that is gone.
     told(&mut fake, there(vec![deniz(true)]), cx);
-    assert_eq!(cx.window_title().as_deref(), Some("@deniz can type in api - Weavr"));
+    assert_eq!(cx.window_title().as_deref(), Some("Somebody is watching - Weavr"));
+    shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.language = Some(Lang::Tr)));
+    assert_eq!(cx.window_title().as_deref(), Some("İzleniyor - Weavr"));
     fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
     fake.run(cx);
     assert_eq!(cx.window_title().as_deref(), Some("Weavr"));

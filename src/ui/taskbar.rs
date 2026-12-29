@@ -3,14 +3,12 @@
 //! something is drawn.
 use std::rc::Rc;
 
-use gpui::{Context, Window};
-use weavr_app_model::guests::{BETWEEN, Guest};
+use gpui::{Context, SharedString, Window};
 use weavr_app_model::taskbar::{self, Look, Wanted};
 pub use weavr_app_taskbar::Icon;
 
-use super::guests::does;
 use super::shell::{Service, Shell, in_front};
-use super::style::tf;
+use super::style::{t, tf};
 
 /// Tells the system. It must not wait for it.
 pub type Tell = Rc<dyn Fn(&Icon)>;
@@ -20,12 +18,9 @@ pub struct Taskbar {
     /// `None`: there is nothing to tell here.
     pub tell: Option<Tell>,
     told: Icon,
-    /// Who the title of the window names.
-    titled: String,
+    /// What the title of the window says before the name of the app.
+    titled: SharedString,
 }
-
-/// The title while nobody is there.
-const NAME: &str = "Weavr";
 
 impl Taskbar {
     /// The icon that belongs to this window, where the system has one that can say something.
@@ -60,16 +55,16 @@ impl Shell {
         }
     }
 
-    /// The title says who is at a terminal here: the system shows it in the taskbar and where one
-    /// goes from window to window, also while other windows lie over the sign (WR-UI-10).
+    /// The title says that somebody is at a terminal here: the system shows it in the taskbar and where
+    /// one goes from window to window, also while other windows lie over the sign (WR-UI-10). It gets
+    /// no names (`arrange-7` 1.2): who it is says the window itself.
     fn tell_title(&mut self, window: &mut Window, cx: &Context<Self>) {
-        let there = |guest: &&Guest| guest.since.is_some();
-        let people: Vec<_> = self.guests().iter().filter(there).map(|guest| does(guest, cx)).collect();
-        let people = people.join(BETWEEN);
-        if people != self.taskbar.titled {
-            let title = if people.is_empty() { NAME.to_owned() } else { format!("{people} - {NAME}") };
+        let watched = self.guests().iter().any(|guest| guest.since.is_some());
+        let titled = if watched { t(cx, "window.watched") } else { SharedString::default() };
+        if titled != self.taskbar.titled {
+            let title = if watched { format!("{titled} - Weavr") } else { "Weavr".to_owned() };
             window.set_window_title(&title);
-            self.taskbar.titled = people;
+            self.taskbar.titled = titled;
         }
     }
 }
