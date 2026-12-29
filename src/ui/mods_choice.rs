@@ -183,7 +183,8 @@ impl Shell {
             .border_1()
             .border_color(c(if is_open { t_.accent } else { t_.border }))
             .bg(c(t_.screen))
-            .tooltip(tip(whole.join(": ")))
+            // It would lie over the list.
+            .when(!is_open, |d| d.tooltip(tip(whole.join(": "))))
             .child(canvas(note, |_, _, _, _| {}).absolute().inset_0())
             .child(words.flex_1())
             .child(icon("down", 14., c(t_.muted)));

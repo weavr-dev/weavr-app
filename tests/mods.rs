@@ -1617,6 +1617,19 @@ fn several_of_a_list_are_ticked_while_it_stays_open(cx: &mut TestAppContext) {
     assert!(says.contains("1 chosen: example/shop-2") && says.contains("ComboBox"), "{says}");
     assert!(click_on(cx, "choose of") && there(cx, "ticked shop-2") && !there(cx, "ticked shop-0"));
     assert!(!there(cx, "field Repositories"));
+    // What is said beside the pointer does not lie over the list.
+    press(cx, "escape");
+    let part = place(cx, "choose of").unwrap().center();
+    cx.simulate_mouse_move(part, None, Modifiers::default());
+    wait(cx, 1_000);
+    assert!(seen(cx, "Repositories: example/shop-2"));
+    cx.simulate_mouse_move(point(px(300.), px(500.)), None, Modifiers::default());
+    wait(cx, 1_000);
+    cx.simulate_mouse_move(part, None, Modifiers::default());
+    wait(cx, 150);
+    assert!(click_on(cx, "choose of"));
+    wait(cx, 1_000);
+    assert!(there(cx, "choices") && !seen(cx, "Repositories: example/shop-2"));
     // Two at once: the second does not wait for the answer to the first. Below, each wait is for all
     // that the mod shows: a press on what it showed two views ago is for nobody.
     assert!(click_on(cx, "one shop-4") && click_on(cx, "one shop-0"));
@@ -1714,11 +1727,11 @@ weavr.on("command", (id) => { if (id === "less") steps.pop(); else n += 1; });
 const step = (name, i) => ui.column({ pad: 10, border: "line", radius: 6, press: () => { other += 1; } }, ui.text(name),
     ui.choice(`of ${name}`, { label: `Of ${name}`, choices: [{ id: "a" }], change: () => {} }), i === 1 && ui.text("more in the second"));
 weavr.view(() => ui.scroll({ pad: 12, gap: 8 }, ui.text(`now ${steps.slice(0, 4).join("+")}`), ui.text(`calls ${calls} ${allowed}`), ui.text(`n ${n} ${other}`),
-    ui.column({ gap: 8, order: (from, to) => {
+    ui.column({ press: () => { other += 1; } }, ui.column({ gap: 8, order: (from, to) => {
         calls += 1;
         steps.splice(to, 0, ...steps.splice(from, 1));
         weavr.copy(`${from} ${to}`).then(() => { allowed += 1; });
-    } }, false, steps.map(step))));"#;
+    } }, false, steps.map(step)))));"#;
 
 fn steps<'a>(
     home: &Home,
@@ -1802,6 +1815,7 @@ fn what_is_not_put_anywhere_stays_in_its_order(cx: &mut TestAppContext) {
             fake.run(cx);
             std::thread::sleep(Duration::from_millis(15));
         }
+        assert!(seen(cx, "n 0 0") || seen(cx, "n 1 0"), "{why}: the part around it was pressed");
         assert!(seen(cx, "calls 0 0") && !there(cx, "drop mark") && shell.read_with(cx, |s, _| s.drag.is_none()), "{why}");
     };
     let (from, own, below) = (handle(1, cx), beside_step(1, true, cx), beside_step(2, false, cx));
