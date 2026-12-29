@@ -18,6 +18,9 @@ bundle="${applications%/}/Weavr.app"
 
 # Another program may have that name: only ours goes.
 if grep -q '<string>dev.weavr.app</string>' "$bundle/Contents/Info.plist" 2>/dev/null; then rm -rf "$bundle"; fi
+# With which it starts when the person logs in, if they turned that on. Nothing is told to stop.
+agent="${WEAVR_LAUNCH_AGENTS:-$HOME/Library/LaunchAgents}/dev.weavr.app.plist"
+if grep -qF "<string>$(printf %s "$dir/weavr-app" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</string>" "$agent" 2>/dev/null; then rm -f "$agent"; fi
 # Only what the installer and the updates put there, by name: the folder holds other programs, too.
 for program in weavr weavr-app weavr-core; do
     rm -f "$dir/$program" "$dir/$program".old-[0-9]*

@@ -8,9 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
+use weavr_app::at_sign_in::{here, only_the_service};
 use weavr_app::door;
 use weavr_app::folders;
-use weavr_app::link::{Link, serve};
+use weavr_app::link::{Link, serve, start_service};
 use weavr_app::program::{BUILD, Program, build_of, told_version};
 use weavr_app::skill;
 use weavr_app::text_scale::{stands_still, text_scale};
@@ -35,6 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let program = Program::this()?;
     let paths = StatePaths::resolve()?;
+    if only_the_service(std::env::args_os().nth(1).as_deref()) {
+        return Ok(start_service(&paths, program.path())?);
+    }
     let folder = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_default().display().to_string();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     // Before the settings are read: a window that closes may still write them.
@@ -53,6 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `weavr-app <folder>` opens that project.
     let wanted = folders::project(&folder);
     let root = paths.root.clone();
+    let at_sign_in = here(program.path());
     let handle = runtime.handle().clone();
     let (link, ends) = Link::pair();
     let updates = serve(runtime.handle(), paths, ends);
@@ -81,7 +86,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let opened = cx.open_window(options, |window, cx| {
             let own = settings_file.parent().map(std::path::Path::to_path_buf);
             let shell = cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx));
-            shell.update(cx, |shell, _| shell.taskbar = Taskbar::of(window));
+            shell.update(cx, |shell, _| {
+                shell.taskbar = Taskbar::of(window);
+                shell.sign_in.here = at_sign_in;
+            });
             if let Some(own) = own {
                 shell.update(cx, |shell, cx| {
                     shell.open_mods(&own, window, cx);

@@ -168,6 +168,8 @@ impl Shell {
             .child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
             .child(setting("terminals.closing", "terminals.closing_hint", ways, cx))
             .child(self.flag("open-pastes", "terminals.open_pastes", "terminals.open_pastes_hint", |s| &mut s.open_pastes, cx))
+            // Last: a line that comes with it moves no other switch.
+            .children(self.draw_sign_in(cx))
     }
 
     fn draw_alerts(&self, cx: &mut Context<Self>) -> Div {
