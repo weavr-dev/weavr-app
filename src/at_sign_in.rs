@@ -246,6 +246,15 @@ mod tests {
             ours.write(wanted);
             assert_eq!(found(&ours), on(wanted));
         }
+        // Not only `reg.exe` understands it so: another reader sees the very line.
+        let script =
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write((Get-ItemProperty -LiteralPath $env:KEY).Weavr)";
+        let mut other = Command::new(of_windows(r"WindowsPowerShell\v1.0\powershell"));
+        other
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("KEY", format!("Registry::{}", ours.run.replace("HKCU", "HKEY_CURRENT_USER")));
+        let seen = String::from_utf8(other.output().unwrap().stdout).unwrap();
+        assert_eq!(Some(seen.trim_start_matches('\u{feff}').to_owned()), line(&ours.program, Starts::Service));
         assert_eq!(found(&of(r"C:\Users\Sule Ağır İğde ー\Programs\weavr\weavr-app.exe")), on(Starts::Other));
 
         // Turned off in the settings of Windows. Writing the entry again does not take that back.
