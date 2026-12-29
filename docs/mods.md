@@ -190,7 +190,7 @@ ui.choice("labels", {
 });
 ```
 
-An id in `value` that is no choice is passed over, and `change` does not hand it back: have all that is chosen among the `choices`, also what your source does not name any more. One id alone is a list of one. What your next view has as `value` is what counts, so you may refuse a tick. Set the new value in `change` itself and not after something you wait for: a tick you did not take within about half a second is gone, and the next one builds on your old `value`. An app before 1.0.50 passes over `many`: it lets one choose a single one, and `change` gets its id and not a list. Say `needs`.
+An id in `value` that is no choice is passed over, and `change` does not hand it back: have all that is chosen among the `choices`, also what your source does not name any more. One id alone is a list of one. What your next view has as `value` is what counts, so you may refuse a tick. Set the new value in `change` itself and not after something you wait for: a tick you did not take within about half a second is gone, and the next one builds on your old `value`. An app before 1.0.51 passes over `many`: it lets one choose a single one, and `change` gets its id and not a list. Say `needs`.
 
 **Rows of a choice.** Rows with the same `group` stand together below its name, and rows without one stand before all groups. `about` is a second, muted text. `state` draws the sign of an agent, as `ui.sign`. `colour` is a dot before the title, also where the list is closed; the title keeps its own colour. GitHub gives the colours of labels without the `#`: put it before them. Who types to find something finds it by title, `about` and `group`.
 
@@ -215,7 +215,7 @@ ui.column(
 );
 ```
 
-`from` and `to` count what is drawn in the column, from 0, and `to` is where the thing stands afterwards. `false` and `null` draw nothing and do not count. So give the things that can be moved a column of their own. It counts as a press. What is put back in its place calls nothing, and one thing alone has no handle. If your view has another number of things there meanwhile, or the one in hand begins with other words, it is let go and nothing is called: do not begin it with a text that changes by itself. A row and a scroll pass over `order`, and so does an app before 1.0.50: keep another way there, or say `needs`.
+`from` and `to` count what is drawn in the column, from 0, and `to` is where the thing stands afterwards. `false` and `null` draw nothing and do not count. So give the things that can be moved a column of their own. It counts as a press. What is put back in its place calls nothing, and one thing alone has no handle. If your view has another number of things there meanwhile, or the one in hand begins with other words, it is let go and nothing is called: do not begin it with a text that changes by itself. A row and a scroll pass over `order`, and so does an app before 1.0.51: keep another way there, or say `needs`.
 
 **Pictures.** A ring and bars say every `label` with its `value` to a screen reader and beside the pointer. Not everybody can tell the colours apart, and nobody should have to point to understand: write the numbers that matter beside the picture.
 
