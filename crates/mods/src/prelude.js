@@ -106,8 +106,11 @@
   const isPart = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("is" in value);
   // The first thing given may say how the group looks; everything else is in it.
   const group = (is) => (...of) => (isPart(of[0]) ? { ...of[0], is, of: parts(of.slice(1)) } : { is, of: parts(of) });
+  const column = group("column");
+  // A press brings one value, and an order is two.
+  const inOrder = (how) => (typeof how?.order === "function" ? { ...how, order: ([from, to]) => how.order(from, to) } : how);
   const ui = {
-    column: group("column"),
+    column: (how, ...of) => column(isPart(how) ? inOrder(how) : how, ...of),
     row: group("row"),
     scroll: group("scroll"),
     text: (text, how = {}) => ({ ...how, is: "text", text: String(text ?? "") }),
@@ -130,12 +133,14 @@
   };
 
   // Every function in a view gets a number, and a press comes back with it. A press on what was
-  // shown a moment ago still finds its function, and so does one in a menu that is still open.
+  // shown a moment ago still finds its function, and so does one in a menu that is still open. One
+  // that is pressed several times before anybody saw what came of the first finds it each time.
   let shown = null;
   let first = 1;
   let does = new Map();
   let did = new Map();
   let ofMenu = new Map();
+  let again = new Map();
 
   function view() {
     if (!draw) return undefined;
@@ -193,7 +198,8 @@
         hears.command.forEach((how) => how(a));
         break;
       case "press": {
-        const how = does.get(a) ?? did.get(a) ?? ofMenu.get(a);
+        const how = does.get(a) ?? did.get(a) ?? ofMenu.get(a) ?? again.get(a);
+        again = new Map([[a, how]]);
         return how?.(b);
       }
       case "menu":

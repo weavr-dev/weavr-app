@@ -80,7 +80,7 @@ pub fn colour(theme: &Theme, colour: Colour) -> u32 {
     }
 }
 
-fn mark_of(state: &str) -> Option<Mark> {
+pub fn mark_of(state: &str) -> Option<Mark> {
     match state {
         "waiting" => Some(Mark::Waiting),
         "done" => Some(Mark::Done),

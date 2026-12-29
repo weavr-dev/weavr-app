@@ -1575,6 +1575,139 @@ fn a_list_opens_over_a_panel_that_lies_over_the_terminals(cx: &mut TestAppContex
     assert!(there(cx, "choose of"));
 }
 
+/// Many of a list, by a mod that says each list it was given, and one with rows that say more.
+const SEVERAL: &str = r##"let is = ["shop-2"]; let who = "t1"; let calls = 0; let slow = false; let most = 99;
+weavr.on("command", (id) => { if (id === "slow") slow = true; else most = 2; });
+const choices = Array.from({ length: MANY }, (_, n) => ({ id: `shop-${n}`, title: `example/shop-${n}` }));
+const labels = [{ id: "bug", title: "bug", colour: "#d73a4a" }, { id: "docs", title: "docs", colour: "screen" }];
+const agents = [
+    { id: "t1", title: "refunds", group: "shop", about: "Demo Agent", state: "waiting" },
+    { id: "t2", title: "receipts", group: "till", about: "Other Agent" },
+    { id: "any", title: "Any agent" },
+    { id: "t3", title: "search", group: "shop", about: "Demo Agent", state: "working" },
+];
+let labelled = ["docs"];
+weavr.view(() => ui.column({ gap: 8 }, ui.text(`of ${is.join("+") || "none"}`), ui.text(`calls ${calls}`), ui.text(`who ${who}`),
+    ui.choice("of", { many: true, label: "Repositories", value: is, choices, change: (ids) => {
+        calls += 1;
+        if (ids.length <= most) is = ids;
+        weavr.open("https://example.com").then(() => { calls += 100; }, () => { calls += 1000; });
+    } }),
+    ui.choice("who", { label: "Who does it", value: who, choices: agents, change: (id) => { who = id; } }),
+    ui.choice("labels", { many: true, label: "Labels", value: labelled, choices: labels, change: (ids) => { labelled = ids; } })));"##;
+
+fn several<'a>(home: &Home, many: usize, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let wants = json!({"panel": {"side": "right"}, "commands": [{"id": "few", "title": "Few"}]});
+    home.a_mod("several", wants, &SEVERAL.replace("MANY", &many.to_string()));
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "several", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "of shop-2"));
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+/// `mods-5` C-1 to C-6.
+#[gpui::test]
+fn several_of_a_list_are_ticked_while_it_stays_open(cx: &mut TestAppContext) {
+    let home = Home::new("several");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    let says = told(cx);
+    assert!(says.contains("1 chosen: example/shop-2") && says.contains("ComboBox"), "{says}");
+    assert!(click_on(cx, "choose of") && there(cx, "ticked shop-2") && !there(cx, "ticked shop-0"));
+    assert!(!there(cx, "field Repositories"));
+    // Two at once: the second does not wait for the answer to the first. Below, each wait is for all
+    // that the mod shows: a press on what it showed two views ago is for nobody.
+    assert!(click_on(cx, "one shop-4") && click_on(cx, "one shop-0"));
+    assert!(there(cx, "choices") && there(cx, "ticked shop-4") && there(cx, "ticked shop-0"));
+    until(&mut fake, &shell, cx, "all three", |cx| seen(cx, "of shop-0+shop-2+shop-4") && seen(cx, "calls 202"));
+    // The keyboard goes on from there. To take one away is a tick too.
+    press(cx, "down");
+    press(cx, "space");
+    press(cx, "down");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "one more and one less", |cx| seen(cx, "of shop-0+shop-1+shop-4") && seen(cx, "calls 404"));
+    assert!(there(cx, "choices"));
+    press(cx, "escape");
+    assert!(!there(cx, "choices") && there(cx, "cut example/shop-0, example/shop-1, example/shop-4"));
+    assert!(told(cx).contains("3 chosen: "));
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    cx.simulate_click(point(px(300.), px(500.)), Modifiers::default());
+    assert!(!there(cx, "choices"));
+    // None is chosen: the label says what it is about.
+    assert!(click_on(cx, "choose of"));
+    for id in ["one shop-0", "one shop-1", "one shop-4"] {
+        assert!(click_on(cx, id));
+    }
+    until(&mut fake, &shell, cx, "none", |cx| seen(cx, "of none"));
+    press(cx, "escape");
+    assert!(there(cx, "cut Repositories") && told(cx).contains("0 chosen"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` C-3: what the mod makes of a tick is what is seen in the end.
+#[gpui::test]
+fn a_tick_that_the_mod_does_not_take_goes(cx: &mut TestAppContext) {
+    let home = Home::new("refused");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    shell.update(cx, |s, cx| s.command_mod("several", "few", cx));
+    assert!(click_on(cx, "choose of") && click_on(cx, "one shop-3"));
+    // A tick counts as a press of its owner: what needs one was allowed.
+    until(&mut fake, &shell, cx, "two", |cx| seen(cx, "of shop-2+shop-3") && seen(cx, "calls 101"));
+    wait(cx, 1_000);
+    assert!(click_on(cx, "one shop-4") && there(cx, "ticked shop-4"));
+    until(&mut fake, &shell, cx, "its answer", |cx| seen(cx, "calls 202"));
+    wait(cx, 1_000);
+    assert!(!there(cx, "ticked shop-4") && there(cx, "ticked shop-3") && seen(cx, "of shop-2+shop-3"));
+}
+
+/// `mods-5` C-4: found by typing, ticked, and found again; what is hidden meanwhile stays chosen.
+#[gpui::test]
+fn several_of_many_are_found_by_typing(cx: &mut TestAppContext) {
+    let home = Home::new("several-many");
+    let (mut fake, shell, cx) = several(&home, 40, cx);
+    assert!(click_on(cx, "choose of") && there(cx, "field Repositories"));
+    cx.simulate_input("shop-17");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "the found one", |cx| seen(cx, "of shop-2+shop-17"));
+    assert!(there(cx, "choices") && there(cx, "ticked shop-17") && !there(cx, "one shop-2"));
+    assert!(told(cx).contains("example/shop-17: chosen"));
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "it is taken away", |cx| seen(cx, "of shop-2"));
+    assert!(told(cx).contains("example/shop-17: not chosen"));
+    press(cx, "tab");
+    assert!(!there(cx, "choices"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` R-1 to R-5.
+#[gpui::test]
+fn the_rows_of_a_choice_stand_in_groups_and_say_more(cx: &mut TestAppContext) {
+    let home = Home::new("rows");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    assert!(click_on(cx, "choose who") && there(cx, "group shop") && there(cx, "group till"));
+    let top = |cx: &mut VisualTestContext, of: &str| cx.debug_bounds(of.to_owned().leak()).unwrap().top();
+    let order = ["one any", "group shop", "one t1", "one t3", "group till", "one t2"].map(|of| top(cx, of));
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(there(cx, "cut Demo Agent") && there(cx, "sign waiting") && there(cx, "sign working"));
+    assert!(told(cx).contains("refunds, waiting for you, Demo Agent"), "{}", told(cx));
+    // The arrows pass the headings, and a press on one does nothing.
+    assert!(click_on(cx, "group till") && there(cx, "choices"));
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "the one below the heading", |cx| seen(cx, "who t2"));
+    // A dot has its colour before the title, also where it is closed.
+    assert!(there(cx, "dot docs") && !there(cx, "dot bug"));
+    assert!(click_on(cx, "choose labels") && there(cx, "dot bug"));
+    let (dot, title) = (cx.debug_bounds("dot bug").unwrap(), cx.debug_bounds("cut bug").unwrap());
+    assert!(dot.right() <= title.left() && dot.size.width == dot.size.height, "{dot:?} {title:?}");
+    assert!(click_on(cx, "one bug"));
+    press(cx, "escape");
+    until(&mut fake, &shell, cx, "both", |cx| there(cx, "dot bug") && there(cx, "dot docs"));
+}
+
 #[gpui::test]
 fn a_picture_says_its_words(cx: &mut TestAppContext) {
     let home = Home::new("picture");

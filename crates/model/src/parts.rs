@@ -143,6 +143,8 @@ pub struct Group {
     pub tip: Option<String>,
     /// What the other mouse button offers for it (`mods-4`, 3.3).
     pub menu: Vec<Row>,
+    /// What is in it can be put in another order (`mods-5`, 3.3). Only a column of several has it.
+    pub order: Option<u32>,
 }
 
 /// One row of the menu of a part.
@@ -219,16 +221,25 @@ pub struct Switch {
 pub struct Choosable {
     pub id: String,
     pub title: String,
+    /// What stands above it and the others with the same one; empty for none.
+    pub group: String,
+    pub about: String,
+    /// As of [`Part::Sign`].
+    pub state: Option<String>,
+    pub colour: Option<Colour>,
 }
 
-/// One of several.
+/// One of several, or `many` of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Choice {
     /// The same choice from one view to the next.
     pub id: String,
     pub label: String,
-    /// The id of the one that is chosen.
+    /// The id of the one that is chosen, where it is one.
     pub value: String,
+    pub many: bool,
+    /// The ids of those that are chosen, where it is `many`: each is a choice, in their order.
+    pub ticked: Vec<String>,
     pub choices: Vec<Choosable>,
     pub change: Option<u32>,
 }
@@ -241,9 +252,58 @@ impl Choice {
         self.choices.iter().find(|one| one.id == self.value).map(|one| one.title.as_str())
     }
 
-    /// Those that fit what was typed, best first.
+    /// Those that are chosen, whether it is one or `many`.
+    pub fn chosen(&self) -> Vec<&Choosable> {
+        let is = |one: &&Choosable| if self.many { self.ticked.contains(&one.id) } else { one.id == self.value };
+        self.choices.iter().filter(is).collect()
+    }
+
+    /// Those that fit what was typed, best first. A group stays together, behind what is in none.
     pub fn fitting(&self, typed: &str) -> Vec<&Choosable> {
-        search::rank(typed, self.choices.iter(), |one| (one.title.as_str(), "")).collect()
+        // The title counts more than what else is said about it.
+        let all = |one: &Choosable| search::score(typed, &format!("{} {} {}", one.title, one.about, one.group), "");
+        let score = |one: &Choosable| search::score(typed, &one.title, "").or_else(|| Some(all(one)? + 3));
+        let mut found: Vec<_> = self.choices.iter().filter_map(|one| Some((score(one)?, one))).collect();
+        found.sort_by_key(|(score, _)| *score);
+        let mut groups = vec![""];
+        for (_, one) in &found {
+            if !groups.contains(&one.group.as_str()) {
+                groups.push(&one.group);
+            }
+        }
+        found.sort_by_key(|(_, one)| groups.iter().position(|group| *group == one.group));
+        found.into_iter().map(|(_, one)| one).collect()
+    }
+}
+
+/// What a person has ticked in an open list since the mod answered last. A tick builds on the one
+/// before it, also while that is still on its way to the mod.
+#[derive(Debug, Default)]
+pub struct Ticks {
+    /// What was chosen, from tick to tick; the last one is what the person sees.
+    way: Vec<Vec<String>>,
+}
+
+impl Ticks {
+    /// What is chosen, where the mod says `is`. That counts, unless it is only behind.
+    pub fn now(&self, is: &[String]) -> Vec<String> {
+        match self.way.split_last() {
+            Some((last, before)) if before.iter().any(|one| one == is) => last.clone(),
+            _ => is.to_vec(),
+        }
+    }
+
+    /// One more tick, or one that is taken away; what the mod is told then.
+    pub fn tick(&mut self, choice: &Choice, is: &[String], id: &str) -> Vec<String> {
+        let now = self.now(is);
+        let there = |one: &str| now.iter().any(|id| id == one);
+        let ids = choice.choices.iter().map(|one| one.id.as_str());
+        let next: Vec<_> = ids.filter(|one| there(one) != (*one == id)).map(str::to_owned).collect();
+        if !self.way.iter().any(|one| one == is) {
+            self.way = vec![is.to_vec()];
+        }
+        self.way.push(next.clone());
+        next
     }
 }
 
@@ -336,13 +396,33 @@ fn tidy(text: &str) -> String {
 }
 
 /// Those with an id, each once.
-fn choices(all: Vec<Props>) -> Vec<Choosable> {
+fn choices(all: Vec<Props>) -> Result<Vec<Choosable>, String> {
     let mut there = BTreeSet::new();
-    let one = |p: Props| {
-        let id = p.some_words("id").filter(|id| there.insert(id.clone()))?;
-        Some(Choosable { title: p.some_words("title").unwrap_or_else(|| id.clone()), id })
+    let mut choices = Vec::new();
+    for p in all {
+        let Some(id) = p.some_words("id").filter(|id| there.insert(id.clone())) else { continue };
+        choices.push(Choosable {
+            title: p.some_words("title").unwrap_or_else(|| id.clone()),
+            id,
+            group: p.words("group"),
+            about: p.words("about"),
+            state: p.some_words("state"),
+            colour: p.colour("colour")?,
+        });
+    }
+    Ok(choices)
+}
+
+/// Which of these are in `value`: a list of ids, or one alone.
+fn ticked(value: Option<&Value>, choices: &[Choosable]) -> Vec<String> {
+    let said = value.map_or(&[][..], |value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice));
+    let id = |one: &Value| match one {
+        Value::String(text) => Some(tidy(text)),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
     };
-    all.into_iter().filter_map(one).collect()
+    let said: BTreeSet<_> = said.iter().filter_map(id).collect();
+    choices.iter().filter(|one| said.contains(&one.id)).map(|one| one.id.clone()).collect()
 }
 
 /// Those that say something. They are not counted as parts: nothing of them is drawn with the panel.
@@ -410,6 +490,7 @@ impl Reading<'_> {
                         of.extend(self.part(inner, depth + 1)?);
                     }
                 }
+                let order = p.does("order").filter(|_| is == "column" && of.len() > 1);
                 let align =
                     [("stretch", Align::Stretch), ("start", Align::Start), ("middle", Align::Middle), ("end", Align::End)];
                 let spread =
@@ -432,6 +513,7 @@ impl Reading<'_> {
                     press: p.does("press"),
                     tip: p.some_words("tip"),
                     menu: rows(p.list("menu", Row::MOST)?),
+                    order,
                 }))
             }
             "text" => Part::Text(text(&p)?),
@@ -468,13 +550,18 @@ impl Reading<'_> {
             "choice" if !self.choices.insert(p.words("id")) => {
                 return Err(format!("two choices with the id `{}`", p.words("id")));
             }
-            "choice" => Part::Choice(Choice {
-                id: p.words("id"),
-                label: p.words("label"),
-                value: p.words("value"),
-                choices: choices(p.list("choices", Choice::MOST)?),
-                change: p.does("change"),
-            }),
+            "choice" => {
+                let (many, choices) = (p.on("many"), choices(p.list("choices", Choice::MOST)?)?);
+                Part::Choice(Choice {
+                    id: p.words("id"),
+                    label: p.words("label"),
+                    value: if many { String::new() } else { p.words("value") },
+                    many,
+                    ticked: if many { ticked(map.get("value"), &choices) } else { Vec::new() },
+                    choices,
+                    change: p.does("change"),
+                })
+            }
             "ring" => Part::Ring(Ring {
                 parts: self.measures(p.list("parts", Ring::MOST)?)?,
                 size: p.number("size", 40., 200.).unwrap_or(72.),
