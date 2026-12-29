@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
 use support::*;
 use weavr_app::at_sign_in::{Here, System};
 use weavr_app::ui::overlay::Page;
@@ -99,6 +99,12 @@ fn on(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (bool, bool) {
 fn flip(key: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let name = Texts::new(Lang::En).get(key);
+    // To the end of the page first: a press below what it shows would close the settings, and on a
+    // Mac the texts are longer.
+    let title = cx.debug_bounds(format!("words {}", Texts::new(Lang::En).get("sign_in.service")).leak()).expect("no page");
+    let delta = ScrollDelta::Pixels(point(px(0.), px(-2000.)));
+    cx.simulate_event(ScrollEvent { position: title.center(), delta, ..Default::default() });
+    cx.run_until_parked();
     let place = ["switch", "fixed"].into_iter().find_map(|how| cx.debug_bounds(format!("{how} {name}").leak()));
     cx.simulate_click(place.expect("no switch").center(), Modifiers::default());
     cx.run_until_parked();
