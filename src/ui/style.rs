@@ -121,6 +121,7 @@ icons!(
     "folder",
     "people",
     "question",
+    "star",
     "shared",
     "eye",
     "eye-reads",

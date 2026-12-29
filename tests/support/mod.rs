@@ -28,6 +28,7 @@ impl Drop for Leftover {
         let _ = std::fs::remove_file(&self.0);
         let _ = std::fs::remove_file(weavr_app::ui::unsent::file_beside(&self.0));
         let _ = std::fs::remove_file(weavr_app::ui::talk::given_file(&self.0));
+        let _ = std::fs::remove_file(weavr_app::ui::star::file_beside(&self.0));
     }
 }
 

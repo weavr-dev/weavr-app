@@ -37,6 +37,7 @@ pub mod settings;
 pub mod share;
 pub mod sides;
 pub mod spoken;
+pub mod star;
 pub mod talk;
 pub mod taskbar;
 pub mod team;

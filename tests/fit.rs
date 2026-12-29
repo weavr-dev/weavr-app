@@ -42,6 +42,7 @@ use weavr_app_model::parts::{Part as Shown, Row};
 use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::sides;
+use weavr_app_model::star::{DAYS, Star};
 use weavr_app_model::talk::{Place as Target, TeamCommand};
 use weavr_app_model::team::theirs;
 use weavr_app_model::text::{Lang, Texts};
@@ -254,6 +255,8 @@ fn every_text_has_the_room_it_needs() {
             look_at_teaching(&mut room, size(px(width), px(height)), &mut cx);
             room.behind.clear();
             look_at_count(&mut room, size(px(width), px(height)), &mut cx);
+            room.behind.clear();
+            look_at_star(&mut room, size(px(width), px(height)), &mut cx);
             look_at_shut(&mut room, &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
@@ -353,6 +356,40 @@ fn look_at_count(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut Test
         let shown = find(&format!("words {line}"), cx);
         if shown.is_none_or(|b| b.right() > over.right() || b.size.width <= px(100.)) {
             room.tell(place, &format!("the line has {shown:?} in {over:?}"));
+        }
+    }
+}
+
+/// The request for a star (`arrange-7`): all of its words are in the line, beside or above the buttons.
+fn look_at_star(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let (scale, place) = (room.scale, "the star");
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |_| {});
+    cx.simulate_resize(window_size);
+    cx.simulate_accessibility_activation();
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.star.kept = Star { days: DAYS, ..Star::default() };
+        s.star.was_of_use(s.shown.now());
+    });
+    for _ in 0..2 {
+        cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        fake.run(cx);
+    }
+    room.look(place, cx);
+    let texts = Texts::new(room.lang);
+    let mut find = |what: String| cx.debug_bounds(what.clone().leak()).unwrap_or_else(|| panic!("no {what}"));
+    let (band, words) = (find("band".into()), find(format!("words {}", texts.get("star.ask"))));
+    let mut buttons = ["star.give", "teach.never"].map(|key| find(format!("button {}", texts.get(key)))).to_vec();
+    buttons.push(find("close star".into()));
+    for part in buttons.iter().chain([&words]) {
+        let inside = part.top() >= band.top() && part.bottom() <= band.bottom();
+        if !inside || part.left() < band.left() || part.right() > band.right() {
+            room.tell(place, &format!("{part:?} is not in the line {band:?}"));
+        }
+    }
+    for button in &buttons {
+        if button.left() < words.right() && button.top() < words.bottom() {
+            room.tell(place, &format!("{button:?} lies on the words {words:?}"));
         }
     }
 }

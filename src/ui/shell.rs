@@ -218,6 +218,7 @@ pub struct Shell {
     pub teaching: super::teaching::Teaching,
     pub sign_in: super::sign_in::SignIn,
     pub taskbar: super::taskbar::Taskbar,
+    pub star: super::star::Star,
     /// The line that offers to continue what ended with the service is shown.
     pub offering: bool,
     pub elsewhere: super::elsewhere::Elsewhere,
@@ -427,6 +428,7 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let unseen = settings.unseen.clone();
+        let star = super::star::Star::new(&settings_file);
         Shell {
             link,
             settings,
@@ -505,6 +507,7 @@ impl Shell {
             teaching: Default::default(),
             sign_in: Default::default(),
             taskbar: Default::default(),
+            star,
             offering: false,
             elsewhere: Default::default(),
             closings: Default::default(),
@@ -662,6 +665,7 @@ impl Shell {
         self.place_unseen(window, cx);
         self.place_started_soon(window, cx);
         self.look_for_skill(cx);
+        self.note_the_day(window);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -681,7 +685,10 @@ impl Shell {
     pub fn refresh(&mut self, window: &Window) {
         if in_front(window) {
             for id in self.shown_terminals() {
-                self.watch.looked_at(&id);
+                // Not what finishes before their eyes: that was not there at the last look.
+                if self.watch.looked_at(&id) && self.done.contains(&id) {
+                    self.star.was_of_use(self.shown.now());
+                }
             }
         }
         self.shares = Shares::new(&self.look.shares, now_ms());
@@ -1717,7 +1724,7 @@ impl Shell {
 
     /// Whether there is a line over the terminals.
     pub fn has_band(&self) -> bool {
-        self.has_other_band() || self.open.is_some() && self.has_count_band()
+        self.has_other_band() || self.has_star_band() || self.open.is_some() && self.has_count_band()
     }
 
     /// One that the question about the daily count waits behind.
@@ -1733,7 +1740,7 @@ impl Shell {
 
     /// The same below a title bar that is this wide.
     pub fn band_in(&self, width: f32, window: &Window) -> f32 {
-        match (self.has_other_band(), width < TIGHT) {
+        match (self.has_other_band() || self.has_star_band(), width < TIGHT) {
             (false, _) if self.has_band() => self.count_height(window),
             (false, _) => 0.,
             (true, false) => BAND_HEIGHT,
