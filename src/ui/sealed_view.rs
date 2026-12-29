@@ -275,7 +275,7 @@ impl Shell {
         let (opened, since_ms) = (self.opened, now_ms());
         self.ask_as_now(Request::CodeShow { account }, window, cx, move |this, reply, _, cx| {
             let now = this.shown.now();
-            let (is_open, why) = (this.opened == opened, reply.as_ref().err().map(|code| refusal(code, cx)));
+            let (is_open, why) = (this.opened == opened, reply.as_ref().err().map(|code| code_refusal(code, cx)));
             let Some(Overlay::Code(window)) = this.overlay.as_mut().filter(|_| is_open) else { return };
             window.wrong = why;
             // It is the first thing to be seen, also in a low window that was scrolled to its button.
@@ -353,7 +353,10 @@ impl Shell {
             let choice = buttons().child(show("sealed.show_here", cx)).child(here).child(close("button.cancel", cx));
             return out.child(text(what)).child(choice);
         };
-        if self.shown.now() >= shown.ends {
+        // Its time is over, or wrong ones used it up. The service says so of the last code only, and one
+        // that was used up before this one was shown is another.
+        let used_up = |line: &Line| line.case == LineCase::CodeUsedUp && line.at_ms >= shown.since_ms;
+        if self.shown.now() >= shown.ends || self.talks.lines.iter().any(used_up) {
             let again = show("sealed.code_new", cx);
             let over = fate(t(cx, "sealed.code_over"));
             return out.child(over).child(buttons().child(again).child(close("button.close", cx)));
@@ -429,6 +432,11 @@ impl Shell {
             this.load_computers(window, cx);
         });
     }
+}
+
+/// Why no code can be shown or compared.
+pub fn code_refusal(code: &str, cx: &gpui::App) -> SharedString {
+    sealed::refused_code(code).map_or_else(|| refusal(code, cx), |key| t(cx, key))
 }
 
 /// The first few of them, and how many more.

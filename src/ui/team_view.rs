@@ -72,6 +72,8 @@ pub struct Desk {
     /// The people and their computers, as this computer knows them; none from a service that does not
     /// say.
     pub computers: Vec<KnownPerson>,
+    /// Why the service cannot say it now, in place of them.
+    pub no_computers: Option<SharedString>,
 }
 
 pub struct Invite {
@@ -106,7 +108,8 @@ impl Desk {
         let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
         let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same, self.no_new_key);
         let accounts = self.accounts.as_drawn();
-        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {accounts} {:?}", self.active, self.members, self.computers)
+        let computers = (&self.computers, &self.no_computers);
+        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {accounts} {computers:?}", self.active, self.members)
     }
 
     /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).

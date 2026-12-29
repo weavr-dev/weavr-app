@@ -263,6 +263,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("not_logged_in", "refused.not_logged_in"),
     ("credential_missing", "refused.credential"),
     ("credential_unreadable", "refused.credential_unreadable"),
+    ("keyring_locked", "refused.keyring"),
     ("account_not_found", "refused.account_gone"),
     ("too_many_accounts", "refused.too_many_accounts"),
     ("switch_failed", "refused.switch_failed"),

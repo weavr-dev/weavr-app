@@ -301,6 +301,7 @@ impl Shell {
             return None;
         }
         match &m.state {
+            TalkState::Sending if sealed::holds_back(&self.talks.lines) => Some((t(cx, "sealed.waits_here"), false)),
             TalkState::Sending => Some((t(cx, "talk.sending"), false)),
             TalkState::GivenUp => {
                 let given_up = tf(cx, "talk.given_up", &[("who", &self.people_called(m, &m.waits_for, cx))]);
@@ -316,6 +317,9 @@ impl Shell {
 
     /// For whom it still waits, by what has to happen first.
     fn waits_of(&self, m: &Message, cx: &gpui::App) -> Vec<SharedString> {
+        if !m.waits_for.is_empty() && sealed::holds_back(&self.talks.lines) {
+            return vec![t(cx, "sealed.waits_here")];
+        }
         let kinds = [
             (Waits::ForTheirComputer, "talk.waits_for"),
             (Waits::ForAConfirmation, "sealed.waits_confirm"),

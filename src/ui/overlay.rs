@@ -27,7 +27,7 @@ use super::keys::with_cmd;
 use super::palette::Palette;
 use super::part_menu::Deed;
 use super::peek::Peeked;
-use super::sealed_view::{Back, CodeWindow};
+use super::sealed_view::{Back, CodeWindow, code_refusal};
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
@@ -1165,6 +1165,7 @@ impl Shell {
             _ => None,
         };
         let joins = matches!(request, Request::TeamJoin { .. });
+        let is_code = matches!(request, Request::CodeEnter { .. });
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
             Ok(reply) if let Some(question) = &asks => {
                 let new = match &reply {
@@ -1174,7 +1175,7 @@ impl Shell {
                 let Some(new) = new else {
                     // It may have been sent: only the person sends it again.
                     this.did_not_arrive(question, cx);
-                    return this.dialog_failed(&sent, "no_answer", cx);
+                    return this.dialog_failed(&sent, super::shell::refusal("no_answer", cx), cx);
                 };
                 this.has_arrived(question, cx);
                 let id = new.id.clone();
@@ -1207,10 +1208,12 @@ impl Shell {
                 }
             }
             Err(code) => {
+                // Nothing was to be sent there.
+                let why = if is_code { code_refusal(&code, cx) } else { super::shell::refusal(&code, cx) };
                 if let Some(question) = &asks {
                     this.did_not_arrive(question, cx);
                 }
-                this.dialog_failed(&sent, &code, cx);
+                this.dialog_failed(&sent, why, cx);
             }
         });
     }
@@ -1224,8 +1227,7 @@ impl Shell {
     }
 
     /// The dialog stays, with the reason; when it was closed meanwhile, that is said.
-    fn dialog_failed(&mut self, sent: &Sent, code: &str, cx: &mut Context<Self>) {
-        let why = super::shell::refusal(code, cx);
+    fn dialog_failed(&mut self, sent: &Sent, why: SharedString, cx: &mut Context<Self>) {
         match self.dialog_of(sent) {
             Some(dialog) => {
                 dialog.wrong = Some(why);

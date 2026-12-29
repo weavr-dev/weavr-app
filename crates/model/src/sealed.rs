@@ -19,6 +19,8 @@ pub enum Stands {
     AtField,
     /// Among the messages, at its time. It needs nothing.
     Among,
+    /// In the window with the code that it is about, and nowhere else.
+    AtItsCode,
 }
 
 /// What needs something from the person, the gravest first.
@@ -29,6 +31,7 @@ const ABOVE: &[LineCase] = &[
     LineCase::OtherAccount,
     LineCase::KeyLost,
     LineCase::KeyUnreadable,
+    LineCase::ListUnreadable,
     LineCase::OwnNotJoined,
     LineCase::NewComputerAlone,
     LineCase::FirstKeyLate,
@@ -37,7 +40,14 @@ const ABOVE: &[LineCase] = &[
 ];
 
 /// The same for what is said at the field.
-const AT_FIELD: &[LineCase] = &[LineCase::ServerTooOld, LineCase::NoKey, LineCase::NotLockedHere, LineCase::NotLocked];
+const AT_FIELD: &[LineCase] = &[
+    LineCase::NoKeyHere,
+    LineCase::NotSentHere,
+    LineCase::ServerTooOld,
+    LineCase::NoKey,
+    LineCase::NotLockedHere,
+    LineCase::NotLocked,
+];
 
 /// A line as it is shown. Its names were chosen by somebody else; one that is missing is empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +95,7 @@ impl Line {
         match self.case {
             case if ABOVE.contains(&case) => Stands::Above,
             case if AT_FIELD.contains(&case) => Stands::AtField,
+            LineCase::CodeUsedUp => Stands::AtItsCode,
             _ => Stands::Among,
         }
     }
@@ -112,6 +123,11 @@ impl Line {
             LineCase::ClocksDiffer => "sealed.clocks_differ",
             LineCase::KeyUnreadable => "sealed.key_unreadable",
             LineCase::KeyLost => "sealed.key_lost",
+            LineCase::NotSentHere => "sealed.not_sent_here",
+            LineCase::NoKeyHere => "sealed.no_key_here",
+            LineCase::ListUnreadable => "sealed.list_unreadable",
+            LineCase::WentOn => "sealed.went_on",
+            LineCase::CodeUsedUp => "sealed.code_over",
             // Those without words never become a line.
             LineCase::ServerTooOld | LineCase::Unknown => "sealed.server_too_old",
         }
@@ -147,11 +163,13 @@ pub fn asks_in(lines: &[Line], room: &str) -> bool {
 pub fn at_field<'a>(lines: &'a [Line], room: &str) -> Vec<(&'a Line, Vec<&'a str>)> {
     let here = |line: &&Line| line.room.is_none() || line.room.as_deref() == Some(room);
     let mut out: Vec<(&Line, Vec<&str>)> = Vec::new();
+    let says = |out: &[(&Line, Vec<&str>)], cases: &[LineCase]| out.iter().any(|(line, _)| cases.contains(&line.case));
     for case in AT_FIELD {
         let all: Vec<&Line> = lines.iter().filter(here).filter(|line| line.case == *case).collect();
         let Some(first) = all.first() else { continue };
-        // Nothing leaves this computer encrypted: then it does not matter who else could read it so.
-        if *case == LineCase::NotLocked && out.iter().any(|(line, _)| line.case == LineCase::NotLockedHere) {
+        // Nothing goes out here, or nothing encrypted: then it does not matter how others stand.
+        let nothing_goes = says(&out, &[LineCase::NoKeyHere, LineCase::NotSentHere]);
+        if nothing_goes || *case == LineCase::NotLocked && says(&out, &[LineCase::NotLockedHere]) {
             continue;
         }
         let mut names: Vec<&str> = all.iter().map(|line| line.who.as_str()).filter(|who| !who.is_empty()).collect();
@@ -182,6 +200,13 @@ pub fn not_named_any_more<'a>(lines: &'a [Line], of: &Line) -> Vec<&'a Line> {
         }
     }
     all
+}
+
+/// Whether something about this very computer holds back what is written here. Then no message is on its
+/// way, and it waits for nobody else's computer.
+pub fn holds_back(lines: &[Line]) -> bool {
+    use LineCase::{KeyLost, KeyUnreadable, ListUnreadable, NoKeyHere, NotSentHere};
+    lines.iter().any(|line| matches!(line.case, KeyLost | KeyUnreadable | ListUnreadable | NoKeyHere | NotSentHere))
 }
 
 /// Why a message waits for somebody, where it is not that their computer is off.
@@ -233,7 +258,12 @@ pub fn known_words(known: KnownBy) -> &'static str {
     }
 }
 
-/// The codes of `conversation-10` (4.3) with which a message is refused, and their words.
+/// The same where a code was to be shown or typed. Nothing was to be sent there.
+pub fn refused_code(code: &str) -> Option<&'static str> {
+    if code == "not_linked" { Some("sealed.code_not_linked") } else { refused(code) }
+}
+
+/// The codes of `conversation-10` with which a message, a press or a code is refused, and their words.
 pub fn refused(code: &str) -> Option<&'static str> {
     Some(match code {
         "key_unreadable" => "sealed.key_unreadable",
@@ -242,6 +272,11 @@ pub fn refused(code: &str) -> Option<&'static str> {
         "reader_too_old" => "sealed.reader_too_old",
         "too_many_computers" => "sealed.too_many_computers",
         "code_not_accepted" => "sealed.code_not_accepted",
+        "computer_not_confirmable" => "sealed.not_confirmable",
+        "computer_not_saved" => "sealed.not_saved",
+        "key_not_kept" => "sealed.key_not_kept",
+        "nobody_to_compare" => "sealed.nobody_to_compare",
+        "list_unreadable" => "sealed.list_unreadable",
         _ => return None,
     })
 }

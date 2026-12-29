@@ -77,7 +77,7 @@ const ALONE: &str = "words Somebody writes as elif from a new computer: “Lapto
 #[gpui::test]
 fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
     let theirs = &["It is elif", "Compare by a code"][..];
-    let cases: [(Value, &str, &[&str]); 21] = [
+    let cases: [(Value, &str, &[&str]); 25] = [
         (line("not_locked"), "Not encrypted for elif: Weavr is old there, or cannot keep a key.", &[]),
         (own("not_locked_here"), "Not encrypted: this system does not keep a key over a restart.", &[]),
         (line("no_key"), "elif cannot get this yet: Weavr is old there, or cannot keep a key.", &[]),
@@ -127,6 +127,22 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
             &["Log in again"],
         ),
         (line("server_too_old"), "What you write here waits: Weavr's server cannot carry it yet.", &[]),
+        (
+            own("not_sent_here"),
+            "What you write here is not sent: this system does not keep a key over a restart. Use your other computer.",
+            &[],
+        ),
+        (
+            own("no_key_here"),
+            "Nothing can be sent or received here: this system does not keep a key over a restart. Use another computer.",
+            &[],
+        ),
+        (own("list_unreadable"), "Weavr cannot read here which computers are known, so messages wait.", &[]),
+        (
+            own("went_on"),
+            "This account came with another number. The people known here stayed known. Your other computers have to be confirmed anew.",
+            &[],
+        ),
     ];
     let (mut fake, _, cx) = in_room(json!([]), cx);
     let all =
@@ -137,6 +153,9 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
         let there: Vec<_> = all.into_iter().filter(|label| seen(cx, &format!("button {label}"))).collect();
         assert_eq!(there, buttons, "{line}");
     }
+    // This one is only for the window with the code.
+    says(&mut fake, json!([own("code_used_up")]), cx);
+    assert!(!seen(cx, "line above") && !seen(cx, "words This code does not work any more."));
     says(&mut fake, json!([line("of_tomorrow")]), cx);
     assert!(!seen(cx, "line above"), "a case that has no words here says nothing");
 }
@@ -375,6 +394,69 @@ fn a_code_is_over_after_its_time(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::CodeShow { .. })), 2);
 }
 
+/// Five wrong ones were tried: whoever reads the code out is told at once, and not after five minutes.
+/// One that was used up before says nothing about this code.
+#[gpui::test]
+fn a_code_that_was_used_up_says_so_at_once(cx: &mut TestAppContext) {
+    let over = "words This code does not work any more.";
+    let shown = format!("words {CODE}");
+    for mine in [false, true] {
+        let mut cx = cx.clone();
+        let stands = if mine { own("own_not_joined") } else { line("new_computer_alone") };
+        let used_up = |at_ms: i64| json!({"case": "code_used_up", "at_ms": at_ms});
+        let (mut fake, _, cx) = in_room(json!([stands, used_up(now_ms() - 1000)]), &mut cx);
+        if mine {
+            assert!(click(cx, "Show the code"));
+        } else {
+            assert!(click(cx, "Compare by a code") && click(cx, "Show a code here"));
+        }
+        fake.run(cx);
+        assert!(seen(cx, &shown) && !seen(cx, over), "own {mine}");
+        says(&mut fake, json!([stands, used_up(now_ms())]), cx);
+        assert!(!seen(cx, &shown) && seen(cx, over), "own {mine}");
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(click(cx, "Show a new code"));
+        fake.run(cx);
+        assert!(seen(cx, &shown) && !seen(cx, over), "own {mine}: the new one");
+    }
+}
+
+/// Why no code can be shown or typed, in words that fit there.
+#[gpui::test]
+fn a_code_that_cannot_be_had_says_why(cx: &mut TestAppContext) {
+    let cases = [
+        ("key_not_kept", "This system does not keep a key over a restart, so no code can be shown or typed here."),
+        (
+            "not_linked",
+            "This computer is not connected to the server, and without it two computers cannot be compared. Try again when it is.",
+        ),
+        ("server_too_old", "The server does not know this yet, so nothing changed. Try again later."),
+        (
+            "nobody_to_compare",
+            "There is no other computer that could take a code: none is logged in, or Weavr is old there or cannot keep a key.",
+        ),
+    ];
+    let (mut fake, shell, cx) = in_room(json!([line("new_computer_alone")]), cx);
+    for (code, words) in cases {
+        fake.refuse = Some(code);
+        assert!(click(cx, "Compare by a code") && click(cx, "Show a code here"));
+        fake.run(cx);
+        assert!(seen(cx, &format!("words {words}")), "shown: {code}");
+        press(cx, "escape");
+        assert!(click(cx, "Compare by a code") && click(cx, "Type the code here"));
+        cx.simulate_input(CODE);
+        press(cx, "enter");
+        fake.run(cx);
+        assert!(seen(cx, &format!("words {words}")), "typed: {code}");
+        press(cx, "escape");
+    }
+    // The press that is not offered any more.
+    fake.refuse = Some("computer_not_confirmable");
+    assert!(click_seen(cx, "It is elif"));
+    fake.run(cx);
+    assert!(told(&shell, cx)[0].starts_with("This computer cannot be confirmed by a press any more."), "{:?}", told(&shell, cx));
+}
+
 /// N-6, typed here: a wrong one stays with its reason, the right one leads back.
 #[gpui::test]
 fn n_6_a_code_is_typed_here(cx: &mut TestAppContext) {
@@ -520,6 +602,32 @@ fn a_message_says_that_it_was_not_encrypted_and_who_left(cx: &mut TestAppContext
     assert!(seen(cx, "words The server did not take it. Are you both still in the team?"));
 }
 
+/// While something here holds the messages back, none of them is on its way, and it is not somebody
+/// else's computer that they wait for.
+#[gpui::test]
+fn a_message_that_is_held_back_here_waits(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = in_room(json!([]), cx);
+    fake.wrote(&[("can", true, "One"), ("can", true, "Two")]);
+    let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+    all.iter_mut().for_each(|m| m.mine = true);
+    all[0].state = weavr_client::TalkState::Sending;
+    all[1].waits_for = vec!["acc_elif".into()];
+    let (goes, off, waits) = ("words on its way…", "words waits until this computer is on: @elif", "words waits");
+    for (case, held) in [
+        ("compared", false),
+        ("own_not_joined", false),
+        ("not_locked_here", false),
+        ("list_unreadable", true),
+        ("key_unreadable", true),
+        ("key_lost", true),
+        ("not_sent_here", true),
+        ("no_key_here", true),
+    ] {
+        says(&mut fake, json!([own(case)]), cx);
+        assert_eq!([goes, off, waits].map(|words| seen(cx, words)), [!held, !held, held], "{case}");
+    }
+}
+
 // ---- the list in the settings ----
 
 fn people() -> Vec<weavr_client::KnownPerson> {
@@ -578,6 +686,25 @@ fn the_settings_say_how_each_computer_is_known(cx: &mut TestAppContext) {
     assert!(seen(cx, "words Compare with deniz by a code"));
     press(cx, "escape");
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Team)))));
+}
+
+/// The list cannot be read: the page says so in its place, and nothing else is wrong with it.
+#[gpui::test]
+fn a_list_that_cannot_be_read_says_so(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = on_page(json!([own("list_unreadable")]), cx);
+    let words = "words Weavr cannot read here which computers are known, so messages wait.";
+    assert!(seen(cx, "cut Spare") && !seen(cx, words));
+    let again = |fake: &mut Fake, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+        fake.run(cx);
+    };
+    fake.refuse_computers = Some("list_unreadable");
+    again(&mut fake, cx);
+    assert!(seen(cx, "words Computers of the team") && seen(cx, words) && !seen(cx, "cut Spare"));
+    assert!(shell.read_with(cx, |s, _| s.desk.trouble.is_none()));
+    fake.refuse_computers = None;
+    again(&mut fake, cx);
+    assert!(seen(cx, "cut Spare") && !seen(cx, words));
 }
 
 /// A service that has a list of lines and still does not know the request: no list, and no trouble.

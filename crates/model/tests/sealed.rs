@@ -4,7 +4,7 @@ use weavr_app_model::sealed::*;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{KnownBy, KnownPerson, LineCase, TalkLine};
 
-const CASES: [&str; 21] = [
+const CASES: [&str; 25] = [
     "not_locked",
     "not_locked_here",
     "no_key",
@@ -26,6 +26,10 @@ const CASES: [&str; 21] = [
     "key_unreadable",
     "key_lost",
     "server_too_old",
+    "not_sent_here",
+    "no_key_here",
+    "list_unreadable",
+    "went_on",
 ];
 
 fn case(name: &str) -> LineCase {
@@ -69,6 +73,10 @@ fn ac_26_every_case_has_its_words_and_one_place() {
     words.sort_unstable();
     words.dedup();
     assert_eq!(words.len(), CASES.len(), "no two cases say the same");
+    // That a code was used up is said in its window and nowhere else.
+    let used = of(&["code_used_up"]);
+    assert!(above(&used, Some("team_1")).is_empty() && among(&used, "team_1", true).is_empty() && !asks(&used));
+    assert!(at_field(&used, "team_1").is_empty() && used.len() == 1);
     // One that a newer service sends is no line, and takes nobody else's place.
     assert!(of(&["of_tomorrow"]).is_empty());
 }
@@ -113,6 +121,30 @@ fn at_the_field_a_case_stands_once_with_everybody() {
     let shown = lines(&all);
     assert_eq!(at_field(&shown, "team_1").iter().map(|(line, _)| line.case).collect::<Vec<_>>(), [case("not_locked_here")]);
     assert!(at_field(&shown, "acc_mert").len() == 1);
+}
+
+/// Where nothing goes out of this computer it does not matter who else could not read it.
+#[test]
+fn what_is_wrong_here_stands_alone_at_the_field() {
+    for here in ["no_key_here", "not_sent_here"] {
+        let mut all = ["not_locked", "no_key", "server_too_old", here].map(|name| told(name, 1)).to_vec();
+        (all[3].room, all[3].login) = (None, None);
+        let shown = lines(&all);
+        for room in ["team_1", "acc_mert"] {
+            assert_eq!(at_field(&shown, room).iter().map(|(line, _)| line.case).collect::<Vec<_>>(), [case(here)], "{room}");
+        }
+    }
+}
+
+/// Nothing can be done about it but at the lines about each computer: it does not hold the sign of the
+/// team for two weeks.
+#[test]
+fn n_13_an_account_with_another_number_is_news() {
+    let all = lines(&[TalkLine { room: None, ..told("went_on", 1) }]);
+    assert_eq!(cases(among(&all, "team_1", true)), [case("went_on")]);
+    assert!(above(&all, Some("team_1")).is_empty() && !asks(&all));
+    let unreadable = lines(&[TalkLine { room: None, ..told("list_unreadable", 1) }]);
+    assert!(asks(&unreadable) && above(&unreadable, None).len() == 1);
 }
 
 /// N-4: a server may stop naming an earlier computer so that the press is offered.
@@ -164,6 +196,14 @@ fn everybody_stands_in_the_list_once_and_this_person_first() {
 #[test]
 fn ac_26_every_code_has_its_words() {
     let codes = ["key_unreadable", "key_lost", "not_confirmed", "reader_too_old", "too_many_computers", "code_not_accepted"];
+    let codes = codes.into_iter().chain([
+        "computer_not_confirmable",
+        "computer_not_saved",
+        "key_not_kept",
+        "nobody_to_compare",
+        "list_unreadable",
+    ]);
+    let codes: Vec<_> = codes.collect();
     for lang in [Lang::En, Lang::Tr] {
         assert!(codes.iter().all(|code| refused(code).is_some_and(|key| Texts::new(lang).has(key))), "{lang:?}");
     }
@@ -196,8 +236,16 @@ fn ac_26_no_text_says_what_is_not_said_yet() {
     ];
     let tr = ["uçtan uca", "okuyama", "okuyabil", "kimse", "yalnızca sen", "güvenli", "gizli ", "özel ", "doğrulan", "arada"];
     // What these say was there before, and is about something else.
-    let before =
-        ["talk.none_team", "talk.none_shown", "team.change_github", "team.unsafe_address", "talk.hidden", "team.logged_out"];
+    // And Weavr on this computer, not the server, is what cannot read the list of computers.
+    let before = [
+        "sealed.list_unreadable",
+        "talk.none_team",
+        "talk.none_shown",
+        "team.change_github",
+        "team.unsafe_address",
+        "talk.hidden",
+        "team.logged_out",
+    ];
     for (lang, claims) in [(Lang::En, &en[..]), (Lang::Tr, &tr[..])] {
         let said: Vec<_> = said(lang, claims).into_iter().filter(|key| !before.contains(&key.as_str())).collect();
         assert!(said.is_empty(), "{lang:?}: {said:?}");
