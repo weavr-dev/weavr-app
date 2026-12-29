@@ -1725,6 +1725,13 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     let yes =
         |key: &str, cx: &mut VisualTestContext| cx.debug_bounds(format!("button {}", Texts::new(lang).get(key)).leak()).is_some();
     assert!(yes("mods.line_yes", cx));
+    // Nobody else sees it: now the card has its switch, and what that means once it is on.
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.show(cx);
+    look_at_letting(room, "a line", "mods.line_lets", &shell, cx);
+    shell.update(cx, |s, cx| s.turn_unseen(false, cx));
+    room.look("a line while all mods ask", cx);
+    shell.update(cx, |s, cx| s.turn_unseen(true, cx));
     shell.update_in(cx, |s, _, cx| {
         s.mods.lines.clear();
         let all = json!({"id": "grt_1", "scope": {"kind": "device"}, "team": "A team with a long name", "capabilities": ["ask"],
@@ -1739,6 +1746,44 @@ fn look_at_mods(room: &mut Room, window_size: gpui::Size<Pixels>, home: &std::pa
     });
     room.look("an agent that is to start", cx);
     assert!(yes("mods.start_yes", cx));
+    shell.update(cx, |s, cx| {
+        s.shares = Shares::new(&[], 0);
+        s.type_lines(cx);
+        cx.notify();
+    });
+    look_at_letting(room, "a start", "mods.start_lets", &shell, cx);
+}
+
+/// The switch on the card of a mod, reached with the keyboard: in a low window the card is scrolled.
+fn look_at_letting(room: &mut Room, what: &str, key: &str, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let texts = Texts::new(room.lang);
+    let name = shell.read_with(cx, |s, cx| s.name_of_mod("to-do", cx));
+    let label = texts.with(key, &[("name", &name)]);
+    let in_card = |room: &mut Room, place: &str, selector: String, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let over = cx.debug_bounds("over").unwrap();
+        match cx.debug_bounds(selector.clone().leak()) {
+            Some(b)
+                if b.left() >= over.left()
+                    && b.right() <= over.right()
+                    && b.top() >= over.top()
+                    && b.bottom() <= over.bottom() => {}
+            found => room.tell(place, &format!("{selector} is at {found:?} in {over:?}")),
+        }
+    };
+    room.look(&format!("{what} that can be let"), cx);
+    read_it(cx);
+    cx.update(|window, cx| go_to("line lets".into(), window, cx));
+    in_card(room, what, format!("switch {label}"), cx);
+    press(cx, "space");
+    room.look(&format!("{what} that is let"), cx);
+    if !shell.read_with(cx, |s, _| s.is_letting()) {
+        room.tell(what, "the switch is not on");
+    }
+    in_card(room, what, format!("switch {label}"), cx);
+    cx.update(|window, cx| go_to("line yes".into(), window, cx));
+    let yes = if key == "mods.line_lets" { "mods.line_yes" } else { "mods.start_yes" };
+    in_card(room, what, format!("button {}", texts.get(yes)), cx);
 }
 
 /// What strangers write: long, in one piece, empty, in other scripts, or as if the page said it.

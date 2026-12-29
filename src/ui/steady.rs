@@ -101,7 +101,8 @@ impl Shell {
             now.insert("card", format!("{question:?}"));
         }
         if let Some(line) = self.is_asked_about().filter(|_| self.over_the_terminals().is_none()) {
-            now.insert("line", line);
+            // With the switch on, the yes is one to more than this line.
+            now.insert("line", format!("{line} {}", self.is_letting()));
         }
         // Which message a button is about, where its line would go, and what stands above it.
         let panel = match self.open_panel() {

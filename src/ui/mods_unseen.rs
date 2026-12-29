@@ -12,7 +12,8 @@ use weavr_app_model::watch::Mark;
 use super::dialogs::buttons;
 use super::mods::Mods;
 use super::mods_start::New;
-use super::parts::{Kind, button, read, small, wrap};
+use super::parts::{Kind, button, read, said, small, wrap};
+use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::stop;
 use super::style::{c, mono_font, t, tf, theme, u};
@@ -71,8 +72,22 @@ pub struct Unseen {
     /// The notice of each mod: since when it is there, how many lines or starts it tells of, its
     /// number.
     told: HashMap<(String, What), (Instant, usize, u64)>,
+    /// The card on which its owner turned the switch on, as it stood then. Any other card is not that
+    /// one: the switch is off there.
+    lets: Option<String>,
     /// When it was said that a mod wanted more than one of the limits lets go.
     enough: HashMap<(String, &'static str), Instant>,
+}
+
+/// What the card about a line says of going without being asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lets {
+    /// Its owner can let it from here.
+    Offered,
+    /// The switch over all mods is off, and that of this mod would do nothing.
+    AllAsk,
+    /// Nothing: the card comes in any case, or this mod is let already.
+    No,
 }
 
 impl Line {
@@ -126,6 +141,10 @@ impl Mods {
 fn line(of: &str, terminal: &str, line: String, word: Word, since: Instant) -> Line {
     let (of, terminal, start) = (of.to_owned(), terminal.to_owned(), None);
     Line { n: 0, of, run: 0, call: 0, terminal, line, start, since, word, live: None, looking: false, message: None }
+}
+
+fn all_ask_words(cx: &gpui::App) -> SharedString {
+    tf(cx, "mods.lets_all_ask", &[("switch", &t(cx, "mods.unseen_all"))])
 }
 
 /// Types the line and Enter.
@@ -221,13 +240,50 @@ impl Shell {
         self.asked_line().map(|line| format!("{} {} {:?}", line.n, line.line, line.live))
     }
 
+    fn lets(&self, line: &Line) -> Lets {
+        let kept = self.mods.kept(&line.of);
+        let is_let = if line.what() == What::Start { kept.starts_unasked } else { kept.unasked };
+        // Weavr shows it in any case where somebody else would see it, or nobody knows.
+        if line.message.is_some() || !line.live.as_ref().is_some_and(Vec::is_empty) {
+            Lets::No
+        } else if self.mods.decided.always_ask {
+            Lets::AllAsk
+        } else if is_let {
+            Lets::No
+        } else {
+            Lets::Offered
+        }
+    }
+
+    /// Whether its owner turned the switch on that very card on.
+    pub fn is_letting(&self) -> bool {
+        let on = self.mods.unseen.lets.is_some() && self.mods.unseen.lets == self.is_asked_about();
+        on && self.asked_line().is_some_and(|line| self.lets(line) == Lets::Offered)
+    }
+
+    /// Turns that switch. It changes nothing before its owner says yes to the line.
+    fn turn_letting(&mut self, cx: &mut Context<Self>) {
+        self.mods.unseen.lets = if self.is_letting() { None } else { self.is_asked_about() };
+        cx.notify();
+    }
+
     /// The answer of the person to that one.
     fn answer_line(&mut self, yes: bool, cx: &mut Context<Self>) {
+        let lets = yes && self.is_letting();
+        self.mods.unseen.lets = None;
         let Some(n) = self.asked_line().map(|line| line.n) else { return };
         let Some(at) = self.mods.lines.iter().position(|line| line.n == n) else { return };
         if yes {
             let line = &mut self.mods.lines[at];
             (line.word, line.since) = (Word::Yes(line.live.clone()), cx.background_executor().now());
+            let (of, what) = (line.of.clone(), line.what());
+            if lets {
+                // As in the settings of the mod, each of the two by itself.
+                self.change_kept(&of, cx, |kept| match what {
+                    What::Line => kept.unasked = true,
+                    What::Start => kept.starts_unasked = true,
+                });
+            }
             self.type_lines(cx);
         } else {
             let line = self.mods.lines.remove(at);
@@ -311,6 +367,10 @@ impl Shell {
                 _ => {}
             }
             self.mods.lines.push(line);
+        }
+        // The card changed below the switch: also if it becomes what it was, nobody turned it on there.
+        if !self.is_letting() {
+            self.mods.unseen.lets = None;
         }
         self.follow_lines(cx);
     }
@@ -526,7 +586,8 @@ impl Shell {
     pub fn words_of_line(&self, cx: &gpui::App) -> Option<String> {
         let line = self.asked_line()?;
         let plan = line.start.as_ref().map(|new| tf(cx, "mods.start_what", &[("agent", &new.tool.name)]));
-        let words = [Some(line.line.clone().into()), self.seen_by(line, cx), plan];
+        let all_ask = (self.lets(line) == Lets::AllAsk).then(|| all_ask_words(cx));
+        let words = [Some(line.line.clone().into()), self.seen_by(line, cx), plan, all_ask];
         Some(words.into_iter().flatten().collect::<Vec<_>>().join(" "))
     }
 
@@ -546,6 +607,7 @@ impl Shell {
                 (title, t(cx, "mods.line_what"), t(cx, "mods.line_yes"))
             }
         };
+        let lets = self.draw_lets(asked, &name, cx);
         let answer = |yes: bool| {
             cx.listener(move |this: &mut Shell, _: &ClickEvent, _, cx| {
                 if this.steady("line") {
@@ -570,8 +632,39 @@ impl Shell {
                 .child(line.child(wrap(asked.line.clone())))
                 .children(seen_by)
                 .child(small(cx).mt(u(6.)).child(wrap(what)))
+                .children(lets)
                 .child(buttons().child(no).child(yes)),
         )
+    }
+
+    /// The switch with which its owner lets this mod from here, or why there is none. The words are
+    /// Weavr's; of the mod there is only its name.
+    fn draw_lets(&self, line: &Line, name: &str, cx: &mut Context<Self>) -> Option<Div> {
+        let place = div().mt(u(10.)).pt(u(10.)).border_t_1().border_color(c(theme(cx).line));
+        let (label, hint) = match line.what() {
+            What::Line => ("mods.line_lets", "mods.unasked_hint"),
+            What::Start => ("mods.start_lets", "mods.starts_unasked_hint"),
+        };
+        match self.lets(line) {
+            Lets::No => return None,
+            Lets::AllAsk => return Some(place.child(small(cx).child(wrap(all_ask_words(cx))))),
+            Lets::Offered => {}
+        }
+        let (on, label) = (self.is_letting(), tf(cx, label, &[("name", name)]));
+        let control = switch("line lets", on, label.clone(), cx).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            if this.steady("line") {
+                this.turn_letting(cx);
+            }
+        }));
+        // With large text in a small window the control goes below its words.
+        let row = div().debug_selector(|| "line lets".into()).flex().flex_wrap().items_center().gap(u(8.));
+        let row = row.child(div().flex_1().min_w(u(130.)).child(wrap(label).line_height(u(18.)))).child(control);
+        let means = on.then(|| {
+            let words = [t(cx, hint), t(cx, "mods.lets_off")];
+            let means = said(div().id("what it lets"), words.join(" "));
+            means.child(small(cx).mt(u(6.)).flex().flex_col().gap(u(4.)).children(words.map(wrap)))
+        });
+        Some(place.child(row).children(means))
     }
 
     /// The switch over all mods.

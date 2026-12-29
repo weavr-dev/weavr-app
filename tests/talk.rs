@@ -774,6 +774,7 @@ fn m_8_a_command_that_may_not_run_shows_its_card_although_it_runs_by_itself(cx: 
     later(&mut fake, cx);
     assert_eq!((fake.typed(3), pressed(&fake)), (String::new(), Vec::new()));
     assert!(is_called(cx));
+    assert!(cx.debug_bounds("line lets").is_none(), "that is for mods");
     let next = "words If you give it, the next commands from this computer of @elif run by themselves.";
     assert!(seen(cx, next), "what the press means beyond this one");
     assert!(click_seen(cx, "Give it to the agent"));

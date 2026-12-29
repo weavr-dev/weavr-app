@@ -121,7 +121,7 @@ All of these return a promise. It fails with a reason if the mod may not do it.
 
 "A press" means that the person just pressed something of your mod, or ran one of its commands, not more than three seconds ago. While a new version of your mod loads, a press goes to the version that still runs, and the new one needs a press of its own. The panel of a mod that was stopped takes no press. A mod cannot take the window from somebody who is typing.
 
-**Lines for agents, and new agents.** In the settings of your mod its owner can let its lines go, or its agents start, without seeing each one first. These are two switches, and both are off when a mod is turned on. Your mod cannot ask for them or turn them on; `weavr.may` says how they stand. Also then:
+**Lines for agents, and new agents.** In the settings of your mod its owner can let its lines go, or its agents start, without seeing each one first. These are two switches, and both are off when a mod is turned on. The same switch stands on the card that shows a line or a start: turned on there, it counts once its owner says yes to that card. Weavr draws it, and of your mod there is only the name. Your mod cannot ask for the switches or turn them on; `weavr.may` says how they stand. Also then:
 
 - A line into a terminal that is shared live with a teammate is shown first, and so is a task for a workspace that is shared with somebody. The same holds where Weavr cannot tell.
 - A line waits while the agent works, waits for its owner, or has a question of a teammate, and while its owner types there. A yes of the owner does not change that.
