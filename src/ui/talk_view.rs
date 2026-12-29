@@ -17,6 +17,7 @@ use super::overlay::{Overlay, Page};
 use super::palette::row;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
 use super::peek::Peeked;
+use super::sealed_view::asks_sign;
 use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
@@ -129,10 +130,7 @@ impl Shell {
             .child(picture)
             .child(cut(name).flex_1().when(new, |d| d.font_weight(FontWeight::SEMIBOLD)))
             .children(count.map(|count| small(cx).flex_none().text_color(c(t_.accent)).child(wrap(count))))
-            .children(asks.map(|_| {
-                let sign = icon("sign-waiting", 12., c(t_.warning));
-                div().debug_selector(|| format!("asks in {}", room.id)).flex_none().child(sign)
-            }))
+            .children(asks.map(|_| asks_sign(&room.id, 12., cx)))
             .on_click(cx.listener(move |this, _, window, cx| this.show_room(Some(id.clone()), window, cx)));
         stop_in(part, SharedString::from(format!("room {}", room.id)).into(), Some(self.talks.rooms_scroll.clone()), cx)
     }

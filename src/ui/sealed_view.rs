@@ -72,6 +72,11 @@ pub fn line_words(line: &Line, cx: &gpui::App) -> SharedString {
     tf(cx, line.words(), &[("who", &names[0]), ("computer", &names[1]), ("other", &names[2])])
 }
 
+/// The sign of a row that leads to a line above a room; `place` is for the tests.
+pub fn asks_sign(place: &str, size: f32, cx: &gpui::App) -> Div {
+    div().debug_selector(|| format!("asks in {place}")).flex_none().child(icon("sign-waiting", size, c(theme(cx).warning)))
+}
+
 /// "It is elif", with the whole name for whoever hears the screen.
 pub fn it_is(id: impl Into<gpui::ElementId>, who: &str, cx: &gpui::App) -> Stateful<Div> {
     let who = or_unknown(who, cx);

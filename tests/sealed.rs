@@ -12,7 +12,7 @@ use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::sealed_view::Back;
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app::ui::stops::{Stops, page};
-use weavr_app_model::settings::Settings;
+use weavr_app_model::settings::{Settings, Strip};
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{Request, Response};
 
@@ -90,7 +90,7 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
         (line("new_computer"), "elif has a new computer: “Laptop”. elif can confirm it at “Desktop”.", &[]),
         (line("new_computer_alone"), &ALONE["words ".len()..], theirs),
         (line("first_key_late"), "Weavr was updated at elif's computer “Laptop”. Call elif and ask.", theirs),
-        (line("other_account"), "Another account calls itself elif. It is not the elif you know.", theirs),
+        (line("other_account"), "Another account calls itself elif. Call elif and ask.", theirs),
         (line("other_login"), "Desktop is now called elif.", &[]),
         (line("computer_removed"), "elif has removed the computer “Laptop”.", &[]),
         (line("computer_not_named"), "elif's computer “Laptop” is no longer in the server's list.", &[]),
@@ -197,6 +197,49 @@ fn a_room_that_is_not_open_has_a_sign(cx: &mut TestAppContext) {
     assert!(seen(cx, "asks in acc_elif") && !seen(cx, "asks in team_1") && !seen(cx, "line above"));
     open(&mut fake, &shell, "acc_elif", cx);
     assert!(seen(cx, ALONE) && !seen(cx, "asks in acc_elif"));
+}
+
+/// Whoever never opens the messages can notice it, too: the row that leads to them has the sign, however
+/// small the list is and whatever else the row says, and nothing makes room for it.
+#[gpui::test]
+fn the_row_of_the_team_has_the_sign_while_something_needs_its_person(cx: &mut TestAppContext) {
+    let mut elsewhere = line("new_computer_alone");
+    elsewhere["room"] = json!("acc_mert");
+    let quiet = ["not_locked", "no_key", "server_too_old", "new_person", "new_computer", "compared", "computer_not_named"];
+    for (column, strip) in [(true, Strip::Icons), (false, Strip::Icons), (false, Strip::Names)] {
+        for unread in [false, true] {
+            let mut cx = cx.clone();
+            let (mut fake, _, cx) = at_work_with(Settings { column, strip, ..Settings::default() }, &mut cx, |fake| {
+                fake.log_in();
+                fake.wrote(&[("elif", true, "Good morning"); 12]);
+                fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap().iter_mut().for_each(|m| m.unread = unread);
+            });
+            let place = format!("column {column}, {strip:?}, unread {unread}");
+            let rows = |cx: &mut VisualTestContext| {
+                cx.run_until_parked();
+                let all = ["foot questions", "foot team", "foot settings", "foot picture team"];
+                all.map(|row| cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}: {place}")))
+            };
+            let before = rows(cx);
+            assert!(!seen(cx, "asks in the team"), "{place}: today's service");
+            says(&mut fake, json!(quiet.map(line)), cx);
+            assert!(!seen(cx, "asks in the team"), "{place}: what needs nothing");
+            for grave in [elsewhere.clone(), own("own_new_computer"), own("key_lost")] {
+                says(&mut fake, json!([grave]), cx);
+                assert!(seen(cx, "asks in the team"), "{place}: {grave}");
+                assert_eq!(rows(cx), before, "{place}: nothing moves");
+                let sign = cx.debug_bounds("asks in the team").unwrap();
+                let row = before[1];
+                assert!(sign.left() >= row.left() && sign.right() <= row.right(), "{place}: {sign:?} in {row:?}");
+                assert!(sign.top() >= row.top() && sign.bottom() <= row.bottom(), "{place}: {sign:?} in {row:?}");
+                if let Some(count) = cx.debug_bounds("foot count team") {
+                    assert!(sign.right() <= count.left() || sign.left() >= count.right(), "{place}: {sign:?} over {count:?}");
+                }
+            }
+            says(&mut fake, json!([]), cx);
+            assert!(!seen(cx, "asks in the team"), "{place}: it goes with the last one");
+        }
+    }
 }
 
 /// Who is not covered is said before something is sent, with all of them in one line.

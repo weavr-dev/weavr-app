@@ -133,6 +133,11 @@ pub fn above<'a>(lines: &'a [Line], room: Option<&str>) -> Vec<&'a Line> {
     all
 }
 
+/// Whether something needs its person anywhere: in a room, or about them or this computer.
+pub fn asks(lines: &[Line]) -> bool {
+    lines.iter().any(|line| line.stands() == Stands::Above)
+}
+
 /// Whether a room of the list has something above it that is its own.
 pub fn asks_in(lines: &[Line], room: &str) -> bool {
     lines.iter().any(|line| line.room.as_deref() == Some(room) && line.stands() == Stands::Above)

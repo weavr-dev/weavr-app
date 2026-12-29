@@ -649,9 +649,13 @@ fn ac_26_what_a_room_says_about_computers_is_said(cx: &mut TestAppContext) {
     let now = Said::now(&shell, cx);
     assert!(now.has(&["a-teammate-with-a-long-name is new in the team."]), "{}", now.all());
     assert!(now.has(&["Not encrypted for a-teammate-with-a-long-name"]));
+    assert!(!Said::now(&shell, cx).has(&["something to look at"]));
     fake.says(json!([line("new_computer_alone")]));
     fake.show(cx);
     let now = Said::now(&shell, cx);
+    // The row in the list of terminals leads there; whoever only hears it knows why to go.
+    let row = now.nodes().map(Said::label).find(|label| label.starts_with("Team, "));
+    assert_eq!(row.as_deref(), Some("Team, online, something to look at"), "{}", now.all());
     let told = now.nodes().any(|n| n["aria"]["role"] == "Status" && Said::label(n).starts_with("Somebody writes as a-teammate"));
     assert!(told, "{}", now.all());
     assert_eq!(now.node("it is dev_2").as_deref(), Some("It is a-teammate-with-a-long-name"));

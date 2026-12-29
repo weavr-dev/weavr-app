@@ -1251,7 +1251,7 @@
   "sealed.new_computer": "{who} yeni bir bilgisayar kullanıyor: “{computer}”. Onu “{other}” bilgisayarında kendisi onaylayabilir.",
   "sealed.new_computer_alone": "{who} adıyla yeni bir bilgisayardan yazılıyor: “{computer}”. Doğru mu diye ona başka bir yoldan sor.",
   "sealed.first_key_late": "{who}: “{computer}” bilgisayarında Weavr güncellendi. Doğru mu diye ona başka bir yoldan sor.",
-  "sealed.other_account": "Başka bir hesap {who} adını kullanıyor. Bu, tanıdığın {who} değil.",
+  "sealed.other_account": "Başka bir hesap {who} adını kullanıyor. Tanıdığın kişi mi diye ona başka bir yoldan sor.",
   "sealed.other_login": "{other} artık {who} adını kullanıyor.",
   "sealed.computer_removed": "{who}, “{computer}” bilgisayarını hesabından çıkardı.",
   "sealed.computer_not_named": "{who}: “{computer}” bilgisayarı artık sunucunun listesinde yok.",

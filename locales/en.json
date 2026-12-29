@@ -1251,7 +1251,7 @@
   "sealed.new_computer": "{who} has a new computer: “{computer}”. {who} can confirm it at “{other}”.",
   "sealed.new_computer_alone": "Somebody writes as {who} from a new computer: “{computer}”. Call {who} and ask.",
   "sealed.first_key_late": "Weavr was updated at {who}'s computer “{computer}”. Call {who} and ask.",
-  "sealed.other_account": "Another account calls itself {who}. It is not the {who} you know.",
+  "sealed.other_account": "Another account calls itself {who}. Call {who} and ask.",
   "sealed.other_login": "{other} is now called {who}.",
   "sealed.computer_removed": "{who} has removed the computer “{computer}”.",
   "sealed.computer_not_named": "{who}'s computer “{computer}” is no longer in the server's list.",

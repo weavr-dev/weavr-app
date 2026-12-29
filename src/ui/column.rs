@@ -9,6 +9,7 @@ use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
 use weavr_app_model::mac::{MAC, beside_strip, name_fits};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
+use weavr_app_model::sealed;
 use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Group, Row, Terminal, Wanted};
 use weavr_app_model::watch::Mark;
@@ -22,6 +23,7 @@ use super::overlay::About;
 use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
 use super::peek::Peeked;
 use super::pulling::Line;
+use super::sealed_view::asks_sign;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::sides::lined;
 use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
@@ -219,7 +221,7 @@ impl Shell {
         let label = t(cx, "cmd.open_project");
         let open = match strip {
             None => self.foot_row("open-project", "plus", label, cx),
-            Some(_) => self.little_button("open-project", "plus", label, "".into(), 0, Strip::Icons, cx).h(u(FOOT_ROW)),
+            Some(_) => self.little_button("open-project", "plus", label, "".into(), 0, false, Strip::Icons, cx).h(u(FOOT_ROW)),
         };
         // It takes as many lines as it does in the column.
         let words = self.column_width(window) - 12.;
@@ -716,6 +718,7 @@ impl Shell {
         let t_ = theme(cx);
         div()
             .id(id)
+            .debug_selector(|| format!("foot {id}"))
             .role(Role::Button)
             .aria_label(label.clone())
             .h(u(FOOT_ROW))
@@ -726,7 +729,7 @@ impl Shell {
             .rounded(u(4.))
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
-            .child(icon(picture, 16., c(t_.muted)))
+            .child(div().debug_selector(|| format!("foot picture {id}")).flex_none().child(icon(picture, 16., c(t_.muted))))
             .child(cut(label).flex_1())
     }
 
@@ -748,9 +751,18 @@ impl Shell {
             Some(LinkState::Removed | LinkState::CredentialMissing) => "team.login_again",
         };
         let trouble = connected && !matches!(self.look.link, Some(LinkState::Connected { .. } | LinkState::Connecting));
-        let row = |id, picture, label, word: &str, count, cx: &Context<Self>| match strip {
-            None => self.foot_row(id, picture, label, cx),
-            Some(strip) => self.little_button(id, picture, label, t(cx, word), count, strip, cx).h(u(FOOT_ROW)),
+        // Something in the messages needs its person: whoever never opens them can notice it here.
+        let asks = sealed::asks(&self.talks.lines);
+        let row = |id, picture, label: SharedString, word: &str, count, cx: &Context<Self>| {
+            let asks = asks && id == "team";
+            let said = if asks { format!("{label}, {}", t(cx, "sealed.asks")).into() } else { label.clone() };
+            match strip {
+                None => {
+                    let row = self.foot_row(id, picture, label, cx).aria_label(said);
+                    row.children(asks.then(|| asks_sign("the team", 12., cx)))
+                }
+                Some(strip) => self.little_button(id, picture, said, t(cx, word), count, asks, strip, cx).h(u(FOOT_ROW)),
+            }
         };
         div()
             .flex_none()

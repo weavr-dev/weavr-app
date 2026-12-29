@@ -454,6 +454,15 @@ fn the_narrowest_column_has_room_for_its_words() {
         fake.stage(&[(1, "waiting"), (3, "working")]);
         fake.show(cx);
         room.look("logged in", cx);
+        // Also with something new, and something that needs its person.
+        fake.wrote(&[("elif", true, "Good morning"); 12]);
+        fake.says(json!([{"case": "key_lost", "at_ms": 1}]));
+        fake.show(cx);
+        let words = Texts::new(room.lang).with("talk.unread", &[("n", "12")]);
+        room.whole("a sign for the team", format!("cut {words}"), &words, cx);
+        if cx.debug_bounds("asks in the team").is_none() {
+            room.tell("a sign for the team", "there is none");
+        }
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
