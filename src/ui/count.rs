@@ -111,7 +111,11 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(STEP).await;
-                if this.update_in(cx, |this, window, cx| this.mind_the_count(window, cx)).is_err() {
+                let mind = |this: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+                    this.mind_the_count(window, cx);
+                    this.mind_the_star(window, cx);
+                };
+                if this.update_in(cx, mind).is_err() {
                     return;
                 }
             }
@@ -137,16 +141,25 @@ impl Shell {
 
     /// Whether the band could come now, all of it, and nobody is in the middle of something.
     fn disturbs_nobody(&mut self, window: &Window, cx: &Context<Self>) -> bool {
-        let still = self.count.touched.is_none_or(|at| self.shown.now().saturating_duration_since(at) >= QUIET);
-        let working = self.open.is_some() && self.opening.is_none() && !self.is_restarting();
-        let lies_over = self.overlay.is_some() || self.find.is_some() || self.column_over || self.mods.choosing.is_some();
-        let asked = self.waiting_question().is_some() || self.is_asked_about().is_some() || self.called_card().is_some();
-        let guests = self.has_visits_open() || self.begun_sharing().is_some();
-        if !in_front(window) || !still || !working || lies_over || asked || guests || self.drag.is_some() {
+        if !self.nobody_is_busy(window) {
             return false;
         }
         self.measure_count(window, cx);
         !self.has_band() && self.count.needs * 2. <= self.dock(window).1.height
+    }
+
+    /// Somebody else waits for an answer of the person.
+    pub fn is_asked_something(&self) -> bool {
+        self.waiting_question().is_some() || self.is_asked_about().is_some() || self.called_card().is_some()
+    }
+
+    /// The person is here, and in the middle of nothing.
+    pub fn nobody_is_busy(&self, window: &Window) -> bool {
+        let still = self.count.touched.is_none_or(|at| self.shown.now().saturating_duration_since(at) >= QUIET);
+        let working = self.open.is_some() && self.opening.is_none() && !self.is_restarting();
+        let lies_over = self.overlay.is_some() || self.find.is_some() || self.column_over || self.mods.choosing.is_some();
+        let guests = self.has_visits_open() || self.begun_sharing().is_some();
+        in_front(window) && still && working && !lies_over && !self.is_asked_something() && !guests && self.drag.is_none()
     }
 
     fn look_whether_to_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {

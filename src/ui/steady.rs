@@ -115,7 +115,8 @@ impl Shell {
         let count = self.count.view.as_ref().map(|view| (view.on, &view.off_because, view.messages.len()));
         now.insert("step", format!("{:?} {} {count:?}", self.next_step(), self.updates.differ()));
         let offered = if self.offers() { self.left_here().len() } else { 0 };
-        let band = (self.has_differ_band(), self.has_new_app(), offered, self.untaught(), self.has_count_band());
+        let band =
+            (self.has_differ_band(), self.has_new_app(), offered, self.untaught(), self.has_count_band(), self.has_star_band());
         now.insert("band", format!("{band:?}"));
         now
     }

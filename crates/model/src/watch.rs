@@ -199,12 +199,9 @@ impl Watch {
         self.seen.get(id).map_or(&[], |s| &s.children)
     }
 
-    /// A person sees the terminal: "finished" has been noticed.
-    pub fn looked_at(&mut self, id: &str) {
-        if let Some(seen) = self.seen.get_mut(id)
-            && seen.mark == Some(Mark::Done)
-        {
-            seen.mark = None;
-        }
+    /// A person sees the terminal: "finished" has been noticed. `true` if that was news.
+    pub fn looked_at(&mut self, id: &str) -> bool {
+        let done = self.seen.get_mut(id).filter(|seen| seen.mark == Some(Mark::Done));
+        done.map(|seen| seen.mark = None).is_some()
     }
 }
