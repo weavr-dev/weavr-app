@@ -223,6 +223,8 @@
   "eye.asks": "@{who} asks: {question}",
   "eye.asks_short": "@{who} asks",
   "eye.reads": "@{who} is reading",
+  "eye.types": "{who} can type",
+  "eye.watches": "{who} is watching",
   "find.count": "{at} of {all}",
   "find.hint": "Find",
   "find.newer": "Newer match",

@@ -73,7 +73,7 @@ pub fn until(end: &str, cx: &gpui::App) -> SharedString {
     tf(cx, "guests.until", &[("time", &time)])
 }
 
-fn does(guest: &Guest, cx: &gpui::App) -> String {
+pub fn does(guest: &Guest, cx: &gpui::App) -> String {
     tf(cx, guest.does(), &[("login", &guest.login), ("terminal", &guest.terminal)]).to_string()
 }
 

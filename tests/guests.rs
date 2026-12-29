@@ -141,6 +141,52 @@ fn ac_6_the_sign_names_the_person_and_what_they_may_do(cx: &mut TestAppContext) 
     assert!(!sees(cx, "guests sign") && sees(cx, "browser marker"));
 }
 
+/// WR-UI-10: on the terminal itself, in the list and on its tab, and gone with them.
+#[gpui::test]
+fn wr_ui_10_the_terminal_itself_says_who_is_there(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_told(there(vec![deniz(false)]), cx);
+    let words = |n: u8, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, cx| s.eye_of(&id(n)).map(|eye| s.eye_words(&eye, cx).to_string()))
+    };
+    let seen = |state: &str, cx: &mut VisualTestContext| {
+        let of = id(1);
+        [format!("eye {of} {state}"), format!("head eye {of} {state}"), format!("tab eye 0 {state}")].map(|part| sees(cx, &part))
+    };
+    assert_eq!(seen("watched", cx), [true; 3]);
+    assert_eq!((words(1, cx).as_deref(), words(2, cx)), (Some("@deniz is watching"), None));
+    // Several: those who may type first.
+    let elif = RemoteWatching { session_id: id(1), types: true, ..elif() };
+    told(&mut fake, there(vec![deniz(false), elif]), cx);
+    assert_eq!(words(1, cx).as_deref(), Some("@elif +1 can type"));
+    // Who was there a moment ago does not see it now.
+    told(&mut fake, known(vec![was_there(false)]), cx);
+    assert_eq!(seen("watched", cx), [false; 3]);
+    // What waits for its owner is not lost behind it; the sign in the title bar still names who is there.
+    fake.log_in();
+    fake.question(|_| {});
+    told(&mut fake, there(vec![deniz(false)]), cx);
+    assert_eq!(seen("asks", cx), [true; 3]);
+    assert!(sees(cx, "guests sign"));
+}
+
+/// Where the window lies behind others its title says it, in the taskbar and between the windows.
+#[gpui::test]
+fn wr_ui_10_the_title_of_the_window_says_who_is_there(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = at_work_told(RemoteStatus::default(), cx);
+    let before = cx.window_title();
+    cx.deactivate_window();
+    told(&mut fake, there(vec![deniz(false), elif()]), cx);
+    assert_eq!(cx.window_title().as_deref(), Some("@deniz is watching api · @elif is watching cart - Weavr"));
+    told(&mut fake, known(vec![was_there(false)]), cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Weavr"), "{before:?}");
+    // Nobody is there through a service that is gone.
+    told(&mut fake, there(vec![deniz(true)]), cx);
+    assert_eq!(cx.window_title().as_deref(), Some("@deniz can type in api - Weavr"));
+    fake.updates.send(Update::Down(Trouble::Lost)).unwrap();
+    fake.run(cx);
+    assert_eq!(cx.window_title().as_deref(), Some("Weavr"));
+}
+
 /// WR-UI-10: also not by the column, which lies over the title bar in a narrow window.
 #[gpui::test]
 fn ac_6_nothing_covers_the_sign(cx: &mut TestAppContext) {
@@ -566,7 +612,10 @@ fn ac_14_the_list_says_whether_and_when_the_code_was_used(cx: &mut TestAppContex
         (vec![typed], "code used 5 min ago · last connected 3 min ago · typed there"),
     ] {
         told(&mut fake, known(shared), cx);
-        assert!(sees(cx, "cut watch live, without typing · ends in 9 min") || sees(cx, "cut watch live, without typing · ends in 10 min"));
+        assert!(
+            sees(cx, "cut watch live, without typing · ends in 9 min")
+                || sees(cx, "cut watch live, without typing · ends in 10 min")
+        );
         assert!(sees(cx, &format!("cut {says}")), "{says}");
     }
 }

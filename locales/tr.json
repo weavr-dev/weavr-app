@@ -223,6 +223,8 @@
   "eye.asks": "@{who} soruyor: {question}",
   "eye.asks_short": "@{who} soruyor",
   "eye.reads": "@{who} okuyor",
+  "eye.types": "{who} yazabiliyor",
+  "eye.watches": "{who} izliyor",
   "find.count": "{at} / {all}",
   "find.hint": "Bul",
   "find.newer": "Daha yenisi",
