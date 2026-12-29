@@ -125,7 +125,7 @@ fn share(fake: &mut Fake, reply: Response, cx: &mut VisualTestContext) {
 /// What this app opens of the ways to share a terminal live. The copy of the core in `core/` says
 /// so, and nothing opens by accident: a copy that opens one turns the test below red, and whoever
 /// renews it adds the way here, in the same change. Typing stays closed (`remote-2` D-2).
-const OPENS: &[May] = &[];
+const OPENS: &[May] = &[May::Watch];
 
 /// AC-12: this build is like a release. It offers what it opens and nothing else, whoever is chosen.
 #[gpui::test]
