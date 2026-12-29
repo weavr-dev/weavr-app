@@ -5140,3 +5140,208 @@ fn a_long_text_in_a_field_that_wraps_is_seen_whole(cx: &mut TestAppContext) {
     assert_eq!((now == field, high(cx)), (true, row));
     assert!(text(cx).starts_with("narrow and longer"));
 }
+
+// ---- its owner lets it from the card ----
+
+const LETS_LINES: &str = "switch From now on The teller writes to agents without asking";
+const LETS_STARTS: &str = "switch From now on The starter starts agents without asking";
+const CAN_BE_TURNED_OFF: &str = "You can turn this off again in the settings of this mod.";
+const ALL_ASK: &str = "All mods show you this first, because “Mods may act without asking” is off on the page for mods.";
+
+/// Whether this mod may write and start without asking, as it is written down.
+fn is_let(home: &Home, of: &str) -> (bool, bool) {
+    let written = std::fs::read_to_string(home.0.join("mods.json")).unwrap();
+    let kept = &serde_json::from_str::<Value>(&written).unwrap()["mods"][of];
+    (kept["unasked"] == true, kept["starts_unasked"] == true)
+}
+
+/// The teller, which is asked for each line.
+fn asks_first<'a>(home: &Home, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (fake, shell, cx) = teller(home, 1, cx);
+    shell.update(cx, |s, cx| s.change_kept("teller", cx, |kept| kept.unasked = false));
+    (fake, shell, cx)
+}
+
+fn is_on(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    shell.read_with(cx, |s, _| s.is_letting())
+}
+
+#[gpui::test]
+fn a_mod_is_let_to_write_from_its_card(cx: &mut TestAppContext) {
+    let home = Home::new("card-lines");
+    let (mut fake, shell, cx) = asks_first(&home, cx);
+    let hint = weavr_app_model::text::Texts::new(weavr_app_model::text::Lang::En).get("mods.unasked_hint");
+    tell(&mut fake, &shell, cx);
+    // tell() waits longer than the first moment: the next card is one that has just come.
+    assert!(is_asked(cx) && !is_on(&shell, cx) && !seen(cx, &hint));
+    press_on(cx, LETS_LINES);
+    assert!(is_on(&shell, cx) && seen(cx, &hint) && seen(cx, CAN_BE_TURNED_OFF));
+    assert_eq!(is_let(&home, "teller"), (false, false), "turning it on changes nothing yet");
+    // What stands there now is something else to say yes to: that has a first moment of its own.
+    assert!(click(cx, "Send"));
+    assert!(is_asked(cx));
+    read_it(cx);
+    press_on(cx, LETS_LINES);
+    assert!(!is_on(&shell, cx) && !seen(cx, &hint), "it can be turned off again");
+    read_it(cx);
+    press_on(cx, LETS_LINES);
+    // No saves nothing, and the next card begins anew.
+    assert!(click_seen(cx, "Not now"));
+    assert_eq!(is_let(&home, "teller"), (false, false));
+    tell(&mut fake, &shell, cx);
+    assert!(is_asked(cx) && !is_on(&shell, cx));
+    // Yes without it lets this one line go.
+    assert!(click_seen(cx, "Send"));
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!((fake.typed(1).as_str(), is_let(&home, "teller")), (LINE, (false, false)));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    tell(&mut fake, &shell, cx);
+    press_on(cx, LETS_LINES);
+    assert!(click_seen(cx, "Send"));
+    assert_eq!(is_let(&home, "teller"), (true, false), "lines, and no starts");
+    a_moment(&mut fake, &shell, cx);
+    assert_eq!(fake.typed(1), LINE);
+    let did = std::fs::read_to_string(home.0.join("mods-did.json")).unwrap();
+    assert!(!did.contains("\"seen\":false"), "its owner saw this one: {did}");
+    // From now on, with a notice.
+    cx.executor().advance_clock(Duration::from_secs(5));
+    tell(&mut fake, &shell, cx);
+    assert!(!is_asked(cx));
+    assert_eq!(fake.typed(1), LINE);
+    assert!(shell.read_with(cx, |s, _| s.messages.iter().any(|m| m.text.contains("The teller"))));
+}
+
+/// The first moment of a card is that of the switch, too.
+#[gpui::test]
+fn the_switch_of_a_card_does_nothing_in_its_first_moment(cx: &mut TestAppContext) {
+    let home = Home::new("card-first");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    begin_asks(&mut fake, &shell, cx);
+    press_on(cx, LETS_STARTS);
+    assert!(!is_on(&shell, cx));
+    read_it(cx);
+    press_on(cx, LETS_STARTS);
+    assert!(is_on(&shell, cx));
+}
+
+#[gpui::test]
+fn a_mod_is_let_to_start_agents_from_its_card(cx: &mut TestAppContext) {
+    let home = Home::new("card-starts");
+    let (mut fake, shell, cx) = starter(&home, cx);
+    begin_asks(&mut fake, &shell, cx);
+    read_it(cx);
+    press_on(cx, LETS_STARTS);
+    let hint = weavr_app_model::text::Texts::new(weavr_app_model::text::Lang::En).get("mods.starts_unasked_hint");
+    assert!(seen(cx, &hint));
+    assert!(click_seen(cx, "Start"));
+    until(&mut fake, &shell, cx, "the start", |cx| seen(cx, "said started codex") && seen(cx, "may unseen no"));
+    assert_eq!(is_let(&home, "starter"), (false, true), "starts, and no lines");
+    fake.show(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    begin(&mut fake, &shell, "started codex-2", cx);
+    assert_eq!(begun(&fake).len(), 2);
+}
+
+/// Where a card comes in any case the switch would promise too much.
+#[gpui::test]
+fn a_card_that_comes_in_any_case_has_no_switch(cx: &mut TestAppContext) {
+    let home = Home::new("card-any");
+    let (mut fake, shell, cx) = asks_first(&home, cx);
+    let has_switch = |cx: &mut VisualTestContext| place(cx, LETS_LINES).is_some();
+    for remote in [Some(shared_with("elif")), None] {
+        fake.look.remote = remote;
+        fake.show(cx);
+        tell(&mut fake, &shell, cx);
+        assert!(is_asked(cx) && !has_switch(cx) && !seen(cx, ALL_ASK));
+        assert!(click_seen(cx, "Not now"));
+    }
+    // Somebody comes while it is on: what is pressed then lets nothing but this line.
+    well(&mut fake, 1, cx);
+    tell(&mut fake, &shell, cx);
+    press_on(cx, LETS_LINES);
+    assert!(is_on(&shell, cx));
+    fake.look.remote = Some(shared_with("elif"));
+    fake.show(cx);
+    a_moment(&mut fake, &shell, cx);
+    assert!(!has_switch(cx) && !is_on(&shell, cx));
+    // They go again: the same card, and its switch is off.
+    well(&mut fake, 1, cx);
+    assert!(has_switch(cx) && !is_on(&shell, cx));
+    fake.look.remote = Some(shared_with("elif"));
+    fake.show(cx);
+    assert!(click_seen(cx, "Send"));
+    assert_eq!(is_let(&home, "teller"), (false, false));
+    // And gone again it is off.
+    well(&mut fake, 1, cx);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    fake.run(cx);
+    tell(&mut fake, &shell, cx);
+    assert!(is_asked(cx) && has_switch(cx) && !is_on(&shell, cx));
+}
+
+#[gpui::test]
+fn where_all_mods_ask_the_card_says_so_instead(cx: &mut TestAppContext) {
+    let home = Home::new("card-all");
+    let (mut fake, shell, cx) = asks_first(&home, cx);
+    tell(&mut fake, &shell, cx);
+    press_on(cx, LETS_LINES);
+    // Also when that is turned off while the card is there.
+    shell.update(cx, |s, cx| s.turn_unseen(false, cx));
+    a_moment(&mut fake, &shell, cx);
+    assert!(place(cx, LETS_LINES).is_none() && seen(cx, ALL_ASK) && !is_on(&shell, cx));
+    assert!(shell.read_with(cx, |s, cx| s.words_of_line(cx).unwrap()).contains(ALL_ASK));
+    assert!(click_seen(cx, "Send"));
+    assert_eq!(is_let(&home, "teller"), (false, false));
+}
+
+/// A line that its owner let already, and that is shown only because it could not be noted.
+#[gpui::test]
+fn a_mod_that_was_let_already_has_no_switch_on_its_card(cx: &mut TestAppContext) {
+    let home = Home::new("card-let");
+    let (mut fake, shell, cx) = teller(&home, 1, cx);
+    std::fs::create_dir_all(home.0.join("mods-did.json/x")).unwrap();
+    tell(&mut fake, &shell, cx);
+    assert!(is_asked(cx) && place(cx, LETS_LINES).is_none() && !seen(cx, ALL_ASK));
+}
+
+/// Two lines wait: the second one is still shown, and has nothing more to let.
+#[gpui::test]
+fn what_is_let_from_one_card_is_not_asked_on_the_next(cx: &mut TestAppContext) {
+    let home = Home::new("card-two");
+    let (mut fake, shell, cx) = asks_first(&home, cx);
+    tell(&mut fake, &shell, cx);
+    tell(&mut fake, &shell, cx);
+    press_on(cx, LETS_LINES);
+    assert!(click_seen(cx, "Send"));
+    a_moment(&mut fake, &shell, cx);
+    assert!(is_asked(cx) && !is_on(&shell, cx) && place(cx, LETS_LINES).is_none());
+}
+
+/// With the keyboard alone, and for whoever hears the screen.
+#[gpui::test]
+fn the_switch_of_a_card_is_reached_and_said(cx: &mut TestAppContext) {
+    let home = Home::new("card-keys");
+    let (mut fake, shell, cx) = asks_first(&home, cx);
+    tell(&mut fake, &shell, cx);
+    let label = LETS_LINES.trim_start_matches("switch ");
+    let tree: Value = serde_json::from_str(&told(cx)).unwrap();
+    let switch = |tree: &Value| {
+        let mut nodes = tree["nodes"].as_object().unwrap().values().cloned();
+        nodes.find(|n| n["aria"]["label"] == label && n["aria"]["role"] == "Switch")
+    };
+    assert!(switch(&tree).is_some(), "no such switch");
+    let mut steps = 0;
+    while !cx.update(|window, cx| cx.global::<Stops>().is_on("line lets", window)) {
+        steps += 1;
+        assert!(steps < 40, "the keyboard does not get there");
+        press(cx, "shift-tab");
+    }
+    press(cx, "space");
+    assert!(is_on(&shell, cx));
+    assert!(told(cx).contains(CAN_BE_TURNED_OFF));
+    press(cx, "tab");
+    press(cx, "tab");
+    read_it(cx);
+    press(cx, "enter");
+    assert_eq!(is_let(&home, "teller"), (true, false));
+}
