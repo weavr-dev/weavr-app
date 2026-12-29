@@ -225,6 +225,17 @@ fn a_view_becomes_parts() {
 }
 
 #[test]
+fn a_field_wraps_only_when_it_is_told_to() {
+    let wraps = |more: serde_json::Value| {
+        let mut view = json!({"is": "field", "id": "task", "label": "Task"});
+        view.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let Part::Field(field) = read(&view).unwrap() else { unreachable!() };
+        field.wrap
+    };
+    assert_eq!([wraps(json!({})), wraps(json!({"wrap": true})), wraps(json!({"wrap": "yes"}))], [false, true, false]);
+}
+
+#[test]
 fn what_is_wrong_with_a_view_is_said() {
     assert!(read(&json!({"is": "text", "text": "x", "colour": "pinkish"})).unwrap_err().contains("pinkish"));
     assert!(read(&json!({"text": "x"})).unwrap_err().contains("is"));

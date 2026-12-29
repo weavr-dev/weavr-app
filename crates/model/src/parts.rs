@@ -206,6 +206,8 @@ pub struct Field {
     pub hint: String,
     /// What is in it when it is new.
     pub value: String,
+    /// A long text is shown in several rows. It is one line all the same.
+    pub wrap: bool,
     pub change: Option<u32>,
     pub enter: Option<u32>,
 }
@@ -543,6 +545,7 @@ impl Reading<'_> {
                 label: p.words("label"),
                 hint: p.words("hint"),
                 value: p.words("value"),
+                wrap: p.on("wrap"),
                 change: p.does("change"),
                 enter: p.does("enter"),
             }),

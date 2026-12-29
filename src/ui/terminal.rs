@@ -475,6 +475,18 @@ impl TerminalView {
         self.scroll_from(|now| if up { now + page } else { now.saturating_sub(page) }, cx);
     }
 
+    /// To the newest line, which stays in sight from then on, also with a search open.
+    pub fn to_newest(&mut self, cx: &mut Context<Self>) {
+        self.screen.hold(false);
+        self.scroll_from(|_| 0, cx);
+    }
+
+    /// The same for a press beside the text: it gives the terminal the keyboard as one in it does.
+    pub fn go_to_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.to_newest(cx);
+        window.focus(&self.focus, cx);
+    }
+
     /// From so many rows above the newest one to so many, or as far as the history goes. No output
     /// comes in between.
     fn scroll_from(&mut self, to: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {

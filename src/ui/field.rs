@@ -1,5 +1,5 @@
-//! Text to type into: letters, dead keys and input methods, selection, clipboard. One line, or for
-//! messages several rows.
+//! Text to type into: letters, dead keys and input methods, selection, clipboard. One line, for
+//! messages several, and for a mod also one line that is shown in several rows.
 use std::ops::Range;
 
 use gpui::{
@@ -18,6 +18,8 @@ use super::style::{c, mono_font, theme, u, ui_font};
 
 /// A field of several rows grows up to so many, then it scrolls.
 pub const ROWS: usize = 6;
+/// The same for one line that is shown in rows.
+pub const WRAPPED: usize = 8;
 const ROW: f32 = 20.;
 
 pub enum FieldEvent {
@@ -44,6 +46,8 @@ pub struct Field {
 
 #[derive(Default)]
 struct Many {
+    /// It is one line all the same: Enter belongs to whoever holds the field.
+    one_line: bool,
     rows: Rows,
     scroll: ScrollHandle,
     /// How far from the left the cursor was when it began to go up or down.
@@ -81,6 +85,23 @@ impl Field {
     /// get here.
     pub fn of_rows(name: SharedString, hint: SharedString, text: &str, cx: &mut Context<Self>) -> Field {
         Field { many: Some(Many::default()), ..Field::new(name, hint, text, false, cx) }
+    }
+
+    /// Whether one line is shown in several rows, as far as it needs them. What is written stays.
+    pub fn wrap(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.many.is_some() == on {
+            return;
+        }
+        self.many = on.then(|| Many { one_line: true, ..Many::default() });
+        self.shaped = None;
+        // Each becomes a single space, so the cursor stays where it is.
+        self.text = self.text.replace(['\r', '\n', '\t'], " ");
+        cx.notify();
+    }
+
+    /// Whether Enter begins a line in it.
+    fn has_lines(&self) -> bool {
+        self.many.as_ref().is_some_and(|many| !many.one_line)
     }
 
     pub fn text(&self) -> &str {
@@ -174,10 +195,11 @@ impl Field {
     }
 
     fn replace(&mut self, range: Range<usize>, with: &str, cx: &mut Context<Self>) {
-        let with = match self.many {
-            Some(_) => with.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    "),
+        let with = with.replace("\r\n", "\n");
+        let with = match self.has_lines() {
+            true => with.replace('\r', "\n").replace('\t', "    "),
             // One line only.
-            None => with.replace(['\r', '\n', '\t'], " "),
+            false => with.replace(['\r', '\n', '\t'], " "),
         };
         self.text.replace_range(range.clone(), &with);
         self.go(range.start + with.len(), false, cx);
@@ -201,7 +223,7 @@ impl Field {
             ("left", true) => self.go(self.word_before(self.head), m.shift, cx),
             ("right", true) => self.go(self.word_after(self.head), m.shift, cx),
             ("up" | "down", false) if self.many.is_some() => self.go_beside(ev.keystroke.key == "down", m.shift, cx),
-            ("enter", false) if self.many.is_some() => self.replace(selected, "\n", cx),
+            ("enter", false) if self.has_lines() => self.replace(selected, "\n", cx),
             ("home", false) => self.go(self.ends().0, m.shift, cx),
             ("end", false) => self.go(self.ends().1, m.shift, cx),
             ("home", true) => self.go(0, m.shift, cx),
@@ -391,8 +413,9 @@ impl Render for Field {
             },
         );
         let whole = div().relative().w_full().min_h(u(ROW)).child(behind.absolute().inset_0()).child(text);
-        part.role(Role::MultilineTextInput)
-            .max_h(u(ROW * ROWS as f32))
+        let (role, rows) = if many.one_line { (Role::TextInput, WRAPPED) } else { (Role::MultilineTextInput, ROWS) };
+        part.role(role)
+            .max_h(u(ROW * rows as f32))
             .line_height(u(ROW))
             .overflow_y_scroll()
             .track_scroll(&many.scroll)
