@@ -14,7 +14,7 @@ use weavr_app_model::time::from_iso;
 use weavr_client::{Held, Request, Response, ShareWhat};
 use weavr_types::Capability;
 
-use super::dialogs::{body, buttons, segments};
+use super::dialogs::{body, buttons, segments, sentences};
 use super::guests::{ago, until};
 use super::overlay::{MenuItem, Overlay, Page};
 use super::parts::{Kind, button, cut, icon, read, said, small, wrap};
@@ -248,7 +248,9 @@ impl Shell {
         let lengths = offered.iter().enumerate().map(|(i, (_, key))| (t(cx, key), chosen == i, i)).collect();
         let lengths = segments("length", lengths, cx, |this, i, _, cx| this.change_form(cx, |f| f.choose_length(i)));
         let may = form.choices().iter().map(|may| (t(cx, may.words()), form.may() == *may, *may)).collect();
-        let may = segments("may", may, cx, |this, may, _, cx| this.change_form(cx, |f| f.choose_may(may)));
+        let why = form.why_not_live().into_iter().map(|key| t(cx, key)).collect::<Vec<_>>().join(" ");
+        let closed = form.closed().iter().map(|may| (t(cx, may.words()), why.clone().into())).collect();
+        let may = sentences("may", may, closed, cx, |this, may, _, cx| this.change_form(cx, |f| f.choose_may(may)));
         let approve = APPROVALS.iter().enumerate().map(|(i, (_, key, _))| (t(cx, key), form.approval == i, i)).collect();
         let approve = segments("approve", approve, cx, |this, i, _, cx| this.change_form(cx, |f| f.approval = i));
 
@@ -350,6 +352,8 @@ impl Shell {
             None => t(cx, "share.until_ended"),
         };
         out = out.child(wrap(until).mt(u(9.)));
+        // The owner behind a window that nobody can see does not count as there (`remote-2` R-15).
+        out = out.children(form.may().is_live().then(|| wrap(t(cx, "share.live_code")).mt(u(9.))));
         // One that is wide stands with the others below.
         let approval = form.approval_means().filter(|key| !form.means().contains(key));
         out = out.children(approval.map(|key| wrap(t(cx, key)).mt(u(9.))));
@@ -491,12 +495,12 @@ impl Shell {
                 None => t(cx, "questions.unknown"),
             };
             let may = match (g.allows(Capability::Control), g.allows(Capability::View)) {
-                (true, _) => "live.may_type",
-                (_, true) => "live.may_watch",
-                _ if may_ask(g) => "share.may_ask",
-                _ => "share.may_see",
+                (true, _) => May::Type,
+                (_, true) => May::Watch,
+                _ if may_ask(g) => May::Ask,
+                _ => May::See,
             };
-            let may = t(cx, may);
+            let may = t(cx, may.listed());
             let came_of = self.came_of(&g.id, cx);
             let approves = self.look.approvals.get(&g.id).filter(|_| may_ask(g)).map(|mode| {
                 let kept = APPROVALS.iter().find(|(m, ..)| m == mode).map_or(APPROVALS[0].1, |(_, name, _)| name);

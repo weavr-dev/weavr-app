@@ -98,7 +98,12 @@ fn ac_4_a_live_sharing_is_said(cx: &mut TestAppContext) {
         let all = |n: &Value| words.iter().all(|w| Said::label(n).contains(w));
         said.nodes().any(|n| n["aria"]["role"] == "Status" && all(n))
     };
-    assert!(said.has(&["watch only"]) && said.has(&["watch and type"]), "{}", said.all());
+    assert!(
+        said.has(&["watch the whole terminal live, without typing"])
+            && said.has(&["watch the whole terminal live and type in it"]),
+        "{}",
+        said.all()
+    );
     assert!(told(&["Live: @deniz sees everything", "They can do everything you can do in this terminal"]), "{}", said.all());
     let grant = json!({"id": "grt_1", "grantee": "deniz", "session_alias": "api", "expires_at": "2027-01-01T10:15:00Z"});
     shell.update_in(cx, |s, window, cx| {

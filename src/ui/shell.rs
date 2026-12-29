@@ -290,6 +290,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("update_not_saved", "updates.not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
+    // A service from before it was open refuses it in the words of the server.
+    ("server:capability_unavailable", "refused.kind_unknown"),
     ("server_unsupported", "refused.server_old"),
     ("login_expired", "refused.login_expired"),
     ("login_refused", "refused.login_denied"),

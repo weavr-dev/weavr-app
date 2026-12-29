@@ -7,6 +7,7 @@ use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
 use weavr_app_model::launch::{self, Choice};
 use weavr_app_model::marks::Kind;
+use weavr_app_model::names::why_no_name;
 use weavr_app_model::panes::{self, names_after_tab, shown_name};
 use weavr_app_model::parts;
 use weavr_app_model::pinned;
@@ -1066,7 +1067,15 @@ impl Shell {
                 self.close_overlay(window, cx);
                 return;
             }
-            About::RenameTerminal(target) => Request::Rename { target, alias: text },
+            // One that has a name from before, which could not be given any more, keeps it.
+            About::RenameTerminal(_) if text == dialog.begun => return self.close_overlay(window, cx),
+            About::RenameTerminal(target) => {
+                if let Some(why) = why_no_name(&text) {
+                    dialog.wrong = Some(t(cx, why));
+                    return cx.notify();
+                }
+                Request::Rename { target, alias: text }
+            }
             About::Describe(target) => Request::Describe { target, description: text },
             About::RenameProject(path) => Request::RenameWorkspace { path, title: text },
             About::Server => {

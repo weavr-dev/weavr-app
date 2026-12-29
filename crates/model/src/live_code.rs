@@ -23,6 +23,8 @@ pub struct LiveCode {
     used: bool,
     /// What the service said of this sharing last; it forgets it a while after the end.
     came: Option<RemoteShared>,
+    /// Another account is here, or none: with the one that shared it, the sharing went.
+    left: bool,
 }
 
 impl LiveCode {
@@ -38,6 +40,7 @@ impl LiveCode {
             ends,
             used: false,
             came: None,
+            left: false,
         }
     }
 
@@ -50,9 +53,18 @@ impl LiveCode {
         self.came = came.or(self.came.take());
     }
 
+    /// The account that shared it is not the active one any more. The service says nothing of it then.
+    pub fn leave(&mut self) {
+        self.left = true;
+    }
+
+    fn has_ended(&self) -> bool {
+        self.left || self.came.as_ref().is_some_and(|one| one.ended)
+    }
+
     /// Whether its sharing may still stand, as far as this window knows.
     pub fn stands(&self) -> bool {
-        self.came.as_ref().is_none_or(|one| !one.ended)
+        !self.has_ended()
     }
 
     /// "api (@deniz)".
@@ -63,14 +75,14 @@ impl LiveCode {
     /// How long it still works; `None` when it does not.
     pub fn left(&self) -> Option<Duration> {
         let waits = |one: &RemoteShared| matches!(one.code, PairState::Waiting { .. });
-        let over = self.used || self.came.as_ref().is_some_and(|one| !waits(one));
+        let over = self.used || self.left || self.came.as_ref().is_some_and(|one| !waits(one));
         let left = self.ends.checked_duration_since(Instant::now());
         left.filter(|left| !over && !left.is_zero())
     }
 
     /// The text that says what came of it once it does not work any more, and when it was used.
     pub fn fate(&self) -> (&'static str, Option<i64>) {
-        let ended = self.came.as_ref().is_some_and(|one| one.ended);
+        let ended = self.has_ended();
         let used_at = self.came.as_ref().and_then(|one| one.used_at_ms);
         let key = match (self.came.as_ref().map(|one| &one.code), used_at) {
             (_, Some(_)) if ended => "code.used_over",
@@ -78,7 +90,8 @@ impl LiveCode {
             (Some(PairState::UsedUp), None) => "code.mistyped",
             (Some(PairState::Expired), None) => "code.too_old",
             (Some(PairState::Withdrawn), None) if ended => "code.ended_unused",
-            _ if self.used => "code.used",
+            _ if self.left && !self.used => "code.ended_unused",
+            _ if self.used && !ended => "code.used",
             // A service that does not say what came of a code.
             _ => "code.over",
         };
@@ -154,6 +167,19 @@ mod tests {
         for watching in [vec![deniz], Vec::new()] {
             one.look(&RemoteStatus { watching, ..RemoteStatus::default() });
             assert_eq!((one.left(), one.fate()), (None, ("code.used", None)));
+        }
+    }
+
+    /// The service forgets a sharing with its account, and would leave the code on the screen.
+    #[test]
+    fn it_ends_with_the_account_that_shared_it() {
+        let paired = PairState::Paired { browser_id: "b1".into(), label: "Firefox".into() };
+        let waits = PairState::Waiting { expires_in_secs: 290 };
+        for (state, used, says) in [(waits, None, "code.ended_unused"), (paired, Some(5), "code.used_over")] {
+            let mut one = code(290);
+            one.look(&known(state, used, false));
+            one.leave();
+            assert_eq!((one.left(), one.stands(), one.fate()), (None, false, (says, used)));
         }
     }
 

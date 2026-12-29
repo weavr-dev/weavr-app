@@ -18,7 +18,7 @@ use weavr_app_model::panes;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::Row;
-use weavr_client::{Request, SessionView};
+use weavr_client::{RemoteStatus, RemoteWatching, Request, SessionView};
 use weavr_types::{Continues, HELPER_STAYS, Layout, SessionId, SessionState};
 
 type Work<'a> = (Fake, Entity<Shell>, &'a mut VisualTestContext);
@@ -647,6 +647,22 @@ fn ac_4_its_state_is_a_sign_in_its_corner(cx: &mut TestAppContext) {
     assert!(!any(2, cx) && !any(5, cx), "nothing new has no sign");
     let (eye, state) = (seen(cx, "tab eye 0 open").expect("no eye"), seen(cx, "tab state 0 waits").unwrap());
     assert!(!eye.intersects(&state));
+    // That somebody watches there is seen in a small tab too, and its filled field stays inside it.
+    let watching = RemoteWatching {
+        grant_id: "grt_1".into(),
+        login: "elif".into(),
+        session_id: id(1),
+        alias: "asks".into(),
+        types: false,
+        since_ms: 1,
+        expires_at: "2027-01-01T10:15:00Z".into(),
+    };
+    fake.look.remote = Some(RemoteStatus { watching: vec![watching], ..RemoteStatus::default() });
+    fake.show(cx);
+    let (eye, face) = (seen(cx, "tab eye 0 watched").expect("no eye"), seen(cx, "face 0").unwrap());
+    let field = eye.dilate(px(2.));
+    assert!(!field.intersects(&state), "{field:?} {state:?}");
+    assert!(field.left() >= face.left() && field.right() <= face.right() && field.top() >= face.top(), "{field:?} {face:?}");
     // An agent that was at work and has finished, in a tab that nobody looks at.
     fake.stage(&[(1, "waiting"), (2, "idle"), (3, "idle")]);
     fake.show(cx);

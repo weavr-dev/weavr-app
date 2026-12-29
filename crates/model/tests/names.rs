@@ -1,7 +1,7 @@
 //! What a terminal is called on the screen.
 use std::collections::HashMap;
 
-use weavr_app_model::names::{of_agents, two_letters};
+use weavr_app_model::names::{of_agents, two_letters, why_no_name};
 use weavr_app_model::tree::Terminal;
 use weavr_types::default_name;
 
@@ -56,5 +56,18 @@ fn two_letters_stand_for_a_name() {
     for (name, letters) in [("shop-api", "SA"), ("docs", "DO"), ("Çok uzun bir ad", "ÇU"), ("x", "X"), ("a.b", "AB"), ("…", "…")]
     {
         assert_eq!(two_letters(name), letters, "{name}");
+    }
+}
+
+/// What is typed as a name: the rule is the one of the core, and each reason has a sentence that helps.
+#[test]
+fn text_with_the_shape_of_an_id_is_no_name() {
+    let id = format!("ses_{}", "0a".repeat(16));
+    assert_eq!(why_no_name(&id), Some("refused.name_is_id"));
+    for name in ["api", "ses_1", "ses_", &id[..35], &id.to_uppercase()] {
+        assert_eq!(why_no_name(name), None, "{name}");
+    }
+    for name in ["", "a b", "a/b", "@deniz", &"a".repeat(65)] {
+        assert_eq!(why_no_name(name), Some("refused.name"), "{name}");
     }
 }

@@ -72,8 +72,17 @@ impl May {
         match self {
             May::See => "share.may_see",
             May::Ask => "share.may_ask",
+            May::Watch => "share.may_watch",
+            May::Type => "share.may_type",
+        }
+    }
+
+    /// The same, shorter, where a share is listed beside others.
+    pub fn listed(self) -> &'static str {
+        match self {
             May::Watch => "live.may_watch",
             May::Type => "live.may_type",
+            May::See | May::Ask => self.words(),
         }
     }
 }
@@ -151,9 +160,26 @@ impl Form {
 
     /// What can be chosen for them. Live is one terminal for one person (`remote-2` R-1).
     pub fn choices(&self) -> Vec<May> {
-        let one = matches!((self.what(), &self.who), (Some(What::Terminal { .. }), Some(Who::One(_))));
-        let live = self.live.iter().filter(|_| one).copied();
+        let live = self.live.iter().filter(|_| self.why_not_live().is_empty()).copied();
         [May::Ask, May::See].into_iter().chain(live).collect()
+    }
+
+    /// The ways that this build opens, but not for what and whom is chosen now.
+    pub fn closed(&self) -> &[May] {
+        if self.why_not_live().is_empty() { &[] } else { &self.live }
+    }
+
+    /// Why nothing can be shared live here, as texts of the catalog; none where it can.
+    pub fn why_not_live(&self) -> Vec<&'static str> {
+        let is_terminal = |what: &What| matches!(what, What::Terminal { .. });
+        let place = match self.what() {
+            Some(what) if is_terminal(what) => None,
+            _ if self.places.iter().any(is_terminal) => Some("share.live_one_terminal"),
+            // This window has none that could be chosen.
+            _ => Some("share.live_from_terminal"),
+        };
+        let person = (!matches!(self.who, Some(Who::One(_)))).then_some("share.live_one_person");
+        [place, person].into_iter().flatten().collect()
     }
 
     /// The length with this number among those that are offered.

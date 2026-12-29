@@ -258,3 +258,36 @@ fn r_1_it_starts_at_fifteen_minutes_and_lasts_an_hour_at_most() {
     assert_eq!(form.seconds(), Some(900));
     assert!(Capability::View.catalog_max_secs() >= 3600);
 }
+
+/// What this build opens and what cannot be had here is said, never hidden; and what it does not open
+/// is not spoken of (AC-12).
+#[test]
+fn ac_8_why_nothing_is_shared_live_here_is_said() {
+    let person = "share.live_one_person";
+    let place = "share.live_one_terminal";
+    let mut form = form_that(&[May::Watch]);
+    assert_eq!((form.closed(), form.why_not_live()), (&[][..], vec![]));
+    form.choose_place(1);
+    assert_eq!((form.closed(), form.why_not_live()), (&[May::Watch][..], vec![place]));
+    form.choose(Who::Everyone);
+    assert_eq!(form.why_not_live(), [place, person]);
+    form.choose_place(0);
+    assert_eq!((form.closed(), form.why_not_live()), (&[May::Watch][..], vec![person]));
+    // The window of a workspace has no terminal that could be chosen in it.
+    let project = What::Project { folder: "C:\\code\\shop-api".into(), name: "shop-api".into() };
+    let mut form = Form::new(vec![project, What::Computer], vec![May::Watch]);
+    form.settle(Some("team_1"), &team());
+    assert_eq!((form.closed(), form.why_not_live()), (&[May::Watch][..], vec!["share.live_from_terminal"]));
+    // A choice is either offered or closed, whatever is chosen.
+    for open in [&[][..], &[May::Watch], &May::LIVE] {
+        for place in 0..3 {
+            for who in [Who::Everyone, Who::One("elif".into())] {
+                let mut form = form_that(open);
+                form.choose_place(place);
+                form.choose(who);
+                let offered: Vec<_> = form.choices().into_iter().filter(|may| may.is_live()).collect();
+                assert_eq!([&offered, form.closed()].concat(), open);
+            }
+        }
+    }
+}

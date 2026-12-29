@@ -1,5 +1,6 @@
 //! The eye of what is shared: whether a teammate's question is being answered there now, or
-//! waits for this person. The same in the list and in the head of the pane.
+//! waits for this person, and whether a teammate is there. The same in the list and in the head of the
+//! pane.
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ pub enum Eye {
     Open,
     /// An agent reads there for a teammate's question.
     Reads { from: String, question: String },
+    /// A teammate has the terminal itself before them (`remote-2`).
+    Watched { who: String, types: bool },
     /// A question waits for this person.
     Asks { from: String, question: String, text: String },
 }
@@ -32,7 +35,7 @@ pub enum Eye {
 impl Eye {
     fn question(&self) -> Option<&String> {
         match self {
-            Eye::Open => None,
+            Eye::Open | Eye::Watched { .. } => None,
             Eye::Reads { question, .. } | Eye::Asks { question, .. } => Some(question),
         }
     }
@@ -45,6 +48,9 @@ impl Shell {
         if let Some(q) = here().find(|q| q.needs_owner()) {
             return Some(Eye::Asks { from: q.from.clone(), question: q.id.clone(), text: q.text.clone() });
         }
+        if let Some(there) = self.watched_by(id) {
+            return Some(there);
+        }
         // One that waits for its turn is not being read yet.
         if let Some(q) = here().find(|q| matches!(q.state, State::Answering(_)) && !q.queued) {
             return Some(Eye::Reads { from: q.from.clone(), question: q.id.clone() });
@@ -52,12 +58,22 @@ impl Shell {
         self.terminal(id).is_some_and(|terminal| terminal.shared).then_some(Eye::Open)
     }
 
+    /// Who is there now, those who may type first: "@deniz", or "@deniz +1".
+    fn watched_by(&self, id: &str) -> Option<Eye> {
+        let mut here: Vec<_> = self.guests().into_iter().filter(|g| g.session == id && g.since.is_some()).collect();
+        here.sort_by_key(|guest| !guest.types);
+        let first = here.first()?;
+        let who = if here.len() > 1 { format!("{} +{}", first.login, here.len() - 1) } else { first.login.clone() };
+        Some(Eye::Watched { who, types: first.types })
+    }
+
     /// Of a tab: that of the pane which needs its owner most.
     pub fn eye_of_tab(&self, tab: &Tab) -> Option<Eye> {
         let needs = |eye: &Eye| match eye {
             Eye::Open => 0,
             Eye::Reads { .. } => 1,
-            Eye::Asks { .. } => 2,
+            Eye::Watched { .. } => 2,
+            Eye::Asks { .. } => 3,
         };
         panes::terminals_in(tab).iter().filter_map(|id| self.eye_of(id)).max_by_key(needs)
     }
@@ -66,6 +82,7 @@ impl Shell {
         match eye {
             Eye::Open => t(cx, "share.mark"),
             Eye::Reads { from, .. } => tf(cx, "eye.reads", &[("who", from)]),
+            Eye::Watched { who, types } => tf(cx, if *types { "eye.types" } else { "eye.watches" }, &[("who", who)]),
             Eye::Asks { from, text, .. } => {
                 let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 let mut short: String = line.chars().take(SAID).collect();
@@ -123,11 +140,13 @@ pub fn state_of(eye: &Eye) -> &'static str {
     match eye {
         Eye::Open => "open",
         Eye::Reads { .. } => "reads",
+        Eye::Watched { .. } => "watched",
         Eye::Asks { .. } => "asks",
     }
 }
 
-/// Told apart without colour too: it moves or has a line below it, or it has a mark.
+/// Told apart without colour too: it moves or has a line below it, it stands in a filled field, or it
+/// has a mark.
 fn drawn(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
     if matches!(eye, Eye::Reads { .. }) {
         if cx.reduce_motion() {
@@ -152,6 +171,11 @@ pub fn still(eye: &Eye, size: f32, cx: &gpui::App) -> Div {
     let (whole, lid, pupil) = parts(size, cx);
     match eye {
         Eye::Reads { .. } => whole.child(icon("eye-reads", size, c(t_.danger))),
+        Eye::Watched { .. } => {
+            let part = |name| icon(name, size, c(t_.on_fill)).absolute().top_0().left_0();
+            let field = div().absolute().top(u(-1.)).left(u(-2.)).w(u(size + 4.)).h(u(size + 2.)).rounded(u(3.));
+            whole.child(field.bg(c(t_.danger))).child(part("eye")).child(part("pupil"))
+        }
         Eye::Asks { .. } => {
             let mark = div().absolute().top(u(-size * 0.1)).right(u(-size * 0.1)).size(u(size * 0.5)).rounded_full();
             whole.child(lid).child(pupil).child(mark.bg(c(t_.warning)).border_1().border_color(c(t_.raised)))
