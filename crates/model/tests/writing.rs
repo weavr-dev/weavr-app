@@ -1,7 +1,7 @@
 //! What is offered while somebody writes to the team, and what a pick writes (`conversation-5`,
 //! W-1 to W-5).
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::talk::{MOST_SHOWN, Message, Person, Room, TeamCommand, called, names, shown_names};
+use weavr_app_model::talk::{MOST_SHOWN, Message, Person, Room, TeamCommand, called, names, own_names, shown_names};
 use weavr_app_model::text::Lang;
 use weavr_app_model::writing::{Begun, List, Shown, after, before, begun, commands, people, shown_in, whole, with_sign};
 use weavr_client::{ShownCommands, TalkState};
@@ -252,6 +252,21 @@ fn only_what_is_shown_goes_to_teammates() {
     assert_eq!(shown_names(&all), ["Deploy", "prices"]);
     let many: Vec<TeamCommand> = (0..60).map(|n| make(&format!("c{n:02}"), true)).collect();
     assert_eq!(shown_names(&many).len(), MOST_SHOWN);
+}
+
+/// `conversation-9` AC-11: all of them for one's own phone. Those that only it hears of are not the
+/// ones left out.
+#[test]
+fn ones_own_phone_hears_of_all() {
+    let make =
+        |name: &str, shown| TeamCommand { name: name.into(), skill: "review.md".into(), to: None, shown, by_itself: false };
+    let all = [make("Deploy", true), make("deploy", false), make("no name", false), make("prices", true), make("own", false)];
+    assert_eq!(own_names(&all), ["deploy", "own", "prices"]);
+    assert_eq!(own_names(&[]), [""; 0]);
+    let shown = (0..50).map(|n| make(&format!("c{n:02}"), true));
+    let many: Vec<TeamCommand> = shown.chain((0..10).map(|n| make(&format!("h{n}"), false))).collect();
+    let own = own_names(&many);
+    assert_eq!((own.len(), own.iter().filter(|n| n.starts_with('h')).count()), (MOST_SHOWN, 10));
 }
 
 /// W-5: a button writes the sign where a list opens, and nothing is lost.

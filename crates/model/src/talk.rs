@@ -190,13 +190,25 @@ impl TeamCommand {
     }
 }
 
-/// So many names go to teammates, the service takes no more.
+/// So many names go to teammates, the service takes no more; and so many go to one's own phone.
 pub const MOST_SHOWN: usize = 50;
 
 /// The names that teammates may see. The service refuses all of them if one cannot be a name.
 pub fn shown_names(commands: &[TeamCommand]) -> Vec<String> {
+    each_name(commands.iter().filter(|c| c.shown))
+}
+
+/// The names of all of them, for the list on one's own phone and for nobody else. Those that
+/// teammates do not see come first: if there are too many, the service knows the shown ones anyway.
+pub fn own_names(commands: &[TeamCommand]) -> Vec<String> {
+    let (shown, hidden): (Vec<_>, Vec<_>) = commands.iter().partition(|c| c.shown);
+    each_name(hidden.into_iter().chain(shown))
+}
+
+/// Each once, whatever its capital letters, and no more than the service takes.
+fn each_name<'a>(commands: impl Iterator<Item = &'a TeamCommand>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for name in commands.iter().filter(|c| c.shown).filter_map(|c| command_name(&c.name)) {
+    for name in commands.filter_map(|c| command_name(&c.name)) {
         if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
             out.push(name);
         }

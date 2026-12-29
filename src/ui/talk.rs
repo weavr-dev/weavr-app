@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
-    AN_HOUR, Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, quoted,
-    rooms, shown_names,
+    AN_HOUR, Given, LONGEST, MOST_SHOWN, Message, Person, Place, Room, TeamCommand, called, command_name, messages, own_names,
+    quoted, rooms, shown_names,
 };
 use weavr_client::Request;
 
@@ -22,6 +22,8 @@ use super::writing::Writing;
 
 /// From this contract on the service tells teammates the names of commands.
 pub const TELLS_NAMES: u32 = 15;
+/// From this contract on it has those that teammates do not see, too, for one's own phone.
+pub const TELLS_OWN: u32 = 22;
 
 /// What is open among the messages of the team.
 #[derive(Default)]
@@ -68,8 +70,18 @@ pub struct Talks {
     pub rooms_scroll: ScrollHandle,
     /// The people of other teams than the one that is worked with, by team.
     pub people: HashMap<String, Vec<Person>>,
-    /// The names of commands that the service was told, and as whom.
-    pub told: Option<(String, String, Vec<String>)>,
+    pub told: Option<ToldNames>,
+}
+
+/// The names of commands that the service was told, and as whom.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ToldNames {
+    account: String,
+    device: String,
+    /// What teammates see.
+    shown: Vec<String>,
+    /// All of them, for one's own phone. None for a service that does not know what to do with them.
+    own: Vec<String>,
 }
 
 /// The file of what was given to agents, beside that of the settings.
@@ -638,23 +650,34 @@ impl Shell {
         others.count() >= MOST_SHOWN
     }
 
-    /// Says to the service which names teammates may see. It tells them by itself from then on, but
-    /// has to hear it anew after it started and for another account.
+    /// Says to the service which names teammates may see, and all of them for one's own phone. It
+    /// tells them by itself from then on, but has to hear it anew after it started and for another
+    /// account.
     pub fn tell_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let knows = matches!(self.service, Service::Up) && self.look.contract >= TELLS_NAMES;
         let Some(account) = self.look.account.as_ref().filter(|_| knows) else {
             self.talks.told = None;
             return;
         };
-        let names = shown_names(&self.settings.commands);
-        let now = (account.account_id.clone(), account.device_id.clone(), names.clone());
+        let own = if self.look.contract >= TELLS_OWN { own_names(&self.settings.commands) } else { Vec::new() };
+        let now = ToldNames {
+            account: account.account_id.clone(),
+            device: account.device_id.clone(),
+            shown: shown_names(&self.settings.commands),
+            own,
+        };
         if self.talks.told.as_ref() == Some(&now) {
             return;
         }
-        // Somebody who shows none and changed nothing misses nothing.
-        let quiet = names.is_empty() && self.talks.told.is_none();
+        // What is said then is about teammates: they miss nothing where none is shown, or where only
+        // a hidden one changed.
+        let quiet = match &self.talks.told {
+            None => now.shown.is_empty(),
+            Some(told) => (&told.account, &told.device, &told.shown) == (&now.account, &now.device, &now.shown),
+        };
+        let request = Request::TalkCommands { names: now.shown.clone(), own: now.own.clone() };
         self.talks.told = Some(now);
-        self.try_ask(Request::TalkCommands { names }, window, cx, move |this, reply, _, cx| match reply {
+        self.try_ask(request, window, cx, move |this, reply, _, cx| match reply {
             Err(code) if !quiet => this.say(tf(cx, "talk.not_told", &[("why", &refusal(&code, cx))]), None, true, cx),
             _ => {}
         });
