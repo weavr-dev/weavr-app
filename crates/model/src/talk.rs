@@ -35,7 +35,13 @@ pub fn people(reply: &Value) -> Vec<Person> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// Names it in this window: its id, and before that its writer where the service says who that is,
+    /// for ids are their writer's and two people's messages can have the same.
     pub id: String,
+    /// What its writer calls it.
+    pub sent_id: String,
+    /// Who wrote it, from the people that this computer knows; not known from an earlier service.
+    pub account: Option<String>,
     pub team: String,
     pub room: String,
     pub login: String,
@@ -47,6 +53,12 @@ pub struct Message {
     pub waits_for: Vec<String>,
     /// The person of this computer wrote it on this phone or browser of theirs.
     pub written_on: Option<String>,
+    /// It came or went without being encrypted, and the service says so.
+    pub not_locked: bool,
+    /// The service's word on whether a command in it may run without a press; `None`: it has none.
+    pub may_run: Option<bool>,
+    /// Accounts it was for that left the team before they had it.
+    pub left: Vec<String>,
 }
 
 /// What a paired phone is called in a sentence: without the words that Weavr's own app puts
@@ -61,7 +73,9 @@ pub fn device(label: &str) -> String {
 
 pub fn messages(list: &[TalkView]) -> Vec<Message> {
     let one = |m: &TalkView| Message {
-        id: m.id.clone(),
+        id: m.account.as_ref().map_or_else(|| m.id.clone(), |account| format!("{account} {}", m.id)),
+        sent_id: m.id.clone(),
+        account: m.account.clone(),
         team: m.team.clone(),
         room: m.room.clone(),
         login: printable(&m.login).replace(['\n', '\t'], " "),
@@ -72,6 +86,9 @@ pub fn messages(list: &[TalkView]) -> Vec<Message> {
         state: m.state.clone(),
         waits_for: m.waits_for.clone(),
         written_on: m.written_on.as_deref().filter(|_| m.mine).map(device).filter(|name| !name.is_empty()),
+        not_locked: m.locked == Some(false),
+        may_run: m.may_run,
+        left: m.left.clone(),
     };
     list.iter().map(one).collect()
 }
@@ -89,6 +106,18 @@ impl Message {
     /// Whether it is for this reader by a name in it: their own, or that of everyone.
     pub fn is_for(&self, login: &str) -> bool {
         self.names(login) || self.to_all() && names(&self.text, ALL)
+    }
+
+    /// Whether the service lets a command in it run without a press (`conversation-10` M-8). It allows
+    /// and never orders, and a service that does not decide it leaves everything as it was.
+    pub fn may_run_alone(&self) -> bool {
+        self.may_run != Some(false)
+    }
+
+    /// Whether `other` is this very message, also as told by a service that does not name writers.
+    pub fn is_same(&self, other: &Message) -> bool {
+        let same = self.account == other.account || self.account.is_none() || other.account.is_none();
+        self.sent_id == other.sent_id && same
     }
 
     /// The first address in it that may be opened.
@@ -305,6 +334,17 @@ impl Given {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
+    /// What was kept is found again when a service begins to name the writers, or stops it.
+    pub fn name_writers(&mut self, messages: &[Message]) {
+        for m in messages {
+            let with_writer = format!(" {}", m.sent_id);
+            let is_it = |id: &str| id == m.sent_id || m.account.is_none() && id.ends_with(&with_writer);
+            let given = self.given.iter_mut().map(|(id, _)| id);
+            let ids = given.chain(self.alone.iter_mut().map(|(id, _)| id)).chain(&mut self.aside);
+            ids.filter(|id| is_it(id)).for_each(|id| id.clone_from(&m.id));
+        }
+    }
+
     pub fn went(&mut self, message: &str, terminal: &str) {
         // By hand now. That one went by itself before stays counted.
         self.alone.iter_mut().filter(|(id, _)| id == message).for_each(|(id, _)| id.clear());
@@ -354,6 +394,8 @@ mod tests {
     fn message(room: &str, text: &str) -> Message {
         Message {
             id: "msg_1".into(),
+            sent_id: "msg_1".into(),
+            account: None,
             team: "team_1".into(),
             room: room.into(),
             login: "elif".into(),
@@ -364,6 +406,9 @@ mod tests {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: None,
+            not_locked: false,
+            may_run: None,
+            left: Vec::new(),
         }
     }
 
@@ -383,6 +428,10 @@ mod tests {
             state: TalkState::Sent,
             waits_for: Vec::new(),
             written_on: Some(label.into()),
+            account: None,
+            locked: None,
+            may_run: None,
+            left: Vec::new(),
         };
         let named = |mine, label| messages(&[view(mine, label)]).remove(0).written_on;
         for (label, name) in [

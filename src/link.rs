@@ -34,6 +34,9 @@ pub const RETRY_EVERY: Duration = Duration::from_secs(4);
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
 /// From this contract on the service says which teammate is there, so that a window can show it.
 pub const SAYS_WHO: u32 = 12;
+/// From this contract on it is told that this window goes by what a message may start, and shows what a
+/// room has to say about computers (`conversation-10`, 4.4).
+pub const TELLS_SEALED: u32 = 23;
 
 /// What the app shows, as one look found it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -378,6 +381,7 @@ fn goes_far(request: &Request) -> bool {
             | DeviceFind { .. }
             | DeviceRename { .. }
             | DeviceRemove { .. }
+            | CodeEnter { .. }
             | Teams
             | TeamFind { .. }
             | TeamMembers { .. }
@@ -629,7 +633,7 @@ struct Unknown {
 /// What the service leaves out because nothing changed, from the look before.
 fn with_what_is_known(mut news: TalkList, before: Option<TalkList>) -> TalkList {
     if let (None, Some(before)) = (&news.messages, before) {
-        (news.messages, news.commands) = (before.messages, before.commands);
+        (news.messages, news.commands, news.lines) = (before.messages, before.commands, before.lines);
     }
     news
 }
@@ -693,7 +697,8 @@ async fn look(paths: &StatePaths, conn: &mut Connection, unknown: &mut Unknown) 
     }
     if look.account.is_some() && !unknown.talk {
         let known = unknown.messages.as_ref().map(|t| t.revision);
-        let reply = conn.call(Request::Talk { known }).await?;
+        let sealed = conn.contract >= TELLS_SEALED;
+        let reply = conn.call(Request::Talk { known, sealed }).await?;
         unknown.talk = is_unknown(&reply);
         if let Response::Talk(news) = reply {
             unknown.messages = Some(with_what_is_known(*news, unknown.messages.take()));
@@ -778,7 +783,7 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
 
 #[cfg(test)]
 mod tests {
-    use weavr_client::ShownCommands;
+    use weavr_client::{LineCase, ShownCommands, TalkLine};
 
     use super::*;
 
@@ -786,9 +791,19 @@ mod tests {
     /// something changed.
     #[test]
     fn a_look_at_which_nothing_changed_keeps_messages_and_names() {
-        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands };
-        let first =
-            list(Some(Vec::new()), Some(vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }]));
+        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands, lines: None };
+        let shown = vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }];
+        let mert = TalkLine {
+            case: LineCase::NewPerson,
+            at_ms: 7,
+            room: Some("team_1".into()),
+            account: Some("acc_mert".into()),
+            login: Some("mert".into()),
+            device: None,
+            computer: None,
+            other: None,
+        };
+        let first = TalkList { lines: Some(vec![mert]), ..list(Some(Vec::new()), Some(shown)) };
         assert_eq!(with_what_is_known(list(None, None), Some(first.clone())), first);
         // Told anew, also that nobody shows one any more, or by an older service.
         for commands in [Some(Vec::new()), None] {

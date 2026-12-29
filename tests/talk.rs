@@ -741,3 +741,197 @@ fn the_fifty_first_name_is_not_shown(cx: &mut TestAppContext) {
     assert!(shown_of(&shell, "review", cx));
     assert_eq!(told_names(&fake).last().unwrap().len(), 50);
 }
+
+// ---- what the service lets run (`conversation-10` M-8, 4.4) ----
+
+/// What the service says of each message, in their order: who wrote it, and whether its command may run.
+fn decides(fake: &mut Fake, of: &[(&str, Option<bool>)]) {
+    let talk = fake.look.talk.as_mut().unwrap();
+    talk.revision += 1;
+    for (m, (account, may_run)) in talk.messages.as_mut().unwrap().iter_mut().zip(of) {
+        (m.account, m.may_run) = (Some((*account).into()), *may_run);
+    }
+}
+
+/// The messages that the service was told a press for, with their writer.
+fn pressed(fake: &Fake) -> Vec<(String, Option<String>)> {
+    let one = |r: &Request| match r {
+        Request::TalkGiven { message, account } => Some((message.clone(), account.clone())),
+        _ => None,
+    };
+    fake.asked.iter().filter_map(one).collect()
+}
+
+/// The computer that wrote it never had a press here: its command waits for one, although its owner
+/// lets it run by itself. Then the service hears of the press, and whose message it was.
+#[gpui::test]
+fn m_8_a_command_that_may_not_run_shows_its_card_although_it_runs_by_itself(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-not");
+    let (mut fake, _, cx) = alone(&skill, cx);
+    fake.wrote(&[("elif", false, "/review")]);
+    decides(&mut fake, &[("acc_elif", Some(false))]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!((fake.typed(3), pressed(&fake)), (String::new(), Vec::new()));
+    assert!(is_called(cx));
+    let next = "words If you give it, the next commands from this computer of @elif run by themselves.";
+    assert!(seen(cx, next), "what the press means beyond this one");
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    assert!(fake.typed(3).ends_with("\"/review\"\r"));
+    assert_eq!(pressed(&fake), [("msg_0".to_owned(), Some("acc_elif".to_owned()))]);
+}
+
+/// Also when the service takes its word back while the line waits for the agent.
+#[gpui::test]
+fn m_8_a_command_that_may_not_run_any_more_stops_waiting(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-stops");
+    let (mut fake, _, cx) = alone(&skill, cx);
+    fake.stage(&[(1, "idle"), (3, "working")]);
+    fake.show(cx);
+    fake.wrote(&[("elif", false, "/review")]);
+    decides(&mut fake, &[("acc_elif", Some(true))]);
+    fake.show(cx);
+    assert!(!is_called(cx), "it waits");
+    decides(&mut fake, &[("acc_elif", Some(false))]);
+    fake.stage(&[(1, "idle"), (3, "idle")]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    assert!(is_called(cx));
+}
+
+/// It allows and never orders; and a service that decides nothing hears of no press.
+#[gpui::test]
+fn m_8_what_may_run_still_needs_its_owners_yes_and_without_a_word_all_is_as_before(cx: &mut TestAppContext) {
+    for (word, lets, goes) in [(Some(true), true, true), (Some(true), false, false), (None, true, true), (None, false, false)] {
+        let skill = Skill::new("sealed-allows");
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = alone(&skill, &mut cx);
+        shell.update_in(cx, |s, window, cx| s.let_run("review", lets, window, cx));
+        fake.wrote(&[("elif", false, "/review")]);
+        if word.is_some() {
+            decides(&mut fake, &[("acc_elif", word)]);
+        }
+        fake.show(cx);
+        later(&mut fake, cx);
+        assert_eq!((!fake.typed(3).is_empty(), is_called(cx)), (goes, !goes), "{word:?} {lets}");
+        if !goes {
+            assert!(!seen(cx, "words If you give it, the next commands from this computer of @elif run by themselves."));
+            assert!(click_seen(cx, "Give it to the agent"));
+            later(&mut fake, cx);
+            assert_eq!(pressed(&fake).len(), usize::from(word.is_some()), "{word:?}");
+        } else {
+            assert!(pressed(&fake).is_empty(), "nobody pressed");
+        }
+    }
+}
+
+/// Ids are their writer's (R-3, 4.4): a press on one message never means another one.
+#[gpui::test]
+fn two_messages_with_the_same_id_are_told_apart(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-same");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    fake.wrote(&[("deniz", false, "/review the prices"), ("elif", false, "/review the cart")]);
+    decides(&mut fake, &[("acc_deniz", Some(false)), ("acc_elif", Some(false))]);
+    fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[1].id = "msg_0".into();
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(is_called(cx), "the newest");
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    let typed = fake.typed(1);
+    assert!(typed.contains("the cart") && !typed.contains("the prices"), "{typed}");
+    assert_eq!(pressed(&fake), [("msg_0".to_owned(), Some("acc_elif".to_owned()))]);
+    let given = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| s.called_by(m).is_none()).collect::<Vec<_>>());
+    assert_eq!(given, [false, true], "the other one still waits");
+}
+
+/// The service is replaced by one that names writers while the window stays open. No message is new
+/// by that, and what was given before stays given.
+#[gpui::test]
+fn a_service_that_begins_to_name_writers_makes_no_message_new(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-begins");
+    let (mut fake, shell, cx) = with_review(&skill, Some(cart()), cx);
+    fake.wrote(&[("elif", false, "/review"), ("elif", false, "/review again")]);
+    fake.show(cx);
+    shell.update(cx, |s, cx| s.put_message_aside("msg_1", cx));
+    shell.update_in(cx, |s, window, cx| s.let_run("review", true, window, cx));
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.typed(3);
+    decides(&mut fake, &[("acc_elif", Some(true)), ("acc_elif", Some(true))]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    let waits = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| s.called_by(m).is_some()).collect::<Vec<_>>());
+    assert_eq!(waits, [true, false]);
+}
+
+/// And back: an earlier service takes its place, and does not name them any more.
+#[gpui::test]
+fn a_service_that_stops_naming_writers_makes_no_message_new(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-ends");
+    let (mut fake, shell, cx) = with_review(&skill, Some(cart()), cx);
+    fake.wrote(&[("elif", false, "/review"), ("elif", false, "/review again")]);
+    decides(&mut fake, &[("acc_elif", Some(true)), ("acc_elif", Some(true))]);
+    fake.show(cx);
+    shell.update(cx, |s, cx| s.put_message_aside("acc_elif msg_1", cx));
+    shell.update_in(cx, |s, window, cx| s.let_run("review", true, window, cx));
+    (fake.look.remote, fake.look.questions) = (Some(RemoteStatus::default()), Some(Vec::new()));
+    fake.typed(3);
+    let talk = fake.look.talk.as_mut().unwrap();
+    talk.revision += 1;
+    talk.messages.as_mut().unwrap().iter_mut().for_each(|m| (m.account, m.may_run) = (None, None));
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert_eq!(fake.typed(3), "");
+    let waits = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| s.called_by(m).is_some()).collect::<Vec<_>>());
+    assert_eq!(waits, [true, false]);
+}
+
+/// The press is for the computer that wrote, so it counts for every command that runs by itself: the
+/// card says so also where the command in it does not.
+#[gpui::test]
+fn m_8_the_card_says_what_the_press_means_for_other_commands(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-other");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    let next = "words If you give it, the next commands from this computer of @elif run by themselves.";
+    fake.wrote(&[("elif", false, "/review")]);
+    decides(&mut fake, &[("acc_elif", Some(false))]);
+    fake.show(cx);
+    assert!(is_called(cx) && !seen(cx, next), "none does");
+    let ship = TeamCommand { name: "ship".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true };
+    shell.update(cx, |s, cx| {
+        s.settings.commands.push(ship);
+        cx.notify();
+    });
+    assert!(is_called(cx) && seen(cx, next));
+}
+
+/// Today's service, word for word: the window asks it for nothing that it does not know.
+#[gpui::test]
+fn a_service_that_locks_nothing_is_asked_nothing_new(cx: &mut TestAppContext) {
+    let skill = Skill::new("sealed-today");
+    let (mut fake, shell, cx) = with_review(&skill, None, cx);
+    fake.wrote(&[("elif", true, "@can /review"), ("deniz", false, "Lunch?")]);
+    fake.show(cx);
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    for room in ["team_1", "acc_deniz"] {
+        shell.update_in(cx, |s, window, cx| s.open_team(Some(room.into()), window, cx));
+        fake.run(cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(weavr_app::ui::overlay::Page::Team, window, cx));
+    fake.run(cx);
+    let new = |r: &Request| {
+        matches!(
+            r,
+            Request::TalkGiven { .. }
+                | Request::Computers { .. }
+                | Request::ComputerConfirm { .. }
+                | Request::CodeShow { .. }
+                | Request::CodeEnter { .. }
+        )
+    };
+    assert_eq!(fake.count(new), 0);
+}

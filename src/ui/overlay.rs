@@ -12,11 +12,12 @@ use weavr_app_model::panes::{self, names_after_tab, shown_name};
 use weavr_app_model::parts;
 use weavr_app_model::pinned;
 use weavr_app_model::share::Form;
+use weavr_app_model::talk::Person;
 use weavr_app_model::team::Theirs;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 use weavr_app_model::unsent::Begun;
-use weavr_client::{Request, Response};
+use weavr_client::{PairCode, Request, Response};
 use weavr_types::{Panes, Tab};
 
 use super::closing::{Leaving, Spot};
@@ -26,6 +27,7 @@ use super::keys::with_cmd;
 use super::palette::Palette;
 use super::part_menu::Deed;
 use super::peek::Peeked;
+use super::sealed_view::{Back, CodeWindow};
 use super::shell::{Place, Shell, TITLE_HEIGHT, folder_name};
 use super::stops::{Stops, page};
 use super::style::{c, t, tf, theme, u};
@@ -139,6 +141,13 @@ pub enum About {
     Server,
     /// A question to the agent in a teammate's terminal.
     Ask(Theirs),
+    /// The code that another computer shows: that of a teammate, or this one (its id and name) of the
+    /// person's own.
+    Code {
+        with: Option<Person>,
+        own: Option<(String, String)>,
+        back: Back,
+    },
 }
 
 impl About {
@@ -230,6 +239,14 @@ pub enum Overlay {
     /// What a switch to this account would end now.
     EndLive(weavr_client::AccountView, Vec<SharedString>),
     RemoveAccount(weavr_client::AccountView),
+    /// Two computers are compared by a code.
+    Code(CodeWindow),
+    /// Another computer of one's own is to leave the account.
+    TakeOut {
+        device: String,
+        name: String,
+        back: Back,
+    },
     /// A title and lines with nothing to decide.
     Read(SharedString, Vec<SharedString>),
     Settings(Page),
@@ -267,6 +284,14 @@ impl Shell {
 
     /// Esc and Cancel: back to where it was opened from.
     pub fn leave_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let of_a_computer = match &self.overlay {
+            Some(Overlay::Code(CodeWindow { back, .. }) | Overlay::TakeOut { back, .. }) => Some(*back),
+            Some(Overlay::Dialog(Dialog { about: About::Code { back, .. }, .. })) => Some(*back),
+            _ => None,
+        };
+        if let Some(back) = of_a_computer {
+            return self.go_back(back, window, cx);
+        }
         let of_team = match &self.overlay {
             Some(Overlay::Dialog(dialog)) => dialog.goes_to_team(),
             Some(Overlay::LogOut | Overlay::EndLive(..) | Overlay::RemoveAccount(_)) => true,
@@ -401,7 +426,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mono = about == About::Project;
+        let mono = matches!(about, About::Project | About::Code { .. });
         let field = cx.new(|cx| Field::new(t(cx, label), t(cx, hint), text, mono, cx));
         self.hear_field(&field, window, cx);
         let focus = field.read(cx).focus.clone();
@@ -598,6 +623,25 @@ impl Shell {
             window,
             cx,
         );
+    }
+
+    /// For the code that a teammate reads out, or that another computer of one's own shows.
+    pub fn open_type_code(
+        &mut self,
+        with: Option<Person>,
+        own: Option<(String, String)>,
+        back: Back,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = match (&with, &own) {
+            (Some(with), _) => tf(cx, "sealed.type_title", &[("who", &with.login)]),
+            (None, own) => {
+                let name = own.as_ref().map(|(_, name)| name.as_str()).unwrap_or_default();
+                tf(cx, "sealed.type_own_title", &[("computer", name)])
+            }
+        };
+        self.open_dialog(About::Code { with, own, back }, title, ("sealed.code_label", "sealed.code_hint"), "", window, cx);
     }
 
     pub fn open_ask(&mut self, share: Theirs, window: &mut Window, cx: &mut Context<Self>) {
@@ -988,6 +1032,7 @@ impl Shell {
             }
             // The code is nowhere else.
             Some(Overlay::LiveCode) => window.focus(&self.panel.clone(), cx),
+            Some(Overlay::Code(_)) if self.shows_a_code() => window.focus(&self.panel.clone(), cx),
             Some(Overlay::Menu { .. }) => self.leave_overlay(window, cx),
             _ => self.close_overlay(window, cx),
         }
@@ -1085,6 +1130,12 @@ impl Shell {
             About::Ask(share) => {
                 Request::AskRemote { owner: share.owner, alias: share.name, session_id: share.id, text, tell: true }
             }
+            About::Code { .. } if text.is_empty() => return,
+            About::Code { with, own, .. } => Request::CodeEnter {
+                code: PairCode(text),
+                account: with.map(|with| with.account),
+                device: own.map(|(device, _)| device),
+            },
             About::CreateTeam => Request::TeamCreate { name: text },
             About::JoinTeam => Request::TeamJoin { invite: text },
             About::Invite => {
@@ -1139,8 +1190,14 @@ impl Shell {
                 if this.dialog_of(&sent).is_some() {
                     this.leave_overlay(window, cx);
                 }
-                if let Response::TeamInvited { link, .. } = reply {
-                    this.desk.invite = Some(Invite { link: printable(&link), login: invited });
+                match reply {
+                    Response::TeamInvited { link, .. } => {
+                        this.desk.invite = Some(Invite { link: printable(&link), login: invited });
+                    }
+                    Response::Compared { account, login, computer } => {
+                        this.have_compared(&account, &login, &computer, window, cx)
+                    }
+                    _ => {}
                 }
                 if joins {
                     this.say(t(cx, "team.joined"), None, false, cx);

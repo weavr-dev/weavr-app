@@ -14,6 +14,7 @@ use weavr_app_model::watch::Mark;
 use super::mac;
 use super::parts::{cut, icon, line, logo, sign, tip};
 use super::peek::Peeked;
+use super::sealed_view::asks_sign;
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::sides::lined;
 use super::style::{c, t, tf, theme, u};
@@ -127,7 +128,7 @@ impl Shell {
     }
 
     fn draw_little_find(&self, strip: Strip, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = self.little_button("find", "find", t(cx, "palette.hint"), t(cx, "find.hint"), 0, strip, cx);
+        let row = self.little_button("find", "find", t(cx, "palette.hint"), t(cx, "find.hint"), 0, false, strip, cx);
         row.mx(u(SIDE)).h(u(30.)).on_click(cx.listener(|this, _, window, cx| this.run(Command::Commands, window, cx)))
     }
 
@@ -159,7 +160,8 @@ impl Shell {
         }))
     }
 
-    /// A row of the column's foot there; `count` is seen beside its sign.
+    /// A row of the column's foot there; `count` is seen beside its sign. `asks`: something behind it
+    /// needs its person, which takes no room from the others.
     #[allow(clippy::too_many_arguments)]
     pub fn little_button(
         &self,
@@ -168,6 +170,7 @@ impl Shell {
         said: SharedString,
         word: SharedString,
         count: usize,
+        asks: bool,
         strip: Strip,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -175,6 +178,7 @@ impl Shell {
         let names = strip == Strip::Names;
         div()
             .id(id)
+            .debug_selector(|| format!("foot {id}"))
             .role(Role::Button)
             .aria_label(said.clone())
             .tooltip(tip(said))
@@ -189,8 +193,16 @@ impl Shell {
             .line_height(u(16.))
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
-            .child(icon(picture, 15., c(t_.muted)))
+            .child({
+                let picture = div().relative().flex_none().child(icon(picture, 15., c(t_.muted)));
+                let corner =
+                    || asks_sign("the team", CORNER, cx).absolute().top(u(-4.)).right(u(-4.)).rounded(u(3.)).bg(c(t_.base));
+                picture.debug_selector(|| format!("foot picture {id}")).children((asks && !names).then(corner))
+            })
             .when(names, |d| d.child(cut(word).flex_1()))
-            .when(count > 0, |d| d.child(div().flex_none().child(count.to_string())))
+            .when(count > 0, |d| {
+                d.child(div().debug_selector(|| format!("foot count {id}")).flex_none().child(count.to_string()))
+            })
+            .children((asks && names).then(|| asks_sign("the team", CORNER, cx)))
     }
 }

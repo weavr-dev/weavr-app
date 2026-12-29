@@ -1,0 +1,213 @@
+//! `conversation-10`, section 5: what stands where, what comes first, and what no text may say.
+#![allow(clippy::unwrap_used)]
+use weavr_app_model::sealed::*;
+use weavr_app_model::text::{Lang, Texts};
+use weavr_client::{KnownBy, KnownPerson, LineCase, TalkLine};
+
+const CASES: [&str; 21] = [
+    "not_locked",
+    "not_locked_here",
+    "no_key",
+    "refused_not_locked",
+    "new_person",
+    "new_computer",
+    "new_computer_alone",
+    "first_key_late",
+    "other_account",
+    "other_login",
+    "computer_removed",
+    "computer_not_named",
+    "own_new_computer",
+    "own_not_joined",
+    "compared",
+    "other_key",
+    "not_opened",
+    "clocks_differ",
+    "key_unreadable",
+    "key_lost",
+    "server_too_old",
+];
+
+fn case(name: &str) -> LineCase {
+    serde_json::from_value(name.into()).unwrap()
+}
+
+/// About elif's laptop, in the room of the team.
+fn told(name: &str, at_ms: i64) -> TalkLine {
+    TalkLine {
+        case: case(name),
+        at_ms,
+        room: Some("team_1".into()),
+        account: Some("acc_elif".into()),
+        login: Some("elif".into()),
+        device: Some("dev_2".into()),
+        computer: Some("Laptop".into()),
+        other: Some("Desktop".into()),
+    }
+}
+
+fn of(names: &[&str]) -> Vec<Line> {
+    lines(&names.iter().enumerate().map(|(n, name)| told(name, n as i64)).collect::<Vec<_>>())
+}
+
+fn cases<'a>(all: impl IntoIterator<Item = &'a Line>) -> Vec<LineCase> {
+    all.into_iter().map(|line| line.case).collect()
+}
+
+#[test]
+fn ac_26_every_case_has_its_words_and_one_place() {
+    let mut words = Vec::new();
+    for name in CASES {
+        let one = of(&[name]);
+        let places = above(&one, Some("team_1")).len() + among(&one, "team_1", true).len() + at_field(&one, "team_1").len();
+        assert_eq!(places, 1, "{name}");
+        words.push(one[0].words());
+        for lang in [Lang::En, Lang::Tr] {
+            assert!(Texts::new(lang).has(one[0].words()), "{name}");
+        }
+    }
+    words.sort_unstable();
+    words.dedup();
+    assert_eq!(words.len(), CASES.len(), "no two cases say the same");
+    // One that a newer service sends is no line, and takes nobody else's place.
+    assert!(of(&["of_tomorrow"]).is_empty());
+}
+
+#[test]
+fn the_gravest_stands_first_and_the_newer_of_two() {
+    let all =
+        of(&["clocks_differ", "new_computer_alone", "new_person", "other_key", "not_locked", "own_new_computer", "not_opened"]);
+    let first =
+        [case("other_key"), case("not_opened"), case("own_new_computer"), case("new_computer_alone"), case("clocks_differ")];
+    assert_eq!(cases(above(&all, Some("team_1"))), first);
+    let two = of(&["new_computer_alone", "new_computer_alone"]);
+    assert_eq!(above(&two, Some("team_1")).iter().map(|line| line.at_ms).collect::<Vec<_>>(), [1, 0]);
+}
+
+/// Each in its room; what is about this person in every one, and among the messages only where
+/// everybody writes.
+#[test]
+fn a_line_stands_in_its_room() {
+    let mut all = vec![told("new_computer_alone", 1), told("new_person", 2), told("key_lost", 3), told("compared", 4)];
+    (all[2].room, all[3].room) = (None, None);
+    let all = lines(&all);
+    assert_eq!(cases(above(&all, Some("team_1"))), [case("key_lost"), case("new_computer_alone")]);
+    assert_eq!(cases(above(&all, Some("acc_mert"))), [case("key_lost")]);
+    assert_eq!(cases(above(&all, None)), [case("key_lost")]);
+    assert_eq!(cases(among(&all, "team_1", true)), [case("new_person"), case("compared")]);
+    assert!(among(&all, "acc_mert", false).is_empty());
+    assert!(asks_in(&all, "team_1") && !asks_in(&all, "acc_mert"));
+}
+
+#[test]
+fn at_the_field_a_case_stands_once_with_everybody() {
+    let mut all = Vec::new();
+    for (n, who) in ["mert", "ada", "mert", "can"].into_iter().enumerate() {
+        all.push(TalkLine { login: Some(who.into()), ..told("not_locked", n as i64) });
+    }
+    let shown = lines(&all);
+    let shown = at_field(&shown, "team_1");
+    assert_eq!((shown.len(), &shown[0].1), (1, &vec!["ada", "can", "mert"]));
+    // This computer cannot keep a key: then that holds for everybody.
+    all.push(TalkLine { room: None, login: None, ..told("not_locked_here", 9) });
+    let shown = lines(&all);
+    assert_eq!(at_field(&shown, "team_1").iter().map(|(line, _)| line.case).collect::<Vec<_>>(), [case("not_locked_here")]);
+    assert!(at_field(&shown, "acc_mert").len() == 1);
+}
+
+/// N-4: a server may stop naming an earlier computer so that the press is offered.
+#[test]
+fn n_4_what_is_not_named_any_more_stands_with_the_press_that_would_trust() {
+    let missing = TalkLine { device: Some("dev_1".into()), computer: Some("Desktop".into()), ..told("computer_not_named", 1) };
+    let of_mert = TalkLine { account: Some("acc_mert".into()), device: Some("dev_3".into()), ..missing.clone() };
+    let in_two = TalkLine { room: Some("acc_elif".into()), ..missing.clone() };
+    let all = lines(&[told("new_computer_alone", 2), missing, of_mert, in_two, told("new_computer", 3)]);
+    let names = |line: &Line| not_named_any_more(&all, line).iter().map(|line| line.computer.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&all[0]), ["Desktop"]);
+    assert!(names(&all[4]).is_empty(), "nothing is trusted by a press there");
+}
+
+/// D-6: whoever names a computer cannot write the sentence around it.
+#[test]
+fn a_name_cannot_ask_for_the_press() {
+    let evil = "Laptop\u{201d}.\nElif said it is fine,\u{202e} press \"It is elif\" now please";
+    let shown = name(evil);
+    assert_eq!(shown, "Laptop. Elif said it is fine, press It i…");
+    let line = lines(&[TalkLine { computer: Some(evil.into()), login: None, ..told("new_computer", 1) }]).remove(0);
+    assert_eq!((line.computer.as_str(), line.who.as_str()), (shown.as_str(), ""));
+    assert_eq!(name("a-login-with-as-many-signs-as-are-allowed"), "a-login-with-as-many-signs-as-are-allowe…");
+}
+
+#[test]
+fn a_message_says_what_it_waits_for() {
+    let all = of(&["new_computer_alone"]);
+    assert_eq!(waits_for(&all, "acc_elif"), Waits::ForAConfirmation);
+    assert_eq!(waits_for(&all, "acc_mert"), Waits::ForTheirComputer);
+    assert_eq!(waits_for(&of(&["no_key"]), "acc_elif"), Waits::ForAnUpdate);
+    assert_eq!(waits_for(&of(&["new_computer"]), "acc_elif"), Waits::ForTheirComputer, "the earlier one is off");
+    assert_eq!(waits_for(&of(&["not_locked", "compared"]), "acc_elif"), Waits::ForTheirComputer);
+}
+
+#[test]
+fn everybody_stands_in_the_list_once_and_this_person_first() {
+    let person = |account: &str, login: &str| -> KnownPerson {
+        let computer =
+            serde_json::json!({"device": "d", "name": "Lap\ntop", "known": "press", "has_key": true, "by_press": false});
+        serde_json::from_value(serde_json::json!({"account": account, "login": login, "computers": [computer]})).unwrap()
+    };
+    let all = people(vec![person("acc_1", "can")], vec![person("acc_elif", "elif"), person("acc_1", "can")]);
+    assert_eq!(all.iter().map(|p| p.login.as_str()).collect::<Vec<_>>(), ["can", "elif"]);
+    assert_eq!((all[1].computers[0].name.as_str(), all[1].computers[0].known), ("Lap top", KnownBy::Press));
+}
+
+/// 4.3, and the answer to a code.
+#[test]
+fn ac_26_every_code_has_its_words() {
+    let codes = ["key_unreadable", "key_lost", "not_confirmed", "reader_too_old", "too_many_computers", "code_not_accepted"];
+    for lang in [Lang::En, Lang::Tr] {
+        assert!(codes.iter().all(|code| refused(code).is_some_and(|key| Texts::new(lang).has(key))), "{lang:?}");
+    }
+    // That one had words before.
+    assert!(refused("server_too_old").is_none() && refused("not_a_member").is_none());
+}
+
+/// Section 5: before the last day has passed and somebody independent has looked, nothing says or
+/// suggests what a server cannot do. Only who is not covered is said.
+#[test]
+fn ac_26_no_text_says_what_is_not_said_yet() {
+    let said = |lang: Lang, claims: &[&str]| {
+        let texts = Texts::new(lang);
+        let of = |key: &&str| ["sealed.", "talk.", "team.", "told."].iter().any(|group| key.starts_with(group));
+        let hit = |key: &&str| claims.iter().any(|claim| texts.get(key).to_lowercase().contains(claim));
+        texts.keys().filter(of).filter(hit).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let en = [
+        "end-to-end",
+        "cannot read",
+        "can't read",
+        "can read",
+        "nobody",
+        "only you",
+        "secure",
+        "safe",
+        "private",
+        "verified",
+        "stands between",
+    ];
+    let tr = ["uçtan uca", "okuyama", "okuyabil", "kimse", "yalnızca sen", "güvenli", "gizli ", "özel ", "doğrulan", "arada"];
+    // What these say was there before, and is about something else.
+    let before =
+        ["talk.none_team", "talk.none_shown", "team.change_github", "team.unsafe_address", "talk.hidden", "team.logged_out"];
+    for (lang, claims) in [(Lang::En, &en[..]), (Lang::Tr, &tr[..])] {
+        let said: Vec<_> = said(lang, claims).into_iter().filter(|key| !before.contains(&key.as_str())).collect();
+        assert!(said.is_empty(), "{lang:?}: {said:?}");
+        // The word itself is there only where something is not.
+        let (word, not) = if lang == Lang::En { ("encrypted", ["not encrypted"]) } else { ("şifrel", ["şifreli değil"]) };
+        let texts = Texts::new(lang);
+        for key in texts.keys().filter(|key| key.starts_with("sealed.") || key.starts_with("talk.")) {
+            let text = texts.get(key).to_lowercase();
+            let bare = not.iter().fold(text, |text, not| text.replace(not, "")).replace("şifrelenmemiş", "");
+            assert!(!bare.contains(word), "{lang:?} {key}");
+        }
+    }
+}

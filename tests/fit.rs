@@ -25,6 +25,7 @@ use weavr_app::ui::mods::Replacing;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::pasting::Lines;
 use weavr_app::ui::peek::Peeked;
+use weavr_app::ui::sealed_view::Back;
 use weavr_app::ui::shell::{Place, Shell, now_ms, style_for};
 use weavr_app::ui::shut_view::{ShutView, Words};
 use weavr_app::ui::stops::go_to;
@@ -453,6 +454,15 @@ fn the_narrowest_column_has_room_for_its_words() {
         fake.stage(&[(1, "waiting"), (3, "working")]);
         fake.show(cx);
         room.look("logged in", cx);
+        // Also with something new, and something that needs its person.
+        fake.wrote(&[("elif", true, "Good morning"); 12]);
+        fake.says(json!([{"case": "key_lost", "at_ms": 1}]));
+        fake.show(cx);
+        let words = Texts::new(room.lang).with("talk.unread", &[("n", "12")]);
+        room.whole("a sign for the team", format!("cut {words}"), &words, cx);
+        if cx.debug_bounds("asks in the team").is_none() {
+            room.tell("a sign for the team", "there is none");
+        }
         problems.append(&mut room.problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -1079,6 +1089,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
     look_at_team(room, &mut fake, &shell, cx);
+    look_at_codes(room, &mut fake, &shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     room.look("nobody can answer it", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
@@ -1908,6 +1919,128 @@ const NUMBERS: &[(&str, &str, Change)] = &[
     ("team, numbers", "numbers.as", |g| g.repositories = vec!["somebody-with-a-long-name/a-repository-with-a-very-long-name"]),
 ];
 
+/// Somebody's names, as long as they can be.
+const LOGIN: &str = "a-teammate-with-a-login-of-39-signs-oh-my";
+const COMPUTER: &str = "The computer in the meeting room on the first floor";
+/// As much of the first as stands on a button.
+const SHORT: &str = "a-teammate-with-a-…";
+
+/// What the rooms say about computers (`conversation-10`).
+fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let (login, computer) = (LOGIN, COMPUTER);
+    let line = |case: &str, account: &str| {
+        json!({"case": case, "at_ms": now_ms(), "room": "team_1", "account": account, "login": login, "device": "dev_2",
+            "computer": computer, "other": computer})
+    };
+    let texts = Texts::new(room.lang);
+    let theirs = [texts.with("sealed.it_is", &[("who", SHORT)]), texts.get("sealed.compare")];
+    let own = [texts.get("sealed.type_its_code"), texts.get("sealed.log_it_out")];
+    let none = || Vec::new();
+    // Each button of the line, and the line itself, stands in the panel.
+    let within = |room: &mut Room, place: &str, all: Vec<String>, cx: &mut VisualTestContext| {
+        room.look(place, cx);
+        let Some(over) = cx.debug_bounds("messages beside").or(cx.debug_bounds("over")) else {
+            return room.tell(place, "it is not open");
+        };
+        for what in all {
+            match cx.debug_bounds(what.clone().leak()) {
+                Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.size.width > px(0.) => {}
+                found => room.tell(place, &format!("{what} is at {found:?} in {over:?}")),
+            }
+        }
+    };
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    let above = [
+        ("other_key", none()),
+        ("not_opened", none()),
+        ("own_new_computer", own.to_vec()),
+        ("other_account", theirs.to_vec()),
+        ("key_lost", vec![texts.get("sealed.log_in")]),
+        ("key_unreadable", none()),
+        ("own_not_joined", vec![texts.get("sealed.show_code")]),
+        ("new_computer_alone", theirs.to_vec()),
+        ("first_key_late", theirs.to_vec()),
+        ("refused_not_locked", none()),
+        ("clocks_differ", none()),
+    ];
+    for (case, buttons) in above {
+        fake.says(json!([line(case, "acc_elif"), line("computer_not_named", "acc_elif"), line("clocks_differ", "acc_deniz")]));
+        fake.show(cx);
+        let next = texts.with("sealed.next", &[("n", "1"), ("all", "2")]);
+        let buttons = buttons.into_iter().chain([next]).map(|label| format!("button {label}"));
+        within(room, &format!("team, {case}"), ["line above".to_owned()].into_iter().chain(buttons).collect(), cx);
+    }
+    let quiet = ["not_locked", "not_locked_here", "no_key", "server_too_old", "new_person", "new_computer", "other_login"];
+    for case in quiet.into_iter().chain(["computer_removed", "computer_not_named", "compared"]) {
+        fake.says(json!([line(case, "acc_elif")]));
+        fake.show(cx);
+        let line = weavr_app_model::sealed::lines(&[serde_json::from_value(line(case, "acc_elif")).unwrap()]).remove(0);
+        let words = cx.update(|_, cx| weavr_app::ui::sealed_view::line_words(&line, cx));
+        within(room, &format!("team, {case}"), vec![format!("words {words}")], cx);
+    }
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+}
+
+/// The windows for a code of `conversation-10`, and the list in the settings.
+fn look_at_codes(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let (login, computer, texts) = (LOGIN, COMPUTER, Texts::new(room.lang));
+    fake.wrote(&[("elif", true, "Good morning")]);
+    fake.says(json!([]));
+    fake.show(cx);
+    let with = weavr_app_model::talk::Person { account: "acc_elif".into(), login: login.into() };
+    shell.update_in(cx, |s, window, cx| s.open_compare(with.clone(), Back::Messages, window, cx));
+    room.look("compare by a code", cx);
+    // In a low window it is scrolled to with the keyboard.
+    cx.update(|window, cx| go_to("show-code".into(), window, cx));
+    press(cx, "enter");
+    fake.run(cx);
+    room.look("a code is shown", cx);
+    if cx.debug_bounds("words 7K3M-Q2XV-9TBD-H4NE").is_none() {
+        room.tell("a code is shown", "there is none");
+    }
+    cx.executor().advance_clock(std::time::Duration::from_secs(301));
+    room.look("a code is over", cx);
+    shell.update_in(cx, |s, window, cx| s.open_type_code(Some(with), None, Back::Messages, window, cx));
+    room.look("a code of a teammate is typed", cx);
+    let own = Some(("dev_9".to_owned(), computer.to_owned()));
+    shell.update_in(cx, |s, window, cx| s.open_type_code(None, own, Back::Messages, window, cx));
+    fake.refuse = Some("code_not_accepted");
+    cx.simulate_input("7K3M");
+    press(cx, "enter");
+    fake.run(cx);
+    fake.refuse = None;
+    room.look("a code of one's own is not taken", cx);
+    shell.update_in(cx, |s, window, cx| {
+        let (device, name) = ("dev_9".to_owned(), computer.to_owned());
+        s.open_overlay(Overlay::TakeOut { device, name, back: Back::Messages }, window, cx);
+    });
+    room.look("a computer is logged out", cx);
+    let one = |known: &str, has_key: bool, by_press: bool| json!({"device": known, "name": computer, "known": known, "has_key": has_key, "by_press": by_press});
+    let all = ["first_sight", "code", "introduced", "press", "gone"].map(|known| one(known, false, false));
+    fake.people = serde_json::from_value(json!([
+        {"account": "acc_1", "login": "can", "computers": [one("not_confirmed", true, false)]},
+        {"account": "acc_elif", "login": login, "computers": [one("not_confirmed", true, true)]},
+        {"account": "acc_deniz", "login": "deniz", "computers": all},
+        {"account": "acc_ada", "login": "ada", "computers": []},
+    ]))
+    .unwrap();
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
+    fake.run(cx);
+    room.look("the computers of the team", cx);
+    let over = cx.debug_bounds("over").unwrap();
+    let theirs = texts.with("sealed.it_is", &[("who", SHORT)]);
+    for label in [theirs, texts.get("sealed.compare"), texts.get("sealed.type_code"), texts.get("sealed.log_it_out")] {
+        match cx.debug_bounds(format!("button {label}").leak()) {
+            Some(b) if b.right() <= over.right() => {}
+            found => room.tell("the computers of the team", &format!("{label} is at {found:?}")),
+        }
+    }
+    fake.people.clear();
+    fake.look.talk = None;
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+}
+
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
 fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
@@ -1999,6 +2132,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
     shell.update_in(cx, |s, window, cx| s.save_command(window, cx));
     room.look("a new team command", cx);
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    look_at_sealed(room, fake, shell, cx);
     fake.look.talk = None;
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));

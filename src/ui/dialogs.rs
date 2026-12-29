@@ -64,6 +64,7 @@ impl Shell {
             .child(icon_button("close-overlay", "close", t(cx, "button.close"), cx).on_click(cx.listener(
                 |this, _, window, cx| match &this.overlay {
                     Some(Overlay::LiveCode) => this.leave_code(window, cx),
+                    Some(Overlay::Code(_) | Overlay::TakeOut { .. }) => this.leave_overlay(window, cx),
                     _ => this.close_overlay(window, cx),
                 },
             )))
@@ -133,7 +134,12 @@ impl Shell {
 
     /// Where a question goes and who sees it there.
     pub fn ask_words(dialog: &Dialog, cx: &gpui::App) -> Vec<SharedString> {
-        let About::Ask(share) = &dialog.about else { return Vec::new() };
+        let share = match &dialog.about {
+            About::Ask(share) => share,
+            About::Code { with: Some(with), .. } => return vec![tf(cx, "sealed.type_what", &[("who", &with.login)])],
+            About::Code { .. } => return vec![t(cx, "sealed.type_own_what")],
+            _ => return Vec::new(),
+        };
         let who = [("who", share.owner.as_str()), ("device", share.device.as_str())];
         let nobody = share.has_no_agent().then(|| tf(cx, "asked.no_agent", &who));
         [tf(cx, "asked.about", &who)].into_iter().chain(nobody).collect()
@@ -144,6 +150,7 @@ impl Shell {
         let yes = match &dialog.about {
             About::Project => t(cx, "button.open"),
             About::Ask(_) => t(cx, "asked.send"),
+            About::Code { .. } => t(cx, "sealed.type_yes"),
             About::CreateTeam => t(cx, "team.create_yes"),
             About::JoinTeam => t(cx, "team.join_yes"),
             About::Invite => t(cx, "team.invite_yes"),

@@ -31,6 +31,7 @@ pub mod questions;
 pub mod rail;
 pub mod readme;
 pub mod round;
+pub mod sealed;
 pub mod search;
 pub mod settings;
 pub mod share;

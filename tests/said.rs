@@ -630,6 +630,45 @@ fn older_messages_are_reached_with_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(chosen.as_deref(), Some("msg_59"));
 }
 
+/// `conversation-10`: what stands above a room is said when it comes, what stands among the messages and
+/// at the field is read, and each button has the whole name.
+#[gpui::test]
+fn ac_26_what_a_room_says_about_computers_is_said(cx: &mut TestAppContext) {
+    let login = "a-teammate-with-a-long-name";
+    let line = |case: &str| {
+        json!({"case": case, "at_ms": 5, "room": "team_1", "account": "acc_elif", "login": login, "device": "dev_2",
+            "computer": "Laptop"})
+    };
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", true, "Good morning")]);
+        fake.says(json!([line("new_person"), line("not_locked")]));
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    let now = Said::now(&shell, cx);
+    assert!(now.has(&["a-teammate-with-a-long-name is new in the team."]), "{}", now.all());
+    assert!(now.has(&["Not encrypted for a-teammate-with-a-long-name"]));
+    assert!(!Said::now(&shell, cx).has(&["something to look at"]));
+    fake.says(json!([line("new_computer_alone")]));
+    fake.show(cx);
+    let now = Said::now(&shell, cx);
+    // The row in the list of terminals leads there; whoever only hears it knows why to go.
+    let row = now.nodes().map(Said::label).find(|label| label.starts_with("Team, "));
+    assert_eq!(row.as_deref(), Some("Team, online, something to look at"), "{}", now.all());
+    let told = now.nodes().any(|n| n["aria"]["role"] == "Status" && Said::label(n).starts_with("Somebody writes as a-teammate"));
+    assert!(told, "{}", now.all());
+    assert_eq!(now.node("it is dev_2").as_deref(), Some("It is a-teammate-with-a-long-name"));
+    shell.update_in(cx, |s, window, cx| s.show_room(Some("acc_elif".into()), window, cx));
+    assert!(Said::now(&shell, cx).has(&["Everyone in Shop", "something to look at"]));
+    shell.update_in(cx, |s, window, cx| s.show_room(Some("team_1".into()), window, cx));
+    assert!(click(cx, "Compare by a code"));
+    assert!(Said::now(&shell, cx).has(&["Compare with a-teammate-with-a-long-name by a code", "Call a-teammate"]));
+    assert!(click(cx, "Show a code here"));
+    fake.run(cx);
+    assert!(Said::now(&shell, cx).has(&["7K3M-Q2XV-9TBD-H4NE"]));
+}
+
 /// `arrange-4` AC-15: the messages at a side, their sign and every place and result of their menu have
 /// a name. What comes in is said where it is seen, and small ones say how many are new.
 #[gpui::test]

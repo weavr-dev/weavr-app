@@ -1,9 +1,10 @@
 //! How a conversation is read at a glance (`conversation-5`, L-1 to L-3).
 #![allow(clippy::unwrap_used)]
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
+use weavr_app_model::sealed;
 use weavr_app_model::talk::Message;
 use weavr_app_model::theme::{DARK, LIGHT, Theme, contrast};
-use weavr_client::TalkState;
+use weavr_client::{LineCase, TalkLine, TalkState};
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
@@ -11,6 +12,8 @@ const DAY: i64 = 24 * 60 * MINUTE;
 fn wrote(login: &str, at_ms: i64) -> Message {
     Message {
         id: format!("{login}{at_ms}"),
+        sent_id: format!("{login}{at_ms}"),
+        account: None,
         team: "team_1".into(),
         room: "team_1".into(),
         login: login.into(),
@@ -21,18 +24,38 @@ fn wrote(login: &str, at_ms: i64) -> Message {
         state: TalkState::Sent,
         waits_for: Vec::new(),
         written_on: None,
+        not_locked: false,
+        may_run: None,
+        left: Vec::new(),
     }
 }
 
 /// `-` for a day, a name for a head, `.` for what stands below one.
 fn seen(messages: &[Message], local: impl Fn(i64) -> i64) -> String {
+    seen_with(messages, &[], local)
+}
+
+/// The same with news, each `!`.
+fn seen_with(messages: &[Message], news: &[i64], local: impl Fn(i64) -> i64) -> String {
     let all: Vec<&Message> = messages.iter().collect();
+    let line = |at_ms: &i64| TalkLine {
+        case: LineCase::NewPerson,
+        at_ms: *at_ms,
+        room: None,
+        account: None,
+        login: None,
+        device: None,
+        computer: None,
+        other: None,
+    };
+    let news = sealed::lines(&news.iter().map(line).collect::<Vec<_>>());
     let one = |line: Line| match line {
         Line::Day(_) => "-".to_owned(),
         Line::Message { of, head: true } => of.login.clone(),
         Line::Message { .. } => ".".to_owned(),
+        Line::News(_) => "!".to_owned(),
     };
-    lines(&all, local).into_iter().map(one).collect::<Vec<_>>().join(" ")
+    lines(&all, &news.iter().collect::<Vec<_>>(), local).into_iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 /// L-1, just before five minutes, at them and after.
@@ -45,6 +68,15 @@ fn what_one_person_writes_within_five_minutes_has_one_head() {
     assert_eq!(seen(&all, |ms| ms), "- elif deniz elif can .");
     // A clock that is behind.
     assert_eq!(seen(&[at("elif", 6 * MINUTE), at("elif", 0)], |ms| ms), "- elif elif");
+}
+
+/// `conversation-10`: news stands at its time, on its day, and what follows it says anew who wrote.
+#[test]
+fn news_stands_at_its_time_among_the_messages() {
+    let all = [wrote("elif", 10 * DAY), wrote("elif", 10 * DAY + 2)];
+    assert_eq!(seen_with(&all, &[10 * DAY + 1], |ms| ms), "- elif ! elif");
+    assert_eq!(seen_with(&all, &[10 * DAY - 1, 11 * DAY], |ms| ms), "- ! - elif . - !");
+    assert_eq!(seen_with(&[], &[5], |ms| ms), "- !");
 }
 
 #[test]

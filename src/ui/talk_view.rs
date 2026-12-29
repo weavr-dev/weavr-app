@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
+use weavr_app_model::sealed::{self, Waits};
 use weavr_app_model::talk::{Message, Room, TeamCommand};
 use weavr_app_model::time::DAY;
 use weavr_client::TalkState;
@@ -16,6 +17,7 @@ use super::overlay::{Overlay, Page};
 use super::palette::row;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
 use super::peek::Peeked;
+use super::sealed_view::asks_sign;
 use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
@@ -28,6 +30,8 @@ use crate::clock::{local, time_of_day};
 const DRAWN: usize = 200;
 /// Of so many numbers in a message the actions are offered.
 const NUMBERS: usize = 3;
+/// Between two things that are said of one message.
+const BETWEEN: &str = " · ";
 /// The circle at the left of what somebody writes.
 const CIRCLE: f32 = 28.;
 
@@ -94,7 +98,7 @@ impl Shell {
         for room in &rooms {
             list = list.child(self.draw_room(room, panel.room.as_ref() == Some(&room.id), cx));
         }
-        let out = out.child(list).child(line(cx).my(u(10.)));
+        let out = out.child(list).child(line(cx).my(u(10.))).children(self.draw_line_above(cx));
         let out = match rooms.iter().find(|room| Some(&room.id) == panel.room.as_ref()) {
             Some(room) => out.child(self.draw_messages_of(room, panel, over, cx)).child(self.draw_composer(room, window, cx)),
             None => out.child(wrap(t(cx, "talk.choose")).text_color(c(theme(cx).muted))),
@@ -105,9 +109,11 @@ impl Shell {
     fn draw_room(&self, room: &Room, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let new = room.unread > 0;
+        // Its line is seen only where the room is open.
+        let asks = (!chosen && sealed::asks_in(&self.talks.lines, &room.id)).then(|| t(cx, "sealed.asks"));
         let name = if room.to_all { tf(cx, "talk.everyone", &[("team", &room.name)]) } else { format!("@{}", room.name).into() };
         let count = new.then(|| tf(cx, "talk.new", &[("n", &room.unread.to_string())]));
-        let said = count.as_ref().map_or(name.to_string(), |count| format!("{name}, {count}"));
+        let said = std::iter::once(&name).chain(&count).chain(&asks).map(|part| part.as_ref()).collect::<Vec<_>>().join(", ");
         let id = room.id.clone();
         let picture = if room.to_all {
             let people = icon("people", 14., c(if new { t_.accent } else { t_.muted }));
@@ -124,6 +130,7 @@ impl Shell {
             .child(picture)
             .child(cut(name).flex_1().when(new, |d| d.font_weight(FontWeight::SEMIBOLD)))
             .children(count.map(|count| small(cx).flex_none().text_color(c(t_.accent)).child(wrap(count))))
+            .children(asks.map(|_| asks_sign(&room.id, 12., cx)))
             .on_click(cx.listener(move |this, _, window, cx| this.show_room(Some(id.clone()), window, cx)));
         stop_in(part, SharedString::from(format!("room {}", room.id)).into(), Some(self.talks.rooms_scroll.clone()), cx)
     }
@@ -131,6 +138,10 @@ impl Shell {
     fn draw_messages_of(&self, room: &Room, panel: &TeamPanel, over: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let all: Vec<&Message> = self.talks.messages.iter().filter(|m| m.room == room.id).collect();
         let shown = &all[all.len().saturating_sub(DRAWN)..];
+        let mut news = sealed::among(&self.talks.lines, &room.id, room.to_all);
+        if let Some(first) = shown.first().filter(|_| shown.len() < all.len()) {
+            news.retain(|line| line.at_ms >= first.at_ms);
+        }
         let scroll = &self.talks.scroll;
         // The field grows, or something opens below a message: whoever read the last one still does.
         if scroll.offset().y <= px(1.) - scroll.max_offset().y {
@@ -139,15 +150,17 @@ impl Shell {
         let list = div().id("messages").flex_1().min_h(u(if over { 110. } else { 60. })).overflow_y_scroll().track_scroll(scroll);
         if shown.is_empty() {
             let none = tf(cx, if room.to_all { "talk.none_team" } else { "talk.none" }, &[("who", &room.name)]);
-            return list.child(wrap(none).line_height(u(19.)).text_color(c(theme(cx).muted)));
+            let news = news.into_iter().map(|line| self.draw_news(line, cx));
+            return list.child(wrap(none).line_height(u(19.)).text_color(c(theme(cx).muted))).children(news);
         }
         let known = self.known_in(room, shown);
         // What has just come is said to somebody who hears the screen.
         let last = shown.last().filter(|m| !m.mine).map(|m| format!("@{}: {}", m.login, m.text)).unwrap_or_default();
         let mut list = telling(list, last);
-        for line in lines(shown, local) {
+        for line in lines(shown, &news, local) {
             list = match line {
                 Line::Day(day) => list.child(draw_day(day, cx)),
+                Line::News(line) => list.child(self.draw_news(line, cx)),
                 Line::Message { of, head } => list.child(self.draw_written(of, head, panel, &known, cx)),
             };
         }
@@ -211,12 +224,12 @@ impl Shell {
             d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))
         });
         let on = m.written_on.as_ref().map(|device| tf(cx, "talk.written_on", &[("device", device)]));
-        let state = match (on.clone(), self.state_of_message(m, cx)) {
-            (Some(on), Some((state, trouble))) => Some((format!("{on} · {state}").into(), trouble)),
-            (on, state) => state.or(on.map(|on| (on, false))),
-        };
-        let state = state.map(|(text, trouble): (SharedString, bool)| {
-            small(cx).mt(u(3.)).when(trouble, |d| d.text_color(c(t_.warning))).child(wrap(text))
+        let mark = m.not_locked.then(|| t(cx, "sealed.mark"));
+        let (state, trouble) = self.state_of_message(m, cx).unzip();
+        let states: Vec<_> = on.iter().chain(&mark).chain(&state).map(|part| part.as_ref()).collect();
+        let state = (!states.is_empty()).then(|| {
+            let warns = trouble == Some(true);
+            small(cx).mt(u(3.)).when(warns, |d| d.text_color(c(t_.warning))).child(wrap(states.join(BETWEEN)))
         });
         let called = self.called_by(m).cloned().map(|command| self.draw_called(m, &command, "strip", cx));
         let actions = chosen.then(|| self.draw_actions(m, panel.all_terminals, cx));
@@ -226,9 +239,9 @@ impl Shell {
             .id(SharedString::from(m.id.clone()))
             .debug_selector(|| format!("message {}", m.id))
             .role(Role::ListItem)
-            .aria_label(match &on {
-                Some(on) => format!("{who}, {when}, {on}: {}", m.text),
-                None => format!("{who}, {when}: {}", m.text),
+            .aria_label({
+                let about = [Some(&*who), Some(&*when), on.as_deref(), mark.as_deref()].into_iter().flatten();
+                format!("{}: {}", about.collect::<Vec<_>>().join(", "), m.text)
             })
             .group("message")
             .relative()
@@ -289,16 +302,42 @@ impl Shell {
         }
         match &m.state {
             TalkState::Sending => Some((t(cx, "talk.sending"), false)),
-            TalkState::GivenUp => Some((tf(cx, "talk.given_up", &[("who", &self.people_called(m, cx))]), true)),
-            TalkState::Refused(_) => Some((t(cx, "talk.refused"), true)),
-            TalkState::Sent if m.waits_for.is_empty() => None,
-            TalkState::Sent => Some((tf(cx, "talk.waits_for", &[("who", &self.people_called(m, cx))]), false)),
+            TalkState::GivenUp => {
+                let given_up = tf(cx, "talk.given_up", &[("who", &self.people_called(m, &m.waits_for, cx))]);
+                Some((std::iter::once(given_up).chain(self.who_left(m, cx)).collect::<Vec<_>>().join(BETWEEN).into(), true))
+            }
+            TalkState::Refused(code) => Some((t(cx, sealed::refused(code).unwrap_or("talk.refused")), true)),
+            TalkState::Sent => {
+                let parts: Vec<_> = self.waits_of(m, cx).into_iter().chain(self.who_left(m, cx)).collect();
+                (!parts.is_empty()).then(|| (parts.join(BETWEEN).into(), false))
+            }
         }
     }
 
-    fn people_called(&self, m: &Message, cx: &gpui::App) -> String {
-        let (people, accounts) = (self.people_of(&m.team), &m.waits_for);
-        let name = |id: &String| people.iter().find(|p| p.account == *id).map(|p| format!("@{}", p.login));
+    /// For whom it still waits, by what has to happen first.
+    fn waits_of(&self, m: &Message, cx: &gpui::App) -> Vec<SharedString> {
+        let kinds = [
+            (Waits::ForTheirComputer, "talk.waits_for"),
+            (Waits::ForAConfirmation, "sealed.waits_confirm"),
+            (Waits::ForAnUpdate, "sealed.waits_update"),
+        ];
+        let of = |kind: Waits| m.waits_for.iter().filter(move |id| sealed::waits_for(&self.talks.lines, id) == kind);
+        let each = kinds.into_iter().map(|(kind, key)| (of(kind).cloned().collect::<Vec<_>>(), key));
+        let each = each.filter(|(who, _)| !who.is_empty());
+        each.map(|(who, key)| tf(cx, key, &[("who", &self.people_called(m, &who, cx))])).collect()
+    }
+
+    /// Who left the team before they had it. They count as gone, not as reached.
+    fn who_left(&self, m: &Message, cx: &gpui::App) -> Option<SharedString> {
+        (!m.left.is_empty()).then(|| tf(cx, "sealed.left", &[("who", &self.people_called(m, &m.left, cx))]))
+    }
+
+    fn people_called(&self, m: &Message, accounts: &[String], cx: &gpui::App) -> String {
+        let people = self.people_of(&m.team);
+        // Whoever left is no member any more; what they wrote still names them.
+        let wrote = |id: &String| self.talks.messages.iter().find(|m| m.account.as_ref() == Some(id)).map(|m| &m.login);
+        let member = |id: &String| people.iter().find(|p| p.account == *id).map(|p| &p.login);
+        let name = |id: &String| member(id).or_else(|| wrote(id)).map(|login| format!("@{login}"));
         let known: Vec<String> = accounts.iter().filter_map(name).collect();
         if known.len() == accounts.len() { known.join(", ") } else { t(cx, "talk.somebody").to_string() }
     }
@@ -334,6 +373,11 @@ impl Shell {
                 this.open_if_message(&id, window, cx);
             }))
         });
+        // What the press means beyond this one (M-8): it counts for all that runs by itself. What came
+        // without being encrypted never runs so.
+        let some_run = self.settings.commands.iter().any(TeamCommand::goes_alone);
+        let next = m.may_run == Some(false) && !m.not_locked && some_run && target.is_ok();
+        let next = next.then(|| small(cx).mt(u(4.)).child(wrap(tf(cx, "sealed.runs_next", &[("who", &m.login)]))));
         let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).child(no).children(read);
         if let Ok(terminal) = target {
             let give = button(SharedString::from(format!("{place} give {yes}")), t(cx, "talk.give"), Kind::Main, cx);
@@ -344,7 +388,7 @@ impl Shell {
             })));
         }
         let words = wrap(words).line_height(u(18.));
-        div().mt(u(8.)).pl(u(10.)).border_l_2().border_color(c(t_.accent)).child(words).child(buttons)
+        div().mt(u(8.)).pl(u(10.)).border_l_2().border_color(c(t_.accent)).child(words).children(next).child(buttons)
     }
 
     fn draw_actions(&self, m: &Message, all: bool, cx: &mut Context<Self>) -> Div {
@@ -453,7 +497,7 @@ impl Shell {
             .child(below)
             .children(offered);
         let passes = small(cx).mt(u(6.)).child(wrap(t(cx, "talk.passes")));
-        out.child(sight).child(frame).child(passes)
+        out.child(sight).child(frame).children(self.draw_at_field(&room.id, cx)).child(passes)
     }
 
     // ---- over the terminals ----

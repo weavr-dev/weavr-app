@@ -10,7 +10,7 @@ use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
 use weavr_app_model::time::from_iso;
-use weavr_client::{AccountView, LinkState, Request, Response};
+use weavr_client::{AccountView, KnownPerson, LinkState, Request, Response};
 
 use super::accounts_view::Accounts;
 use super::column::ago;
@@ -35,6 +35,8 @@ pub struct Login {
     stays: Option<String>,
     /// The accounts that were here before it.
     before: Vec<AccountView>,
+    /// It is to bring this computer another key.
+    for_a_key: bool,
 }
 
 /// What is known of the account's teams. It is what the server said at `seen_ms`.
@@ -62,9 +64,14 @@ pub struct Desk {
     pub trouble: Option<SharedString>,
     /// Another account was wanted, and the one that is here was confirmed again.
     same: bool,
+    /// A login was to bring this computer another key, and the service took it for the one it has.
+    no_new_key: bool,
     /// An invite that was just made here and that nobody has used yet.
     pub invite: Option<Invite>,
     asking_members: bool,
+    /// The people and their computers, as this computer knows them; none from a service that does not
+    /// say.
+    pub computers: Vec<KnownPerson>,
 }
 
 pub struct Invite {
@@ -97,8 +104,9 @@ impl Desk {
     pub fn as_drawn(&self) -> String {
         let teams = self.teams.iter().map(|team| &team.id).collect::<Vec<_>>();
         let theirs = self.theirs.iter().flatten().map(|share| &share.id).collect::<Vec<_>>();
-        let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same);
-        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {}", self.active, self.members, self.accounts.as_drawn())
+        let lines = (self.invite.is_some(), self.login.is_some(), self.trouble.is_some(), self.same, self.no_new_key);
+        let accounts = self.accounts.as_drawn();
+        format!("{:?} {teams:?} {:?} {theirs:?} {lines:?} {accounts} {:?}", self.active, self.members, self.computers)
     }
 
     /// Weavr's server, or the one its people run themselves (`WEAVR_SERVER`, or typed here).
@@ -185,6 +193,7 @@ impl Shell {
             }
             let Some(team) = this.desk.team().map(|t| t.id.clone()) else {
                 this.desk.members.clear();
+                this.load_computers(window, cx);
                 return this.team_seen();
             };
             this.ask_as_now(Request::TeamMembers { team: team.clone() }, window, cx, |this, reply, window, cx| {
@@ -192,6 +201,7 @@ impl Shell {
                     Ok(Response::Json { value }) => {
                         this.desk.people = people(&value);
                         this.on_members(team, members(&value), cx);
+                        this.load_computers(window, cx);
                     }
                     Ok(_) => {}
                     Err(code) => return this.team_trouble(&code, cx),
@@ -274,21 +284,33 @@ impl Shell {
         self.start_login(request, window, cx);
     }
 
+    /// The key of this computer is gone, and a new login brings another (`conversation-10` K-1). The
+    /// account works meanwhile, so that its person has to go on only where they press.
+    pub fn log_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let server = self.look.account.as_ref().map_or_else(|| self.desk.server(), |account| account.server.clone());
+        let request = Request::LoginStart { server, name: computer(), dev: None, replace_removed: true, change: true };
+        self.open_settings_page(Page::Team, window, cx);
+        self.start_login(request, window, cx);
+    }
+
     /// The account that is active is kept, and stays active until the other one is confirmed.
     pub fn add_account(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
         self.start_login(Request::AccountAdd { server, name: computer(), dev: None }, window, cx);
     }
 
     fn start_login(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        let stays = self.look.account.as_ref().filter(|_| self.logged_in()).map(|a| printable(&a.login));
+        // A login that brings a new key is of the same account: none has to be told apart.
+        let (is_other, stays_logged_in) = (matches!(request, Request::AccountAdd { .. }), self.logged_in());
+        let stays = self.look.account.as_ref().filter(|_| is_other && stays_logged_in).map(|a| printable(&a.login));
         let before = self.accounts_here();
-        (self.desk.trouble, self.desk.same) = (None, false);
+        let for_a_key = !is_other && stays_logged_in;
+        (self.desk.trouble, self.desk.same, self.desk.no_new_key) = (None, false, false);
         self.desk.waits += 1;
         let number = self.desk.waits;
         self.try_ask(request, window, cx, move |this, reply, window, cx| match reply {
             Ok(Response::LoginStarted { login, user_code, verification_uri }) if this.desk.waits == number => {
                 let (code, address) = (printable(&user_code), printable(&verification_uri));
-                this.desk.login = Some(Login { code, address, stays, before });
+                this.desk.login = Some(Login { code, address, stays, before, for_a_key });
                 this.open_address(cx);
                 this.wait_for_login(login, number, 1000, window, cx);
             }
@@ -322,7 +344,12 @@ impl Shell {
                     match reply {
                         Ok(Response::LoginWaiting { again_in_ms }) => this.wait_for_login(login, number, again_in_ms, window, cx),
                         Ok(Response::LoggedIn { account, same, relay }) => {
-                            let changed = this.desk.login.take().is_some_and(|login| login.stays.is_some());
+                            let login = this.desk.login.take();
+                            let changed = login.as_ref().is_some_and(|login| login.stays.is_some());
+                            if same && login.is_some_and(|login| login.for_a_key) {
+                                this.desk.no_new_key = true;
+                                return cx.notify();
+                            }
                             if same {
                                 return this.same_again(&account.login, cx);
                             }
@@ -447,11 +474,15 @@ impl Shell {
             let row = div().mb(u(8.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.)).flex().items_center().gap(u(12.));
             row.child(wrap(text).flex_1().min_w_0().line_height(u(18.))).child(again)
         });
-        let mut page = page.children(same).child(note(tf(cx, "team.logged_in_as", &who), cx));
+        let no_key = self.desk.no_new_key.then(|| {
+            let row = div().mb(u(8.)).p(u(12.)).bg(c(t_.screen)).rounded(u(5.));
+            row.child(wrap(t(cx, "sealed.no_new_key")).line_height(u(18.)))
+        });
+        let mut page = page.children(same).children(no_key).child(note(tf(cx, "team.logged_in_as", &who), cx));
         if let Some(LinkState::Disconnected { .. }) = self.look.link {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
-        page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx));
+        page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx)).children(self.draw_computers(cx));
         let theirs: Vec<_> = self.their_shares().iter().map(|s| self.draw_theirs(s, cx)).collect();
         let held = self.draw_held(self.shares.all(), cx);
         let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));

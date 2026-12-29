@@ -48,6 +48,7 @@ impl Shell {
                 | Overlay::LogOut
                 | Overlay::EndLive(..)
                 | Overlay::RemoveAccount(_)
+                | Overlay::TakeOut { .. }
                 | Overlay::RemoveMod(_)
                 | Overlay::Replace(_),
             ) => {
@@ -73,7 +74,7 @@ impl Shell {
             }
             // Whatever is above a button of the page moves it.
             Some(Overlay::Settings(Page::Team)) => {
-                now.insert("team", format!("{} {:?}", self.desk.as_drawn(), held()));
+                now.insert("team", format!("{} {:?} {:?}", self.desk.as_drawn(), held(), self.talks.lines));
             }
             Some(Overlay::Settings(Page::Remote)) => {
                 let remote = self.look.remote.as_ref();
@@ -110,6 +111,7 @@ impl Shell {
         let called = self.called_card().map(|(m, command)| (m.id.clone(), self.target_of(command)));
         let last = self.talks.messages.last().map(|m| &m.id);
         now.insert("message", format!("{panel} {called:?} {last:?} {:?}", self.agent_in_front()));
+        now.extend(self.line_shown().map(|line| ("line above", line)));
         now.extend(self.visits_shown().into_iter().flatten());
         // What stands above the buttons of that page comes and goes by itself.
         let count = self.count.view.as_ref().map(|view| (view.on, &view.off_because, view.messages.len()));
