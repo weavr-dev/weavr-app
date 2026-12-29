@@ -22,6 +22,40 @@ pub struct Theirs {
     pub state: &'static str,
     /// The share lets this person ask its agent.
     pub may_ask: bool,
+    /// How it is opened, where it is shared live with this person.
+    pub live: Option<Live>,
+}
+
+/// A terminal that a teammate shares live (`remote-2`). It is opened in a browser, with a code that
+/// its owner tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Live {
+    pub grant: String,
+    pub types: bool,
+    /// When it ends by itself, as the server writes a time.
+    pub until: Option<String>,
+    /// The Weavr there cannot do it.
+    pub too_old: bool,
+}
+
+impl Live {
+    fn read(value: &Value) -> Option<Live> {
+        let grant = value["grant_id"].as_str().filter(|id| is_grant(id))?.to_owned();
+        let until = value["expires_at"].as_str().map(printable);
+        Some(Live { grant, types: value["types"] == true, until, too_old: value["available"] == false })
+    }
+
+    /// Its page at the server of this account, if that can be opened from here.
+    pub fn address(&self, server: &str) -> Option<String> {
+        let address = format!("{}/shared/{}", server.trim_end_matches('/'), self.grant);
+        safe_address(&address).then_some(address)
+    }
+}
+
+/// What came from the server becomes a part of an address.
+fn is_grant(id: &str) -> bool {
+    let rest = id.strip_prefix("grt_").unwrap_or_default();
+    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 impl Theirs {
@@ -33,6 +67,22 @@ impl Theirs {
 
     pub fn has_no_agent(&self) -> bool {
         self.state == "team.state_no_agent"
+    }
+
+    /// What this person may do there, as texts of the catalog: live and questions are shared apart.
+    pub fn may(&self) -> Vec<&'static str> {
+        let live = self.live.as_ref().map(|live| if live.types { "theirs.may_type" } else { "theirs.may_watch" });
+        let ask = self.may_ask.then_some("theirs.may_ask");
+        let all: Vec<_> = live.into_iter().chain(ask).collect();
+        if all.is_empty() { vec!["theirs.may_see"] } else { all }
+    }
+
+    /// Whether this is news to somebody who knew `before`: also a terminal that was known and is
+    /// shared live since, or again.
+    pub fn is_new(&self, before: &[Theirs]) -> bool {
+        let Some(known) = before.iter().find(|known| known.id == self.id) else { return true };
+        let grant = |share: &Theirs| share.live.as_ref().map(|live| live.grant.clone());
+        self.live.is_some() && grant(known) != grant(self)
     }
 }
 
@@ -76,6 +126,7 @@ pub fn theirs(reply: &Value) -> Vec<Theirs> {
         device: text(s, "device"),
         state: state(s),
         may_ask: list(&s["capabilities"]).any(|c| c == "ask"),
+        live: Live::read(&s["live"]),
     };
     list(reply).map(one).collect()
 }

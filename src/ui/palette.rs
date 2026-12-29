@@ -52,6 +52,8 @@ pub enum Act {
     StartOver(String, bool),
     /// A question to the agent in a teammate's terminal, by its id.
     Ask(String),
+    /// A terminal that a teammate shares live, by its id.
+    Watch(String),
     /// Shows the panel of a mod, or hides it.
     Panel(String, bool),
     /// Makes that panel small, or gives it room of its own.
@@ -111,17 +113,23 @@ impl Shell {
             });
         }
         for share in self.their_shares() {
-            let detail = format!("{} · {}", t(cx, share.state), share.device);
-            items.push(Item {
-                group: "team.shared_with_you",
-                text: format!("{} {detail}", self.target(share)),
-                words: t(cx, "words.shares"),
-                label: self.target(share).into(),
-                detail: detail.into(),
-                keys: String::new(),
-                mark: None,
-                act: Act::Ask(share.id.clone()),
-            });
+            let state = format!("{} · {}", t(cx, share.state), share.device);
+            // To watch and to ask are two things, where both are shared.
+            let watch = share.live.as_ref().map(|_| (Act::Watch(share.id.clone()), Some(t(cx, "theirs.watch"))));
+            let ask = (share.may_ask || watch.is_none()).then(|| (Act::Ask(share.id.clone()), None));
+            for (act, what) in watch.into_iter().chain(ask) {
+                let detail = what.map_or(state.clone(), |what| format!("{what} · {state}"));
+                items.push(Item {
+                    group: "team.shared_with_you",
+                    text: format!("{} {detail}", self.target(share)),
+                    words: t(cx, "words.shares"),
+                    label: self.target(share).into(),
+                    detail: detail.into(),
+                    keys: String::new(),
+                    mark: None,
+                    act,
+                });
+            }
         }
         let current = self.current();
         for (id, (key, how)) in current.iter().flat_map(|id| self.ways_on(id).into_iter().map(move |way| (id, way))) {
@@ -192,6 +200,7 @@ impl Shell {
             Act::Page(page) => self.open_settings_page(page, window, cx),
             Act::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             Act::Ask(id) => self.choose_team_share(&id, window, cx),
+            Act::Watch(id) => self.watch_theirs(&id, cx),
             Act::Panel(id, show) => self.show_panel(&id, show, window, cx),
             Act::Shrink(id, small) => self.shrink_panel(&id, small, window, cx),
             Act::OfPart(part, deed) => self.do_with_part(&part, deed, window, cx),
@@ -252,6 +261,7 @@ impl Shell {
                 (_, Some(mark)) => sign(mark, 14., cx),
                 (Act::Run(command), _) => icon(picture(*command), 14., c(t_.muted)),
                 (Act::Ask(_), _) => icon("people", 14., c(t_.muted)),
+                (Act::Watch(_), _) => icon("browser", 14., c(t_.muted)),
                 (Act::OfPart(..), _) => icon("column", 14., c(t_.muted)),
                 (Act::Panel(..) | Act::Shrink(..) | Act::OfMod(..), _) => icon("right", 14., c(t_.muted)),
                 (Act::Page(_), _) => icon("settings", 14., c(t_.muted)),

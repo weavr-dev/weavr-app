@@ -62,6 +62,8 @@ pub enum Offer {
     Unpin(Spot),
     /// More than there is room for: a title and its lines.
     Read(SharedString, Vec<SharedString>),
+    /// What a teammate shares live, by the id of the terminal.
+    Watch(String),
 }
 
 impl Shell {
@@ -220,8 +222,14 @@ impl Shell {
 
     /// A message was clicked.
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
-        // What a design changed is looked at in the settings, where it was chosen.
-        if !matches!(offer, Offer::TakeBack(number) if self.last_placement().is_some_and(|last| last.number == number)) {
+        let stays = match &offer {
+            // What a design changed is looked at in the settings, where it was chosen.
+            Offer::TakeBack(number) => self.last_placement().is_some_and(|last| last.number == *number),
+            // It opens in the browser, and nothing here.
+            Offer::Watch(_) => true,
+            _ => false,
+        };
+        if !stays {
             self.overlay = None;
         }
         match offer {
@@ -233,6 +241,7 @@ impl Shell {
             Offer::Close(spot, Part::Pane) => self.close_pane_at(spot, window, cx),
             Offer::TakeBack(number) => self.take_back(Some(number), window, cx),
             Offer::Unpin(spot) => self.pin_tab(&spot, false, window, cx),
+            Offer::Watch(id) => self.watch_theirs(&id, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
         }
     }

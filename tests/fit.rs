@@ -1019,8 +1019,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         s.open_menu(vec![MenuItem::RenameProject(project.clone()), MenuItem::ForgetProject(project)], corner, window, cx);
     });
     room.look("menu of a project", cx);
+    let live = json!({"grant_id": "grt_7", "types": false, "expires_at": "2027-01-01T10:15:00Z", "available": true});
     fake.shared = json!([{"session_id": "ses_far", "owner": "elif", "alias": "payments", "device": "laptop",
-        "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]}]);
+        "provider": "claude-code", "state": "blocked", "capabilities": ["ask"]},
+        {"session_id": "ses_live", "owner": "elif", "alias": "payments-and-refunds", "device": "laptop",
+        "provider": "claude-code", "state": "blocked", "capabilities": ["view", "ask"], "live": live},
+        {"session_id": "ses_seen", "owner": "elif", "alias": "orders", "device": "laptop",
+        "provider": "claude-code", "state": "idle", "capabilities": ["discover", "status"]}]);
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
     look_at_team(room, &mut fake, &shell, cx);

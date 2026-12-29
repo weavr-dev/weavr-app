@@ -3,23 +3,29 @@
 //! page or shares.
 use std::time::Duration;
 
-use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use weavr_app_model::guests::BETWEEN;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::talk::{Person, people};
 use weavr_app_model::team::{Team, Theirs, members, safe_address, teams, theirs};
 use weavr_app_model::text::printable;
+use weavr_app_model::time::from_iso;
 use weavr_client::{AccountView, LinkState, Request, Response};
 
 use super::accounts_view::Accounts;
 use super::column::ago;
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, icon, small, wrap};
+use super::questions_view::left;
 use super::settings_view::note;
 use super::shell::{Shell, now_ms, refusal};
 use super::style::{c, mono_font, t, tf, theme, u};
 
 /// Where an account lives unless another server is named.
 const SERVER: &str = "https://app.weavr.dev";
+
+/// The least width for the words about what a teammate shares.
+const WORDS: f32 = 190.;
 
 /// A login that waits for its owner to confirm the code in a browser.
 pub struct Login {
@@ -542,7 +548,25 @@ impl Shell {
     fn draw_theirs(&self, share: &Theirs, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let what = small(cx).child(cut(format!("{} · {}", share.device, t(cx, share.state))));
-        let words = div().flex_1().min_w_0().child(cut(format!("@{} · {}", share.owner, share.name))).child(what);
+        let end = share.live.as_ref().and_then(|live| from_iso(live.until.as_deref()?));
+        let end = end.map(|end| tf(cx, "share.ends", &[("when", &left(end - now_ms(), cx))]));
+        let mut may: Vec<_> = share.may().into_iter().map(|key| t(cx, key)).collect();
+        // Beside what ends then: what else is shared has an end of its own.
+        may.splice(1..1, end);
+        let may = small(cx).child(wrap(may.join(BETWEEN)));
+        // In a small window the buttons go below them.
+        let words = div().flex_1().min_w(u(WORDS)).child(cut(format!("@{} · {}", share.owner, share.name)));
+        let words = words.child(what).child(may);
+        let watch = share.live.as_ref().map(|_| {
+            let id = share.id.clone();
+            button(format!("watch {} {id}", share.owner), t(cx, "theirs.watch"), Kind::Plain, cx).h(u(26.)).on_click(cx.listener(
+                move |this, ev: &ClickEvent, _, cx| {
+                    if ev.click_count() < 2 {
+                        this.watch_theirs(&id, cx);
+                    }
+                },
+            ))
+        });
         let ask = share.can_be_asked().then(|| {
             let share = share.clone();
             let begun = self.begun(&share.owner, &share.id).is_some();
@@ -555,8 +579,9 @@ impl Shell {
                 .h(u(26.))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_ask(share.clone(), window, cx)))
         });
-        let row = div().py(u(7.)).flex().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
-        row.child(icon("terminal", 14., c(t_.muted))).child(words).children(ask)
+        let row = div().py(u(7.)).flex().flex_wrap().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
+        let buttons = div().flex().flex_wrap().gap(u(8.)).children(watch).children(ask);
+        row.child(icon("terminal", 14., c(t_.muted))).child(words).child(buttons)
     }
 }
 
