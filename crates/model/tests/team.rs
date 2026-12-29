@@ -21,8 +21,7 @@ fn teams_members_and_shares_are_read_and_names_cannot_steer_the_screen() {
 }
 
 fn live(grant: &str, available: serde_json::Value) -> serde_json::Value {
-    json!({"grant_id": grant, "owner_account_id": "acc_1", "device_id": "dev_1", "types": false,
-        "expires_at": "2027-01-01T10:15:00Z", "available": available})
+    json!({"grant_id": grant, "types": false, "expires_at": "2027-01-01T10:15:00Z", "available": available})
 }
 
 /// `remote-2`: a terminal that is shared live is known as that, and has a page in the browser.
@@ -49,8 +48,12 @@ fn a_terminal_that_is_shared_live_has_an_address() {
     assert_eq!(one(json!(["status"]), json!(null)).may(), ["theirs.may_see"]);
     assert!(one(json!(["view"]), live("grt_0a", json!(false))).live.unwrap().too_old);
     assert!(!one(json!(["view"]), live("grt_0a", json!(null))).live.unwrap().too_old, "unknown while it is away");
-    // It becomes a part of an address.
-    for grant in ["", "grt_", "grt_../admin", "grt_1?x=1", "grt_1/x", "ses_1", "grt_\u{130}"] {
+    // It becomes a part of an address: every id that the contract knows, and nothing else.
+    let (longest, too_long) = (format!("grt_{}", "a".repeat(60)), format!("grt_{}", "a".repeat(61)));
+    for grant in ["grt_0aZ", "grt_a-b_c", &longest] {
+        assert_eq!(one(json!(["view"]), live(grant, json!(true))).live.map(|its| its.grant).as_deref(), Some(grant));
+    }
+    for grant in ["", "grt_", "grt_../admin", "grt_1?x=1", "grt_1/x", "ses_1", "grt_\u{130}", &too_long] {
         assert_eq!(one(json!(["view"]), live(grant, json!(true))).live, None, "{grant}");
     }
 }

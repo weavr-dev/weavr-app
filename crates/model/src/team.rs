@@ -52,10 +52,10 @@ impl Live {
     }
 }
 
-/// What came from the server becomes a part of an address.
+/// What came from the server becomes a part of an address. The rule is that of the contract for ids.
 fn is_grant(id: &str) -> bool {
     let rest = id.strip_prefix("grt_").unwrap_or_default();
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric())
+    !rest.is_empty() && id.len() <= 64 && rest.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 impl Theirs {

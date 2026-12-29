@@ -222,8 +222,7 @@ fn live(grant: &str, more: &[&str]) -> Value {
     let mut one = share("ses_live", "orders");
     let end = weavr_types::iso8601_utc(weavr_app::ui::shell::now_ms() + 600_000);
     one["capabilities"] = json!([&["discover", "status", "view"], more].concat());
-    one["live"] = json!({"grant_id": grant, "owner_account_id": "acc_elif", "device_id": "dev_1", "types": false,
-        "expires_at": end, "available": true});
+    one["live"] = json!({"grant_id": grant, "types": false, "expires_at": end, "available": true});
     one
 }
 
