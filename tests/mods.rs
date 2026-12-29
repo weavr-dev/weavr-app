@@ -1575,6 +1575,356 @@ fn a_list_opens_over_a_panel_that_lies_over_the_terminals(cx: &mut TestAppContex
     assert!(there(cx, "choose of"));
 }
 
+/// Many of a list, by a mod that says each list it was given, and one with rows that say more.
+const SEVERAL: &str = r##"let is = ["shop-2"]; let who = "t1"; let calls = 0; let slow = false; let most = 99;
+weavr.on("command", (id) => { if (id === "slow") slow = true; else most = 2; });
+const choices = Array.from({ length: MANY }, (_, n) => ({ id: `shop-${n}`, title: `example/shop-${n}` }));
+const labels = [{ id: "bug", title: "bug", colour: "#d73a4a" }, { id: "docs", title: "docs", colour: "screen" }];
+const agents = [
+    { id: "t1", title: "refunds", group: "shop", about: "Demo Agent", state: "waiting" },
+    { id: "t2", title: "receipts", group: "till", about: "Other Agent" },
+    { id: "any", title: "Any agent" },
+    { id: "t3", title: "search", group: "shop", about: "Demo Agent", state: "working" },
+];
+let labelled = ["docs"];
+weavr.view(() => ui.column({ gap: 8 }, ui.text(`of ${is.join("+") || "none"}`), ui.text(`calls ${calls}`), ui.text(`who ${who}`),
+    ui.choice("of", { many: true, label: "Repositories", value: is, choices, change: (ids) => {
+        calls += 1;
+        if (ids.length <= most) is = ids;
+        weavr.open("https://example.com").then(() => { calls += 100; }, () => { calls += 1000; });
+    } }),
+    ui.choice("who", { label: "Who does it", value: who, choices: agents, change: (id) => { who = id; } }),
+    ui.choice("labels", { many: true, label: "Labels", value: labelled, choices: labels, change: (ids) => { labelled = ids; } })));"##;
+
+fn several<'a>(home: &Home, many: usize, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let wants = json!({"panel": {"side": "right"}, "commands": [{"id": "few", "title": "Few"}]});
+    home.a_mod("several", wants, &SEVERAL.replace("MANY", &many.to_string()));
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "several", cx);
+    until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "of shop-2"));
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+/// `mods-5` C-1 to C-6.
+#[gpui::test]
+fn several_of_a_list_are_ticked_while_it_stays_open(cx: &mut TestAppContext) {
+    let home = Home::new("several");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    let says = told(cx);
+    assert!(says.contains("1 chosen: example/shop-2") && says.contains("ComboBox"), "{says}");
+    assert!(click_on(cx, "choose of") && there(cx, "ticked shop-2") && !there(cx, "ticked shop-0"));
+    assert!(!there(cx, "field Repositories"));
+    // What is said beside the pointer does not lie over the list.
+    press(cx, "escape");
+    let part = place(cx, "choose of").unwrap().center();
+    cx.simulate_mouse_move(part, None, Modifiers::default());
+    wait(cx, 1_000);
+    assert!(seen(cx, "Repositories: example/shop-2"));
+    cx.simulate_mouse_move(point(px(300.), px(500.)), None, Modifiers::default());
+    wait(cx, 1_000);
+    cx.simulate_mouse_move(part, None, Modifiers::default());
+    wait(cx, 150);
+    assert!(click_on(cx, "choose of"));
+    wait(cx, 1_000);
+    assert!(there(cx, "choices") && !seen(cx, "Repositories: example/shop-2"));
+    // Two at once: the second does not wait for the answer to the first. Below, each wait is for all
+    // that the mod shows: a press on what it showed two views ago is for nobody.
+    assert!(click_on(cx, "one shop-4") && click_on(cx, "one shop-0"));
+    assert!(there(cx, "choices") && there(cx, "ticked shop-4") && there(cx, "ticked shop-0"));
+    until(&mut fake, &shell, cx, "all three", |cx| seen(cx, "of shop-0+shop-2+shop-4") && seen(cx, "calls 202"));
+    // The keyboard goes on from there. To take one away is a tick too.
+    press(cx, "down");
+    press(cx, "space");
+    press(cx, "down");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "one more and one less", |cx| seen(cx, "of shop-0+shop-1+shop-4") && seen(cx, "calls 404"));
+    assert!(there(cx, "choices"));
+    press(cx, "escape");
+    assert!(!there(cx, "choices") && there(cx, "cut example/shop-0, example/shop-1, example/shop-4"));
+    assert!(told(cx).contains("3 chosen: "));
+    assert!(click_on(cx, "choose of") && there(cx, "choices"));
+    cx.simulate_click(point(px(300.), px(500.)), Modifiers::default());
+    assert!(!there(cx, "choices"));
+    // None is chosen: the label says what it is about.
+    assert!(click_on(cx, "choose of"));
+    for id in ["one shop-0", "one shop-1", "one shop-4"] {
+        assert!(click_on(cx, id));
+    }
+    until(&mut fake, &shell, cx, "none", |cx| seen(cx, "of none"));
+    press(cx, "escape");
+    assert!(there(cx, "cut Repositories") && told(cx).contains("0 chosen"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` C-3: what the mod makes of a tick is what is seen in the end.
+#[gpui::test]
+fn a_tick_that_the_mod_does_not_take_goes(cx: &mut TestAppContext) {
+    let home = Home::new("refused");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    shell.update(cx, |s, cx| s.command_mod("several", "few", cx));
+    assert!(click_on(cx, "choose of") && click_on(cx, "one shop-3"));
+    // A tick counts as a press of its owner: what needs one was allowed.
+    until(&mut fake, &shell, cx, "two", |cx| seen(cx, "of shop-2+shop-3") && seen(cx, "calls 101"));
+    wait(cx, 1_000);
+    assert!(click_on(cx, "one shop-4") && there(cx, "ticked shop-4"));
+    until(&mut fake, &shell, cx, "its answer", |cx| seen(cx, "calls 202"));
+    wait(cx, 1_000);
+    assert!(!there(cx, "ticked shop-4") && there(cx, "ticked shop-3") && seen(cx, "of shop-2+shop-3"));
+}
+
+/// `mods-5` C-4: found by typing, ticked, and found again; what is hidden meanwhile stays chosen.
+#[gpui::test]
+fn several_of_many_are_found_by_typing(cx: &mut TestAppContext) {
+    let home = Home::new("several-many");
+    let (mut fake, shell, cx) = several(&home, 40, cx);
+    assert!(click_on(cx, "choose of") && there(cx, "field Repositories"));
+    cx.simulate_input("shop-17");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "the found one", |cx| seen(cx, "of shop-2+shop-17"));
+    assert!(there(cx, "choices") && there(cx, "ticked shop-17") && !there(cx, "one shop-2"));
+    assert!(told(cx).contains("example/shop-17: chosen"));
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "it is taken away", |cx| seen(cx, "of shop-2"));
+    assert!(told(cx).contains("example/shop-17: not chosen"));
+    press(cx, "tab");
+    assert!(!there(cx, "choices"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` R-1 to R-5.
+#[gpui::test]
+fn the_rows_of_a_choice_stand_in_groups_and_say_more(cx: &mut TestAppContext) {
+    let home = Home::new("rows");
+    let (mut fake, shell, cx) = several(&home, 5, cx);
+    assert!(click_on(cx, "choose who") && there(cx, "group shop") && there(cx, "group till"));
+    let top = |cx: &mut VisualTestContext, of: &str| cx.debug_bounds(of.to_owned().leak()).unwrap().top();
+    let order = ["one any", "group shop", "one t1", "one t3", "group till", "one t2"].map(|of| top(cx, of));
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(there(cx, "cut Demo Agent") && there(cx, "sign waiting") && there(cx, "sign working"));
+    assert!(told(cx).contains("refunds, waiting for you, Demo Agent"), "{}", told(cx));
+    // The arrows pass the headings, and a press on one does nothing.
+    assert!(click_on(cx, "group till") && there(cx, "choices"));
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    until(&mut fake, &shell, cx, "the one below the heading", |cx| seen(cx, "who t2"));
+    // A dot has its colour before the title, also where it is closed.
+    assert!(there(cx, "dot docs") && !there(cx, "dot bug"));
+    assert!(click_on(cx, "choose labels") && there(cx, "dot bug"));
+    let (dot, title) = (cx.debug_bounds("dot bug").unwrap(), cx.debug_bounds("cut bug").unwrap());
+    assert!(dot.right() <= title.left() && dot.size.width == dot.size.height, "{dot:?} {title:?}");
+    assert!(click_on(cx, "one bug"));
+    press(cx, "escape");
+    until(&mut fake, &shell, cx, "both", |cx| there(cx, "dot bug") && there(cx, "dot docs"));
+}
+
+/// Steps that can be put in another order, more than there is room for, below something else.
+const STEPS: &str = r#"let steps = Array.from({ length: MANY }, (_, n) => `step ${n}`); let calls = 0; let n = 0; let other = 0; let allowed = 0;
+weavr.on("command", (id) => { if (id === "less") steps.pop(); else n += 1; });
+const step = (name, i) => ui.column({ pad: 10, border: "line", radius: 6, press: () => { other += 1; } }, ui.text(name),
+    ui.choice(`of ${name}`, { label: `Of ${name}`, choices: [{ id: "a" }], change: () => {} }), i === 1 && ui.text("more in the second"));
+weavr.view(() => ui.scroll({ pad: 12, gap: 8 }, ui.text(`now ${steps.slice(0, 4).join("+")}`), ui.text(`calls ${calls} ${allowed}`), ui.text(`n ${n} ${other}`),
+    ui.column({ press: () => { other += 1; } }, ui.column({ gap: 8, order: (from, to) => {
+        calls += 1;
+        steps.splice(to, 0, ...steps.splice(from, 1));
+        weavr.copy(`${from} ${to}`).then(() => { allowed += 1; });
+    } }, false, steps.map(step)))));"#;
+
+fn steps<'a>(
+    home: &Home,
+    many: usize,
+    side: &str,
+    cx: &'a mut TestAppContext,
+) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1500.), px(900.)));
+    let commands = json!([{"id": "less", "title": "Less"}, {"id": "go", "title": "Go"}]);
+    let wants = json!({"panel": {"side": side}, "commands": commands});
+    home.a_mod("steps", wants, &STEPS.replace("MANY", &many.to_string()));
+    open(&shell, &home.0, cx);
+    turn_on(&shell, "steps", cx);
+    if side == "window" {
+        shell.update_in(cx, |s, window, cx| s.show_panel("steps", true, window, cx));
+    }
+    until(&mut fake, &shell, cx, "the steps", |cx| seen(cx, "calls 0 0"));
+    fake.typed(1);
+    (fake, shell, cx)
+}
+
+fn handle(n: usize, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    place(cx, &format!("handle {n}")).unwrap_or_else(|| panic!("no handle {n}")).center()
+}
+
+/// A point near the end of that step, or near its beginning.
+fn beside_step(n: usize, end: bool, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let (step, x) = (place(cx, &format!("ordered {n}")).unwrap(), handle(n, cx).x);
+    point(x, if end { step.bottom() - px(3.) } else { step.top() + px(3.) })
+}
+
+/// `mods-5` O-3 to O-6.
+#[gpui::test]
+fn what_is_in_a_column_is_dragged_to_another_place(cx: &mut TestAppContext) {
+    for side in ["right", "window"] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("order-{side}"));
+        let (mut fake, shell, cx) = steps(&home, 4, side, &mut cx);
+        // The handle stands before each one, at its start.
+        let (hold, first) = (place(cx, "handle 0").unwrap(), place(cx, "words step 0").unwrap());
+        assert!(hold.right() <= first.left() && there(cx, "handle 3") && !there(cx, "handle 4"), "{side}");
+        // Down over two: a line shows where it lands, and it lands there.
+        let to = beside_step(2, true, cx);
+        take_at(handle(0, cx), cx);
+        pull_to(handle(0, cx) + point(px(0.), px(2.)), cx);
+        assert!(!there(cx, "drop mark"), "that is no more than a press");
+        pull_to(to, cx);
+        let (mark, below) = (place(cx, "drop mark").unwrap(), place(cx, "ordered 3").unwrap());
+        assert!(mark.bottom() <= below.top() + px(1.) && mark.top() >= place(cx, "ordered 2").unwrap().bottom() - px(1.));
+        assert!(there(cx, "carried name"));
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "the new order", |cx| seen(cx, "now step 1+step 2+step 0+step 3") && seen(cx, "calls 1 1"));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("0 2"), "it counts as a press");
+        assert!(!there(cx, "drop mark") && told(cx).contains("step 0 is now 3 of 4"));
+        // Up to the first place, and to the last.
+        let (from, to) = (handle(2, cx), beside_step(0, false, cx));
+        take_at(from, cx);
+        pull_to(to, cx);
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "back", |cx| seen(cx, "now step 0+step 1+step 2+step 3") && seen(cx, "calls 2 2"));
+        let (from, to) = (handle(1, cx), beside_step(3, true, cx));
+        take_at(from, cx);
+        pull_to(to, cx);
+        let_go(to, &mut fake, cx);
+        until(&mut fake, &shell, cx, "last", |cx| seen(cx, "now step 0+step 2+step 3+step 1") && seen(cx, "calls 3 3"));
+        // The part itself was not pressed by any of it.
+        assert!(seen(cx, "n 0 0"));
+        assert_eq!(fake.typed(1), "");
+    }
+}
+
+/// `mods-5` O-4, O-7: nothing is called where nothing changes, or where nobody can tell what is meant.
+#[gpui::test]
+fn what_is_not_put_anywhere_stays_in_its_order(cx: &mut TestAppContext) {
+    let home = Home::new("order-stays");
+    let (mut fake, shell, cx) = steps(&home, 4, "right", cx);
+    let quiet = |fake: &mut Fake, cx: &mut VisualTestContext, why: &str| {
+        for _ in 0..5 {
+            shell.update_in(cx, |s, window, cx| s.hear_mods(window, cx));
+            fake.run(cx);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(seen(cx, "n 0 0") || seen(cx, "n 1 0"), "{why}: the part around it was pressed");
+        assert!(seen(cx, "calls 0 0") && !there(cx, "drop mark") && shell.read_with(cx, |s, _| s.drag.is_none()), "{why}");
+    };
+    let (from, own, below) = (handle(1, cx), beside_step(1, true, cx), beside_step(2, false, cx));
+    for (to, why) in [
+        (from, "a press"),
+        (own, "its own place"),
+        (below, "still its own place"),
+        (point(px(400.), below.y), "beside the panel"),
+    ] {
+        take_at(from, cx);
+        pull_to(from + point(px(0.), px(90.)), cx);
+        pull_to(to, cx);
+        assert!(!there(cx, "drop mark"), "{why}");
+        let_go(to, &mut fake, cx);
+        quiet(&mut fake, cx, why);
+    }
+    take_at(from, cx);
+    let_go(from, &mut fake, cx);
+    quiet(&mut fake, cx, "a press without moving");
+    let last = beside_step(3, true, cx);
+    take_at(from, cx);
+    pull_to(last, cx);
+    assert!(there(cx, "drop mark"));
+    press(cx, "escape");
+    let_go(last, &mut fake, cx);
+    quiet(&mut fake, cx, "Esc");
+    assert!(told(cx).contains("step 1 is back in its place"));
+    // Let go outside of the window, where nobody saw it.
+    take_at(from, cx);
+    pull_to(last, cx);
+    cx.simulate_mouse_move(last, None, Modifiers::default());
+    quiet(&mut fake, cx, "let go outside");
+    // A view that comes meanwhile changes nothing, if it has the same things in it.
+    take_at(from, cx);
+    pull_to(last, cx);
+    shell.update(cx, |s, cx| s.command_mod("steps", "go", cx));
+    until(&mut fake, &shell, cx, "another view", |cx| seen(cx, "n 1 0"));
+    assert!(there(cx, "drop mark"));
+    shell.update(cx, |s, cx| s.command_mod("steps", "less", cx));
+    until(&mut fake, &shell, cx, "one less", |cx| !there(cx, "handle 3"));
+    let_go(last, &mut fake, cx);
+    quiet(&mut fake, cx, "one less");
+    // The panel goes with something in hand.
+    take_at(from, cx);
+    pull_to(from + point(px(0.), px(60.)), cx);
+    assert!(there(cx, "carried name"));
+    shell.update_in(cx, |s, window, cx| s.show_panel("steps", false, window, cx));
+    assert!(!there(cx, "carried name"));
+    let_go(from + point(px(0.), px(60.)), &mut fake, cx);
+    shell.update_in(cx, |s, window, cx| s.show_panel("steps", true, window, cx));
+    quiet(&mut fake, cx, "the panel was hidden");
+}
+
+/// `mods-5` O-8.
+#[gpui::test]
+fn what_is_in_a_column_is_moved_with_the_keyboard(cx: &mut TestAppContext) {
+    let home = Home::new("order-keys");
+    let (mut fake, shell, cx) = steps(&home, 4, "right", cx);
+    assert!(told(cx).contains("Move step 0, 1 of 4"), "{}", told(cx));
+    cx.update(|window, cx| go_to(SharedString::from("order of steps: 0 0").into(), window, cx));
+    // Both at once: the keyboard goes along, so it is the same one that is moved twice.
+    press(cx, "alt-down");
+    press(cx, "alt-down");
+    until(&mut fake, &shell, cx, "two places on", |cx| seen(cx, "now step 1+step 2+step 0+step 3") && seen(cx, "calls 2 2"));
+    press(cx, "alt-up");
+    until(&mut fake, &shell, cx, "one back", |cx| seen(cx, "now step 1+step 0+step 2+step 3") && seen(cx, "calls 3 3"));
+    assert!(told(cx).contains("step 0 is now 2 of 4"));
+    // At the end there is nothing further, and other keys do nothing here.
+    press(cx, "alt-up");
+    until(&mut fake, &shell, cx, "the first", |cx| seen(cx, "now step 0+step 1+step 2+step 3") && seen(cx, "calls 4 4"));
+    for key in ["alt-up", "up", "down", "enter", "space", "ctrl-alt-shift-x"] {
+        press(cx, key);
+    }
+    shell.update(cx, |s, cx| s.command_mod("steps", "go", cx));
+    until(&mut fake, &shell, cx, "a view after it", |cx| seen(cx, "n 1 0"));
+    assert!(seen(cx, "calls 4 4"));
+    assert_eq!(fake.typed(1), "");
+}
+
+/// `mods-5` O-9: near an end of the panel it scrolls, and with the keyboard what is moved stays in sight.
+#[gpui::test]
+fn a_long_panel_scrolls_while_something_is_dragged(cx: &mut TestAppContext) {
+    let home = Home::new("order-long");
+    let (mut fake, shell, cx) = steps(&home, 16, "right", cx);
+    let body = place(cx, "body of steps").unwrap();
+    let last = |cx: &mut VisualTestContext| place(cx, "ordered 15").unwrap().bottom();
+    assert!(last(cx) > body.bottom() + px(300.));
+    let end = point(handle(0, cx).x, body.bottom() - px(4.));
+    take_at(handle(0, cx), cx);
+    pull_to(end, cx);
+    for _ in 0..400 {
+        if last(cx) <= body.bottom() {
+            break;
+        }
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    assert!(last(cx) <= body.bottom(), "{:?} {body:?}", last(cx));
+    let_go(end, &mut fake, cx);
+    until(&mut fake, &shell, cx, "the end", |cx| seen(cx, "now step 1+step 2+step 3+step 4"));
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("0 15"));
+    // From there on with the keyboard, back up to what is out of sight.
+    let at = "order of steps: 0 1";
+    cx.update(|window, cx| go_to(SharedString::from(at).into(), window, cx));
+    cx.run_until_parked();
+    let seen_one = place(cx, "handle 1").unwrap();
+    assert!(seen_one.top() >= body.top() && seen_one.bottom() <= body.bottom(), "{seen_one:?} {body:?}");
+}
+
 #[gpui::test]
 fn a_picture_says_its_words(cx: &mut TestAppContext) {
     let home = Home::new("picture");

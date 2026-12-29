@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
 use weavr_app_model::mods::{Kind, Manifest, Permissions, Side, Source, Version, Wrong, allowed_address, id_is_good, plain_line};
-use weavr_app_model::parts::{self, Colour, ICONS, MOST_PARTS, Part};
+use weavr_app_model::parts::{self, Choosable, Colour, ICONS, MOST_PARTS, Part, Ticks};
 use weavr_app_model::pictures::around;
 use weavr_app_model::text::Lang;
 
@@ -333,6 +333,89 @@ fn a_choice_is_looked_through_by_typing() {
     assert_eq!(fitting("shop api"), ["example/shop-api"]);
     assert_eq!(fitting("odeme"), ["deniz/ödeme"]);
     assert!(fitting("nowhere").is_empty());
+}
+
+fn ids(all: &[&Choosable]) -> Vec<String> {
+    all.iter().map(|one| one.id.clone()).collect()
+}
+
+/// `mods-5` C-1, C-2: what is no choice is passed over, and the choices say the order.
+#[test]
+fn several_of_a_list_are_chosen_in_its_order() {
+    let of = |value: Value| {
+        let choices = json!([{"id": "a"}, {"id": 2, "title": "Two"}, {"id": "c", "title": "C"}]);
+        let Part::Choice(one) = choice(json!({"many": true, "value": value, "choices": choices})).unwrap() else {
+            unreachable!()
+        };
+        assert!(one.many);
+        ids(&one.chosen())
+    };
+    assert_eq!(of(json!(["c", "gone", null, false, {"id": "a"}, 2, "c"])), ["2", "c"]);
+    assert_eq!(of(json!("c")), ["c"], "one alone is a list of one");
+    assert!(of(json!(null)).is_empty() && of(json!([])).is_empty());
+    // One of several is that also with a list, and nothing is chosen then.
+    let Part::Choice(one) = choice(json!({"value": ["a"]})).unwrap() else { unreachable!() };
+    assert!(!one.many && one.chosen().is_empty());
+    let Part::Choice(one) = choice(json!({"value": "a"})).unwrap() else { unreachable!() };
+    assert_eq!(ids(&one.chosen()), ["a"]);
+}
+
+/// `mods-5` C-3: a second tick builds on the first, and what the mod answers counts.
+#[test]
+fn a_tick_waits_for_no_answer() {
+    let choices: Vec<_> = ["a", "b", "c"].iter().map(|id| json!({"id": id})).collect();
+    let Part::Choice(one) = choice(json!({"many": true, "choices": choices})).unwrap() else { unreachable!() };
+    let list = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let mut ticks = Ticks::default();
+    assert_eq!(ticks.now(&list(&["b"])), list(&["b"]));
+    assert_eq!(ticks.tick(&one, &list(&[]), "c"), list(&["c"]));
+    assert_eq!(ticks.tick(&one, &list(&[]), "a"), list(&["a", "c"]), "in the order of the choices");
+    // The answer to the first one is on its way past the second.
+    assert_eq!(ticks.now(&list(&["c"])), list(&["a", "c"]));
+    assert_eq!(ticks.tick(&one, &list(&["c"]), "c"), list(&["a"]));
+    // The mod has it another way.
+    assert_eq!(ticks.now(&list(&["b"])), list(&["b"]));
+    assert_eq!(ticks.tick(&one, &list(&["b"]), "a"), list(&["a", "b"]));
+    assert_eq!(ticks.now(&list(&["b"])), list(&["a", "b"]));
+}
+
+/// `mods-5` R-1 to R-4.
+#[test]
+fn a_row_of_a_choice_says_more_than_its_title() {
+    let choices = json!([
+        {"id": "refunds", "group": "shop", "about": "Demo Agent", "state": "waiting", "colour": "#d73a4a"},
+        {"id": "receipts", "group": "till", "about": "Other Agent"},
+        {"id": "any"},
+        {"id": "search", "group": "shop"},
+    ]);
+    let Part::Choice(one) = choice(json!({"choices": choices})).unwrap() else { unreachable!() };
+    let first = &one.choices[0];
+    assert_eq!((first.group.as_str(), first.about.as_str(), first.state.as_deref()), ("shop", "Demo Agent", Some("waiting")));
+    assert_eq!((first.colour, one.choices[1].state.as_deref()), (Some(Colour::Written(0xd73a4a)), None));
+    // Those of one group stand together, and before all of them what is in none.
+    assert_eq!(ids(&one.fitting("")), ["any", "refunds", "search", "receipts"]);
+    // The best hit says which group is first; title, about and group are looked at.
+    assert_eq!(ids(&one.fitting("till")), ["receipts"]);
+    assert_eq!(ids(&one.fitting("agent")), ["refunds", "receipts"]);
+    assert_eq!(ids(&one.fitting("ref demo")), ["refunds"]);
+    assert_eq!(ids(&one.fitting("rec")), ["receipts"]);
+    assert_eq!(ids(&one.fitting("r")), ["refunds", "search", "receipts"], "the group stays together");
+    let wrong = choice(json!({"choices": [{"id": "bug", "colour": "d73a4a"}]}));
+    assert!(wrong.unwrap_err().contains("`d73a4a` is not a colour"));
+}
+
+/// `mods-5` O-1, O-2.
+#[test]
+fn only_a_column_can_be_put_in_order() {
+    let order = |is: &str| {
+        let Part::Group(all) = read(&json!({"is": is, "order": 7, "of": ["a", false, "b"]})).unwrap() else { unreachable!() };
+        (all.order, all.of.len())
+    };
+    assert_eq!(order("column"), (Some(7), 2));
+    assert_eq!((order("row").0, order("scroll").0), (None, None));
+    let one = json!({"is": "column", "order": 7, "of": ["alone", null]});
+    let Part::Group(one) = read(&one).unwrap() else { unreachable!() };
+    assert_eq!(one.order, None, "one alone has no order");
 }
 
 #[test]

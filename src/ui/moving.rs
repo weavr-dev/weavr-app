@@ -22,6 +22,7 @@ use super::carried_part::CarriedPart;
 use super::closing::Spot;
 use super::eye::{Eye, still};
 use super::keyboard::Away;
+use super::mods_order;
 use super::parts::{cut, said, small, wrap};
 use super::pulling::Pulled;
 use super::shell::{Shell, TITLE_HEIGHT, at};
@@ -55,6 +56,8 @@ pub enum Grip {
     Thing(Carry),
     /// The list or a panel, as a whole.
     Part(CarriedPart),
+    /// One of what stands in a column of a mod.
+    Order(mods_order::Held),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -232,7 +235,7 @@ impl Shell {
         }
         if ev.pressed_button != Some(MouseButton::Left) {
             // It was let go where the window did not see it.
-            if !matches!(self.drag, Some(Grip::Thing(_) | Grip::Part(_))) {
+            if !matches!(self.drag, Some(Grip::Thing(_) | Grip::Part(_) | Grip::Order(_))) {
                 return self.put_down(ev.position, window, cx);
             }
             self.drop_it(window, cx);
@@ -242,6 +245,11 @@ impl Shell {
         match &mut self.drag {
             Some(Grip::Line(pulled)) => pulled.at = ev.position,
             Some(Grip::Part(hand)) => hand.pull(ev.position),
+            Some(Grip::Order(held)) => {
+                if held.pull(ev.position) {
+                    self.scroll_at_the_ends(window, cx);
+                }
+            }
             Some(Grip::Shares(before, beside)) => {
                 let (before, beside) = (*before, *beside);
                 let asked = self.list_end(window) - f32::from(ev.position.y) / scale + beside;
@@ -270,6 +278,7 @@ impl Shell {
         match &mut self.drag {
             Some(Grip::Thing(carry)) => carry.at = at,
             Some(Grip::Part(hand)) => hand.at = at,
+            Some(Grip::Order(held)) => held.at = at,
             _ => {}
         }
         // While it is still in hand: with it goes the tab that is looked at.
@@ -281,6 +290,7 @@ impl Shell {
             Some(Grip::Line(pulled)) => self.put_line(&pulled, window, cx),
             Some(Grip::Shares(..)) => self.save_settings(cx),
             Some(Grip::Part(hand)) => self.put_part_down(hand, window, cx),
+            Some(Grip::Order(held)) => self.put_in_order(&held, window, cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 if matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_)) {
                     return self.put_panes(&carry, aim, window, cx);
@@ -350,6 +360,7 @@ impl Shell {
             Some(Grip::Shares(before, _)) => self.settings.shares_height = before,
             Some(Grip::Line(_)) => {}
             Some(Grip::Part(hand)) if hand.going => self.leave_part(hand, window, cx),
+            Some(Grip::Order(held)) if held.going => self.leave_order(&held, cx),
             Some(Grip::Thing(carry)) if carry.going => {
                 if matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_)) {
                     self.get_keys_back(&carry, window, cx);
@@ -357,7 +368,7 @@ impl Shell {
                 }
             }
             other => {
-                self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_) | Grip::Part(_)));
+                self.drag = other.filter(|grip| !matches!(grip, Grip::Thing(_) | Grip::Part(_) | Grip::Order(_)));
                 return false;
             }
         }
@@ -767,6 +778,7 @@ impl Shell {
                 (line, false) => layer.cursor_row_resize().child(line),
             },
             Grip::Shares(..) => layer.cursor_row_resize(),
+            Grip::Order(held) => layer.cursor_grabbing().children(self.draw_order_in_hand(held, window, cx)),
             Grip::Part(hand) if hand.going => {
                 let layer = match hand.away() {
                     Some(_) => layer.on_any_mouse_down(cx.listener(|this, ev, window, cx| this.press_with_part(ev, window, cx))),
@@ -820,13 +832,21 @@ impl Shell {
             loop {
                 cx.background_executor().timer(STEP).await;
                 let goes_on = this.update_in(cx, |this, window, cx| {
-                    let Some(Grip::Thing(carry)) = &this.drag else { return false };
-                    let in_tabs = matches!(carry.thing, Thing::Tab(_) | Thing::Pane(_));
+                    let (at, in_tabs, row) = match &this.drag {
+                        Some(Grip::Thing(Carry { at, thing: Thing::Tab(_) | Thing::Pane(_), .. })) => {
+                            (*at, true, this.tabs.clone())
+                        }
+                        Some(Grip::Thing(carry)) => (carry.at, false, this.tree_scroll.clone()),
+                        Some(Grip::Order(held)) => match this.scroll_of_order(held) {
+                            Some(scroll) => (held.at, false, scroll),
+                            None => return true,
+                        },
+                        _ => return false,
+                    };
                     // Beside a pane at the left edge it is not at the end of the row.
-                    if in_tabs && carry.at.y > px(TITLE_HEIGHT * Self::scale(window)) {
+                    if in_tabs && at.y > px(TITLE_HEIGHT * Self::scale(window)) {
                         return true;
                     }
-                    let row = if in_tabs { &this.tabs } else { &this.tree_scroll };
                     let (place, offset, most) = (row.bounds(), row.offset(), row.max_offset());
                     let by = |at: Pixels, from: Pixels, to: Pixels| match () {
                         () if at < from + px(NEAR) => px(6.),
@@ -834,9 +854,9 @@ impl Shell {
                         () => px(0.),
                     };
                     let next = if in_tabs {
-                        point((offset.x + by(carry.at.x, place.left(), place.right())).clamp(-most.x, px(0.)), offset.y)
+                        point((offset.x + by(at.x, place.left(), place.right())).clamp(-most.x, px(0.)), offset.y)
                     } else {
-                        point(offset.x, (offset.y + by(carry.at.y, place.top(), place.bottom())).clamp(-most.y, px(0.)))
+                        point(offset.x, (offset.y + by(at.y, place.top(), place.bottom())).clamp(-most.y, px(0.)))
                     };
                     if next != offset {
                         row.set_offset(next);
@@ -1252,12 +1272,12 @@ impl HeldWords {
     }
 }
 
-fn drop_mark(cx: &gpui::App) -> Div {
+pub fn drop_mark(cx: &gpui::App) -> Div {
     div().absolute().bg(c(theme(cx).accent)).rounded(u(2.)).debug_selector(|| "drop mark".into())
 }
 
 /// The name of what is carried, beside the pointer.
-fn held_name(cx: &gpui::App) -> Div {
+pub fn held_name(cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     div().px(u(10.)).py(u(4.)).bg(c(t_.raised)).border_1().border_color(c(t_.accent)).rounded(u(5.)).shadow_md()
 }

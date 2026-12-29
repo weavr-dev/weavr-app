@@ -68,6 +68,7 @@ impl Render for Shell {
         }
         self.note_what_is_shown();
         self.forget_lost_choice();
+        self.mind_order();
         self.covers.borrow_mut().clear();
         self.watch_finished(window, cx);
         self.mind_peek(window, cx);

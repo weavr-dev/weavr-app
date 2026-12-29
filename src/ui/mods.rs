@@ -24,6 +24,7 @@ use weavr_types::workspace_key;
 
 use super::field::{Field, FieldEvent};
 use super::mods_choice::Choosing;
+use super::mods_order::Columns;
 use super::mods_unseen::{Line, Unseen};
 use super::overlay::{MenuItem, Overlay, Page};
 use super::palette::Act;
@@ -204,6 +205,8 @@ pub struct Mods {
     pub is_starting: bool,
     /// The open list of a choice.
     pub choosing: Option<Choosing>,
+    /// The columns whose order can be changed, as they were drawn last.
+    pub columns: Columns,
     /// The field for the place something is brought in from, while its page was seen.
     pub from: Option<Entity<Field>>,
     pub bringing: bool,

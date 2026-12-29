@@ -359,6 +359,52 @@ fn the_parts_of_a_picture_and_the_things_to_choose_from_come_as_they_are_said() 
     assert!(matches!(&all[2], Part::Choice(choice) if choice.value == "a"), "{all:?}");
 }
 
+/// `mods-5` C-2, O-1: a list for `change`, and two numbers for `order`.
+#[test]
+fn a_list_and_an_order_come_back_to_the_mod() {
+    let m = main_js(
+        "let is = ['b']; let steps = ['one', 'two', 'three'];
+         weavr.view(() => ui.column(
+            { order: (from, to) => { steps.splice(to, 0, ...steps.splice(from, 1)); } },
+            steps.map((step) => ui.text(step)), false,
+            ui.choice('of', { many: true, value: is, choices: [{ id: 'a' }, { id: 'b' }], change: (ids) => { is = [...ids, 'gone']; } })));",
+    );
+    let shown = || loop {
+        if let Told::Shown(Part::Group(all)) = m.next() {
+            return all;
+        }
+    };
+    let said = |all: &weavr_app_model::parts::Group| {
+        let Some(Part::Choice(choice)) = all.of.last() else { panic!("{all:?}") };
+        let ids: Vec<_> = choice.chosen().iter().map(|one| one.id.clone()).collect();
+        (words(&all.of[0]), words(&all.of[2]), ids, choice.change.unwrap())
+    };
+    let all = shown();
+    let (first, last, ids, change) = said(&all);
+    assert_eq!((first.as_str(), last.as_str(), ids), ("one", "three", vec!["b".to_owned()]));
+    m.running.say(Say::Press { what: all.order.unwrap(), value: json!([0, 2]) });
+    let all = shown();
+    assert_eq!((said(&all).0.as_str(), said(&all).1.as_str()), ("two", "one"));
+    m.running.say(Say::Press { what: change, value: json!(["a", "b"]) });
+    assert_eq!(said(&shown()).2, ["a", "b"]);
+}
+
+/// `mods-5` C-3: whoever ticks fast is ahead of the picture by more than one view.
+#[test]
+fn a_part_that_is_pressed_again_and_again_hears_each_press() {
+    let m = main_js("let n = 0; weavr.view(() => ui.button(`n ${n}`, () => { n += 1; }));");
+    let press = loop {
+        if let Told::Shown(part) = m.next() {
+            break press_of(&part);
+        }
+    };
+    for _ in 0..5 {
+        m.running.say(Say::Press { what: press, value: Value::Null });
+    }
+    let shown: Vec<_> = (0..5).map(|_| m.shows()).collect();
+    assert_eq!(shown.last().unwrap(), "[n 5]", "{shown:?}");
+}
+
 #[test]
 fn an_endless_loop_ends_the_mod() {
     let start = Instant::now();
