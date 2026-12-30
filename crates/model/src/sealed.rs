@@ -104,7 +104,7 @@ pub fn lines(list: &[TalkLine]) -> Vec<Line> {
         computer: called(&line.computer),
         other: called(&line.other),
     };
-    list.iter().filter(|line| line.case != LineCase::Unknown).map(one).collect()
+    list.iter().filter(|line| !matches!(line.case, LineCase::Unknown | LineCase::NotLockedYet)).map(one).collect()
 }
 
 impl Line {
@@ -148,7 +148,7 @@ impl Line {
             LineCase::FirstDayAgain => "sealed.first_day_again",
             LineCase::CodeUsedUp => "sealed.code_over",
             // Those without words never become a line.
-            LineCase::ServerTooOld | LineCase::Unknown => "sealed.server_too_old",
+            LineCase::ServerTooOld | LineCase::NotLockedYet | LineCase::Unknown => "sealed.server_too_old",
         }
     }
 

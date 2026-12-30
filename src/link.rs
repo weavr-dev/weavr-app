@@ -791,7 +791,14 @@ mod tests {
     /// something changed.
     #[test]
     fn a_look_at_which_nothing_changed_keeps_messages_and_names() {
-        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands, lines: None };
+        let list = |messages, commands| TalkList {
+            revision: 7,
+            carried: Some(true),
+            messages,
+            commands,
+            lines: None,
+            own_logins: Vec::new(),
+        };
         let shown = vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }];
         let mert = TalkLine {
             case: LineCase::NewPerson,
