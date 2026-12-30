@@ -27,6 +27,7 @@ fn wrote(login: &str, at_ms: i64) -> Message {
         not_locked: false,
         may_run: None,
         left: Vec::new(),
+        sign: None,
     }
 }
 

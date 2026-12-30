@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use weavr_client::{TalkState, TalkView};
+use weavr_client::{TalkSign, TalkState, TalkView};
 
 use crate::offer::{self, Origin};
 use crate::team::Team;
@@ -72,6 +72,68 @@ pub struct Message {
     pub may_run: Option<bool>,
     /// Accounts it was for that left the team before they had it.
     pub left: Vec<String>,
+    /// How far one's own message came, if one sign can say it (`conversation-12`).
+    pub sign: Option<Sign>,
+}
+
+/// What stands below one's own message, with the words for whoever cannot see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sign {
+    pub came: TalkSign,
+    /// For one person, or for everybody of a team.
+    pub to_all: bool,
+    /// How long it is tried, where that is said.
+    pub until_ms: Option<i64>,
+}
+
+impl Sign {
+    /// `None`: nothing is to be shown, or a later service has another one.
+    fn of(m: &TalkView) -> Option<Sign> {
+        let came = m.sign.filter(|came| m.mine && *came != TalkSign::Unknown)?;
+        Some(Sign { came, to_all: m.room == m.team, until_ms: m.tries_until_ms })
+    }
+
+    /// That of several messages which belong together: of the one that is furthest behind. `None`: one of
+    /// them has none, and words say it.
+    pub fn of_all(signs: impl Iterator<Item = Option<Sign>>) -> Option<Sign> {
+        let behind = |sign: &Sign| match sign.came {
+            TalkSign::GivenUp => 0,
+            TalkSign::Late => 1,
+            TalkSign::Here | TalkSign::Unknown => 2,
+            TalkSign::Server => 3,
+            TalkSign::Arrived => 4,
+            TalkSign::Read => 5,
+        };
+        signs.collect::<Option<Vec<_>>>()?.into_iter().min_by_key(behind)
+    }
+
+    /// Its name, and that of its picture.
+    pub fn picture(self) -> (&'static str, &'static str) {
+        match self.came {
+            TalkSign::Here | TalkSign::Unknown => ("here", "clock"),
+            TalkSign::Server => ("server", "sent-one"),
+            TalkSign::Arrived => ("arrived", "sent-all"),
+            TalkSign::Read => ("read", "sent-read"),
+            TalkSign::Late => ("late", "sent-late"),
+            TalkSign::GivenUp => ("given_up", "sent-late"),
+        }
+    }
+
+    /// Its text in the catalog. That of [`TalkSign::Late`] names a `day`.
+    pub fn words(self) -> &'static str {
+        match (self.came, self.to_all) {
+            (TalkSign::Here | TalkSign::Unknown, _) => "talk.sign_here",
+            (TalkSign::Server, _) => "talk.sign_server",
+            (TalkSign::Arrived, true) => "talk.sign_arrived",
+            (TalkSign::Arrived, false) => "talk.sign_arrived_one",
+            (TalkSign::Read, true) => "talk.sign_read",
+            (TalkSign::Read, false) => "talk.sign_read_one",
+            (TalkSign::Late, true) => "talk.sign_late",
+            (TalkSign::Late, false) => "talk.sign_late_one",
+            (TalkSign::GivenUp, true) => "talk.sign_given_up",
+            (TalkSign::GivenUp, false) => "talk.sign_given_up_one",
+        }
+    }
 }
 
 /// What a paired phone is called in a sentence: without the words that Weavr's own app puts
@@ -102,6 +164,7 @@ pub fn messages(list: &[TalkView]) -> Vec<Message> {
         not_locked: m.locked == Some(false),
         may_run: m.may_run,
         left: m.left.clone(),
+        sign: Sign::of(m),
     };
     list.iter().map(one).collect()
 }
@@ -452,6 +515,7 @@ mod tests {
             not_locked: false,
             may_run: None,
             left: Vec::new(),
+            sign: None,
         }
     }
 
@@ -475,6 +539,8 @@ mod tests {
             locked: None,
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         };
         let named = |mine, label| messages(&[view(mine, label)]).remove(0).written_on;
         for (label, name) in [

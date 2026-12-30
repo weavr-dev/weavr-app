@@ -183,6 +183,15 @@ pub fn tip(words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> 
     move |_, cx| cx.new(|_| Tip { words: words.clone(), below: Pixels::ZERO }).into()
 }
 
+/// The same words, so far below the pointer that a part of this `height` stays in sight.
+pub fn tip_under(height: f32, words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
+    move |window, cx| {
+        let below = u(height).to_pixels(window.rem_size());
+        cx.new(|_| Tip { words: words.clone(), below }).into()
+    }
+}
+
 /// The same words, but none of them above `top`: they do not cover the part that they are about.
 pub fn tip_from(top: Pixels, words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let words = words.into();

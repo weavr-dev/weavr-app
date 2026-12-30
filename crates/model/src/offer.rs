@@ -340,6 +340,7 @@ mod tests {
             not_locked: false,
             may_run: None,
             left: Vec::new(),
+            sign: None,
         }
     }
 

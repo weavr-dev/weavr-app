@@ -49,6 +49,7 @@ fn message(room: &str, text: &str) -> Message {
         not_locked: false,
         may_run: None,
         left: Vec::new(),
+        sign: None,
     }
 }
 
