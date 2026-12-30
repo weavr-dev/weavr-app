@@ -96,15 +96,71 @@ pub enum Send {
 
 pub type Parser = vt100::Parser<Fallen>;
 
-/// Counts the rows that fall off the top of a history.
+/// Counts the rows that fall off the top of a history, and hears what a program asks about colours.
 #[derive(Default)]
-pub struct Fallen(Arc<AtomicUsize>);
+pub struct Fallen {
+    rows: Arc<AtomicUsize>,
+    asked: Vec<Asked>,
+    /// The program wants to hear when the colours change.
+    follows: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Asked {
+    Text,
+    Behind,
+    Dark,
+}
 
 impl vt100::Callbacks for Fallen {
     fn on_scroll(&mut self, _: vt100::capture::RowContents<'_>, alternate_screen: bool) {
         if !alternate_screen {
-            self.0.fetch_add(1, Relaxed);
+            self.rows.fetch_add(1, Relaxed);
         }
+    }
+
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        match params {
+            [b"10", b"?"] => self.asked.push(Asked::Text),
+            [b"11", b"?"] => self.asked.push(Asked::Behind),
+            _ => {}
+        }
+    }
+
+    fn unhandled_csi(&mut self, _: &mut vt100::Screen, i1: Option<u8>, _: Option<u8>, params: &[&[u16]], c: char) {
+        let has = |mode: u16| i1 == Some(b'?') && params.contains(&[mode].as_slice());
+        match c {
+            'h' | 'l' if has(2031) => self.follows = c == 'h',
+            'n' if has(996) => self.asked.push(Asked::Dark),
+            _ => {}
+        }
+    }
+}
+
+/// The colours of the terminals, for programs that ask which ones they are drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colours {
+    pub text: u32,
+    pub behind: u32,
+    pub dark: bool,
+}
+
+impl Colours {
+    fn answer(self, asked: Asked) -> String {
+        let written = |n: u8, colour: u32| {
+            let [_, r, g, b] = colour.to_be_bytes();
+            format!("\x1b]{n};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}\x1b\\")
+        };
+        match asked {
+            Asked::Text => written(10, self.text),
+            Asked::Behind => written(11, self.behind),
+            Asked::Dark => format!("\x1b[?997;{}n", if self.dark { 1 } else { 2 }),
+        }
+    }
+
+    /// What a program that follows them is told when they changed.
+    pub fn told(self) -> Vec<u8> {
+        self.answer(Asked::Dark).into_bytes()
     }
 }
 
@@ -142,8 +198,9 @@ impl Screen {
 
     pub fn sized(cols: u16, rows: u16, history: usize) -> Arc<Screen> {
         let gone = Arc::<AtomicUsize>::default();
+        let fallen = Fallen { rows: gone.clone(), ..Fallen::default() };
         Arc::new(Screen {
-            parser: Mutex::new(Parser::new_with_callbacks(cells(rows), cells(cols), history, Fallen(gone.clone()))),
+            parser: Mutex::new(Parser::new_with_callbacks(cells(rows), cells(cols), history, fallen)),
             asked: AtomicBool::new(false),
             ended: Mutex::new(None),
             followed: AtomicBool::new(false),
@@ -218,6 +275,19 @@ impl Screen {
         screen.set_scrollback(if at_the_end { 0 } else { up + moved });
     }
 
+    /// What the program asked about colours since the last call, answered. Windows' console answers by
+    /// itself and would take ours for keys.
+    pub fn answers(&self, colours: Option<Colours>) -> Vec<u8> {
+        let asked = std::mem::take(&mut self.parser().callbacks_mut().asked);
+        let colours = colours.filter(|_| !cfg!(windows));
+        colours.map(|colours| asked.into_iter().map(|one| colours.answer(one)).collect::<String>()).unwrap_or_default().into()
+    }
+
+    /// Whether its program wants to hear when the colours change.
+    pub fn follows_colours(&self) -> bool {
+        !cfg!(windows) && self.parser().callbacks().follows
+    }
+
     /// The whole screen as the service has it, after output that did not reach this view. The
     /// lines above it stay: this comes without a history except for the first time.
     pub fn redraw(&self, bytes: &[u8]) {
@@ -256,6 +326,7 @@ pub struct Attach {
     pub screen: Arc<Screen>,
     pub from_view: mpsc::UnboundedReceiver<Send>,
     pub dirty: mpsc::UnboundedSender<()>,
+    pub colours: Arc<Mutex<Option<Colours>>>,
 }
 
 /// The interface's ends of the channels.
@@ -266,6 +337,7 @@ pub struct Link {
     wake: mpsc::UnboundedSender<bool>,
     pace: Arc<AtomicU64>,
     taken: Arc<AtomicU64>,
+    colours: Arc<Mutex<Option<Colours>>>,
 }
 
 /// The service's ends.
@@ -287,7 +359,7 @@ impl Link {
         let (wake, wake_rx) = mpsc::unbounded_channel();
         let pace = Arc::new(AtomicU64::new(LOOK_EVERY.as_millis() as u64));
         let taken = Arc::new(AtomicU64::new(0));
-        let link = Link { asks, attaches, wake, pace: pace.clone(), taken: taken.clone() };
+        let link = Link { asks, attaches, wake, pace: pace.clone(), taken: taken.clone(), colours: Arc::default() };
         (link, Ends { asks: asks_rx, attaches: attaches_rx, wake: wake_rx, pace, taken })
     }
 
@@ -302,8 +374,15 @@ impl Link {
         let screen = Screen::new();
         let (send, from_view) = mpsc::unbounded_channel();
         let (dirty_tx, dirty) = mpsc::unbounded_channel();
-        let _ = self.attaches.send(Attach { id: id.to_owned(), screen: screen.clone(), from_view, dirty: dirty_tx });
+        let colours = self.colours.clone();
+        let _ = self.attaches.send(Attach { id: id.to_owned(), screen: screen.clone(), from_view, dirty: dirty_tx, colours });
         Attachment { screen, send, dirty }
+    }
+
+    /// From now on programs that ask hear of these; whether they are others than before.
+    pub fn show_colours(&self, colours: Colours) -> bool {
+        let mut shown = self.colours.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.replace(colours) != Some(colours)
     }
 
     /// Looks now instead of at the next second; starts the service if it is not there.
@@ -734,7 +813,7 @@ async fn show(paths: StatePaths, attach: Attach) {
 }
 
 async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::error::Error + std::marker::Send + Sync>> {
-    let Attach { id, screen, mut from_view, dirty } = attach;
+    let Attach { id, screen, mut from_view, dirty, colours } = attach;
     // Attaching gives the terminal the size of the view, so wait for the first layout to tell
     // the real one: a made-up size would make its program draw everything anew.
     let (cols, rows) = loop {
@@ -747,8 +826,14 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
     let (_, mut reader, mut writer) = connect(&paths).await?.attach(&id, cols, rows).await?.into_split();
     // Reading must not be interrupted halfway, so writing has a task of its own. It ends with
     // the view, and closes the connection.
+    let (answers, mut answered) = mpsc::unbounded_channel();
     let writing = tokio::spawn(async move {
-        while let Some(message) = from_view.recv().await {
+        loop {
+            let message = tokio::select! {
+                message = from_view.recv() => message,
+                Some(bytes) = answered.recv() => Some(Send::Input(bytes)),
+            };
+            let Some(message) = message else { return };
             let sent = match message {
                 Send::Input(bytes) => writer.send_input(&bytes).await,
                 Send::Resize(cols, rows) => writer.resize(cols, rows).await,
@@ -766,7 +851,13 @@ async fn stream(paths: StatePaths, attach: Attach) -> Result<End, Box<dyn std::e
             AttachEvent::Snapshot(bytes) => {
                 screen.redraw(&bytes);
             }
-            AttachEvent::Output(bytes) => screen.feed(&bytes),
+            AttachEvent::Output(bytes) => {
+                screen.feed(&bytes);
+                let answer = screen.answers(*colours.lock().unwrap_or_else(PoisonError::into_inner));
+                if !answer.is_empty() {
+                    let _ = answers.send(answer);
+                }
+            }
             AttachEvent::Resized { cols, rows, .. } => screen.parser().set_size(cells(rows), cells(cols)),
             AttachEvent::Ended { exit_code, continues } => {
                 *screen.continues.lock().unwrap_or_else(PoisonError::into_inner) = continues;
@@ -818,6 +909,21 @@ mod tests {
             let news = list(Some(Vec::new()), commands);
             assert_eq!(with_what_is_known(news.clone(), Some(first.clone())), news);
         }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_program_hears_which_colours_it_is_drawn_on() {
+        let light = Colours { text: 0x1c1f1c, behind: 0xfaf8f2, dark: false };
+        let screen = Screen::new();
+        screen.feed(b"\x1b[?2031h\x1b]10;?\x07\x1b]11;?\x1b\\\x1b[?996n");
+        let all = "\x1b]10;rgb:1c1c/1f1f/1c1c\x1b\\\x1b]11;rgb:fafa/f8f8/f2f2\x1b\\\x1b[?997;2n";
+        assert_eq!(screen.answers(Some(light)), all.as_bytes());
+        assert!(screen.answers(Some(light)).is_empty(), "once");
+        assert!(screen.follows_colours());
+        // One that sets a colour asks nothing, and neither does another mode.
+        screen.feed(b"\x1b]11;#000000\x07\x1b[?2031l\x1b[?2026h\x1b[6n");
+        assert!(screen.answers(Some(light)).is_empty() && !screen.follows_colours());
     }
 
     /// Every line of the terminal that is not empty, the oldest first.

@@ -1242,3 +1242,25 @@ fn ac_12_a_line_ends_where_it_was_drawn_also_with_larger_text(cx: &mut TestAppCo
         assert_eq!(sent(&fake), (saved + 1 - which, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
     }
 }
+
+/// A program that goes by the colours of its terminal hears when they change; the others hear nothing.
+#[cfg(not(windows))]
+#[gpui::test]
+fn a_program_that_follows_the_colours_hears_of_others(cx: &mut TestAppContext) {
+    use weavr_app_model::settings::Look;
+    let (mut fake, shell, cx) = at_work(cx);
+    let set = |look, cx: &mut VisualTestContext| shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.look = look));
+    set(Look::Light, cx);
+    piece(&fake, 1, "\x1b[?2031h");
+    fake.run(cx);
+    fake.typed(1);
+    set(Look::Dark, cx);
+    fake.run(cx);
+    assert_eq!((fake.typed(1), fake.typed(2)), ("\x1b[?997;1n".to_owned(), String::new()));
+    set(Look::Dark, cx);
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "", "nothing changed");
+    set(Look::Light, cx);
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "\x1b[?997;2n");
+}
