@@ -658,7 +658,7 @@ impl Shell {
             Some(from) => Self::accepted_what(from, &to, cx),
             None => format!("{file} · {to}").into(),
         };
-        let words = div().flex_1().min_w(u(120.)).child(cut(format!("/{}", command.name)).font_weight(FontWeight::SEMIBOLD));
+        let words = div().w_full().child(cut(format!("/{}", command.name)).font_weight(FontWeight::SEMIBOLD));
         let words = words.child(small(cx).when(!there, |d| d.text_color(c(theme(cx).warning))).child(wrap(what)));
         let id = |what: &str| SharedString::from(format!("{what} {}", command.name));
         let (name, skill, gone) = (command.name.clone(), command.skill.clone(), command.name.clone());
@@ -687,7 +687,8 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, window, cx| this.open_giving(&given, window, cx)))
         });
         let actions = div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change);
-        actions.children(give).child(remove).child(sees).children(runs)
+        // The longest one last: where it finds no room it has a row of its own.
+        actions.child(remove).children(give).child(sees).children(runs)
     }
 
     /// The terminal in front, or one of those with an agent now.

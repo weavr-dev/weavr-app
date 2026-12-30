@@ -37,6 +37,8 @@ pub struct Reading {
     from: Origin,
     not_locked: bool,
     purpose: For,
+    /// Another text of it is on.
+    is_change: bool,
     to: Option<Place>,
     shown: bool,
     pub scroll: ScrollHandle,
@@ -89,7 +91,8 @@ impl Shell {
         let about: Vec<_> =
             [Some(SharedString::from(when)), mark.clone(), state.map(|(words, _)| words)].into_iter().flatten().collect();
         let about = about.iter().map(|part| part.as_ref()).collect::<Vec<_>>().join(" · ");
-        let press = match offer.standing(&self.settings.commands) {
+        let standing = offer.standing(&self.settings.commands);
+        let press = match standing {
             Standing::New => Some("offer.read_new"),
             Standing::Changed => Some("offer.read_changed"),
             Standing::On | Standing::Mine => Some("offer.read"),
@@ -119,7 +122,11 @@ impl Shell {
             .rounded(u(8.));
         let card = card.bg(ground).border_1().border_color(edge);
         let card = card
-            .child(wrap(words.clone()).line_height(u(19.)).font_weight(FontWeight::SEMIBOLD))
+            .child(wrap(words.clone()).line_height(u(19.)).map(|d| match standing {
+                // Nothing is to be done about it.
+                Standing::Older => d.text_color(c(t_.muted)),
+                _ => d.font_weight(FontWeight::SEMIBOLD),
+            }))
             .child(
                 small(cx)
                     .debug_selector(|| format!("state of {}", m.id))
@@ -160,6 +167,7 @@ impl Shell {
             from: offer.origin(),
             not_locked: offer.not_locked || offer.account.is_none() && knew_more,
             purpose,
+            is_change: on.is_some() && purpose == For::Accepting,
             to: on.and_then(|on| on.to.clone()),
             shown: on.is_none_or(|on| on.shown),
             scroll: ScrollHandle::default(),
@@ -178,7 +186,8 @@ impl Shell {
         };
         let (scroll, seen) = (ScrollHandle::default(), Rc::default());
         let (name, purpose) = (on.name, For::Keeping);
-        let reading = Reading { name, text, from, not_locked: false, purpose, to: on.to, shown: on.shown, scroll, seen };
+        let reading =
+            Reading { name, text, from, not_locked: false, purpose, is_change: false, to: on.to, shown: on.shown, scroll, seen };
         self.open_overlay(Overlay::Offer(Box::new(reading)), window, cx);
     }
 
@@ -255,6 +264,7 @@ impl Shell {
         let about = [("who", reading.from.login.as_str()), ("command", reading.name.as_str())];
         let words = [
             (reading.purpose != For::Looking).then(|| tf(cx, "offer.whose", &about)),
+            reading.is_change.then(|| t(cx, "offer.is_change")),
             reading.not_locked.then(|| t(cx, "offer.not_locked")),
         ];
         (tf(cx, "offer.title", &about), words.into_iter().flatten().collect())
@@ -293,9 +303,16 @@ impl Shell {
             let sees = div().mt(u(10.)).flex().items_center().gap(u(8.)).child(wrap(sees).flex_1()).child(on);
             div().child(to).child(self.draw_targets(&reading.to, set, cx)).child(sees)
         });
-        let first = (!seen && accepts).then(|| small(cx).mt(u(10.)).child(wrap(t(cx, "offer.to_the_end"))));
+        // In the place where the button will be.
+        let first =
+            (!seen && accepts).then(|| div().flex_1().h(u(30.)).flex().items_center().child(wrap(t(cx, "offer.to_the_end"))));
         let yes = (chooses && (seen || !accepts)).then(|| {
-            let label = t(cx, if accepts { "offer.turn_on" } else { "talk.save" });
+            let label = match reading.purpose {
+                For::Accepting if reading.is_change => "offer.use_new",
+                For::Accepting => "offer.turn_on",
+                _ => "talk.save",
+            };
+            let label = t(cx, label);
             button("offer-yes", label, Kind::Main, cx).on_click(cx.listener(|this, _, window, cx| {
                 if this.steady("sure") {
                     this.accept(window, cx);
@@ -309,7 +326,8 @@ impl Shell {
                 }
             }))
         });
-        let no = button("cancel", t(cx, "button.close"), Kind::Plain, cx)
+        let no = t(cx, if yes.is_some() || first.is_some() { "button.cancel" } else { "button.close" });
+        let no = button("cancel", no, Kind::Plain, cx)
             .track_focus(&self.panel)
             .on_click(cx.listener(|this, _, window, cx| this.leave_overlay(window, cx)));
         body(560.)
@@ -318,8 +336,7 @@ impl Shell {
             .child(text)
             .children(other)
             .children(choice)
-            .children(first)
-            .child(buttons().children(yes).children(own).child(no))
+            .child(buttons().children(first).children(yes).children(own).child(no))
     }
 
     /// Of a teammate's command in the list of them.

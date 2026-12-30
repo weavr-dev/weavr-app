@@ -275,7 +275,8 @@ fn a_changed_text_is_used_only_after_a_new_yes(cx: &mut TestAppContext) {
     assert!(line.contains("from elif; I have read and accepted them"), "{line}");
 
     read_all("Read the new one", &mut fake, cx);
-    assert!(click(cx, "Turn it on"));
+    assert!(seen(cx, "words This is a new text. The one you turned on works until you say yes to this one."));
+    assert!(click(cx, "Use the new one"));
     fake.run(cx);
     let on = commands(&shell, cx);
     assert_eq!((on.len(), kept_text(&on[0]).as_str(), on[0].shown), (1, "two", false), "the rest stays as it was chosen");
@@ -317,7 +318,7 @@ fn a_new_text_from_a_mere_login_says_so(cx: &mut TestAppContext) {
         // This service names no account, and says nothing of encryption either.
         write(&mut fake, cx, &[("elif", &given("review", "new")[0])]);
         read_all("Read the new one", &mut fake, cx);
-        assert!(seen(cx, "button Turn it on"));
+        assert!(seen(cx, "button Use the new one"));
         assert_eq!(seen(cx, "words They came without being encrypted."), says);
     }
 }
