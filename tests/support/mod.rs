@@ -13,7 +13,7 @@ use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
     Account, AccountView, CONTRACT, CountView, GoingOnView, KnownPerson, LinkState, PairCode, RelayError, RemoteStatus, Request,
-    Response, SessionView, ShownCommands, StageView, TalkList, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    Response, SessionView, ShownCommands, StageView, TalkList, TalkSign, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
@@ -530,12 +530,23 @@ impl Fake {
             locked: None,
             may_run: None,
             left: Vec::new(),
+            sign: None,
+            tries_until_ms: None,
         };
         let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
         let messages = Some(messages.iter().enumerate().map(one).collect());
         let before = self.look.talk.take().map(|t| (t.commands, t.lines, t.own_logins));
         let (commands, lines, own_logins) = before.unwrap_or_default();
         self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands, lines, own_logins });
+    }
+
+    /// How far the message at `n` came, which is the person's own.
+    pub fn came(&mut self, n: usize, sign: Option<TalkSign>) {
+        let talk = self.look.talk.as_mut().unwrap();
+        talk.revision += 1;
+        let m = &mut talk.messages.as_mut().unwrap()[n];
+        (m.mine, m.sign) = (true, sign);
+        m.tries_until_ms = (sign == Some(TalkSign::Late)).then_some(1_799_841_600_000);
     }
 
     /// A service that encrypts messages between computers: what it says about them.

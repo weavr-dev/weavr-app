@@ -9,9 +9,9 @@ use gpui::{
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
 use weavr_app_model::sealed::{self, Waits};
-use weavr_app_model::talk::{Message, Room, TeamCommand};
+use weavr_app_model::talk::{Message, Room, Sign, TeamCommand};
 use weavr_app_model::time::{DAY, date};
-use weavr_client::TalkState;
+use weavr_client::{TalkSign, TalkState};
 
 use super::overlay::{Overlay, Page};
 use super::palette::row;
@@ -241,6 +241,7 @@ impl Shell {
         let on = m.written_on.as_ref().map(|device| tf(cx, "talk.written_on", &[("device", device)]));
         let mark = m.not_locked.then(|| t(cx, "sealed.mark"));
         let (state_words, trouble) = self.state_of_message(m, cx).unzip();
+        let sign = m.sign.map(|sign| (sign, sign_words(sign, cx)));
         let states: Vec<_> = on.iter().chain(&mark).chain(&state_words).map(|part| part.as_ref()).collect();
         let warns = trouble == Some(true);
         let state = (!states.is_empty() && !m.mine)
@@ -254,7 +255,14 @@ impl Shell {
             let ground = div().debug_selector(|| format!("own {}", m.id)).max_w(gpui::relative(OWN_WIDTH)).min_w_0();
             let ground = ground.px(u(10.)).py(u(OWN_PAD)).rounded(u(8.)).bg(c(t_.own_message()));
             let ground = ground.border_1().border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() });
-            let ground = ground.child(text).children(draw_own_state(m, about, state_words.map(wrap), warns, cx));
+            let ground = ground.child(text).children(draw_own_state(
+                m,
+                about,
+                state_words.map(wrap),
+                warns,
+                sign.as_ref().map(|(sign, words)| draw_sign(&m.id, *sign, words.clone(), cx)),
+                cx,
+            ));
             let row = div().w_full().flex().justify_end().gap(u(4.)).children(button).child(ground);
             // What belongs to it stands below it, at the same side.
             let below = called.into_iter().chain(actions).map(|part| part.max_w(gpui::relative(OWN_WIDTH)));
@@ -268,7 +276,8 @@ impl Shell {
             .debug_selector(|| format!("message {}", m.id))
             .role(Role::ListItem)
             .aria_label({
-                let about = [Some(&*who), Some(&*when), on.as_deref(), mark.as_deref()].into_iter().flatten();
+                let words = sign.as_ref().map(|(_, words)| words.as_ref());
+                let about = [Some(&*who), Some(&*when), on.as_deref(), mark.as_deref(), words].into_iter().flatten();
                 format!("{}: {}", about.collect::<Vec<_>>().join(", "), m.text)
             })
             .group("message")
@@ -336,6 +345,8 @@ impl Shell {
             return None;
         }
         match &m.state {
+            // The sign says it. Words are left for what asks for something.
+            TalkState::Sending | TalkState::GivenUp if m.sign.is_some() => None,
             TalkState::Sending if sealed::holds_back(&self.talks.lines) => Some((t(cx, "sealed.waits_here"), false)),
             TalkState::Sending => Some((t(cx, "talk.sending"), false)),
             TalkState::GivenUp => {
@@ -344,7 +355,8 @@ impl Shell {
             }
             TalkState::Refused(code) => Some((t(cx, sealed::refused(code).unwrap_or("talk.refused")), true)),
             TalkState::Sent => {
-                let parts: Vec<_> = self.waits_of(m, cx).into_iter().chain(self.who_left(m, cx)).collect();
+                let left = self.who_left(m, cx).filter(|_| m.sign.is_none());
+                let parts: Vec<_> = self.waits_of(m, cx).into_iter().chain(left).collect();
                 (!parts.is_empty()).then(|| (parts.join(BETWEEN).into(), false))
             }
         }
@@ -353,7 +365,7 @@ impl Shell {
     /// For whom it still waits, by what has to happen first.
     fn waits_of(&self, m: &Message, cx: &gpui::App) -> Vec<SharedString> {
         if !m.waits_for.is_empty() && sealed::holds_back(&self.talks.lines) {
-            return vec![t(cx, "sealed.waits_here")];
+            return if m.sign.is_some() { Vec::new() } else { vec![t(cx, "sealed.waits_here")] };
         }
         let kinds = [
             (Waits::ForTheirComputer, "talk.waits_for"),
@@ -363,7 +375,8 @@ impl Shell {
             (Waits::ForTheServersList, "sealed.waits_list"),
         ];
         let of = |kind: Waits| m.waits_for.iter().filter(move |id| sealed::waits_for(&self.talks.lines, id) == kind);
-        let each = kinds.into_iter().map(|(kind, key)| (of(kind).cloned().collect::<Vec<_>>(), key));
+        let kinds = kinds.into_iter().filter(|(kind, _)| m.sign.is_none() || *kind != Waits::ForTheirComputer);
+        let each = kinds.map(|(kind, key)| (of(kind).cloned().collect::<Vec<_>>(), key));
         let each = each.filter(|(who, _)| !who.is_empty());
         each.map(|(who, key)| tf(cx, key, &[("who", &self.people_called(m, &who, cx))])).collect()
     }
@@ -439,6 +452,11 @@ impl Shell {
             let id = m.id.clone();
             let back = button("message-back", t(cx, "talk.take_back"), Kind::Plain, cx);
             return buttons.child(back.on_click(cx.listener(move |this, _, _, cx| this.take_message_back(&id, cx))));
+        }
+        // For whoever has no pointer to rest on it.
+        if let Some(sign) = m.sign {
+            let words = small(cx).w_full().when(m.mine, |d| d.text_right()).child(wrap(sign_words(sign, cx)));
+            buttons = buttons.child(words);
         }
         let agents = self.with_agents();
         let front = self.agent_in_front();
@@ -733,13 +751,41 @@ fn written_date(day: u32, month: u32, year: Option<i32>, cx: &gpui::App) -> Shar
 
 /// The lower right of one's own message: what is said `about` it, and then how far it came. The state
 /// has a place of its own at the end, for words or for a sign.
-fn draw_own_state(m: &Message, about: Option<Div>, state: Option<Div>, warns: bool, cx: &gpui::App) -> Option<Div> {
-    if about.is_none() && state.is_none() {
+fn draw_own_state(
+    m: &Message,
+    about: Option<Div>,
+    state: Option<Div>,
+    warns: bool,
+    sign: Option<Stateful<Div>>,
+    cx: &gpui::App,
+) -> Option<Div> {
+    if about.is_none() && state.is_none() && sign.is_none() {
         return None;
     }
-    let row = small(cx).debug_selector(|| format!("state {}", m.id)).mt(u(3.)).flex().flex_wrap().justify_end().gap_x(u(8.));
+    let row = small(cx).debug_selector(|| format!("state {}", m.id)).mt(u(3.)).flex().flex_wrap().items_center();
+    let row = row.justify_end().gap_x(u(8.));
     let state = state.map(|state| state.text_right().when(warns, |d| d.text_color(c(theme(cx).warning))));
-    Some(row.children(about.map(|about| about.text_right())).children(state))
+    Some(row.children(about.map(|about| about.text_right())).children(state).children(sign))
+}
+
+/// How far one's own message came, in a sentence.
+pub fn sign_words(sign: Sign, cx: &gpui::App) -> SharedString {
+    let day = sign.until_ms.map(|until| date_words(until, cx)).unwrap_or_default();
+    tf(cx, sign.words(), &[("day", &day)])
+}
+
+/// The same as a picture (`conversation-12` 4.1). Each has a shape of its own; colour only helps. Whoever
+/// hears the screen gets the words with the message.
+pub fn draw_sign(id: &str, sign: Sign, words: SharedString, cx: &gpui::App) -> Stateful<Div> {
+    let t_ = theme(cx);
+    let (name, picture) = sign.picture();
+    let colour = match sign.came {
+        TalkSign::Read => t_.accent,
+        TalkSign::Late | TalkSign::GivenUp => t_.warning,
+        _ => t_.muted,
+    };
+    let part = div().id(SharedString::from(format!("sign {id}"))).debug_selector(|| format!("sign {name} {id}"));
+    part.flex_none().child(icon(picture, 15., c(colour))).tooltip(tip(words))
 }
 
 /// A line with the name of a day.

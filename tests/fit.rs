@@ -50,7 +50,7 @@ use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
     AccountView, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request,
-    SessionView, UpdateView, WentOn,
+    SessionView, TalkSign, UpdateView, WentOn,
 };
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
@@ -1998,6 +1998,18 @@ fn look_at_own(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, long: &s
                 Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.size.width > px(8.) => {}
                 found => room.tell("team, one's own messages", &format!("{what} is at {found:?} in {over:?}")),
             }
+        }
+    }
+    // A sign beside the longest words, and in the actions.
+    shell.update(cx, |s, _| s.team_panel().unwrap().chosen = Some("msg_1".into()));
+    for (sign, name) in [(TalkSign::Late, "late"), (TalkSign::Read, "read"), (TalkSign::Server, "server")] {
+        (0..2).for_each(|n| fake.came(n, Some(sign)));
+        fake.show(cx);
+        room.look(&format!("team, the sign {name}"), cx);
+        let own = cx.debug_bounds("own msg_0").unwrap();
+        match cx.debug_bounds(format!("sign {name} msg_0").leak()) {
+            Some(b) if own.contains(&b.origin) && own.contains(&b.center()) && b.right() <= own.right() => {}
+            found => room.tell("team, a sign", &format!("{name} is at {found:?} in {own:?}")),
         }
     }
     shell.update(cx, |s, _| s.team_panel().unwrap().chosen = None);
