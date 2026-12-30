@@ -690,6 +690,7 @@ impl Shell {
             Page::Team => {
                 self.load_accounts(window, cx);
                 self.load_team(window, cx);
+                self.load_tells_read(window, cx);
             }
             Page::Updates => self.load_updates(window, cx),
             Page::Mods => self.load_mods(cx),
