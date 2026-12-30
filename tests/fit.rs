@@ -2141,6 +2141,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         to,
         shown: false,
         by_itself: false,
+        from: None,
     };
     let there = Target { project, name: "a-terminal-with-a-long-name".into() };
     shell.update(cx, |s, _| {

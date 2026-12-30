@@ -165,7 +165,7 @@ fn a_click_picks_and_the_keyboard_stays(cx: &mut TestAppContext) {
 }
 
 fn command(name: &str) -> TeamCommand {
-    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None, shown: false, by_itself: false }
+    TeamCommand { name: name.into(), skill: "C:/skills/review.md".into(), to: None, shown: false, by_itself: false, from: None }
 }
 
 /// W-2, AC-3, D-1.

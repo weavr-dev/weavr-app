@@ -681,7 +681,7 @@ impl Shell {
                 return cx.notify();
             }
         };
-        let command = TeamCommand { name, skill: skill.clone(), to, shown, by_itself };
+        let command = TeamCommand { name, skill: skill.clone(), to, shown, by_itself, from: None };
         self.change_commands(window, cx, |s| {
             s.commands.retain(|c| Some(&c.name) != old.as_ref());
             s.commands.push(command);

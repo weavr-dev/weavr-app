@@ -20,6 +20,7 @@ pub mod mods;
 pub mod moved;
 pub mod names;
 pub mod numbers;
+pub mod offer;
 pub mod open_paste;
 pub mod panes;
 pub mod parts;
