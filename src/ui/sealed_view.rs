@@ -12,6 +12,7 @@ use weavr_app_model::sealed::{self, Line, NAMED};
 use weavr_app_model::talk::Person;
 use weavr_client::{KnownComputer, LineCase, PairCode, Request, Response};
 
+use super::computers_view::computer_words;
 use super::dialogs::{body, buttons};
 use super::keyboard::Offer;
 use super::overlay::{Overlay, Page};
@@ -19,6 +20,7 @@ use super::parts::{Kind, button, icon, read, said, small, telling, wrap};
 use super::shell::{FAILURE_SHOWN, Shell, now_ms, refusal};
 use super::stops::Stops;
 use super::style::{c, mono_font, t, tf, theme, u};
+use super::talk_view::date_words;
 
 /// So much of a name fits on a button in the narrowest panel; the whole one is in the line above it.
 const ON_A_BUTTON: usize = 18;
@@ -57,7 +59,7 @@ pub struct ShownCode {
 }
 
 /// A name that nobody told is said to be missing.
-fn or_unknown(name: &str, cx: &gpui::App) -> SharedString {
+pub(super) fn or_unknown(name: &str, cx: &gpui::App) -> SharedString {
     if name.is_empty() { t(cx, "questions.unknown") } else { name.to_owned().into() }
 }
 
@@ -229,7 +231,7 @@ impl Shell {
         let no = button(SharedString::from(format!("log it out {device}")), t(cx, "sealed.log_it_out"), Kind::Plain, cx);
         no.on_click(cx.listener(move |this, _, window, cx| {
             if place.is_none_or(|place| this.steady(place)) {
-                this.open_overlay(Overlay::TakeOut { device: id.clone(), name: name.clone(), back }, window, cx);
+                this.ask_to_take_out(id.clone(), name.clone(), back, window, cx);
             }
         }))
     }
@@ -408,8 +410,10 @@ impl Shell {
     ) {
         let is_own = self.me().is_some_and(|(me, _)| me == account);
         let key = if is_own { "sealed.own_confirmed" } else { "sealed.compared" };
-        let (who, computer) = (sealed::name(login), sealed::name(&computer.name));
-        let words = [("who", &*or_unknown(&who, cx)), ("computer", &*or_unknown(&computer, cx))];
+        let before = computer.before.as_deref().map(sealed::name).filter(|before| !before.is_empty());
+        let computer = KnownComputer { name: sealed::name(&computer.name), before, ..computer.clone() };
+        let (who, computer) = (sealed::name(login), computer_words(&computer, cx));
+        let words = [("who", &*or_unknown(&who, cx)), ("computer", &*computer)];
         self.say(tf(cx, key, &words), None, false, cx);
         self.load_computers(window, cx);
     }
@@ -432,14 +436,30 @@ impl Shell {
 
     // ---- a computer that is not one's own ----
 
-    pub fn take_out_words(name: &str, cx: &gpui::App) -> (SharedString, SharedString) {
-        let computer = [("computer", &*or_unknown(name, cx))];
-        (tf(cx, "sealed.out_title", &computer), t(cx, "sealed.out_what"))
+    /// Asks before a computer leaves the account. What is known of it is looked up meanwhile.
+    pub fn ask_to_take_out(&mut self, device: String, name: String, back: Back, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_overlay(Overlay::TakeOut { device, name, back }, window, cx);
+        self.know_own_computers(window, cx);
+    }
+
+    /// As the list has it, or as it was named where the question came from.
+    fn computer_named(&self, device: &str, name: &str, cx: &gpui::App) -> SharedString {
+        self.known_computer(device).map_or_else(|| or_unknown(name, cx), |computer| computer_words(computer, cx))
+    }
+
+    pub fn take_out_words(&self, device: &str, name: &str, cx: &gpui::App) -> (SharedString, SharedString) {
+        let name = self.computer_named(device, name, cx);
+        let since = self.known_computer(device).map(|computer| computer.since_ms).filter(|since| *since > 0);
+        let title = match since {
+            Some(since) => tf(cx, "sealed.out_known", &[("name", &name), ("day", &date_words(since, cx))]),
+            None => tf(cx, "sealed.out_title", &[("computer", &name)]),
+        };
+        (title, t(cx, "sealed.out_what"))
     }
 
     pub fn draw_take_out(&self, device: &str, name: &str, back: Back, cx: &mut Context<Self>) -> Div {
-        let (title, what) = Self::take_out_words(name, cx);
-        let (device, name) = (device.to_owned(), name.to_owned());
+        let (title, what) = self.take_out_words(device, name, cx);
+        let (device, name) = (device.to_owned(), self.computer_named(device, name, cx).to_string());
         let yes = button("take-out-yes", t(cx, "sealed.log_it_out"), Kind::Danger, cx);
         let yes = yes.on_click(cx.listener(move |this, _, window, cx| {
             if this.steady("sure") {

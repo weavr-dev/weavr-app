@@ -533,8 +533,9 @@ impl Fake {
         };
         let revision = self.look.talk.as_ref().map_or(1, |t| t.revision + 1);
         let messages = Some(messages.iter().enumerate().map(one).collect());
-        let (commands, lines) = self.look.talk.take().map(|t| (t.commands, t.lines)).unwrap_or_default();
-        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands, lines });
+        let before = self.look.talk.take().map(|t| (t.commands, t.lines, t.own_logins));
+        let (commands, lines, own_logins) = before.unwrap_or_default();
+        self.look.talk = Some(TalkList { revision, carried: Some(true), messages, commands, lines, own_logins });
     }
 
     /// A service that encrypts messages between computers: what it says about them.

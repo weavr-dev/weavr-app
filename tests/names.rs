@@ -309,3 +309,76 @@ fn n_1_ones_own_computer_from_the_first_day_can_be_logged_out(cx: &mut TestAppCo
     assert_eq!(told(&shell, cx), ["“Laptop” is not in your account any more."]);
     assert_eq!(fake.count(|r| matches!(r, Request::DeviceRemove { device } if device == "dev_9")), 2);
 }
+
+// ---- the names of computers ----
+
+/// The list and the question before one is taken out say both names, and since when it is known here:
+/// the server may call a computer something else by now, and nobody is to take out the wrong one.
+#[gpui::test]
+fn both_names_of_a_computer_stand_in_the_list_and_in_the_question(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_with_names(&[], cx);
+    let since = now_ms() - 60_000;
+    let one = |device: &str, name: &str, more: Value| {
+        let mut one = json!({"device": device, "name": name, "known": "first_sight", "has_key": true, "by_press": false});
+        one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        one
+    };
+    let all = json!([
+        one("dev_1", "Laptop", json!({"before": "Desktop", "since_ms": since})),
+        one("dev_2", "Tower", json!({"since_ms": since})),
+        one("dev_3", "Old", json!({"before": "Older"})),
+        one("dev_4", "Plain", json!({})),
+    ]);
+    let day = cx.update(|_, cx| weavr_app::ui::talk_view::date_words(since, cx));
+    assert!(!day.contains("oday") && !day.contains("esterday"), "a day has its date in a sentence: {day}");
+    for (n, row, question) in [
+        (
+            0,
+            "words Laptop, before: Desktop",
+            format!("“Laptop, before: Desktop”, known here since {day}. Remove it from the account?"),
+        ),
+        (1, "cut Tower", format!("“Tower”, known here since {day}. Remove it from the account?")),
+        (2, "words Old, before: Older", "Log out “Old, before: Older”?".to_owned()),
+        (3, "cut Plain", "Log out “Plain”?".to_owned()),
+    ] {
+        let people = json!([{"account": "acc_1", "login": "can", "computers": [all[n]]}]);
+        fake.people = serde_json::from_value(people).unwrap();
+        on_page(&mut fake, &shell, cx);
+        assert!(seen(cx, row), "{row}");
+        assert!(click_seen(cx, "Log it out"));
+        fake.run(cx);
+        assert!(seen(cx, &format!("words {question}")), "{question}");
+    }
+}
+
+/// From a line in the room: the list is asked for, and what it says stands in the question before
+/// anybody can have said yes to it.
+#[gpui::test]
+fn the_question_from_a_room_says_as_much(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_with_names(&[], cx);
+    let since = now_ms() - 60_000;
+    let line = json!({"case": "own_first_seen", "at_ms": now_ms(), "device": "dev_9", "computer": "Desktop (Laptop)"});
+    fake.says(json!([line]));
+    fake.people = serde_json::from_value(json!([{"account": "acc_1", "login": "can", "computers": [
+        {"device": "dev_9", "name": "Laptop", "known": "first_sight", "has_key": true, "by_press": false, "before": "Desktop",
+            "since_ms": since}]}]))
+    .unwrap();
+    fake.show(cx);
+    assert!(click(cx, "Log it out"));
+    let held = fake.hold(|r| matches!(r, Request::Computers { .. }), cx);
+    assert!(seen(cx, "words Log out “Desktop (Laptop)”?"));
+    read_it(cx);
+    held.into_iter().for_each(|one| one.go_on(&mut fake, cx));
+    let day = cx.update(|_, cx| weavr_app::ui::talk_view::date_words(since, cx));
+    let question = format!("words “Laptop, before: Desktop”, known here since {day}. Remove it from the account?");
+    assert!(seen(cx, &question));
+    // The words have just changed.
+    let removed = |fake: &Fake| fake.count(|r| matches!(r, Request::DeviceRemove { .. }));
+    assert!(click(cx, "Log it out"));
+    fake.run(cx);
+    assert_eq!(removed(&fake), 0);
+    assert!(click_seen(cx, "Log it out"));
+    fake.run(cx);
+    assert_eq!(removed(&fake), 1);
+    assert_eq!(told(&shell, cx)[0], "“Laptop, before: Desktop” is not in your account any more.");
+}

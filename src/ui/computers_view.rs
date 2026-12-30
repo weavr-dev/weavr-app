@@ -7,7 +7,7 @@ use weavr_client::{KnownBy, KnownComputer, KnownPerson, LineCase, Request, Respo
 
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, icon, small, wrap};
-use super::sealed_view::{Back, it_is};
+use super::sealed_view::{Back, it_is, or_unknown};
 use super::settings_view::note;
 use super::shell::Shell;
 use super::style::{c, t, tf, theme, u};
@@ -41,6 +41,22 @@ impl Shell {
                 }
             });
         });
+    }
+
+    /// What is known of the person's own computers, for the question before one is taken out.
+    pub fn know_own_computers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locks() {
+            self.ask_as_now(Request::Computers { team: None }, window, cx, |this, reply, _, _| {
+                if let Ok(Response::Computers { people: own }) = reply {
+                    let others = std::mem::take(&mut this.desk.computers);
+                    this.desk.computers = people(own, others);
+                }
+            });
+        }
+    }
+
+    pub fn known_computer(&self, device: &str) -> Option<&KnownComputer> {
+        self.desk.computers.iter().flat_map(|person| &person.computers).find(|computer| computer.device == device)
     }
 
     pub fn draw_computers(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -87,7 +103,10 @@ impl Shell {
             account: Some(person.account.clone()),
             who: name(&person.login),
             device: Some(computer.device.clone()),
-            computer: name(&computer.name),
+            computer: match &computer.before {
+                Some(before) => format!("{} ({})", name(before), name(&computer.name)),
+                None => name(&computer.name),
+            },
             other: String::new(),
         });
         self.above_words(&line, cx)
@@ -100,7 +119,10 @@ impl Shell {
         let key = (!computer.has_key && computer.known != KnownBy::Gone).then(|| t(cx, "sealed.without_key"));
         let how: SharedString = key.map_or(known.clone(), |key| format!("{known} · {key}").into());
         let how = small(cx).when(waits, |d| d.text_color(c(t_.warning))).child(wrap(how));
-        let words = div().flex_1().min_w(u(WORDS)).child(cut(computer.name.clone())).child(how);
+        // Of two names neither is cut away.
+        let called = computer_words(computer, cx);
+        let called = if computer.before.is_some() { wrap(called) } else { cut(called) };
+        let words = div().flex_1().min_w(u(WORDS)).child(called).child(how);
         let mut buttons = div().flex().flex_wrap().gap(u(8.));
         if is_me && waits {
             buttons = buttons.children(self.own_buttons(&computer.device, &computer.name, Back::Settings, cx));
@@ -123,5 +145,14 @@ impl Shell {
         let words = words.children(why);
         let row = div().py(u(5.)).flex().flex_wrap().items_center().gap(u(10.)).border_b_1().border_color(c(t_.line));
         row.child(icon("terminal", 14., c(t_.muted))).child(words).child(buttons)
+    }
+}
+
+/// A computer by the name that the server has now, and beside it the first one if that was another.
+pub fn computer_words(computer: &KnownComputer, cx: &gpui::App) -> SharedString {
+    let name = or_unknown(&computer.name, cx);
+    match &computer.before {
+        Some(before) => tf(cx, "sealed.before", &[("name", &name), ("before", before)]),
+        None => name,
     }
 }

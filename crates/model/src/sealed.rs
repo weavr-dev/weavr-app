@@ -45,6 +45,7 @@ const AT_FIELD: &[LineCase] = &[
     LineCase::NotSentHere,
     LineCase::ServerTooOld,
     LineCase::NoKey,
+    LineCase::NotLockedYet,
     LineCase::NotLockedHere,
     LineCase::NotLocked,
 ];
@@ -66,23 +67,40 @@ pub struct Line {
 /// A name that somebody else chose, as it can stand in a sentence that asks for a press: on one line,
 /// short, and unable to end its quotation marks.
 pub fn name(text: &str) -> String {
+    short(&on_one_line(text))
+}
+
+fn on_one_line(text: &str) -> String {
     let text = printable(text).replace(['"', '\u{201c}', '\u{201d}'], "");
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn short(words: &str) -> String {
     match words.char_indices().nth(LONGEST_NAME) {
         Some((end, _)) => format!("{}…", words[..end].trim_end()),
-        None => words,
+        None => words.to_owned(),
+    }
+}
+
+/// The name of a computer in a line: the first one and, in brackets, that of now if it is another. Each
+/// is cut by itself, so that a long one does not hide the other.
+fn computer_name(text: &str) -> String {
+    let words = on_one_line(text);
+    match words.strip_suffix(')').and_then(|both| both.rsplit_once(" (")) {
+        Some((first, now)) => format!("{} ({})", short(first), short(now)),
+        None => short(&words),
     }
 }
 
 /// The lines that this app has words for.
 pub fn lines(list: &[TalkLine]) -> Vec<Line> {
-    let called = |text: &Option<String>| text.as_deref().map(name).unwrap_or_default();
+    let called = |text: &Option<String>| text.as_deref().map(computer_name).unwrap_or_default();
     let one = |line: &TalkLine| Line {
         case: line.case,
         at_ms: line.at_ms,
         room: line.room.clone(),
         account: line.account.clone(),
-        who: called(&line.login),
+        who: line.login.as_deref().map(name).unwrap_or_default(),
         device: line.device.clone(),
         computer: called(&line.computer),
         other: called(&line.other),
@@ -104,6 +122,7 @@ impl Line {
     pub fn words(&self) -> &'static str {
         match self.case {
             LineCase::NotLocked => "sealed.not_locked",
+            LineCase::NotLockedYet => "sealed.not_locked_yet",
             LineCase::NotLockedHere => "sealed.not_locked_here",
             LineCase::NoKey => "sealed.no_key",
             LineCase::RefusedNotLocked => "sealed.refused_not_locked",
@@ -171,7 +190,8 @@ pub fn at_field<'a>(lines: &'a [Line], room: &str) -> Vec<(&'a Line, Vec<&'a str
         let Some(first) = all.first() else { continue };
         // Nothing goes out here, or nothing encrypted: then it does not matter how others stand.
         let nothing_goes = says(&out, &[LineCase::NoKeyHere, LineCase::NotSentHere]);
-        if nothing_goes || *case == LineCase::NotLocked && says(&out, &[LineCase::NotLockedHere]) {
+        let of_some = matches!(case, LineCase::NotLockedHere | LineCase::NotLocked);
+        if nothing_goes || of_some && says(&out, &[LineCase::NotLockedYet, LineCase::NotLockedHere]) {
             continue;
         }
         let mut names: Vec<&str> = all.iter().map(|line| line.who.as_str()).filter(|who| !who.is_empty()).collect();
@@ -217,8 +237,13 @@ pub enum Waits {
     ForTheirComputer,
     ForAConfirmation,
     ForAnUpdate,
+    /// Nothing is sent to a computer whose key is another one than before.
+    ForTheKnownKey,
+    /// Nothing is sent to a computer that the server does not name.
+    ForTheServersList,
 }
 
+/// Of several reasons the one that somebody can do something about, the gravest first.
 /// One that a new computer waits for beside an earlier one is not here: the earlier one gets messages,
 /// so it is off.
 pub fn waits_for(lines: &[Line], account: &str) -> Waits {
@@ -226,8 +251,10 @@ pub fn waits_for(lines: &[Line], account: &str) -> Waits {
         |cases: &[LineCase]| lines.iter().any(|line| line.account.as_deref() == Some(account) && cases.contains(&line.case));
     let new = [LineCase::NewComputerAlone, LineCase::FirstKeyLate, LineCase::OtherAccount];
     match () {
+        () if has(&[LineCase::OtherKey]) => Waits::ForTheKnownKey,
         () if has(&new) => Waits::ForAConfirmation,
         () if has(&[LineCase::NoKey]) => Waits::ForAnUpdate,
+        () if has(&[LineCase::ComputerNotNamed]) => Waits::ForTheServersList,
         () => Waits::ForTheirComputer,
     }
 }
@@ -241,7 +268,11 @@ pub fn people(own: Vec<KnownPerson>, team: Vec<KnownPerson>) -> Vec<KnownPerson>
         if out.iter().any(|known| known.account == person.account) {
             continue;
         }
-        let called = |computer: KnownComputer| KnownComputer { name: name(&computer.name), ..computer };
+        let called = |computer: KnownComputer| KnownComputer {
+            name: name(&computer.name),
+            before: computer.before.as_deref().map(name).filter(|before| !before.is_empty()),
+            ..computer
+        };
         let computers = person.computers.into_iter().map(called).collect();
         out.push(KnownPerson { login: name(&person.login), computers, account: person.account });
     }

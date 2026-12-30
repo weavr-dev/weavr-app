@@ -150,6 +150,12 @@ impl Shell {
         self.look.account.as_ref().map(|a| (a.account_id.as_str(), a.login.as_str()))
     }
 
+    /// Every login that means this person in a message: teammates may know them by another one.
+    pub fn own_logins(&self) -> Option<Vec<&str>> {
+        let others = self.look.talk.iter().flat_map(|talk| &talk.own_logins).map(String::as_str);
+        self.me().map(|(_, me)| std::iter::once(me).chain(others).collect())
+    }
+
     pub fn rooms(&self) -> Vec<Room> {
         let Some((me, _)) = self.me() else { return Vec::new() };
         let active = self.desk.team().map(|t| t.id.as_str()).unwrap_or_default();
@@ -448,9 +454,8 @@ impl Shell {
 
     /// The command a message calls here, unless it was given away or put aside.
     pub fn called_by(&self, m: &Message) -> Option<&TeamCommand> {
-        let (_, me) = self.me()?;
         let done = self.talks.given.terminal(&m.id).is_some() || self.talks.given.is_aside(&m.id) || self.waits_for_agent(&m.id);
-        called(m, me, &self.settings.commands).filter(|_| !done)
+        called(m, &self.own_logins()?, &self.settings.commands).filter(|_| !done)
     }
 
     /// The newest unread message with a command, for the card over the terminals.
@@ -525,7 +530,7 @@ impl Shell {
     /// command since.
     pub fn goes_alone(&self, message: &str, terminal: &str, line: &str, cx: &gpui::App) -> bool {
         let Some(m) = self.talks.messages.iter().find(|m| m.id == message && m.may_run_alone()) else { return false };
-        let command = self.me().and_then(|(_, me)| called(m, me, &self.settings.commands));
+        let command = self.own_logins().and_then(|me| called(m, &me, &self.settings.commands));
         command.filter(|command| command.goes_alone() && command.skill.is_file()).is_some_and(|command| {
             self.target_of(command).is_ok_and(|there| there == terminal) && self.line_of(m, Some(command), cx) == line
         })
@@ -593,7 +598,7 @@ impl Shell {
         if went && self.talks.given.is_alone(id) {
             // It is written down already.
             let m = self.talks.messages.iter().find(|m| m.id == id);
-            let command = m.zip(self.me()).and_then(|(m, (_, me))| Some((m, called(m, me, &self.settings.commands)?)));
+            let command = m.and_then(|m| Some((m, called(m, &self.own_logins()?, &self.settings.commands)?)));
             if let Some((m, command)) = command {
                 let about = [("who", m.login.as_str()), ("command", &command.name), ("terminal", &name)];
                 self.say(tf(cx, "talk.went_alone", &about), Some(terminal.to_owned()), false, cx);

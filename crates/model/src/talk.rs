@@ -115,9 +115,9 @@ impl Message {
         names(&self.text, login)
     }
 
-    /// Whether it is for this reader by a name in it: their own, or that of everyone.
-    pub fn is_for(&self, login: &str) -> bool {
-        self.names(login) || self.to_all() && names(&self.text, ALL)
+    /// Whether it is for this reader by a name in it: one of their own, or that of everyone.
+    pub fn is_for(&self, me: &[&str]) -> bool {
+        me.iter().any(|login| self.names(login)) || self.to_all() && names(&self.text, ALL)
     }
 
     /// Whether the service lets a command in it run without a press (`conversation-10` M-8). It allows
@@ -292,16 +292,16 @@ fn names_somebody(text: &str) -> bool {
     })
 }
 
-/// The command that this message calls here, if it is meant for `me`: it is for whom it names. One
-/// that names nobody is for its reader in a room of two, and in a team's room for its writer. In a
-/// room of two it is not for the reader if its writer names only themselves. Whoever writes to everyone
-/// asks the others.
-pub fn called<'a>(message: &Message, me: &str, commands: &'a [TeamCommand]) -> Option<&'a TeamCommand> {
+/// The command that this message calls here, if it is meant for `me`, which is each login of this
+/// person: it is for whom it names. One that names nobody is for its reader in a room of two, and in a
+/// team's room for its writer. In a room of two it is not for the reader if its writer names only
+/// themselves. Whoever writes to everyone asks the others.
+pub fn called<'a>(message: &Message, me: &[&str], commands: &'a [TeamCommand]) -> Option<&'a TeamCommand> {
     let unnamed = match (message.mine, message.to_all()) {
         (true, to_all) => to_all && !names_somebody(&message.text),
         (false, to_all) => !to_all && !message.names(&message.login),
     };
-    let named = if message.mine { message.names(me) } else { message.is_for(me) };
+    let named = if message.mine { me.iter().any(|login| message.names(login)) } else { message.is_for(me) };
     if !unnamed && !named {
         return None;
     }
@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn a_command_is_called_only_by_a_message_for_this_person() {
         let commands = review();
-        let calls = |room: &str, text: &str| called(&message(room, text), "Deniz", &commands).is_some();
+        let calls = |room: &str, text: &str| called(&message(room, text), &["Deniz"], &commands).is_some();
         assert!(calls("team_1", "@deniz hi, could you look at my 3 pull requests? /review"));
         assert!(calls("team_1", "/Review, please (@Deniz)"));
         assert!(!calls("team_1", "could you look? /review"), "for nobody in particular");
@@ -494,24 +494,37 @@ mod tests {
         assert!(!calls("acc_elif", "see src/review and /reviews"), "no word of its own");
         assert!(!calls("acc_elif", "/deploy"));
         let own = Message { mine: true, ..message("acc_elif", "/review") };
-        assert!(called(&own, "Deniz", &commands).is_none(), "in a room of two it is for the other");
+        assert!(called(&own, &["Deniz"], &commands).is_none(), "in a room of two it is for the other");
     }
 
     /// conversation-8, AC-1 and AC-3.
     #[test]
     fn everyone_is_each_reader_of_the_room_of_a_team() {
         let commands = review();
-        let is_for = |room: &str, text: &str| message(room, text).is_for("Deniz");
+        let is_for = |room: &str, text: &str| message(room, text).is_for(&["Deniz"]);
         assert!(is_for("team_1", "@all hi") && is_for("team_1", "hi (@ALL)"));
         assert!(!is_for("team_1", "@all-hands, me@all, all"), "no word of its own");
         assert!(!is_for("acc_elif", "@all hi"), "two are not everyone");
         assert!(is_for("acc_elif", "@deniz hi"));
         let theirs = message("team_1", "@all /review please");
-        assert!(called(&theirs, "Deniz", &commands).is_some());
+        assert!(called(&theirs, &["Deniz"], &commands).is_some());
         let own = Message { mine: true, ..theirs };
-        assert!(called(&own, "Deniz", &commands).is_none(), "the others are asked");
+        assert!(called(&own, &["Deniz"], &commands).is_none(), "the others are asked");
         let with_me = Message { text: "@all @deniz /review".into(), ..own };
-        assert!(called(&with_me, "Deniz", &commands).is_some());
+        assert!(called(&with_me, &["Deniz"], &commands).is_some());
+    }
+
+    /// Teammates may know this person by another login than the present one.
+    #[test]
+    fn a_message_is_for_this_person_under_each_of_their_logins() {
+        let (commands, me) = (review(), ["Deniz", "", "deniz-before"]);
+        let theirs = |text: &str| message("team_1", text);
+        assert!(theirs("(@Deniz-Before) hi").is_for(&me) && theirs("@deniz hi").is_for(&me));
+        assert!(!theirs("@deniz-before2, @ hi").is_for(&me) && !theirs("@deniz-before").is_for(&me[..1]));
+        assert!(called(&theirs("@deniz-before /review"), &me, &commands).is_some());
+        assert!(called(&theirs("@deniz-before /review"), &me[..1], &commands).is_none());
+        let own = Message { mine: true, ..theirs("@deniz-before /review") };
+        assert!(called(&own, &me, &commands).is_some());
     }
 
     #[test]

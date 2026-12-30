@@ -247,7 +247,7 @@ impl Shell {
             Offer::Watch(id) => self.watch_theirs(&id, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
             Offer::TakeOut(device, name) => {
-                self.open_overlay(Overlay::TakeOut { device, name, back: Back::Messages }, window, cx);
+                self.ask_to_take_out(device, name, Back::Messages, window, cx);
             }
         }
     }

@@ -633,7 +633,7 @@ struct Unknown {
 /// What the service leaves out because nothing changed, from the look before.
 fn with_what_is_known(mut news: TalkList, before: Option<TalkList>) -> TalkList {
     if let (None, Some(before)) = (&news.messages, before) {
-        (news.messages, news.commands, news.lines) = (before.messages, before.commands, before.lines);
+        news = TalkList { revision: news.revision, carried: news.carried, ..before };
     }
     news
 }
@@ -791,7 +791,14 @@ mod tests {
     /// something changed.
     #[test]
     fn a_look_at_which_nothing_changed_keeps_messages_and_names() {
-        let list = |messages, commands| TalkList { revision: 7, carried: Some(true), messages, commands, lines: None };
+        let list = |messages, commands| TalkList {
+            revision: 7,
+            carried: Some(true),
+            messages,
+            commands,
+            lines: None,
+            own_logins: Vec::new(),
+        };
         let shown = vec![ShownCommands { account: "acc_elif".into(), names: vec!["review".into()] }];
         let mert = TalkLine {
             case: LineCase::NewPerson,
@@ -803,7 +810,8 @@ mod tests {
             computer: None,
             other: None,
         };
-        let first = TalkList { lines: Some(vec![mert]), ..list(Some(Vec::new()), Some(shown)) };
+        let own_logins = vec!["can-before".into()];
+        let first = TalkList { lines: Some(vec![mert]), own_logins, ..list(Some(Vec::new()), Some(shown)) };
         assert_eq!(with_what_is_known(list(None, None), Some(first.clone())), first);
         // Told anew, also that nobody shows one any more, or by an older service.
         for commands in [Some(Vec::new()), None] {

@@ -107,17 +107,18 @@ fn names_and_commands_are_set_off() {
     let known = ["elif", "deniz", "deniz-k", "can"];
     let commands = ["review", "Deploy"];
     let seen = |text: &str| {
-        let all = marks(text, "Can", None, &known, &commands);
+        let all = marks(text, &["Can", "can-before"], None, &known, &commands);
         all.into_iter().map(|(at, mark)| format!("{mark:?} {}", &text[at])).collect::<Vec<_>>()
     };
     assert_eq!(seen("@elif and @CAN: /review, please"), ["Person @elif", "Me @CAN", "Command /review"]);
     assert_eq!(seen("(@deniz-k) @deniz. /deploy!"), ["Person @deniz-k", "Person @deniz", "Command /deploy"]);
     assert_eq!(seen("me@elif @nobody @elifx src/review /reviews /etc https://x.example/review"), [""; 0]);
     assert_eq!(seen("🎉@elif\n/review"), ["Person @elif", "Command /review"]);
-    assert_eq!(marks("@ / ", "", None, &known, &commands), []);
+    assert_eq!(marks("@ / ", &[""], None, &known, &commands), []);
+    assert_eq!(seen("@Can-Before @can-before2"), ["Me @Can-Before"], "another login of this person");
     assert_eq!(seen("@all"), [""; 0]);
     for mark in [Mark::Me, Mark::Person] {
-        assert_eq!(marks("(@All) @all-in", "Can", Some(mark), &known, &commands), [(1..5, mark)]);
+        assert_eq!(marks("(@All) @all-in", &["Can"], Some(mark), &known, &commands), [(1..5, mark)]);
     }
 }
 

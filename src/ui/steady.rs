@@ -48,11 +48,14 @@ impl Shell {
                 | Overlay::LogOut
                 | Overlay::EndLive(..)
                 | Overlay::RemoveAccount(_)
-                | Overlay::TakeOut { .. }
                 | Overlay::RemoveMod(_)
                 | Overlay::Replace(_),
             ) => {
                 now.insert("sure", window.to_string());
+            }
+            // What the list says of it may come while the question stands there.
+            Some(Overlay::TakeOut { device, .. }) => {
+                now.insert("sure", format!("{window} {:?}", self.known_computer(device)));
             }
             Some(Overlay::LiveCode) => {
                 now.insert("code", window.to_string());
