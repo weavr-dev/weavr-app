@@ -1,7 +1,8 @@
 //! The few parts all screens are built from.
 use gpui::accesskit::Live;
 use gpui::{
-    AnyView, App, Context, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Svg, Window, div, prelude::*, svg,
+    AnyView, App, Context, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Stateful, Svg, Window, div, prelude::*,
+    svg,
 };
 use weavr_app_model::watch::Mark;
 
@@ -161,18 +162,32 @@ pub fn line(cx: &App) -> Div {
     div().h(u(1.)).flex_none().bg(c(theme(cx).line))
 }
 
-struct Tip(SharedString);
+struct Tip {
+    words: SharedString,
+    /// So far below the pointer they begin.
+    below: Pixels,
+}
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let words = div().px(u(8.)).py(u(4.)).bg(c(t.raised)).border_1().border_color(c(t.border)).rounded(u(4.));
-        words.text_color(c(t.text)).text_size(u(12.)).child(wrap(self.0.clone()))
+        let words = words.text_color(c(t.text)).text_size(u(12.)).child(wrap(self.words.clone()));
+        div().pt(self.below).child(words)
     }
 }
 
 /// A few words beside the pointer when it rests on a part.
 pub fn tip(words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let words = words.into();
-    move |_, cx| cx.new(|_| Tip(words.clone())).into()
+    move |_, cx| cx.new(|_| Tip { words: words.clone(), below: Pixels::ZERO }).into()
+}
+
+/// The same words, but none of them above `top`: they do not cover the part that they are about.
+pub fn tip_from(top: Pixels, words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
+    move |window, cx| {
+        let below = (top - window.mouse_position().y).max(Pixels::ZERO);
+        cx.new(|_| Tip { words: words.clone(), below }).into()
+    }
 }

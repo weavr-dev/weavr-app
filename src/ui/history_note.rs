@@ -8,7 +8,7 @@ use weavr_types::Provider;
 use super::count_view::fixed;
 use super::keyboard::Offer;
 use super::overlay::Page;
-use super::parts::{cut, icon, small, tip};
+use super::parts::{cut, icon, small, tip_from};
 use super::settings_view::{note, setting, switch};
 use super::shell::{FAILURE_SHOWN, Service, Shell, in_front};
 use super::style::{Style, c, t, theme, u};
@@ -102,14 +102,17 @@ impl Shell {
             Why::OldService => t(cx, "pane.no_history_old"),
         };
         let scale = cx.global::<Style>().scale;
-        let wide = self.views.get(id).is_some_and(|(view, _)| f32::from(view.read(cx).bounds.size.width) >= WORDS_FROM * scale);
+        let (view, _) = self.views.get(id)?;
+        let bounds = view.read(cx).bounds;
+        // The head ends where the terminal begins.
+        let (wide, head_ends) = (f32::from(bounds.size.width) >= WORDS_FROM * scale, bounds.top());
         let (name, t_) = (t(cx, "pane.no_history"), theme(cx));
         let label = small(cx)
             .id("no-history")
             .debug_selector(|| format!("no history {id}"))
             .role(Role::Button)
             .aria_label(format!("{name}. {why}"))
-            .tooltip(tip(why))
+            .tooltip(tip_from(head_ends, why))
             .flex_none()
             .flex()
             .items_center()

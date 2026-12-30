@@ -122,6 +122,37 @@ fn a_click_on_the_label_opens_the_settings_and_the_pointer_alone_does_not(cx: &m
     assert!(has_label(cx) && !sees(cx, LABEL));
 }
 
+/// AC-10: the reason stands below the head, wherever on the label the pointer rests, and goes with the click.
+#[gpui::test]
+fn the_reason_covers_no_label_and_goes_with_the_click(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(Some((true, false)), true, cx);
+    let why = "words Claude fills the whole screen here, so your messages cannot stand at the right. The bar comes when this \
+               terminal is opened again.";
+    let label: &str = format!("no history {}", id(1)).leak();
+    for scale in [1., 2.25] {
+        shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
+        cx.simulate_resize(size(px(1400. * scale), px(800. * scale)));
+        fake.show(cx);
+        let there = cx.debug_bounds(label).unwrap();
+        for at in [there.origin + point(px(12.), px(1.)), there.center(), there.bottom_right() - point(px(12.), px(1.))] {
+            cx.simulate_mouse_move(there.origin - point(px(200.), px(-300.)), None, Modifiers::default());
+            assert!(!sees(cx, why));
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            let words = cx.debug_bounds(why).unwrap_or_else(|| panic!("nothing is said at {at:?}"));
+            assert!(words.top() >= there.bottom(), "{words:?} over {there:?}");
+        }
+    }
+    let at = cx.debug_bounds(label).unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| s.overlay.is_some()));
+    assert!(!sees(cx, why), "over the settings");
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    assert!(!sees(cx, why), "it does not come back");
+}
+
 /// AC-11.
 #[gpui::test]
 fn the_switch_is_the_services(cx: &mut TestAppContext) {
