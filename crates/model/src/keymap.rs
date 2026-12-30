@@ -192,6 +192,9 @@ pub const TABLE: &[Entry] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacCommand {
     Quit,
+    /// The app, and the window into the Dock.
+    Hide,
+    Minimise,
     Copy,
     Paste,
     /// In a field.
@@ -203,18 +206,34 @@ pub enum MacCommand {
 
 pub const MAC_TABLE: &[(MacCommand, &str)] = &[
     (MacCommand::Quit, "Cmd+Q"),
+    (MacCommand::Hide, "Cmd+H"),
+    (MacCommand::Minimise, "Cmd+M"),
     (MacCommand::Copy, "Cmd+C"),
     (MacCommand::Paste, "Cmd+V"),
     (MacCommand::Cut, "Cmd+X"),
     (MacCommand::SelectAll, "Cmd+A"),
     (MacCommand::Run(Command::NewShellTab), "Cmd+T"),
     (MacCommand::Run(Command::CloseTab), "Cmd+W"),
+    (MacCommand::Run(Command::NewTerminal), "Cmd+N"),
+    (MacCommand::Run(Command::OpenProject), "Cmd+O"),
+    (MacCommand::Run(Command::SplitRight), "Cmd+D"),
+    (MacCommand::Run(Command::ToggleColumn), "Cmd+B"),
+    (MacCommand::Run(Command::Commands), "Cmd+P"),
     (MacCommand::Run(Command::Find), "Cmd+F"),
     (MacCommand::Run(Command::Settings), "Cmd+,"),
     (MacCommand::Run(Command::LargerText), "Cmd++"),
     // The same key without Shift on many keyboards.
     (MacCommand::Run(Command::LargerText), "Cmd+="),
     (MacCommand::Run(Command::SmallerText), "Cmd+-"),
+    (MacCommand::Run(Command::GoToTab(0)), "Cmd+1"),
+    (MacCommand::Run(Command::GoToTab(1)), "Cmd+2"),
+    (MacCommand::Run(Command::GoToTab(2)), "Cmd+3"),
+    (MacCommand::Run(Command::GoToTab(3)), "Cmd+4"),
+    (MacCommand::Run(Command::GoToTab(4)), "Cmd+5"),
+    (MacCommand::Run(Command::GoToTab(5)), "Cmd+6"),
+    (MacCommand::Run(Command::GoToTab(6)), "Cmd+7"),
+    (MacCommand::Run(Command::GoToTab(7)), "Cmd+8"),
+    (MacCommand::Run(Command::GoToTab(8)), "Cmd+9"),
 ];
 
 /// The command of a key pressed with Cmd and nothing else.
@@ -230,7 +249,7 @@ impl MacCommand {
             MacCommand::Copy => Some(Command::Copy),
             MacCommand::Paste => Some(Command::Paste),
             MacCommand::Run(command) => Some(command),
-            MacCommand::Quit | MacCommand::Cut | MacCommand::SelectAll => None,
+            MacCommand::Quit | MacCommand::Hide | MacCommand::Minimise | MacCommand::Cut | MacCommand::SelectAll => None,
         }
     }
 }

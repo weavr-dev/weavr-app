@@ -140,6 +140,50 @@ fn cmd_with_t_f_and_comma_open_what_they_open_on_a_mac(cx: &mut TestAppContext) 
     assert_eq!(fake.typed(1), "");
 }
 
+/// They reach no program in a terminal, unlike the same letters with Ctrl.
+#[gpui::test]
+fn cmd_with_b_d_n_o_p_and_a_digit(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+    fake.run(cx);
+    fake.typed(1);
+    let column = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.settings.column);
+    let before = column(cx);
+    press(cx, "cmd-b");
+    assert_eq!(column(cx), !before);
+    press(cx, "cmd-b");
+    assert_eq!(column(cx), before);
+    press(cx, "cmd-t");
+    fake.run(cx);
+    let front = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active_tab);
+    assert_ne!(front(cx), 0);
+    press(cx, "cmd-1");
+    assert_eq!(front(cx), 0);
+    type Is = fn(&Overlay) -> bool;
+    let opens: [(&str, Is); 3] = [
+        ("cmd-n", |o| matches!(o, Overlay::New(_))),
+        ("cmd-o", |o| matches!(o, Overlay::Dialog(_))),
+        ("cmd-p", |o| matches!(o, Overlay::Palette(_))),
+    ];
+    for (keys, is) in opens {
+        press(cx, keys);
+        assert!(shell.read_with(cx, |s, _| s.overlay.as_ref().is_some_and(is)), "{keys}");
+        press(cx, "escape");
+        assert!(shell.read_with(cx, |s, _| s.overlay.is_none()), "{keys}");
+    }
+    let panes = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            let layout = &s.open.as_ref().unwrap().layout;
+            weavr_app_model::panes::panes(&layout.tabs[layout.active_tab]).len()
+        })
+    };
+    let before = panes(cx);
+    press(cx, "cmd-d");
+    fake.run(cx);
+    assert_eq!(panes(cx), before + 1);
+    assert_eq!(fake.typed(1), "");
+}
+
 /// The page that names these keys stays open.
 #[gpui::test]
 fn cmd_with_plus_and_minus_changes_the_size_of_the_text(cx: &mut TestAppContext) {

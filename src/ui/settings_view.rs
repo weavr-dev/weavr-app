@@ -196,7 +196,7 @@ impl Shell {
             .child(note(t(cx, "keyboard.more"), cx));
         for entry in TABLE.iter().filter(|e| !e.command.keys(MAC).is_empty() && !matches!(e.command, Command::GoToTab(1..))) {
             let keys = match entry.command {
-                Command::GoToTab(_) => "Ctrl+1 – 9".to_owned(),
+                Command::GoToTab(_) => format!("{} – 9", Command::GoToTab(0).shortcut()),
                 Command::Focus(Side::Left | Side::Right | Side::Up | Side::Down) | Command::Grow(_) => entry.command.shortcut(),
                 _ => entry.command.keys(MAC).join(", "),
             };
