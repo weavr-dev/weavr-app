@@ -88,7 +88,8 @@ fn ac_19_each_sign_has_its_shape_and_its_words(cx: &mut TestAppContext) {
             assert!(seen(cx, &words).is_none());
             cx.simulate_mouse_move(at.center(), None, Modifiers::default());
             cx.executor().advance_clock(Duration::from_secs(1));
-            assert!(seen(cx, &words).is_some(), "{name}: {words}");
+            let below = seen(cx, &words).unwrap_or_else(|| panic!("{name}: {words}"));
+            assert!(below.top() >= at.bottom(), "{name}: the words cover the sign");
         }
     }
 }

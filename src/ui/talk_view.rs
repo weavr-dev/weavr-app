@@ -15,7 +15,7 @@ use weavr_client::{TalkSign, TalkState};
 
 use super::overlay::{Overlay, Page};
 use super::palette::row;
-use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, tip_under, wrap};
 use super::peek::Peeked;
 use super::picked::with_picked;
 use super::sealed_view::asks_sign;
@@ -768,6 +768,9 @@ fn draw_own_state(
     Some(row.children(about.map(|about| about.text_right())).children(state).children(sign))
 }
 
+/// How large the sign below one's own message is.
+const SIGN: f32 = 15.;
+
 /// How far one's own message came, in a sentence.
 pub fn sign_words(sign: Sign, cx: &gpui::App) -> SharedString {
     let day = sign.until_ms.map(|until| date_words(until, cx)).unwrap_or_default();
@@ -785,7 +788,7 @@ pub fn draw_sign(id: &str, sign: Sign, words: SharedString, cx: &gpui::App) -> S
         _ => t_.muted,
     };
     let part = div().id(SharedString::from(format!("sign {id}"))).debug_selector(|| format!("sign {name} {id}"));
-    part.flex_none().child(icon(picture, 15., c(colour))).tooltip(tip(words))
+    part.flex_none().child(icon(picture, SIGN, c(colour))).tooltip(tip_under(SIGN, words))
 }
 
 /// A line with the name of a day.
