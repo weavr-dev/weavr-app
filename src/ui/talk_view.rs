@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton, Role,
-    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px, relative,
+    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
@@ -249,13 +249,13 @@ impl Shell {
         let body = if m.mine {
             let about: Vec<_> = on.iter().chain(&mark).map(|part| part.as_ref()).collect();
             let about = (!about.is_empty()).then(|| wrap(about.join(BETWEEN)));
-            let ground = div().debug_selector(|| format!("own {}", m.id)).max_w(relative(OWN_WIDTH)).min_w_0();
+            let ground = div().debug_selector(|| format!("own {}", m.id)).max_w(gpui::relative(OWN_WIDTH)).min_w_0();
             let ground = ground.px(u(10.)).py(u(OWN_PAD)).rounded(u(8.)).bg(c(t_.own_message()));
             let ground = ground.border_1().border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() });
             let ground = ground.child(text).children(draw_own_state(m, about, state_words.map(wrap), warns, cx));
             let row = div().w_full().flex().justify_end().gap(u(4.)).children(button).child(ground);
             // What belongs to it stands below it, at the same side.
-            let below = called.into_iter().chain(actions).map(|part| part.max_w(relative(OWN_WIDTH)));
+            let below = called.into_iter().chain(actions).map(|part| part.max_w(gpui::relative(OWN_WIDTH)));
             body.flex().flex_col().items_end().children(top).child(row).children(below)
         } else {
             body.children(top).child(text).children(state).children(called).children(actions)
