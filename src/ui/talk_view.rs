@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton, Role,
-    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton,
+    MouseDownEvent, Role, SharedString, Stateful, StyledText, Window, combine_highlights, deferred, div, prelude::*, px,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
@@ -231,7 +231,9 @@ impl Shell {
         let number = HighlightStyle { color: Some(c(t_.accent)), ..bold };
         let mut looks: Vec<_> = looks.chain(numbers.iter().map(|(at, _)| (at.clone(), number))).collect();
         looks.sort_by_key(|(at, _)| at.start);
-        let text = StyledText::new(shown).with_highlights(looks);
+        let picked = HighlightStyle { background_color: Some(c(t_.accent).opacity(0.3)), ..HighlightStyle::default() };
+        let picked = self.picked_in(&m.id).filter(|at| shown.get(at.clone()).is_some()).map(|at| (at, picked));
+        let text = StyledText::new(shown).with_highlights(combine_highlights(looks, picked));
         let text = self.draw_text_of(m, text, numbers, cx);
         let text = text.when(is_large(&m.text), |d| {
             d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))
@@ -289,11 +291,14 @@ impl Shell {
 
     /// The numbers in it can be pressed. What they are called whole is said beside the pointer.
     fn draw_text_of(&self, m: &Message, text: StyledText, numbers: Vec<(Range<usize>, Number)>, cx: &mut Context<Self>) -> Div {
-        let out = div().min_w_0().debug_selector(|| format!("words {}", m.text)).line_height(u(19.));
+        let layout = text.layout().clone();
+        let out = div().min_w_0().debug_selector(|| format!("words {}", m.text)).line_height(u(19.)).cursor_text();
+        let (id, of) = (m.id.clone(), layout.clone());
+        let pick = cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.begin_to_pick(&id, &of, ev, cx));
+        let out = out.on_mouse_down(MouseButton::Left, pick).children(self.follow_pick(&m.id, layout.clone(), cx));
         if numbers.is_empty() {
             return out.child(text);
         }
-        let layout = text.layout().clone();
         let numbers = std::rc::Rc::new(numbers);
         let (names, places) = (numbers.clone(), numbers.iter().map(|(at, _)| at.clone()).collect());
         // Its own clicks are of every button of the mouse, and the right one opens the actions: from
@@ -302,8 +307,12 @@ impl Shell {
             let (_, number) = names.iter().find(|(place, _)| place.contains(&at))?;
             Some(tip(number.written())(window, cx))
         });
+        let id = m.id.clone();
         let press = cx.listener(move |this, ev: &ClickEvent, _, cx| {
             let ClickEvent::Mouse(ev) = ev else { return };
+            if this.picked_in(&id).is_some() {
+                return;
+            }
             let at = |place| layout.index_for_position(place).ok();
             let (Some(from), Some(to)) = (at(ev.down.position), at(ev.up.position)) else { return };
             if let Some((_, number)) = numbers.iter().find(|(place, _)| place.contains(&from) && place.contains(&to)) {

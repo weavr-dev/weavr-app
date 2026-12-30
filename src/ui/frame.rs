@@ -131,10 +131,13 @@ impl Render for Shell {
             // The window itself can have the keyboard, but a press on an empty place does not give it:
             // moving the window by its title must not take the keyboard from a terminal.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                 this.touch();
                 if ev.click_count == 1 {
                     this.clicked = None;
+                }
+                if ev.button == MouseButton::Left && this.talks.picked.take().is_some() {
+                    cx.notify();
                 }
             }))
             .capture_key_down(cx.listener(Self::on_key))

@@ -700,6 +700,9 @@ impl Shell {
         if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }
+        if self.copy_picked(ev, window, cx) {
+            return cx.stop_propagation();
+        }
         if self.enter_from_elsewhere(ev, window, cx) {
             return cx.stop_propagation();
         }
