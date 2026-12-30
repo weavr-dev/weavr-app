@@ -9,6 +9,8 @@ use super::stops::stop;
 use super::style::{c, theme, u};
 
 pub fn icon(name: &'static str, size: f32, colour: Hsla) -> Svg {
+    // One that is not part of the program would be drawn as nothing.
+    debug_assert!(super::style::has_icon(name), "no icon {name}");
     svg().path(name).size(u(size)).flex_none().text_color(colour)
 }
 

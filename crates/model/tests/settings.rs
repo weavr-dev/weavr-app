@@ -182,3 +182,12 @@ fn ac_4_pastes_are_open_until_somebody_turns_that_off() {
     let off = Settings { open_pastes: false, ..Settings::default() };
     assert_eq!(Settings::read(&off.write()), off);
 }
+
+/// `session-14`: what was put away stays away, and what was said once is not said again.
+#[test]
+fn what_is_kept_about_the_history_bar() {
+    let before = Settings::read("{}");
+    assert!(before.history_label && !before.history_told);
+    let kept = Settings { history_label: false, history_told: true, ..Settings::default() };
+    assert_eq!(Settings::read(&kept.write()), kept);
+}

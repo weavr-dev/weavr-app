@@ -80,6 +80,11 @@ fn name_of(kind: Kind) -> &'static str {
 
 impl TerminalView {
     /// Pins are not the agent's: they stay when it comes or goes.
+    /// A program fills it and leaves no history in it.
+    pub fn has_whole_screen(&self) -> bool {
+        self.screen.parser().screen().alternate_screen()
+    }
+
     pub fn set_agent(&mut self, agent: Option<&str>) {
         if self.agent.as_deref() != agent {
             self.agent = agent.map(|agent| agent.to_owned().into());
