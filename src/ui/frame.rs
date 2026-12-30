@@ -997,7 +997,7 @@ impl Shell {
             }
             Overlay::RemoveAccount(account) => Self::remove_account_words(account, cx),
             Overlay::Code(code) => self.code_words(code, cx),
-            Overlay::TakeOut { name, .. } => Self::take_out_words(name, cx),
+            Overlay::TakeOut { device, name, .. } => self.take_out_words(device, name, cx),
             Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
             Overlay::RemoveMod(id) => {
                 (tf(cx, "mods.remove_title", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.remove_what"))

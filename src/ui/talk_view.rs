@@ -10,7 +10,7 @@ use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, line
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
 use weavr_app_model::sealed::{self, Waits};
 use weavr_app_model::talk::{Message, Room, TeamCommand};
-use weavr_app_model::time::DAY;
+use weavr_app_model::time::{DAY, date};
 use weavr_client::TalkState;
 
 use super::overlay::{Overlay, Page};
@@ -667,23 +667,32 @@ impl Shell {
     }
 }
 
-/// A line with the name of a day.
+/// The date of a time, as it stands in a sentence: also that of today.
+pub fn date_words(at_ms: i64, cx: &gpui::App) -> SharedString {
+    let (year, month, day) = date(local(at_ms).div_euclid(DAY));
+    let this_year = date(local(now_ms()).div_euclid(DAY)).0;
+    written_date(day, month, (year != this_year).then_some(year), cx)
+}
+
 /// What a day is called, by its number.
 pub fn day_words(which: i64, cx: &gpui::App) -> SharedString {
     let today = local(now_ms()).div_euclid(DAY);
     match day(which, today) {
         Day::Today => t(cx, "talk.today"),
         Day::Yesterday => t(cx, "talk.yesterday"),
-        Day::On { day, month, year } => {
-            let months = t(cx, "talk.months");
-            let month = months.split_whitespace().nth(month as usize - 1).unwrap_or_default();
-            let year = year.map(|year| year.to_string()).unwrap_or_default();
-            let key = if year.is_empty() { "talk.day" } else { "talk.day_of_year" };
-            tf(cx, key, &[("day", &day.to_string()), ("month", month), ("year", &year)])
-        }
+        Day::On { day, month, year } => written_date(day, month, year, cx),
     }
 }
 
+fn written_date(day: u32, month: u32, year: Option<i32>, cx: &gpui::App) -> SharedString {
+    let months = t(cx, "talk.months");
+    let month = months.split_whitespace().nth(month as usize - 1).unwrap_or_default();
+    let year = year.map(|year| year.to_string()).unwrap_or_default();
+    let key = if year.is_empty() { "talk.day" } else { "talk.day_of_year" };
+    tf(cx, key, &[("day", &day.to_string()), ("month", month), ("year", &year)])
+}
+
+/// A line with the name of a day.
 fn draw_day(which: i64, cx: &gpui::App) -> Div {
     let name = day_words(which, cx);
     let side = || line(cx).flex_1();

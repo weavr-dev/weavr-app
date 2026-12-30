@@ -1967,12 +1967,15 @@ const NUMBERS: &[(&str, &str, Change)] = &[
 /// Somebody's names, as long as they can be.
 const LOGIN: &str = "a-teammate-with-a-login-of-39-signs-oh-my";
 const COMPUTER: &str = "The computer in the meeting room on the first floor";
-/// As much of the first as stands on a button.
+/// The first name of the same computer.
+const FIRST_NAME: &str = "The computer beside the window of the big room";
+/// As much of the login as stands on a button.
 const SHORT: &str = "a-teammate-with-a-…";
 
 /// What the rooms say about computers (`conversation-10`).
 fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-    let (login, computer) = (LOGIN, COMPUTER);
+    let login = LOGIN;
+    let computer = format!("{COMPUTER} ({FIRST_NAME})");
     let line = |case: &str, account: &str| {
         json!({"case": case, "at_ms": now_ms(), "room": "team_1", "account": account, "login": login, "device": "dev_2",
             "computer": computer, "other": computer})
@@ -2065,12 +2068,21 @@ fn look_at_codes(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &m
     fake.run(cx);
     fake.refuse = None;
     room.look("a code of one's own is not taken", cx);
+    let one = |known: &str, has_key: bool, by_press: bool| {
+        json!({"device": known, "name": computer, "before": FIRST_NAME, "since_ms": now_ms(), "known": known, "has_key": has_key,
+            "by_press": by_press})
+    };
+    fake.people =
+        serde_json::from_value(json!([{"account": "acc_1", "login": "can", "computers": [one("first_sight", true, false)]}]))
+            .unwrap();
     shell.update_in(cx, |s, window, cx| {
-        let (device, name) = ("dev_9".to_owned(), computer.to_owned());
-        s.open_overlay(Overlay::TakeOut { device, name, back: Back::Messages }, window, cx);
+        s.ask_to_take_out("first_sight".to_owned(), computer.to_owned(), Back::Messages, window, cx);
     });
+    fake.run(cx);
     room.look("a computer is logged out", cx);
-    let one = |known: &str, has_key: bool, by_press: bool| json!({"device": known, "name": computer, "known": known, "has_key": has_key, "by_press": by_press});
+    if !cx.update(|_, cx| shell.read(cx).known_computer("first_sight").is_some_and(|one| one.before.is_some())) {
+        room.tell("a computer is logged out", "it has one name");
+    }
     let all = ["first_sight", "code", "introduced", "press", "gone"].map(|known| one(known, false, false));
     fake.people = serde_json::from_value(json!([
         {"account": "acc_1", "login": "can", "computers": [one("not_confirmed", true, false)]},

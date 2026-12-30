@@ -170,6 +170,25 @@ fn a_name_cannot_ask_for_the_press() {
     assert_eq!(name("a-login-with-as-many-signs-as-are-allowed"), "a-login-with-as-many-signs-as-are-allowe…");
 }
 
+/// A line has the first name of a computer and the present one: each is cut by itself, so that both can
+/// be read.
+#[test]
+fn both_names_of_a_computer_can_be_read() {
+    let line = |computer: &str, other: &str| {
+        let line = TalkLine { computer: Some(computer.into()), other: Some(other.into()), ..told("new_computer", 1) };
+        let line = lines(&[line]).remove(0);
+        (line.computer, line.other)
+    };
+    let long = |sign: &str| sign.repeat(60);
+    let cut = |sign: &str| format!("{}…", sign.repeat(40));
+    assert_eq!(line("Work (Laptop)", "Desktop").0, "Work (Laptop)");
+    let both = (format!("{} ({})", cut("a"), cut("b")), format!("{} ({})", cut("c"), cut("d")));
+    assert_eq!(line(&format!("{} ({})", long("a"), long("b")), &format!("{} ({})", long("c"), long("d"))), both);
+    // One name alone has the room of one, whatever signs are in it.
+    assert_eq!(line(&long("a"), "The one (at home)"), (cut("a"), "The one (at home)".to_owned()));
+    assert_eq!(line("Laptop\u{201d} (\u{202e}Desk\ntop)", "").0, "Laptop (Desk top)");
+}
+
 #[test]
 fn a_message_says_what_it_waits_for() {
     let all = of(&["new_computer_alone"]);
@@ -183,13 +202,14 @@ fn a_message_says_what_it_waits_for() {
 #[test]
 fn everybody_stands_in_the_list_once_and_this_person_first() {
     let person = |account: &str, login: &str| -> KnownPerson {
-        let computer =
-            serde_json::json!({"device": "d", "name": "Lap\ntop", "known": "press", "has_key": true, "by_press": false});
+        let computer = serde_json::json!({"device": "d", "name": "Lap\ntop", "known": "press", "has_key": true,
+            "by_press": false, "before": "Wo\u{201d}rk\n"});
         serde_json::from_value(serde_json::json!({"account": account, "login": login, "computers": [computer]})).unwrap()
     };
     let all = people(vec![person("acc_1", "can")], vec![person("acc_elif", "elif"), person("acc_1", "can")]);
     assert_eq!(all.iter().map(|p| p.login.as_str()).collect::<Vec<_>>(), ["can", "elif"]);
     assert_eq!((all[1].computers[0].name.as_str(), all[1].computers[0].known), ("Lap top", KnownBy::Press));
+    assert_eq!(all[1].computers[0].before.as_deref(), Some("Work"), "nobody ends a quotation with the first name either");
 }
 
 /// 4.3, and the answer to a code.
