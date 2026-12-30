@@ -4,8 +4,9 @@ use weavr_app_model::sealed::*;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{KnownBy, KnownPerson, LineCase, TalkLine};
 
-const CASES: [&str; 25] = [
+const CASES: [&str; 26] = [
     "not_locked",
+    "not_locked_yet",
     "not_locked_here",
     "no_key",
     "refused_not_locked",
@@ -197,6 +198,33 @@ fn a_message_says_what_it_waits_for() {
     assert_eq!(waits_for(&of(&["no_key"]), "acc_elif"), Waits::ForAnUpdate);
     assert_eq!(waits_for(&of(&["new_computer"]), "acc_elif"), Waits::ForTheirComputer, "the earlier one is off");
     assert_eq!(waits_for(&of(&["not_locked", "compared"]), "acc_elif"), Waits::ForTheirComputer);
+    assert_eq!(waits_for(&of(&["other_key"]), "acc_elif"), Waits::ForTheKnownKey);
+    assert_eq!(waits_for(&of(&["computer_not_named"]), "acc_elif"), Waits::ForTheServersList);
+    assert_eq!(waits_for(&of(&["other_key", "computer_not_named"]), "acc_mert"), Waits::ForTheirComputer);
+    // Of several the one that somebody can do something about, the gravest first.
+    let two = |cases: [&str; 2]| waits_for(&of(&cases), "acc_elif");
+    assert_eq!(two(["new_computer_alone", "other_key"]), Waits::ForTheKnownKey);
+    assert_eq!(two(["computer_not_named", "new_computer_alone"]), Waits::ForAConfirmation);
+    assert_eq!(two(["computer_not_named", "no_key"]), Waits::ForAnUpdate);
+}
+
+/// That the server cannot carry it holds for everybody, so it can come without a room and a person.
+#[test]
+fn what_the_server_cannot_do_stands_at_every_field() {
+    for (name, words) in [("server_too_old", "sealed.server_too_old"), ("not_locked_yet", "sealed.not_locked_yet")] {
+        let bare = TalkLine { room: None, account: None, login: None, device: None, ..told(name, 1) };
+        // Whose computer could not read it does not matter while nothing is encrypted.
+        let mut all = vec![bare];
+        if name == "not_locked_yet" {
+            all.extend([told("not_locked", 1), TalkLine { room: None, ..told("not_locked_here", 1) }]);
+        }
+        let all = lines(&all);
+        for room in ["team_1", "acc_elif"] {
+            let shown = at_field(&all, room);
+            assert_eq!((shown.len(), shown[0].0.words(), shown[0].1.len()), (1, words, 0), "{room}");
+        }
+        assert!(!asks(&all));
+    }
 }
 
 #[test]

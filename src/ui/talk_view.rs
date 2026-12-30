@@ -44,7 +44,7 @@ pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
 
 /// What is set off in the messages of a room.
 struct Known {
-    me: String,
+    me: Vec<String>,
     people: Vec<String>,
     /// The commands that readers of the room show, and one's own.
     commands: Vec<String>,
@@ -174,7 +174,7 @@ impl Shell {
         people.sort_unstable();
         people.dedup();
         let commands = self.shown_in(room).into_iter().map(|c| c.name).collect();
-        Known { me: self.me().map(|(_, me)| me.to_owned()).unwrap_or_default(), people, commands }
+        Known { me: self.own_logins().into_iter().flatten().map(str::to_owned).collect(), people, commands }
     }
 
     fn draw_written(&self, m: &Message, head: bool, panel: &TeamPanel, known: &Known, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -324,6 +324,8 @@ impl Shell {
             (Waits::ForTheirComputer, "talk.waits_for"),
             (Waits::ForAConfirmation, "sealed.waits_confirm"),
             (Waits::ForAnUpdate, "sealed.waits_update"),
+            (Waits::ForTheKnownKey, "sealed.waits_key"),
+            (Waits::ForTheServersList, "sealed.waits_list"),
         ];
         let of = |kind: Waits| m.waits_for.iter().filter(move |id| sealed::waits_for(&self.talks.lines, id) == kind);
         let each = kinds.into_iter().map(|(kind, key)| (of(kind).cloned().collect::<Vec<_>>(), key));

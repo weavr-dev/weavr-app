@@ -45,6 +45,7 @@ const AT_FIELD: &[LineCase] = &[
     LineCase::NotSentHere,
     LineCase::ServerTooOld,
     LineCase::NoKey,
+    LineCase::NotLockedYet,
     LineCase::NotLockedHere,
     LineCase::NotLocked,
 ];
@@ -104,7 +105,7 @@ pub fn lines(list: &[TalkLine]) -> Vec<Line> {
         computer: called(&line.computer),
         other: called(&line.other),
     };
-    list.iter().filter(|line| !matches!(line.case, LineCase::Unknown | LineCase::NotLockedYet)).map(one).collect()
+    list.iter().filter(|line| line.case != LineCase::Unknown).map(one).collect()
 }
 
 impl Line {
@@ -121,6 +122,7 @@ impl Line {
     pub fn words(&self) -> &'static str {
         match self.case {
             LineCase::NotLocked => "sealed.not_locked",
+            LineCase::NotLockedYet => "sealed.not_locked_yet",
             LineCase::NotLockedHere => "sealed.not_locked_here",
             LineCase::NoKey => "sealed.no_key",
             LineCase::RefusedNotLocked => "sealed.refused_not_locked",
@@ -148,7 +150,7 @@ impl Line {
             LineCase::FirstDayAgain => "sealed.first_day_again",
             LineCase::CodeUsedUp => "sealed.code_over",
             // Those without words never become a line.
-            LineCase::ServerTooOld | LineCase::NotLockedYet | LineCase::Unknown => "sealed.server_too_old",
+            LineCase::ServerTooOld | LineCase::Unknown => "sealed.server_too_old",
         }
     }
 
@@ -188,7 +190,8 @@ pub fn at_field<'a>(lines: &'a [Line], room: &str) -> Vec<(&'a Line, Vec<&'a str
         let Some(first) = all.first() else { continue };
         // Nothing goes out here, or nothing encrypted: then it does not matter how others stand.
         let nothing_goes = says(&out, &[LineCase::NoKeyHere, LineCase::NotSentHere]);
-        if nothing_goes || *case == LineCase::NotLocked && says(&out, &[LineCase::NotLockedHere]) {
+        let of_some = matches!(case, LineCase::NotLockedHere | LineCase::NotLocked);
+        if nothing_goes || of_some && says(&out, &[LineCase::NotLockedYet, LineCase::NotLockedHere]) {
             continue;
         }
         let mut names: Vec<&str> = all.iter().map(|line| line.who.as_str()).filter(|who| !who.is_empty()).collect();
@@ -234,8 +237,13 @@ pub enum Waits {
     ForTheirComputer,
     ForAConfirmation,
     ForAnUpdate,
+    /// Nothing is sent to a computer whose key is another one than before.
+    ForTheKnownKey,
+    /// Nothing is sent to a computer that the server does not name.
+    ForTheServersList,
 }
 
+/// Of several reasons the one that somebody can do something about, the gravest first.
 /// One that a new computer waits for beside an earlier one is not here: the earlier one gets messages,
 /// so it is off.
 pub fn waits_for(lines: &[Line], account: &str) -> Waits {
@@ -243,8 +251,10 @@ pub fn waits_for(lines: &[Line], account: &str) -> Waits {
         |cases: &[LineCase]| lines.iter().any(|line| line.account.as_deref() == Some(account) && cases.contains(&line.case));
     let new = [LineCase::NewComputerAlone, LineCase::FirstKeyLate, LineCase::OtherAccount];
     match () {
+        () if has(&[LineCase::OtherKey]) => Waits::ForTheKnownKey,
         () if has(&new) => Waits::ForAConfirmation,
         () if has(&[LineCase::NoKey]) => Waits::ForAnUpdate,
+        () if has(&[LineCase::ComputerNotNamed]) => Waits::ForTheServersList,
         () => Waits::ForTheirComputer,
     }
 }

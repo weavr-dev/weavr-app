@@ -77,7 +77,7 @@ const ALONE: &str = "words Somebody writes as elif from a new computer: “Lapto
 #[gpui::test]
 fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
     let theirs = &["It is elif", "Compare by a code"][..];
-    let cases: [(Value, &str, &[&str]); 27] = [
+    let cases: [(Value, &str, &[&str]); 28] = [
         (line("not_locked"), "Not encrypted for elif: Weavr is old there, or cannot keep a key.", &[]),
         (own("not_locked_here"), "Not encrypted: this computer does not keep a key over a restart.", &[]),
         (line("no_key"), "elif cannot get this yet: Weavr is old there, or cannot keep a key.", &[]),
@@ -130,6 +130,7 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
             "The key of this computer is gone, so messages wait. Log in again to get a new one.",
             &["Log in again"],
         ),
+        (own("not_locked_yet"), "Not encrypted: Weavr's server cannot do that yet.", &[]),
         (line("server_too_old"), "What you write here waits: Weavr's server cannot carry it yet.", &[]),
         (
             own("not_sent_here"),
@@ -233,6 +234,24 @@ fn n_4_the_reason_to_call_stands_with_the_press(cx: &mut TestAppContext) {
     let reason = place("words elif's computer “Desktop” is no longer in the server's list.", cx);
     let yes = place("button It is elif", cx);
     assert!(above.contains(&reason.center()) && reason.bottom() <= yes.top());
+}
+
+/// It holds for everybody, so the service names no room and no person.
+#[gpui::test]
+fn what_the_server_cannot_do_stands_at_the_field_of_every_room(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room(json!([]), cx);
+    for (case, words) in [
+        ("server_too_old", "words What you write here waits: Weavr's server cannot carry it yet."),
+        ("not_locked_yet", "words Not encrypted: Weavr's server cannot do that yet."),
+    ] {
+        fake.says(json!([{"case": case, "at_ms": now_ms()}]));
+        for room in ["team_1", "acc_elif"] {
+            fake.show(cx);
+            open(&mut fake, &shell, room, cx);
+            assert!(seen(cx, words), "{case} in {room}");
+            assert!(!seen(cx, "line above") && !seen(cx, "asks in the team"), "{case} in {room}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -630,6 +649,10 @@ fn a_message_says_that_it_was_not_encrypted_and_who_left(cx: &mut TestAppContext
     // Its new computer is not confirmed: that it is off is not the reason.
     says(&mut fake, json!([line("new_computer_alone")]), cx);
     assert!(seen(cx, "words waits until their new computer is confirmed: @elif · not in the team any more: @deniz"));
+    says(&mut fake, json!([line("other_key")]), cx);
+    assert!(seen(cx, "words not sent, the key there is another one: @elif · not in the team any more: @deniz"));
+    says(&mut fake, json!([line("computer_not_named")]), cx);
+    assert!(seen(cx, "words their computer is not in the server's list: @elif · not in the team any more: @deniz"));
     // One that was refused says why.
     let refused = |code: &str| weavr_client::TalkState::Refused(code.into());
     fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[4].state = refused("too_many_computers");

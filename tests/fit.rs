@@ -2019,7 +2019,16 @@ fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
         let buttons = buttons.into_iter().chain([next]).map(|label| format!("button {label}"));
         within(room, &format!("team, {case}"), ["line above".to_owned()].into_iter().chain(buttons).collect(), cx);
     }
-    let quiet = ["not_locked", "not_locked_here", "no_key", "server_too_old", "new_person", "new_computer", "other_login"];
+    let quiet = [
+        "not_locked",
+        "not_locked_here",
+        "not_locked_yet",
+        "no_key",
+        "server_too_old",
+        "new_person",
+        "new_computer",
+        "other_login",
+    ];
     for case in quiet.into_iter().chain([
         "computer_removed",
         "computer_not_named",

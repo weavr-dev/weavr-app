@@ -192,7 +192,7 @@ fn ones_own_command_is_called_by_ones_own_message() {
     let own = [kept("review", false)];
     let calls = |room: &str, mine: bool, me: &str, text: &str| {
         let message = Message { mine, login: "can".into(), ..message(room, text) };
-        called(&message, me, &own).is_some()
+        called(&message, &[me], &own).is_some()
     };
     let mine = |room: &str, text: &str| calls(room, true, "can", text);
     let elif = |room: &str, text: &str| calls(room, false, "elif", text);
@@ -240,9 +240,9 @@ fn a_command_that_is_picked_calls_it_at_its_owner() {
     assert_eq!(pick("/Rev|iew it", false), "/review |it");
     for text in ["/|", "look? /re|", "@elif /|", "@deniz\n/r|", "/| the prices"] {
         let written = pick(text, true).replace('|', "");
-        assert!(called(&message("team_1", &written), "elif", &theirs).is_some(), "{written}");
+        assert!(called(&message("team_1", &written), &["elif"], &theirs).is_some(), "{written}");
         let written = pick(text, false).replace('|', "");
-        assert!(called(&message("acc_elif", &written), "elif", &theirs).is_some(), "{written}");
+        assert!(called(&message("acc_elif", &written), &["elif"], &theirs).is_some(), "{written}");
     }
 }
 

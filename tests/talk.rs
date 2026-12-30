@@ -262,6 +262,39 @@ fn is_called(cx: &mut VisualTestContext) -> bool {
     seen(cx, "words @elif calls /review")
 }
 
+/// Teammates may know this person by a login of before: their messages name that one.
+#[gpui::test]
+fn a_message_for_another_login_of_this_person_is_for_them(cx: &mut TestAppContext) {
+    let skill = Skill::new("other-login");
+    let (mut fake, _, cx) = with_review(&skill, None, cx);
+    let wrote = [("elif", true, "@Can-Before my prices, please /review")];
+    fake.wrote(&wrote);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(!is_called(cx), "a service that says nothing of it");
+    fake.look.talk.as_mut().unwrap().own_logins = vec!["cannot".into(), "can-before".into()];
+    fake.wrote(&wrote);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(is_called(cx));
+    assert!(click_seen(cx, "Give it to the agent"));
+    later(&mut fake, cx);
+    assert!(fake.typed(1).contains("my prices, please /review"));
+}
+
+#[gpui::test]
+fn a_command_runs_by_itself_under_another_login_of_this_person(cx: &mut TestAppContext) {
+    let skill = Skill::new("alone-other-login");
+    let (mut fake, shell, cx) = alone(&skill, cx);
+    fake.look.talk.as_mut().unwrap().own_logins = vec!["can-before".into()];
+    fake.wrote(&[("elif", true, "@can-before my prices, please /review")]);
+    fake.show(cx);
+    later(&mut fake, cx);
+    assert!(fake.typed(3).contains("my prices, please /review"));
+    let told = told(&shell, cx);
+    assert!(told.iter().any(|m| m == "@elif called /review. It went to the agent in cart by itself."), "{told:?}");
+}
+
 /// AC-5.
 #[gpui::test]
 fn a_command_that_runs_by_itself_goes_once_and_without_a_press(cx: &mut TestAppContext) {
