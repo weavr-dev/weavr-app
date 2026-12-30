@@ -87,7 +87,11 @@ fn with_automatic_updates_a_check_installs_what_it_finds(cx: &mut TestAppContext
     fake.newer.installed = Some("1.0.2+bbbbbbb".into());
     assert!(click_seen(cx, LOOK));
     // It takes as long as the download, so it does not say that it only looks.
-    assert!(says(cx, "words", "Looking for a new version. If there is one, it is downloaded and installed. You can go on working."));
+    assert!(says(
+        cx,
+        "words",
+        "Looking for a new version. If there is one, it is downloaded and installed. You can go on working."
+    ));
     fake.run(cx);
     assert_eq!((steps(cx), fake.count(|r| matches!(r, Request::UpdateNow))), (vec![RESTART], 1));
 }
