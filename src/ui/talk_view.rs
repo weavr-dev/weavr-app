@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton, Role,
-    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px,
+    SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px, relative,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
@@ -34,6 +34,11 @@ const NUMBERS: usize = 3;
 const BETWEEN: &str = " · ";
 /// The circle at the left of what somebody writes.
 const CIRCLE: f32 = 28.;
+/// Above and below the words of one's own message, and how high one with a single line is.
+const OWN_PAD: f32 = 5.;
+const OWN_ROW: f32 = 19. + 2. * OWN_PAD + 2.;
+/// So much of the width one's own message takes at most, so that its side is seen.
+const OWN_WIDTH: f32 = 0.85;
 
 /// The first letter of somebody's name, in the colour that is theirs. Always beside the name.
 pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
@@ -193,14 +198,22 @@ impl Shell {
             .when(!chosen, |d| d.opacity(0.).group_hover("message", |d| d.opacity(1.)))
             .on_click(cx.listener(move |this, _, _, cx| this.choose_message(&id, cx)));
         let button = stop_in(button, more.into(), Some(self.talks.scroll.clone()), cx);
-        let gutter = div().w(u(CIRCLE)).flex_none();
-        let (gutter, top) = if head {
-            let name = div().flex_1().min_w_0().flex().items_baseline().gap(u(8.));
-            let name = name.child(cut(who.clone()).font_weight(FontWeight::SEMIBOLD));
-            let name = name.child(small(cx).flex_none().child(when.clone()));
-            (gutter.child(circle(&m.login, CIRCLE, cx)), Some(div().flex().items_center().child(name).child(button)))
+        let name = |who: Div| who.child(small(cx).flex_none().child(when.clone()));
+        // Whoever wrote it, their circle, and the button where it stands beside all of that.
+        let (gutter, top, button) = if m.mine {
+            let who = small(cx).min_w_0().child(cut(who.clone()));
+            let who = name(div().max_w_full().flex().items_baseline().gap(u(8.)).mb(u(3.)).child(who));
+            (None, head.then_some(who), Some(div().h(u(OWN_ROW)).flex_none().flex().items_center().child(button)))
         } else {
-            (gutter.child(div().h(u(19.)).flex().items_center().child(button)), None)
+            let gutter = div().w(u(CIRCLE)).flex_none();
+            if head {
+                let who = cut(who.clone()).font_weight(FontWeight::SEMIBOLD);
+                let who = name(div().flex_1().min_w_0().flex().items_baseline().gap(u(8.)).child(who));
+                let top = div().flex().items_center().child(who).child(button);
+                (Some(gutter.child(circle(&m.login, CIRCLE, cx))), Some(top), None)
+            } else {
+                (Some(gutter.child(div().h(u(19.)).flex().items_center().child(button))), None, None)
+            }
         };
         let (shown, numbers) = shortened(&m.text);
         let everyone = m.to_all().then_some(if m.mine { Mark::Person } else { Mark::Me });
@@ -225,15 +238,28 @@ impl Shell {
         });
         let on = m.written_on.as_ref().map(|device| tf(cx, "talk.written_on", &[("device", device)]));
         let mark = m.not_locked.then(|| t(cx, "sealed.mark"));
-        let (state, trouble) = self.state_of_message(m, cx).unzip();
-        let states: Vec<_> = on.iter().chain(&mark).chain(&state).map(|part| part.as_ref()).collect();
-        let state = (!states.is_empty()).then(|| {
-            let warns = trouble == Some(true);
-            small(cx).mt(u(3.)).when(warns, |d| d.text_color(c(t_.warning))).child(wrap(states.join(BETWEEN)))
-        });
+        let (state_words, trouble) = self.state_of_message(m, cx).unzip();
+        let states: Vec<_> = on.iter().chain(&mark).chain(&state_words).map(|part| part.as_ref()).collect();
+        let warns = trouble == Some(true);
+        let state = (!states.is_empty() && !m.mine)
+            .then(|| small(cx).mt(u(3.)).when(warns, |d| d.text_color(c(t_.warning))).child(wrap(states.join(BETWEEN))));
         let called = self.called_by(m).cloned().map(|command| self.draw_called(m, &command, "strip", cx));
         let actions = chosen.then(|| self.draw_actions(m, panel.all_terminals, cx));
-        let body = div().flex_1().min_w_0().children(top).child(text).children(state).children(called).children(actions);
+        let body = div().flex_1().min_w_0();
+        let body = if m.mine {
+            let about: Vec<_> = on.iter().chain(&mark).map(|part| part.as_ref()).collect();
+            let about = (!about.is_empty()).then(|| wrap(about.join(BETWEEN)));
+            let ground = div().debug_selector(|| format!("own {}", m.id)).max_w(relative(OWN_WIDTH)).min_w_0();
+            let ground = ground.px(u(10.)).py(u(OWN_PAD)).rounded(u(8.)).bg(c(t_.own_message()));
+            let ground = ground.border_1().border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() });
+            let ground = ground.child(text).children(draw_own_state(m, about, state_words.map(wrap), warns, cx));
+            let row = div().w_full().flex().justify_end().gap(u(4.)).children(button).child(ground);
+            // What belongs to it stands below it, at the same side.
+            let below = called.into_iter().chain(actions).map(|part| part.max_w(relative(OWN_WIDTH)));
+            body.flex().flex_col().items_end().children(top).child(row).children(below)
+        } else {
+            body.children(top).child(text).children(state).children(called).children(actions)
+        };
         let id = m.id.clone();
         div()
             .id(SharedString::from(m.id.clone()))
@@ -255,9 +281,9 @@ impl Shell {
                 let bar = div().absolute().left_0().top(u(4.)).bottom(u(4.)).w(u(3.)).rounded(u(2.)).bg(c(t_.accent));
                 d.py(u(6.)).bg(c(ground)).child(bar)
             })
-            .when(chosen || m.unread, |d| d.bg(c(t_.select)))
+            .when((chosen || m.unread) && !m.mine, |d| d.bg(c(t_.select)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.choose_message(&id, cx)))
-            .child(gutter)
+            .children(gutter)
             .child(body)
     }
 
@@ -398,7 +424,8 @@ impl Shell {
     }
 
     fn draw_actions(&self, m: &Message, all: bool, cx: &mut Context<Self>) -> Div {
-        let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.));
+        // At the side of their message.
+        let mut buttons = div().mt(u(8.)).flex().flex_wrap().gap(u(8.)).when(m.mine, |d| d.justify_end());
         if self.waits_for_agent(&m.id) {
             let id = m.id.clone();
             let back = button("message-back", t(cx, "talk.take_back"), Kind::Plain, cx);
@@ -454,7 +481,8 @@ impl Shell {
             this.say(t(cx, "team.copied"), None, false, cx);
         }));
         let buttons = buttons.child(copy);
-        let none = agents.is_empty().then(|| small(cx).mt(u(6.)).child(wrap(t(cx, "talk.no_agents"))));
+        let none =
+            agents.is_empty().then(|| small(cx).mt(u(6.)).when(m.mine, |d| d.text_right()).child(wrap(t(cx, "talk.no_agents"))));
         div().child(buttons).children(none)
     }
 
@@ -692,6 +720,17 @@ fn written_date(day: u32, month: u32, year: Option<i32>, cx: &gpui::App) -> Shar
     let year = year.map(|year| year.to_string()).unwrap_or_default();
     let key = if year.is_empty() { "talk.day" } else { "talk.day_of_year" };
     tf(cx, key, &[("day", &day.to_string()), ("month", month), ("year", &year)])
+}
+
+/// The lower right of one's own message: what is said `about` it, and then how far it came. The state
+/// has a place of its own at the end, for words or for a sign.
+fn draw_own_state(m: &Message, about: Option<Div>, state: Option<Div>, warns: bool, cx: &gpui::App) -> Option<Div> {
+    if about.is_none() && state.is_none() {
+        return None;
+    }
+    let row = small(cx).debug_selector(|| format!("state {}", m.id)).mt(u(3.)).flex().flex_wrap().justify_end().gap_x(u(8.));
+    let state = state.map(|state| state.text_right().when(warns, |d| d.text_color(c(theme(cx).warning))));
+    Some(row.children(about.map(|about| about.text_right())).children(state))
 }
 
 /// A line with the name of a day.

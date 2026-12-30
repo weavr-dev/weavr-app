@@ -124,6 +124,15 @@ impl Theme {
         (mix(self.raised, self.accent, 0.08), mix(self.raised, self.accent, 0.25))
     }
 
+    /// Behind what this person wrote: as much of the accent as all that stands on it can bear. Where no
+    /// mix can be read well enough, it is the ground of what is chosen, which every design is held to.
+    pub fn own_message(&self) -> u32 {
+        let words = [self.text, self.muted, self.accent, self.warning, self.danger];
+        let grounds = [0.26, 0.22, 0.18, 0.14].map(|much| mix(self.raised, self.accent, much));
+        let can_be_read = |ground: &u32| words.iter().all(|word| contrast(*word, *ground) >= 4.5);
+        grounds.into_iter().find(can_be_read).unwrap_or(self.select)
+    }
+
     /// The mark of a place beside a terminal, on `screen`. Its shape says the same.
     pub fn mark(&self, kind: Kind) -> u32 {
         match kind {

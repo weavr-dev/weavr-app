@@ -181,3 +181,41 @@ fn what_is_set_off_can_be_read() {
         assert!(contrast(name, message) > 1.1 && contrast(message, t.raised) > 1.03, "{}: they differ", t.name);
     }
 }
+
+/// The ground of one's own messages: all that stands on it can be read, and it is seen beside the panel,
+/// in our colours, in those of the gallery and in odd ones.
+#[test]
+fn ones_own_messages_can_be_read_and_told_apart() {
+    let mut all = vec![("dark".to_owned(), DARK), ("light".to_owned(), LIGHT)];
+    let designs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gallery/designs");
+    for design in std::fs::read_dir(designs).unwrap() {
+        let text = std::fs::read(design.unwrap().path().join("design.json")).unwrap();
+        let design: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        for (look, own) in [("dark", DARK), ("light", LIGHT)] {
+            let Some(colours) = design["colours"][look].as_object() else { continue };
+            let mut theme = own;
+            for (name, colour) in colours {
+                if let (Some(place), Some(hex)) = (theme.colour_mut(name), colour.as_str()) {
+                    *place = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+                }
+            }
+            all.push((format!("{} {look}", design["id"]), theme));
+        }
+    }
+    assert!(all.len() > 4, "the gallery has colours");
+    for (name, t) in &all {
+        let ground = t.own_message();
+        for (what, colour) in [("text", t.text), ("muted", t.muted), ("accent", t.accent), ("warning", t.warning)] {
+            let c = contrast(colour, ground);
+            assert!(c >= 4.5, "{name}: {what} on {ground:06X} is {c:.2}");
+        }
+        for (what, behind) in [("raised", t.raised), ("base", t.base)] {
+            let c = contrast(ground, behind);
+            assert!(c >= 1.1, "{name}: {ground:06X} on {what} is {c:.2}");
+        }
+    }
+    // Where nearly nothing can be read, that is no worse than what the design has.
+    let faint = Theme { muted: 0x4F6B68, ..DARK };
+    let least = contrast(faint.muted, faint.raised).min(contrast(faint.muted, faint.select));
+    assert!(contrast(faint.muted, faint.own_message()) >= least);
+}
