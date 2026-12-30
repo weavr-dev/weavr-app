@@ -18,6 +18,17 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
 use weavr_types::{ApprovalMode, Capability, Layout, SessionId, SessionState, SplitDir, workspace_key};
 
+/// The place of the window is counted from its screen, so that one is kept with it.
+#[gpui::test]
+fn the_screen_of_the_window_is_kept(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let screen = cx.update(|window, cx| window.display(cx).unwrap().uuid().unwrap().to_string());
+    let kept = shell.read_with(cx, |s, _| weavr_app_model::settings::Settings::read(&s.settings.write()));
+    assert_eq!((kept.window.map(|w| (w.2, w.3)), kept.screen), (Some((1000, 700)), Some(screen)));
+}
+
 #[gpui::test]
 fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);

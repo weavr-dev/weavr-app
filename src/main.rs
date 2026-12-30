@@ -7,7 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px, size};
+use gpui::{
+    App, AsyncApp, Bounds, DisplayId, PlatformDisplay, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point,
+    prelude::*, px, size,
+};
 use weavr_app::at_sign_in::{here, only_the_service};
 use weavr_app::door;
 use weavr_app::folders;
@@ -71,8 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .detach();
+        let (place, display_id) = place(&settings, cx);
         let options = WindowOptions {
-            window_bounds: Some(place(&settings, cx)),
+            window_bounds: Some(place),
+            display_id,
             titlebar: Some(TitlebarOptions {
                 title: Some("Weavr".into()),
                 appears_transparent: true,
@@ -83,7 +88,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app_owns_titlebar_drag: MAC,
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
+            // macOS may make a wide window narrower when it first shows it, and leaves it alone after that.
+            if let (true, WindowBounds::Windowed(bounds)) = (MAC, place) {
+                window.resize(bounds.size);
+            }
             let own = settings_file.parent().map(std::path::Path::to_path_buf);
             let shell = cx.new(|cx| Shell::new(link, updates, settings_file, settings, wanted, window, cx));
             shell.update(cx, |shell, _| {
@@ -187,14 +196,22 @@ async fn look_around(window: WindowHandle<Shell>, mut program: Program, cx: &mut
     }
 }
 
-/// Where the window was last time, if that is still on a screen.
-fn place(settings: &Settings, cx: &App) -> WindowBounds {
+/// Where the window was last time, if that is still on a screen, and on a Mac which one that is.
+fn place(settings: &Settings, cx: &App) -> (WindowBounds, Option<DisplayId>) {
     let p = |v: i32| px(v as f32);
     if let Some((left, top, width, height, maximised)) = settings.window {
         let bounds = Bounds::new(point(p(left), p(top)), size(p(width), p(height)));
-        if cx.displays().iter().any(|d| d.bounds().contains(&bounds.center())) {
-            return if maximised { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+        let place = if maximised { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+        let has = |display: &Rc<dyn PlatformDisplay>| display.bounds().contains(&bounds.center());
+        if MAC {
+            let is_it = |display: &Rc<dyn PlatformDisplay>| display.uuid().ok().map(|id| id.to_string()) == settings.screen;
+            let screen = cx.displays().into_iter().find(is_it).or_else(|| cx.primary_display());
+            if let Some(screen) = screen.filter(has) {
+                return (place, Some(screen.id()));
+            }
+        } else if cx.displays().iter().any(has) {
+            return (place, None);
         }
     }
-    WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))
+    (WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)), None)
 }
