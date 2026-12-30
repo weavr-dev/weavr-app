@@ -1644,6 +1644,7 @@ impl Shell {
         let b = bounds.get_bounds();
         let whole = |v: gpui::Pixels| f32::from(v).round() as i32;
         self.settings.window = Some((whole(b.left()), whole(b.top()), whole(b.size.width), whole(b.size.height), maximised));
+        self.settings.screen = window.display(cx).and_then(|display| display.uuid().ok()).map(|id| id.to_string());
         cx.notify();
     }
 

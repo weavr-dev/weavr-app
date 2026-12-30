@@ -103,6 +103,8 @@ pub struct Settings {
     pub emojis: Vec<String>,
     /// Left, top, width, height, and whether the window was maximised.
     pub window: Option<(i32, i32, i32, i32, bool)>,
+    /// The screen it was on, by the id the system gives it. On a Mac its place is counted from there.
+    pub screen: Option<String>,
 }
 
 impl Default for Settings {
@@ -144,6 +146,7 @@ impl Default for Settings {
             commands: Vec::new(),
             emojis: Vec::new(),
             window: None,
+            screen: None,
         }
     }
 }
@@ -206,6 +209,7 @@ impl Settings {
         take(&mut from, "commands", &mut s.commands);
         take(&mut from, "emojis", &mut s.emojis);
         take(&mut from, "window", &mut s.window);
+        take(&mut from, "screen", &mut s.screen);
         s.grow_text(0);
         s
     }
