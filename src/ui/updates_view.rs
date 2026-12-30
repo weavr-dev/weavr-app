@@ -280,6 +280,8 @@ impl Shell {
         let step = self.next_step();
         let (words, about) = match (self.updates.doing, &known.installed) {
             _ if self.is_restarting() => (wrap(t(cx, "updates.restarting")), None),
+            // With automatic updates on, the answer comes after what was found is installed.
+            (Some(Doing::Looking), _) if known.automatic => (wrap(t(cx, "updates.looking_installs")), None),
             (Some(Doing::Looking), _) => (wrap(t(cx, "updates.looking")), None),
             (Some(Doing::Installing), _) => (wrap(t(cx, "updates.installing")), None),
             (None, Some(build)) => (strong(with("updates.ready", build)), Some("updates.ready_what")),
