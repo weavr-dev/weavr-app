@@ -107,6 +107,7 @@ impl Render for Shell {
         let head = placed(self.sides(window).rooms.head).flex().flex_col().child(bar).children(band);
         let panels = self.draw_docked(window, cx);
         let talk = self.draw_talk_beside(window, cx);
+        let between = self.draw_between(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
@@ -163,6 +164,7 @@ impl Render for Shell {
             .child(main)
             .children(talk)
             .children(panels)
+            .children(between)
             .children(over)
             .children(messages)
             .children(below)

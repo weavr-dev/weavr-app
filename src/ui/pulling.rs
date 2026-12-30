@@ -1,7 +1,10 @@
 //! The lines that give terminals another size: between two panes, at the edge of a side and at the
 //! edge of a mod's panel above them. While one is pulled only the line moves. Where it stands, and what
 //! letting go there would change, is worked out on a copy of what is there at that moment.
-use gpui::{Bounds, Context, Div, Pixels, Point, Window, div, point, prelude::*, px, size};
+use gpui::{
+    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, point, prelude::*,
+    px, size,
+};
 use weavr_app_model::design::Room;
 use weavr_app_model::panes;
 use weavr_app_model::places::column_width;
@@ -13,7 +16,7 @@ use super::mods_panel::Docked;
 use super::moving::Grip;
 use super::peek::Peeked;
 use super::shell::{Shell, at};
-use super::style::c;
+use super::style::{c, theme, u};
 
 /// Which line it is.
 pub enum Line {
@@ -21,6 +24,8 @@ pub enum Line {
     Border(Border),
     /// The edge of a side, with every open part there.
     Side(sides::Side),
+    /// Between two parts that share a side: the one before it and the one after it.
+    Between(Peeked, Peeked),
     /// The edge of the list while it covers terminals.
     Column,
     /// The edge of a mod's panel above the terminals.
@@ -46,6 +51,7 @@ pub struct Pulled {
 enum Change {
     Layout(Layout),
     Sizes(Vec<(Peeked, u16)>),
+    Shares([(Peeked, u16); 2]),
 }
 
 struct Outcome {
@@ -88,6 +94,10 @@ impl Shell {
                 self.save_layout(window, cx);
             }
             Some(Change::Sizes(of)) => self.keep_sizes(of.into_iter().map(|(part, size)| (part, Some(size))), cx),
+            Some(Change::Shares(of)) => {
+                self.settings.side_shares.extend(of.map(|(part, share)| (part.key(), share)));
+                self.save_settings(cx);
+            }
             None => {}
         }
     }
@@ -98,6 +108,7 @@ impl Shell {
         match &pulled.line {
             Line::Border(border) => self.border_to(border, to, window),
             Line::Side(side) => self.side_to(*side, to, window),
+            Line::Between(first, second) => self.between_to(first, second, to, window),
             Line::Column => self.column_to(to, window),
             Line::Panel(id) => self.panel_to(id, to, window),
         }
@@ -177,6 +188,75 @@ impl Shell {
         Some(Outcome { line: in_window(edge, scale), change })
     }
 
+    /// The line between two parts at one side: what one gets the other gives, and no terminal has
+    /// another size by it.
+    fn between_to(&self, first: &Peeked, second: &Peeked, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
+        let (scale, sides) = (Self::scale(window), self.sides(window));
+        let (a, b) = (sides.open(first)?, sides.open(second)?);
+        let below = sides.side_of(first)? != sides::Side::Bottom;
+        let apart = if below { b.y - a.y - a.height } else { b.x - a.x - a.width };
+        if sides.side_of(second) != sides.side_of(first) || apart.abs() >= 1. {
+            return None;
+        }
+        let asked = to.and_then(|to| {
+            let (x, y) = (f32::from(to.x) / scale, f32::from(to.y) / scale);
+            let (long, at) = if below { (a.height + b.height, y - a.y) } else { (a.width + b.width, x - a.x) };
+            sides.shares_at(first, second, long, at)
+        });
+        let shared = |part: &Peeked, it: &mut Part| {
+            if let Some((one, other)) = asked {
+                it.share = if part == first {
+                    Some(one)
+                } else if part == second {
+                    Some(other)
+                } else {
+                    it.share
+                };
+            }
+        };
+        let after = self.sides_if(shared, window).open(second)?;
+        let one = 1. / scale;
+        let line = if below { Room { height: one, ..after } } else { Room { width: one, ..after } };
+        let change = asked.filter(|_| after != b).map(|(x, y)| Change::Shares([(first.clone(), x), (second.clone(), y)]));
+        Some(Outcome { line: in_window(line, scale), change })
+    }
+
+    /// What takes the lines between parts that share a side.
+    pub fn draw_between(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sides = self.sides(window);
+        let mut out = Vec::new();
+        for side in [sides::Side::Left, sides::Side::Right, sides::Side::Bottom] {
+            let open: Vec<_> = sides.open_at(side).collect();
+            for pair in open.windows(2) {
+                let [(first, _), (second, room)] = pair else { continue };
+                let (first, second) = ((*first).clone(), (*second).clone());
+                let name = SharedString::from(format!("line over {}", second.key()));
+                let grip = div().id(name.clone()).debug_selector(|| name.to_string()).absolute().occlude();
+                let grip = match side {
+                    sides::Side::Bottom => {
+                        grip.left(u(room.x)).ml(px(-3.)).w(px(7.)).top(u(room.y)).h(u(room.height)).cursor_col_resize()
+                    }
+                    _ => grip.top(u(room.y)).mt(px(-3.)).h(px(7.)).left(u(room.x)).w(u(room.width)).cursor_row_resize(),
+                };
+                let grip = grip.hover(|d| d.bg(c(theme(cx).accent).opacity(0.5))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        let line = Line::Between(first.clone(), second.clone());
+                        if ev.click_count == 2 {
+                            this.forget_size(&line, window, cx);
+                        } else {
+                            this.hold_line(line, ev.position, cx);
+                        }
+                    }),
+                );
+                out.push(grip.into_any_element());
+            }
+        }
+        out
+    }
+
     /// The edge of a panel above the terminals.
     fn panel_to(&self, id: &str, to: Option<Point<Pixels>>, window: &Window) -> Option<Outcome> {
         let scale = Self::scale(window);
@@ -195,11 +275,18 @@ impl Shell {
 
     /// Pressed twice: what has its size by this line is as at first.
     pub fn forget_size(&mut self, line: &Line, window: &Window, cx: &mut Context<Self>) {
+        if let Line::Between(first, second) = line {
+            for part in [first, second] {
+                self.settings.side_shares.remove(&part.key());
+            }
+            self.save_settings(cx);
+            return cx.notify();
+        }
         let of = match line {
             Line::Side(side) => self.sides(window).open_at(*side).map(|(part, _)| part.clone()).collect(),
             Line::Column => vec![Peeked::Column],
             Line::Panel(id) => vec![Peeked::Panel(id.clone())],
-            Line::Border(_) => Vec::new(),
+            Line::Border(_) | Line::Between(..) => Vec::new(),
         };
         self.keep_sizes(of.into_iter().map(|part| (part, None)), cx);
     }

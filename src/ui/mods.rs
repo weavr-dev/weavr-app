@@ -28,6 +28,7 @@ use super::mods_order::Columns;
 use super::mods_unseen::{Line, Unseen};
 use super::overlay::{MenuItem, Overlay, Page};
 use super::palette::Act;
+use super::peek::Peeked;
 use super::shell::{Shell, in_front, notify_if_seen, now_ms};
 use super::sides::side_of;
 use super::style::{Style, t, tf, theme};
@@ -551,6 +552,9 @@ impl Shell {
         self.mods.chosen.take_if(|chosen| chosen.id == id);
         self.mods.forget_deeds(id);
         self.keep_decisions(cx);
+        if self.settings.side_shares.remove(&Peeked::Panel(id.to_owned()).key()).is_some() {
+            self.save_settings(cx);
+        }
         let gone = self.mods.store.as_ref().map(|store| store.remove::<Manifest>(id));
         self.after_removal(gone, window, cx);
     }

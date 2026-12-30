@@ -5,7 +5,7 @@ use weavr_app_model::design::Room;
 use weavr_app_model::mods;
 use weavr_app_model::places::{self, LEAST_BESIDE, LEAST_COLUMN, MOST_COLUMN};
 use weavr_app_model::settings::Strip;
-use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms};
+use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms, shares_at};
 
 use super::part_menu::side_of_panel;
 use super::peek::Peeked;
@@ -32,6 +32,16 @@ impl Sides {
             Stand::Open(room) => Some(room),
             _ => None,
         }
+    }
+
+    pub fn side_of(&self, part: &Peeked) -> Option<Side> {
+        Some(self.parts[self.at(part)?].1.side)
+    }
+
+    /// The shares of two that stand beside each other, `long` together, with the line between them `at`.
+    pub fn shares_at(&self, first: &Peeked, second: &Peeked, long: f32, at: f32) -> Option<(u16, u16)> {
+        let part = |one| Some(&self.parts[self.at(one)?].1);
+        Some(shares_at((part(first)?, part(second)?), long, at))
     }
 
     /// Whether its owner left it open and this window has no room for that.
@@ -161,6 +171,7 @@ impl Shell {
             small: !self.settings.column,
             size: places::column_width(self.settings.column_width, width, false),
             least: LEAST_COLUMN,
+            share: None,
         };
         let panel = |(id, panel): (String, mods::Panel)| {
             let small = self.mods.kept(&id).small;
@@ -169,12 +180,17 @@ impl Shell {
             let panel = goes(&part).map_or(Some(panel), there)?;
             let side = side_of(panel.side)?;
             let (size, least) = (f32::from(panel.size), f32::from(panel.side.within(0)));
-            Some((part, Part { what: What::Other, side, small, size, least }))
+            Some((part, Part { what: What::Other, side, small, size, least, share: None }))
         };
         let panels = self.mods.shown().into_iter().map(|(m, panel)| (m.id().to_owned(), panel)).filter_map(panel);
         let messages = goes(&Peeked::Messages).map(|side| self.talk_part_at(side)).or_else(|| self.talk_part());
         let messages = messages.map(|part| (Peeked::Messages, part));
-        std::iter::once((Peeked::Column, list)).chain(messages).chain(panels).collect()
+        let all = std::iter::once((Peeked::Column, list)).chain(messages).chain(panels);
+        let shared = |(one, part): (Peeked, Part)| {
+            let share = self.settings.side_shares.get(&one.key()).copied();
+            (one, Part { share, ..part })
+        };
+        all.map(shared).collect()
     }
 
     fn sides_of(&self, parts: Vec<(Peeked, Part)>, window: &Window) -> Sides {
