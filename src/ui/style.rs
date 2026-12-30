@@ -121,6 +121,7 @@ icons!(
     "folder",
     "people",
     "question",
+    "info",
     "star",
     "shared",
     "eye",
@@ -165,6 +166,10 @@ icons!(
     "bin",
     "grip",
 );
+
+pub fn has_icon(name: &str) -> bool {
+    ICONS.iter().any(|(known, _)| *known == name)
+}
 
 /// The icon a mod names, if it may use it.
 pub fn known_icon(name: &str) -> Option<&'static str> {

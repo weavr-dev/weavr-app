@@ -3,7 +3,7 @@
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::sealed;
 use weavr_app_model::talk::Message;
-use weavr_app_model::theme::{DARK, LIGHT, Theme, contrast};
+use weavr_app_model::theme::{DARK, LIGHT, PICKED, Theme, contrast};
 use weavr_client::{LineCase, TalkLine, TalkState};
 
 const MINUTE: i64 = 60_000;
@@ -182,10 +182,8 @@ fn what_is_set_off_can_be_read() {
     }
 }
 
-/// The ground of one's own messages: all that stands on it can be read, and it is seen beside the panel,
-/// in our colours, in those of the gallery and in odd ones.
-#[test]
-fn ones_own_messages_can_be_read_and_told_apart() {
+/// Our colours and those of the gallery.
+fn themes() -> Vec<(String, Theme)> {
     let mut all = vec![("dark".to_owned(), DARK), ("light".to_owned(), LIGHT)];
     let designs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gallery/designs");
     for design in std::fs::read_dir(designs).unwrap() {
@@ -203,7 +201,31 @@ fn ones_own_messages_can_be_read_and_told_apart() {
         }
     }
     assert!(all.len() > 4, "the gallery has colours");
-    for (name, t) in &all {
+    all
+}
+
+/// Text that is chosen can be read on every ground that a message has, and is seen to be chosen.
+#[test]
+fn text_that_is_chosen_can_be_read() {
+    for (name, t) in &themes() {
+        for ground in [t.raised, t.base, t.select, t.called().0, t.own_message()] {
+            let part = |shift: u32| {
+                let (a, b) = (f64::from((ground >> shift) & 0xFF), f64::from((t.accent >> shift) & 0xFF));
+                ((a + (b - a) * f64::from(PICKED)).round() as u32) << shift
+            };
+            let behind = part(16) | part(8) | part(0);
+            let c = contrast(t.text, behind);
+            assert!(c >= 4.5, "{name}: text on {behind:06X} is {c:.2}");
+            assert!(contrast(behind, ground) >= 1.2, "{name}: {behind:06X} on {ground:06X}");
+        }
+    }
+}
+
+/// The ground of one's own messages: all that stands on it can be read, and it is seen beside the panel,
+/// in our colours, in those of the gallery and in odd ones.
+#[test]
+fn ones_own_messages_can_be_read_and_told_apart() {
+    for (name, t) in &themes() {
         let ground = t.own_message();
         for (what, colour) in [("text", t.text), ("muted", t.muted), ("accent", t.accent), ("warning", t.warning)] {
             let c = contrast(colour, ground);

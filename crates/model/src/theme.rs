@@ -86,6 +86,10 @@ pub const LIGHT: Theme = Theme {
     ],
 };
 
+/// How much of the accent lies on text that is chosen in a message. What is written there has the
+/// colour of the text.
+pub const PICKED: f32 = 0.3;
+
 impl Theme {
     /// A colour by its name in the file of a design.
     pub fn colour_mut(&mut self, name: &str) -> Option<&mut u32> {

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton,
-    MouseDownEvent, Role, SharedString, Stateful, StyledText, Window, combine_highlights, deferred, div, prelude::*, px,
+    MouseDownEvent, Role, SharedString, Stateful, StyledText, Window, deferred, div, prelude::*, px,
 };
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
@@ -17,6 +17,7 @@ use super::overlay::{Overlay, Page};
 use super::palette::row;
 use super::parts::{Kind, button, cut, icon, icon_button, line, sign, small, telling, tip, wrap};
 use super::peek::Peeked;
+use super::picked::with_picked;
 use super::sealed_view::asks_sign;
 use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
@@ -231,9 +232,8 @@ impl Shell {
         let number = HighlightStyle { color: Some(c(t_.accent)), ..bold };
         let mut looks: Vec<_> = looks.chain(numbers.iter().map(|(at, _)| (at.clone(), number))).collect();
         looks.sort_by_key(|(at, _)| at.start);
-        let picked = HighlightStyle { background_color: Some(c(t_.accent).opacity(0.3)), ..HighlightStyle::default() };
-        let picked = self.picked_in(&m.id).filter(|at| shown.get(at.clone()).is_some()).map(|at| (at, picked));
-        let text = StyledText::new(shown).with_highlights(combine_highlights(looks, picked));
+        let picked = self.picked_in(&m.id).filter(|at| shown.get(at.clone()).is_some());
+        let text = StyledText::new(shown).with_highlights(with_picked(looks, picked, &t_));
         let text = self.draw_text_of(m, text, numbers, cx);
         let text = text.when(is_large(&m.text), |d| {
             d.font(ui_font(FontWeight::NORMAL)).text_size(u(30.)).line_height(u(40.)).debug_selector(|| format!("large {}", m.id))

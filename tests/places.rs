@@ -13,7 +13,7 @@ use support::*;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
-use weavr_app_model::mac::{MAC, bar_left};
+use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::Strip;
 use weavr_app_model::team::theirs;
 use weavr_app_model::tree::Row;
@@ -494,28 +494,32 @@ fn opening_another_workspace_moves_no_terminal(cx: &mut TestAppContext) {
 
 // ---- the title bar ----
 
-/// It is where it was whatever happens to the tabs, so that it can be pressed without looking.
+/// It is beside the last tab, where the new one comes. With more tabs than there is room for it stays
+/// in sight at their end.
 #[gpui::test]
-fn the_button_for_a_new_terminal_stays_left_of_the_tabs(cx: &mut TestAppContext) {
+fn the_button_for_a_new_terminal_is_right_of_the_tabs(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = four_tabs(cx);
-    let button = bounds(cx, "new tab");
-    assert!(button.right() <= bounds(cx, "tab 0").left(), "{button:?}");
+    let gap = |cx: &mut VisualTestContext, last: &str| bounds(cx, "new tab").left() - bounds(cx, last).right();
+    assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 3")), "{:?}", gap(cx, "whole tab 3"));
     shell.update_in(cx, |s, window, cx| s.go_to_tab(3, window, cx));
     shell.update_in(cx, |s, window, cx| s.run(Command::CloseTab, window, cx));
     fake.run(cx);
-    assert_eq!(bounds(cx, "new tab"), button);
-    // Without the column it is beside the button that shows it, and before the bars of the weave.
+    assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
+    // Without the column the bars of the weave are before the tabs, too.
     shell.update(cx, |s, _| s.settings.strip = Strip::Hidden);
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
-    let button = bounds(cx, "new tab");
-    assert!(button.left() < px(36. + bar_left(MAC, false, 12.)), "{button:?}");
-    fake.look.sessions.push(session(7, "four", API));
-    fake.show(cx);
-    assert_eq!(bounds(cx, "new tab"), button);
+    assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
+    for _ in 0..12 {
+        shell.update_in(cx, |s, window, cx| s.run(Command::NewShellTab, window, cx));
+        fake.run(cx);
+        fake.show(cx);
+    }
     cx.simulate_resize(size(px(640.), px(420.)));
-    assert_eq!(bounds(cx, "new tab").left(), button.left());
-    let at = button.center();
-    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(fake.layout(API).tabs.len() > 10);
+    let button = bounds(cx, "new tab");
+    assert!(button.size.width == px(38.) && button.right() < px(640.), "{button:?}");
+    cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();
     shell.read_with(cx, |s, _| assert!(matches!(s.overlay, Some(Overlay::New(_)))));
 }

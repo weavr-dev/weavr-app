@@ -49,8 +49,8 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
-    AccountView, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request,
-    SessionView, TalkSign, UpdateView, WentOn,
+    AccountView, CONTRACT, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching,
+    Request, SessionView, TalkSign, UpdateView, WentOn,
 };
 use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
 
@@ -1125,6 +1125,16 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         if page == Page::Terminals {
             let there = format!("button {}", Texts::new(room.lang).get("sign_in.open_settings"));
             assert!(cx.debug_bounds(there.leak()).is_some());
+            for history in [(true, false), (true, true), (false, false)] {
+                fake.history = Some(history);
+                shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+                fake.run(cx);
+                room.look(&format!("the history bar, {history:?}"), cx);
+            }
+            shell.update(cx, |s, _| s.look.contract = 23);
+            room.look("the history bar, a service from before", cx);
+            shell.update(cx, |s, _| s.look.contract = CONTRACT);
+            fake.history = None;
         }
         if page == Page::Updates {
             let restart = format!("button {}", Texts::new(room.lang).get("updates.restart"));

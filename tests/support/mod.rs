@@ -98,6 +98,10 @@ pub struct Fake {
     pub no_computers: bool,
     /// The code with which it refuses it.
     pub refuse_computers: Option<&'static str>,
+    /// The switch for the history bar, and whether the person set the variable; `None`: it does not
+    /// know it.
+    pub history: Option<(bool, bool)>,
+    pub refuse_history: Option<&'static str>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -311,6 +315,18 @@ impl Fake {
             Request::Grant { .. } if self.refuse_grant.is_some() => Response::Error { code: self.refuse_grant.unwrap().into() },
             Request::DeviceRemove { .. } if self.refuse_removal.is_some() => {
                 Response::Error { code: self.refuse_removal.unwrap().into() }
+            }
+            Request::HistoryBarSet { .. } if self.refuse_history.is_some() => {
+                Response::Error { code: self.refuse_history.unwrap().into() }
+            }
+            Request::HistoryBar | Request::HistoryBarSet { .. } => {
+                let Some((on, own_variable)) = &mut self.history else {
+                    return Response::Error { code: "unsupported_request".into() };
+                };
+                if let Request::HistoryBarSet { on: to } = request {
+                    *on = *to;
+                }
+                Response::HistoryBar { on: *on, own_variable: *own_variable }
             }
             // Today's service answers all of these so (`conversation-10`).
             Request::TalkGiven { .. }
@@ -770,6 +786,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_removal: None,
         no_computers: false,
         refuse_computers: None,
+        history: None,
+        refuse_history: None,
     };
     (fake, shell, cx)
 }

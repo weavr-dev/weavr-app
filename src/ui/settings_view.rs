@@ -165,6 +165,7 @@ impl Shell {
         let ways = ways.map(|(v, key)| (t(cx, key), asks == v, v)).to_vec();
         let ways = segments("closing", ways, cx, |this, v, window, cx| this.set(window, cx, |s| s.ask_before_closing = v));
         div()
+            .child(self.draw_history_switch(cx))
             .child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
             .child(setting("terminals.closing", "terminals.closing_hint", ways, cx))
             .child(self.flag("open-pastes", "terminals.open_pastes", "terminals.open_pastes_hint", |s| &mut s.open_pastes, cx))
@@ -342,7 +343,7 @@ impl Shell {
             .child(super::star::star_line(cx))
     }
 
-    fn flag(&self, id: &'static str, label: &str, hint: &str, flag: Flag, cx: &mut Context<Self>) -> Div {
+    pub fn flag(&self, id: &'static str, label: &str, hint: &str, flag: Flag, cx: &mut Context<Self>) -> Div {
         let on = *flag(&mut self.settings.clone());
         let switch = switch(id, on, t(cx, label), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.set(window, cx, |s| *flag(s) = !on)));

@@ -233,7 +233,7 @@ impl Shell {
             let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
-        // Before everything that comes and goes: there it stays.
+        // Behind the last tab, where the new one comes; with many tabs it stays at the end of their room.
         let new = self.open.is_some().then(|| {
             div()
                 .id("new")
@@ -279,9 +279,9 @@ impl Shell {
                     .overflow_hidden()
                     .pl(u(self.beside_strip(window)))
                     .children(show)
-                    .children(new)
                     .children(weave)
                     .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
+                    .children(new)
                     .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
@@ -692,6 +692,7 @@ impl Shell {
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
+        tools.extend(self.draw_no_history(id, cx).map(IntoElement::into_any_element));
         // Always on the screen while teammates may reach it.
         tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
@@ -928,11 +929,13 @@ impl Shell {
             },
         ));
         // Said for itself: a click beside it takes nothing back.
-        let has_button = |offer: &mut Offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..));
+        let has_button =
+            |offer: &mut Offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..) | Offer::Terminals);
         let undo = offer.take_if(has_button).map(|offer| {
             let words = match offer {
                 Offer::Unpin(_) => "button.unpin",
                 Offer::TakeOut(..) => "team.change_again",
+                Offer::Terminals => "cmd.settings",
                 _ => "button.undo",
             };
             button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(
