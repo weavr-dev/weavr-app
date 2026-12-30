@@ -233,7 +233,7 @@ impl Shell {
             let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
-        // Before everything that comes and goes: there it stays.
+        // Behind the last tab, where the new one comes; with many tabs it stays at the end of their room.
         let new = self.open.is_some().then(|| {
             div()
                 .id("new")
@@ -279,9 +279,9 @@ impl Shell {
                     .overflow_hidden()
                     .pl(u(self.beside_strip(window)))
                     .children(show)
-                    .children(new)
                     .children(weave)
                     .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
+                    .children(new)
                     .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
