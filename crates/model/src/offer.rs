@@ -29,6 +29,13 @@ pub struct Origin {
     pub offer: String,
 }
 
+impl Origin {
+    /// Whether both came from one maker, to one team.
+    pub fn is_of_one_maker(&self, other: &Origin) -> bool {
+        self.team == other.team && is_one((&self.account, &self.login), (&other.account, &other.login))
+    }
+}
+
 /// One message of an offer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
@@ -102,13 +109,9 @@ impl Offer {
         parts.map(|parts| parts.concat()).filter(|text| id_of(text) == self.id)
     }
 
-    /// Whether a command that is on came from this maker, to this team.
-    fn is_makers(&self, from: &Origin) -> bool {
-        from.team == self.team && is_one((&from.account, &from.login), (&self.account, &self.login))
-    }
-
     fn is_same(&self, command: &TeamCommand) -> bool {
-        command.name.eq_ignore_ascii_case(&self.name) && command.from.as_ref().is_some_and(|from| self.is_makers(from))
+        command.name.eq_ignore_ascii_case(&self.name)
+            && command.from.as_ref().is_some_and(|from| from.is_of_one_maker(&self.origin()))
     }
 
     pub fn standing(&self, commands: &[TeamCommand]) -> Standing {

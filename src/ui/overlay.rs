@@ -243,6 +243,8 @@ pub enum Overlay {
     Code(CodeWindow),
     /// The instructions of a command, before the team gets them.
     Give(Box<super::offers::Giving>),
+    /// A teammate's instructions, to be read before they are turned on.
+    Offer(Box<super::offer_view::Reading>),
     /// Another computer of one's own is to leave the account.
     TakeOut {
         device: String,
@@ -294,7 +296,7 @@ impl Shell {
         if let Some(back) = of_a_computer {
             return self.go_back(back, window, cx);
         }
-        if matches!(self.overlay, Some(Overlay::Give(_))) {
+        if matches!(self.overlay, Some(Overlay::Give(_) | Overlay::Offer(_))) {
             // What was open among the messages still is.
             return self.show_messages(window, cx);
         }
@@ -848,7 +850,11 @@ impl Shell {
             return self.messages_key(ev, window, cx);
         }
         if matches!(key, "pageup" | "pagedown") && !matches!(self.overlay, Some(Overlay::Palette(_) | Overlay::Work(_))) {
-            let of_text = if let Some(Overlay::Give(giving)) = &self.overlay { Some(&giving.scroll) } else { None };
+            let of_text = match &self.overlay {
+                Some(Overlay::Give(giving)) => Some(&giving.scroll),
+                Some(Overlay::Offer(reading)) => Some(&reading.scroll),
+                _ => None,
+            };
             page(of_text.unwrap_or(&cx.global::<Stops>().scroll), key == "pagedown");
             cx.notify();
             return true;

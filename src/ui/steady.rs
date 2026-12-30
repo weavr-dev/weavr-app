@@ -58,6 +58,10 @@ impl Shell {
             Some(Overlay::TakeOut { device, .. }) => {
                 now.insert("sure", format!("{window} {:?}", self.known_computer(device)));
             }
+            // Its button comes only once the end of the text was seen.
+            Some(Overlay::Offer(reading)) => {
+                now.insert("sure", format!("{window} {}", reading.state()));
+            }
             Some(Overlay::LiveCode) => {
                 now.insert("code", window.to_string());
             }

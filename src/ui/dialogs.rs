@@ -64,7 +64,9 @@ impl Shell {
             .child(icon_button("close-overlay", "close", t(cx, "button.close"), cx).on_click(cx.listener(
                 |this, _, window, cx| match &this.overlay {
                     Some(Overlay::LiveCode) => this.leave_code(window, cx),
-                    Some(Overlay::Code(_) | Overlay::Give(_) | Overlay::TakeOut { .. }) => this.leave_overlay(window, cx),
+                    Some(Overlay::Code(_) | Overlay::Give(_) | Overlay::Offer(_) | Overlay::TakeOut { .. }) => {
+                        this.leave_overlay(window, cx)
+                    }
                     _ => this.close_overlay(window, cx),
                 },
             )))

@@ -32,7 +32,7 @@ pub struct Giving {
     pub scroll: ScrollHandle,
 }
 
-fn read(file: &Path) -> Result<String, &'static str> {
+pub fn read(file: &Path) -> Result<String, &'static str> {
     let large = std::fs::metadata(file).map_err(|_| "talk.no_file")?.len() > LARGEST_FILE;
     if large { Err("offer.no_text") } else { std::fs::read_to_string(file).map_err(|_| "offer.no_text") }
 }
@@ -122,7 +122,7 @@ impl Shell {
 }
 
 /// The whole text, in a part of its own that scrolls: the buttons below it stay in sight.
-fn draw_text(text: &str, scroll: &ScrollHandle, window: &Window, cx: &gpui::App) -> Stateful<Div> {
+pub fn draw_text(text: &str, scroll: &ScrollHandle, window: &Window, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
     let room = (Shell::height(window) - BESIDE_TEXT).clamp(80., 380.);
     let out =
