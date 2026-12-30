@@ -1197,7 +1197,7 @@
   "talk.day": "{day} {month}",
   "talk.day_of_year": "{day} {month} {year}",
   "talk.months": "January February March April May June July August September October November December",
-  "talk.passes": "Messages pass through Weavr's server and are not kept there. They stay on your computers.",
+  "talk.passes": "Messages pass through Weavr's server and may wait there for up to three days. They stay on your computers.",
   "talk.older_service": "The service that runs on this computer does not know messages yet. Install the update, then restart Weavr.",
   "talk.older_server": "Weavr's server does not carry messages yet. You can already set up your team commands.",
   "talk.not_linked": "Not connected to the server. You can write again once the connection is back.",

@@ -1197,7 +1197,7 @@
   "talk.day": "{day} {month}",
   "talk.day_of_year": "{day} {month} {year}",
   "talk.months": "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık",
-  "talk.passes": "Mesajlar Weavr'ın sunucusundan geçer ama orada saklanmaz; sizin bilgisayarlarınızda durur.",
+  "talk.passes": "Mesajlar Weavr'ın sunucusundan geçer, orada en çok üç gün bekleyebilir. Bilgisayarlarınızda dururlar.",
   "talk.older_service": "Bu bilgisayarda çalışan servis mesajları henüz bilmiyor. Güncellemeyi kur, sonra Weavr'ı yeniden başlat.",
   "talk.older_server": "Weavr'ın sunucusu mesajları henüz taşımıyor. Ekip komutlarını şimdiden kurabilirsin.",
   "talk.not_linked": "Sunucuya bağlı değilsin. Bağlantı gelince yeniden yazabilirsin.",
