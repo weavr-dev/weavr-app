@@ -4,17 +4,18 @@
 use std::ops::Range;
 
 use gpui::{
-    Canvas, ClipboardItem, Context, DispatchPhase, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, TextLayout, Window, canvas, prelude::*,
+    Canvas, ClipboardItem, Context, DispatchPhase, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, TextLayout, Window, canvas, combine_highlights, prelude::*,
 };
 use weavr_app_model::numbers::shortened;
 use weavr_app_model::talk::Message;
+use weavr_app_model::theme::{PICKED, Theme};
 use weavr_app_model::writing;
 
 use super::keys::{Press, press};
 use super::moving::A_CLICK;
 use super::shell::Shell;
-use super::style::t;
+use super::style::{c, t};
 
 pub struct Picked {
     message: String,
@@ -23,6 +24,21 @@ pub struct Picked {
     /// In bytes of what is shown.
     from: usize,
     to: usize,
+}
+
+/// How a text looks with a part of it chosen. All of that part has the colour of the text: a name or a
+/// number in the accent could not be read on it.
+pub fn with_picked(
+    looks: Vec<(Range<usize>, HighlightStyle)>,
+    picked: Option<Range<usize>>,
+    theme: &Theme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let look = HighlightStyle {
+        color: Some(c(theme.text)),
+        background_color: Some(c(theme.accent).opacity(PICKED)),
+        ..HighlightStyle::default()
+    };
+    combine_highlights(looks, picked.map(|at| (at, look))).collect()
 }
 
 /// The place between two letters that is nearest.

@@ -135,6 +135,55 @@ fn text_of_a_message_is_chosen_and_copied(cx: &mut TestAppContext) {
     assert_eq!(copied(cx).as_deref(), Some("before"), "a press in the terminal has let it go");
 }
 
+/// One's own message at the right: its text is chosen like that of others, also from beside its ground,
+/// and what is chosen is seen on it.
+#[gpui::test]
+fn text_of_ones_own_message_is_chosen_and_copied(cx: &mut TestAppContext) {
+    let copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+    let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
+    let long = "The prices are in the ledger, and whoever has time looks at them today, please.";
+    fake.wrote(&[("elif", true, "Good morning"), ("can", true, long)]);
+    let own = &mut fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[1];
+    (own.mine, own.unread) = (true, false);
+    fake.show(cx);
+    let words = place(cx, &format!("words {long}")).unwrap();
+    let ground = shell.read_with(cx, |s, _| s.talks.messages[1].id.clone());
+    let ground = place(cx, &format!("own {ground}")).unwrap();
+    assert!(words.size.height > px(30.), "it has several lines: {words:?}");
+    let (first, end) = (words.origin + point(px(0.), px(2.)), words.bottom_right() - point(px(1.), px(2.)));
+    drag(first, end, cx);
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some(long));
+    // To the left of its ground, and to the panel's edge.
+    drag(end, point(ground.left() - px(20.), words.top() + px(2.)), cx);
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some(long));
+    drag(first + point(px(30.), px(0.)), point(ground.right() + px(6.), words.bottom() + px(60.)), cx);
+    cx.simulate_keystrokes(copy);
+    let part = copied(cx).unwrap();
+    assert!(long.ends_with(&part) && part.len() < long.len(), "{part:?}");
+}
+
+/// A name in a chosen part has the colour of the text there, and its own beside it. It stays bold.
+#[test]
+fn a_name_in_chosen_text_can_be_read() {
+    use gpui::{FontWeight, HighlightStyle};
+    use weavr_app::ui::{picked::with_picked, style::c};
+    for theme in [weavr_app_model::theme::DARK, weavr_app_model::theme::LIGHT] {
+        let bold = Some(FontWeight::SEMIBOLD);
+        let name = HighlightStyle { color: Some(c(theme.accent)), font_weight: bold, ..HighlightStyle::default() };
+        let of = |picked| with_picked(vec![(4..10, name)], picked, &theme);
+        assert_eq!(of(None), [(4..10, name)]);
+        let looks = of(Some(2..7));
+        let at = |place: usize| looks.iter().find(|(range, _)| range.contains(&place)).unwrap().1;
+        for place in [3, 5] {
+            assert_eq!(at(place).color, Some(c(theme.text)), "{place}");
+            assert!(at(place).background_color.is_some());
+        }
+        assert_eq!((at(5).font_weight, at(8)), (bold, name));
+    }
+}
+
 /// Letters of more than one byte stay whole, also over the end of a line and wherever the pointer is.
 #[gpui::test]
 fn chosen_text_never_cuts_a_letter(cx: &mut TestAppContext) {
