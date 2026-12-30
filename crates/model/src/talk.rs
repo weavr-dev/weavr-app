@@ -93,6 +93,20 @@ impl Sign {
         Some(Sign { came, to_all: m.room == m.team, until_ms: m.tries_until_ms })
     }
 
+    /// That of several messages which belong together: of the one that is furthest behind. `None`: one of
+    /// them has none, and words say it.
+    pub fn of_all(signs: impl Iterator<Item = Option<Sign>>) -> Option<Sign> {
+        let behind = |sign: &Sign| match sign.came {
+            TalkSign::GivenUp => 0,
+            TalkSign::Late => 1,
+            TalkSign::Here | TalkSign::Unknown => 2,
+            TalkSign::Server => 3,
+            TalkSign::Arrived => 4,
+            TalkSign::Read => 5,
+        };
+        signs.collect::<Option<Vec<_>>>()?.into_iter().min_by_key(behind)
+    }
+
     /// Its name, and that of its picture.
     pub fn picture(self) -> (&'static str, &'static str) {
         match self.came {

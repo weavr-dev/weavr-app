@@ -249,6 +249,42 @@ fn what_its_maker_gave_stands_at_the_right(cx: &mut TestAppContext) {
     assert!(about.size.width > px(200.), "the time and the refusal: {about:?}");
 }
 
+/// `conversation-12` 4.1: a sign says how far it came, that of the part that is furthest behind. Where one
+/// part has none, words say it, as with a service from before.
+#[gpui::test]
+fn how_far_a_command_came_says_the_part_that_is_furthest_behind(cx: &mut TestAppContext) {
+    use weavr_client::TalkSign::{Arrived, GivenUp, Here, Late, Read, Server};
+    let (mut fake, _shell, cx) = with(vec![], cx);
+    let parts = given("review", &"x ".repeat(6000));
+    assert!(parts.len() > 1);
+    let texts: Vec<_> = parts.iter().map(|part| ("can", true, part.as_str())).collect();
+    fake.wrote(&texts);
+    let all = ["here", "server", "arrived", "read", "late", "given_up"];
+    for (first, last, shown) in [
+        (Some(Read), Some(Read), Some("read")),
+        (Some(Read), Some(Arrived), Some("arrived")),
+        (Some(Server), Some(Arrived), Some("server")),
+        (Some(Server), Some(Here), Some("here")),
+        (Some(Late), Some(Here), Some("late")),
+        (Some(Late), Some(GivenUp), Some("given_up")),
+        (Some(Arrived), None, None),
+    ] {
+        for (n, sign) in [(0, last), (parts.len() - 1, first)] {
+            fake.came(n, sign);
+        }
+        for n in 1..parts.len() - 1 {
+            fake.came(n, Some(Read));
+        }
+        fake.show(cx);
+        let state = cx.debug_bounds("state of msg_0").unwrap();
+        for name in all {
+            let at = cx.debug_bounds(format!("sign {name} msg_0").leak());
+            assert_eq!(at.is_some(), shown == Some(name), "{name} for {first:?} and {last:?}");
+            assert!(at.is_none_or(|at| state.contains(&at.center())));
+        }
+    }
+}
+
 /// AC-7.
 #[gpui::test]
 fn a_changed_text_is_used_only_after_a_new_yes(cx: &mut TestAppContext) {

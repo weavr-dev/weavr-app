@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{Canvas, Context, Div, FontWeight, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px};
 use weavr_app_model::offer::{Offer, Origin, Standing};
-use weavr_app_model::talk::{Message, Place, TeamCommand, command_name, skill_file};
+use weavr_app_model::talk::{Message, Place, Sign, TeamCommand, command_name, skill_file};
 
 use super::dialogs::{body, buttons};
 use super::offers::{draw_text, read};
@@ -15,7 +15,7 @@ use super::settings_view::switch;
 use super::shell::Shell;
 use super::stops::draw_again;
 use super::style::{c, t, tf, theme, u};
-use super::talk_view::{CIRCLE, OWN_WIDTH, circle};
+use super::talk_view::{CIRCLE, OWN_WIDTH, circle, draw_sign, sign_words};
 use super::unsent::write_whole;
 use crate::clock::time_of_day;
 
@@ -85,6 +85,7 @@ impl Shell {
         let mark = offer.not_locked.then(|| t(cx, "sealed.mark"));
         // How far it came: what goes wrong with one of its messages goes wrong with all of it.
         let parts = self.talks.messages.iter().filter(|m| offer.messages.contains(&m.id));
+        let sign = Sign::of_all(parts.clone().map(|m| m.sign)).map(|sign| (sign, sign_words(sign, cx)));
         let states: Vec<_> = parts.filter_map(|m| self.state_of_message(m, cx)).collect();
         let state = states.iter().find(|(_, trouble)| *trouble).or(states.first()).cloned();
         let warns = state.as_ref().is_some_and(|(_, trouble)| *trouble);
@@ -132,14 +133,21 @@ impl Shell {
                     .debug_selector(|| format!("state of {}", m.id))
                     .mt(u(3.))
                     .when(warns, |d| d.text_color(c(t_.warning)))
-                    .child(wrap(about.clone())),
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(wrap(about.clone()))
+                    .children(sign.as_ref().map(|(sign, words)| draw_sign(&m.id, *sign, words.clone(), cx))),
             )
             .children(press);
         let out = div()
             .id(SharedString::from(m.id.clone()))
             .debug_selector(|| format!("offer {}", m.id))
             .role(Role::ListItem)
-            .aria_label(format!("{about}: {words}"))
+            .aria_label(match &sign {
+                Some((_, came)) => format!("{about}, {came}: {words}"),
+                None => format!("{about}: {words}"),
+            })
             .flex()
             .gap(u(10.))
             .px(u(8.))
