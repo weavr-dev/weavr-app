@@ -27,7 +27,7 @@ use super::spoken::{Reading, Told};
 use super::style::{c, mono_font, mono_size, theme};
 use crate::find::{Find, Lit};
 use crate::last_screen;
-use crate::link::{Attachment, End, HISTORY, Screen, Send, cells};
+use crate::link::{Attachment, Colours, End, HISTORY, Screen, Send, cells};
 use crate::links::{self, Cell, Link, OFFERED};
 
 pub const PADDING: Pixels = px(10.);
@@ -218,6 +218,13 @@ impl TerminalView {
     /// While it is attached: what is typed before it told a size or after its end is lost.
     pub fn line(&self) -> Option<(Arc<Screen>, UnboundedSender<Send>)> {
         (self.grid != (0, 0) && self.end().is_none()).then(|| (self.screen.clone(), self.send.clone()))
+    }
+
+    /// Its program hears that the colours changed, if it wants to.
+    pub fn tell_colours(&self, colours: Colours) {
+        if self.end().is_none() && self.screen.follows_colours() {
+            let _ = self.send.send(Send::Input(colours.told()));
+        }
     }
 
     pub fn typed_within(&self, time: Duration, cx: &App) -> bool {

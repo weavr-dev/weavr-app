@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 pub const NARROW: f32 = 560.;
 /// How high the strip with the signs of small parts is at the bottom.
 pub const LOW_STRIP: f32 = 38.;
+/// One share of a side, fine enough that a line between two parts stands where it was let go.
+const SHARE: u16 = 1000;
+/// So long stays a part at least when the line beside it is pulled.
+pub const LEAST_LONG: f32 = 120.;
 /// So much of the window at each of its edges takes a part that is let go there.
 const OUTER: f32 = 0.3;
 
@@ -37,6 +41,14 @@ pub fn side_at((x, y): (f32, f32), (width, height): (f32, f32), of: &[Side]) -> 
     near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(side, _)| side)
 }
 
+/// The shares of two parts beside each other, `long` together, once the first one is `first` long.
+pub fn shares_at(parts: (&Part, &Part), long: f32, first: f32) -> (u16, u16) {
+    let every = parts.0.shares() + parts.1.shares();
+    let least = LEAST_LONG.min(long / 2.);
+    let first = (every * first.clamp(least, long - least) / long).round();
+    (first as u16, (every - first) as u16)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
     /// The list of terminals, and what is seen of it while it is small.
@@ -55,6 +67,16 @@ pub struct Part {
     pub size: f32,
     /// What it needs to be open.
     pub least: f32,
+    /// Its share of a side that it has with others, where a person pulled the line between them.
+    pub share: Option<u16>,
+}
+
+impl Part {
+    /// Three for the list and two for every other one, as long as nobody chose.
+    fn shares(&self) -> f32 {
+        let usual = if self.what == What::Other { 2 * SHARE } else { 3 * SHARE };
+        f32::from(self.share.filter(|share| *share > 0).unwrap_or(usual))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -200,11 +222,11 @@ impl Stood<'_> {
         if open.is_empty() { Some(0.) } else { (size >= most(|part| part.least)).then_some(size) }
     }
 
-    /// Their rooms: three shares for the list, two for every other one. Cut at whole numbers, and
+    /// Their rooms, by their shares. Cut at whole numbers, and
     /// the last one ends where the side ends.
     fn share(&self, side: Side, room: Room) -> Vec<(usize, Room)> {
         let open = self.at(side, false);
-        let share = |at: &usize| if self.parts[*at].what == What::Other { 2. } else { 3. };
+        let share = |at: &usize| self.parts[*at].shares();
         let every: f32 = open.iter().map(share).sum();
         let long = if side == Side::Bottom { room.width } else { room.height };
         let mut shares = 0.;

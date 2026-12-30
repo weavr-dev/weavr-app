@@ -15,7 +15,7 @@ use super::settings_view::switch;
 use super::shell::Shell;
 use super::stops::draw_again;
 use super::style::{c, t, tf, theme, u};
-use super::talk_view::{CIRCLE, circle};
+use super::talk_view::{CIRCLE, OWN_WIDTH, circle};
 use super::unsent::write_whole;
 use crate::clock::time_of_day;
 
@@ -105,11 +105,28 @@ impl Shell {
                 }
             })))
         });
-        let card = div().min_w_0().max_w(u(420.)).px(u(12.)).py(u(9.)).rounded(u(8.));
-        let card = card.bg(c(t_.raised)).border_1().border_color(c(if m.unread { t_.accent } else { t_.border }));
+        let (ground, edge) = match (offer.mine, m.unread) {
+            (true, _) => (c(t_.own_message()), gpui::transparent_black()),
+            (false, true) => (c(t_.raised), c(t_.accent)),
+            (false, false) => (c(t_.raised), c(t_.border)),
+        };
+        let card = div()
+            .debug_selector(|| format!("card of {}", m.id))
+            .min_w_0()
+            .max_w(gpui::relative(OWN_WIDTH))
+            .px(u(12.))
+            .py(u(9.))
+            .rounded(u(8.));
+        let card = card.bg(ground).border_1().border_color(edge);
         let card = card
             .child(wrap(words.clone()).line_height(u(19.)).font_weight(FontWeight::SEMIBOLD))
-            .child(small(cx).mt(u(3.)).when(warns, |d| d.text_color(c(t_.warning))).child(wrap(about.clone())))
+            .child(
+                small(cx)
+                    .debug_selector(|| format!("state of {}", m.id))
+                    .mt(u(3.))
+                    .when(warns, |d| d.text_color(c(t_.warning)))
+                    .child(wrap(about.clone())),
+            )
             .children(press);
         let out = div()
             .id(SharedString::from(m.id.clone()))

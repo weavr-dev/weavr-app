@@ -39,7 +39,7 @@ impl Shell {
     pub fn talk_part_at(&self, side: Side) -> Part {
         let s = &self.settings;
         let size = f32::from(s.talk_width.map_or(USUAL as u16, |width| Self::talk_within(f32::from(width))));
-        Part { what: What::Other, side, small: s.talk_small, size, least: LEAST }
+        Part { what: What::Other, side, small: s.talk_small, size, least: LEAST, share: None }
     }
 
     pub fn talk_within(size: f32) -> u16 {

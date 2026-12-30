@@ -37,6 +37,15 @@ impl Peeked {
             Peeked::Column | Peeked::Messages => None,
         }
     }
+
+    /// Its name in the settings.
+    pub fn key(&self) -> String {
+        match self {
+            Peeked::Column => "list".to_owned(),
+            Peeked::Messages => "messages".to_owned(),
+            Peeked::Panel(id) => format!("panel {id}"),
+        }
+    }
 }
 
 #[derive(Default)]

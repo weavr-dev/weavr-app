@@ -1974,6 +1974,41 @@ const FIRST_NAME: &str = "The computer beside the window of the big room";
 /// As much of the login as stands on a button.
 const SHORT: &str = "a-teammate-with-a-…";
 
+/// One's own messages, with all that can be said of them.
+fn look_at_own(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, long: &str, cx: &mut VisualTestContext) {
+    let before = fake.look.talk.clone();
+    fake.wrote(&[("can", true, "Hi"), ("can", true, long), ("can", true, "/review"), ("elif", true, "Yes")]);
+    {
+        let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+        all[..3].iter_mut().for_each(|m| (m.mine, m.unread, m.locked) = (true, false, Some(false)));
+        (all[0].waits_for, all[0].written_on) = (vec!["acc_elif".into()], Some("The phone in the pocket of the coat".into()));
+        (all[1].state, all[1].waits_for) = (weavr_client::TalkState::GivenUp, vec!["acc_elif".into()]);
+        all[2].state = weavr_client::TalkState::Refused("too_many_computers".into());
+    }
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    for chosen in ["msg_0", "msg_1"] {
+        shell.update(cx, |s, cx| {
+            s.team_panel().unwrap().chosen = Some(chosen.into());
+            cx.notify();
+        });
+        room.look(&format!("team, one's own messages, {chosen}"), cx);
+        let over = cx.debug_bounds("messages beside").or(cx.debug_bounds("over")).unwrap();
+        for what in ["own msg_0", "own msg_1", "own msg_2", "state msg_0", "state msg_1"] {
+            match cx.debug_bounds(what) {
+                Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.size.width > px(8.) => {}
+                found => room.tell("team, one's own messages", &format!("{what} is at {found:?} in {over:?}")),
+            }
+        }
+    }
+    shell.update(cx, |s, _| s.team_panel().unwrap().chosen = None);
+    let revision = fake.look.talk.as_ref().unwrap().revision + 1;
+    fake.look.talk = before.map(|talk| weavr_client::TalkList { revision, ..talk });
+    fake.show(cx);
+    fake.run(cx);
+}
+
 /// What the rooms say about computers (`conversation-10`).
 fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let login = LOGIN;
@@ -2166,7 +2201,7 @@ fn look_at_offers(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
 
 /// A long text for the team, with everything that is said about it: both buttons are in sight.
 fn look_at_giving(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-    let skill = std::env::temp_dir().join(format!("weavr-fit-{}.md", std::process::id()));
+    let skill = std::env::temp_dir().join(format!("weavr-fit-{}-{:?}.md", std::process::id(), std::thread::current().id()));
     let files = "docs/how-we-work-together/rules-for-everybody.md docs/prices.md docs/ledger.md";
     std::fs::write(&skill, format!("{files}\n{}", "Read the change that is named in the message.\n".repeat(200))).unwrap();
     let name = "ask-the-one-who-knows-the-ledger";
@@ -2220,6 +2255,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         fake.run(cx);
         room.look(&format!("team, room {id}"), cx);
     }
+    look_at_own(room, fake, shell, &long, cx);
     look_at_giving(room, fake, shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
     // The field is within reach also in a low window, and what comes up over it stands in the panel.

@@ -5,13 +5,13 @@ mod support;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use support::*;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::offer::{self, MOST, Origin};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{Place, TeamCommand};
-use weavr_client::Request;
+use weavr_client::{Request, TalkState};
 
 const SECRETS: &str = "words Everybody in Shop gets the text below. Do not put passwords, keys or private paths into it.";
 
@@ -227,6 +227,26 @@ fn a_command_of_a_teammate_is_read_and_then_turned_on(cx: &mut TestAppContext) {
     assert!(seen(cx, "words elif gave the team /review. It is on here."));
     let names = |r: &Request| if let Request::TalkCommands { names, .. } = r { Some(names.clone()) } else { None };
     assert_eq!(fake.asked.iter().filter_map(names).next_back().unwrap(), ["review"], "teammates find who has it");
+}
+
+/// One's own is at the side of what one wrote, and says how far it came.
+#[gpui::test]
+fn what_its_maker_gave_stands_at_the_right(cx: &mut TestAppContext) {
+    let (mut fake, _shell, cx) = with(vec![], cx);
+    let text = given("review", "x").remove(0);
+    fake.wrote(&[("elif", true, &text), ("can", true, &text)]);
+    let own = &mut fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[1];
+    (own.mine, own.state) = (true, TalkState::Refused("not_a_member".into()));
+    fake.show(cx);
+    fake.run(cx);
+    assert!(seen(cx, "words You gave the team /review."));
+    for (id, is_right) in [("msg_0", false), ("msg_1", true)] {
+        let row = cx.debug_bounds(format!("offer {id}").leak()).unwrap();
+        let card = cx.debug_bounds(format!("card of {id}").leak()).unwrap();
+        assert_eq!(card.center().x > row.center().x, is_right, "{id}: {card:?} in {row:?}");
+    }
+    let about = cx.debug_bounds("state of msg_1").unwrap();
+    assert!(about.size.width > px(200.), "the time and the refusal: {about:?}");
 }
 
 /// AC-7.

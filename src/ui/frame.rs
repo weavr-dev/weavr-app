@@ -107,6 +107,7 @@ impl Render for Shell {
         let head = placed(self.sides(window).rooms.head).flex().flex_col().child(bar).children(band);
         let panels = self.draw_docked(window, cx);
         let talk = self.draw_talk_beside(window, cx);
+        let between = self.draw_between(window, cx);
         // Over a window that is open: what it did is said there.
         let messages =
             self.draw_messages(window, cx).map(|d| deferred(d).with_priority(if self.overlay.is_some() { 2 } else { 0 }));
@@ -131,10 +132,13 @@ impl Render for Shell {
             // The window itself can have the keyboard, but a press on an empty place does not give it:
             // moving the window by its title must not take the keyboard from a terminal.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                 this.touch();
                 if ev.click_count == 1 {
                     this.clicked = None;
+                }
+                if ev.button == MouseButton::Left && this.talks.picked.take().is_some() {
+                    cx.notify();
                 }
             }))
             .capture_key_down(cx.listener(Self::on_key))
@@ -163,6 +167,7 @@ impl Render for Shell {
             .child(main)
             .children(talk)
             .children(panels)
+            .children(between)
             .children(over)
             .children(messages)
             .children(below)

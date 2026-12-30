@@ -44,7 +44,7 @@ use super::style::{REM, Style, t, tf, ui_font};
 use super::team_view::Desk;
 use super::terminal::{TerminalEvent, TerminalView};
 use super::updates_view::Updates;
-use crate::link::{LOOK_BESIDE, LOOK_EVERY, LOOK_HIDDEN, Link, Look, Trouble, Update};
+use crate::link::{Colours as LinkColours, LOOK_BESIDE, LOOK_EVERY, LOOK_HIDDEN, Link, Look, Trouble, Update};
 use crate::shares::Shares;
 
 pub const TITLE_HEIGHT: f32 = 44.;
@@ -431,6 +431,7 @@ impl Shell {
         window.focus(&focus, cx);
         let unseen = settings.unseen.clone();
         let star = super::star::Star::new(&settings_file);
+        link.show_colours(link_colours(cx));
         Shell {
             link,
             settings,
@@ -1644,6 +1645,7 @@ impl Shell {
         let b = bounds.get_bounds();
         let whole = |v: gpui::Pixels| f32::from(v).round() as i32;
         self.settings.window = Some((whole(b.left()), whole(b.top()), whole(b.size.width), whole(b.size.height), maximised));
+        self.settings.screen = window.display(cx).and_then(|display| display.uuid().ok()).map(|id| id.to_string());
         cx.notify();
     }
 
@@ -1663,7 +1665,16 @@ impl Shell {
             style.radius = design.panes.radius;
         }
         cx.set_global(style);
+        self.tell_colours(cx);
         cx.refresh_windows();
+    }
+
+    /// Programs in the terminals that go by the colours hear of them.
+    fn tell_colours(&self, cx: &gpui::App) {
+        let colours = link_colours(cx);
+        if self.link.show_colours(colours) {
+            self.views.values().for_each(|(view, _)| view.read(cx).tell_colours(colours));
+        }
     }
 
     /// Windows' text size, seen from time to time: 1 is as drawn.
@@ -2117,6 +2128,11 @@ fn sample(agent: &StageView) -> Sample {
 pub fn language(settings: &Settings, wanted: Option<&str>, system: &str) -> Lang {
     let wanted = wanted.filter(|name| !name.is_empty());
     settings.language.unwrap_or_else(|| Lang::from_system(wanted.unwrap_or(system)))
+}
+
+fn link_colours(cx: &gpui::App) -> LinkColours {
+    let theme = &cx.global::<Style>().theme;
+    LinkColours { text: theme.text, behind: theme.screen, dark: theme.dark }
 }
 
 pub fn style_for(settings: &Settings, appearance: gpui::WindowAppearance) -> Style {

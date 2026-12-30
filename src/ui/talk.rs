@@ -16,6 +16,7 @@ use weavr_client::Request;
 
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
+use super::picked::Picked;
 use super::sealed_view::Chosen;
 use super::shell::{Service, Shell, in_front, now_ms, refusal};
 use super::stops::{Stops, go_to, page};
@@ -68,6 +69,8 @@ pub struct Talks {
     /// The name under which the person of a room was shown when that was begun.
     pub begun_to: HashMap<String, String>,
     pub given: Given,
+    /// The text that is chosen in a message.
+    pub picked: Option<Picked>,
     pub scroll: ScrollHandle,
     /// All of what is drawn while they stand beside the terminals, and their keyboard there.
     pub beside: ScrollHandle,
@@ -108,6 +111,7 @@ impl Talks {
         (self.messages, self.offers, self.revision) = (Vec::new(), Vec::new(), None);
         (self.lines, self.line, self.confirming) = (Vec::new(), None, None);
         self.people.clear();
+        self.picked = None;
     }
 
     pub fn new(settings: &Path, cx: &gpui::App) -> Talks {
@@ -120,6 +124,7 @@ impl Talks {
             begun: HashMap::new(),
             begun_to: HashMap::new(),
             given: given.map(|text| Given::read(&text)).unwrap_or_default(),
+            picked: None,
             scroll: ScrollHandle::default(),
             beside: ScrollHandle::default(),
             place: cx.focus_handle(),

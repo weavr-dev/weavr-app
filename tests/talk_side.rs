@@ -85,6 +85,83 @@ fn at(side: Side, small: bool) -> Settings {
     Settings { talk_side: Some(side), talk_small: small, ..Settings::default() }
 }
 
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    point_at(cx, from);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn copied(cx: &mut VisualTestContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// Text of a message is chosen with the mouse and copied. A click chooses nothing, and another key or a
+/// press elsewhere lets it go.
+#[gpui::test]
+fn text_of_a_message_is_chosen_and_copied(cx: &mut TestAppContext) {
+    let copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+    let (mut fake, _shell, cx) = beside(at(Side::Right, false), cx);
+    fake.wrote(&[("elif", true, "Good morning"), ("elif", true, "Who has time?")]);
+    fake.show(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    let words = place(cx, "words Good morning").unwrap();
+    let (left, right) = (point(words.left(), words.center().y), point(words.right() - px(1.), words.center().y));
+
+    drag(left, left + point(px(2.), px(0.)), cx);
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some("before"), "that was a click");
+
+    // From behind the end to before the beginning, and beyond the message.
+    drag(right, left - point(px(30.), px(0.)), cx);
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some("Good morning"));
+
+    drag(left + point(px(20.), px(0.)), right + point(px(0.), px(300.)), cx);
+    cx.simulate_keystrokes(copy);
+    let part = copied(cx).unwrap();
+    assert!("Good morning".ends_with(&part) && part.len() < 12 && !part.is_empty(), "{part:?}");
+
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    drag(left, right, cx);
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some("before"), "another key has let it go");
+    drag(left, right, cx);
+    cx.simulate_click(point(px(700.), px(400.)), Modifiers::default());
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some("before"), "a press in the terminal has let it go");
+}
+
+/// Letters of more than one byte stay whole, also over the end of a line and wherever the pointer is.
+#[gpui::test]
+fn chosen_text_never_cuts_a_letter(cx: &mut TestAppContext) {
+    let copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+    let text = "Çığ düştü, yol kapalı 👩‍💻 şöyle gidelim: önce köprü, sonra ışıklar 🇹🇷 ve en sonda güneşli bahçe 👍🏽 olsun";
+    let (mut fake, _shell, cx) = beside(at(Side::Right, false), cx);
+    fake.wrote(&[("elif", true, text)]);
+    fake.show(cx);
+    let words = place(cx, &format!("words {text}")).unwrap();
+    assert!(words.size.height > px(30.), "it has several lines: {words:?}");
+    let end = words.bottom_right() - point(px(1.), px(2.));
+    drag(words.origin + point(px(0.), px(2.)), end, cx);
+    cx.simulate_keystrokes(copy);
+    assert_eq!(copied(cx).as_deref(), Some(text));
+    for x in (10..f32::from(words.size.width) as usize).step_by(7) {
+        for y in [9., 28.] {
+            drag(words.origin + point(px(x as f32), px(y)), end, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("nothing".into()));
+            cx.simulate_keystrokes(copy);
+            let part = copied(cx).unwrap();
+            assert!(part == "nothing" || text.ends_with(&part), "{part:?}");
+            let cut = ["\u{200d}", "💻", "🇷", "🏽"].iter().any(|half| part.starts_with(half));
+            assert!(!cut, "{part:?}");
+        }
+    }
+}
+
 /// The first of 3.5: whoever works in a terminal goes on there, and nothing around it moves.
 #[gpui::test]
 fn ac_8_a_message_that_comes_in_opens_nothing_and_takes_no_keyboard(cx: &mut TestAppContext) {
@@ -1166,4 +1243,54 @@ fn a_line_beside_them_stays_where_it_is_pressed(cx: &mut TestAppContext) {
     point_at(cx, undo);
     wait(cx, 300);
     assert!(!there(cx, "messages beside") && there(cx, "button Undo"));
+}
+
+fn pull(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    point_at(cx, from);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The line between them and the list is pulled: one gets what the other gives, no terminal has another
+/// size, and it is there after a restart. Pressed twice, and "as usual", both have their usual shares.
+#[gpui::test]
+fn the_line_between_them_and_the_list_is_pulled(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        let high = |cx: &mut VisualTestContext| place(cx, "messages beside").unwrap().size.height;
+        let (usual, before) = (high(cx), sizes(&fake));
+        let line = place(cx, "line over messages").unwrap().center();
+        pull(line, line - point(px(0.), px(90.)), cx);
+        fake.run(cx);
+        assert!((high(cx) - usual - px(90.)).abs() <= px(1.), "{side:?}: {:?} after {usual:?}", high(cx));
+        assert_eq!(sizes(&fake), before, "no terminal has another size");
+        assert_eq!(fake.kept().side_shares.len(), 2);
+        let line = place(cx, "line over messages").unwrap().center();
+        pull(line, point(line.x, px(795.)), cx);
+        assert!((high(cx) - px(120.)).abs() <= px(1.), "its least: {:?}", high(cx));
+        run(&shell, Command::UsualPlaces, cx);
+        assert!(settings(&shell, cx).side_shares.is_empty());
+        press_on(cx, "button Undo");
+        assert!((high(cx) - px(120.)).abs() <= px(1.), "{:?}", high(cx));
+        let line = weavr_app::ui::pulling::Line::Between(Peeked::Column, Peeked::Messages);
+        shell.update_in(cx, |s, window, cx| s.forget_size(&line, window, cx));
+        assert_eq!(high(cx), usual);
+    }
+}
+
+/// Pulled to its least and then in a low window it is still there, and so is the line that brings it back.
+#[gpui::test]
+fn a_part_that_was_pulled_small_comes_back_in_a_low_window(cx: &mut TestAppContext) {
+    let (_fake, _shell, cx) = beside(Settings { list_side: Side::Right, ..at(Side::Right, false) }, cx);
+    let line = place(cx, "line over messages").unwrap().center();
+    pull(line, point(line.x, px(795.)), cx);
+    cx.simulate_resize(size(px(1500.), px(420.)));
+    assert!(place(cx, "messages beside").unwrap().size.height > px(40.), "its title and its buttons are seen");
+    let line = place(cx, "line over messages").unwrap().center();
+    pull(line, line - point(px(0.), px(100.)), cx);
+    assert!(place(cx, "messages beside").unwrap().size.height > px(119.));
 }

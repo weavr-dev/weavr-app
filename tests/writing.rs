@@ -486,3 +486,109 @@ fn in_the_room_of_another_team_its_people_are_offered(cx: &mut TestAppContext) {
     let asked = fake.count(|r| matches!(r, Request::TeamMembers { team } if team == "team_2"));
     assert_eq!(asked, 2);
 }
+
+/// Makes these messages one's own, as the service says it.
+fn are_mine(fake: &mut Fake, which: &[usize]) {
+    let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+    for &n in which {
+        (all[n].mine, all[n].unread) = (true, false);
+    }
+}
+
+/// One's own stand at the right on a ground of their own, those of others at the left, with the panel
+/// narrow and wide. Several in a row hang together, and a line of the service has all the width.
+#[gpui::test]
+fn ones_own_messages_stand_at_the_right(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    let long = "The prices are in the ledger, and whoever has time looks at them today. ".repeat(6);
+    let texts = [
+        ("elif", true, "Good morning"),
+        ("can", true, "Hi"),
+        ("can", true, "Yes"),
+        ("can", true, &*long),
+        ("elif", true, "Fine"),
+    ];
+    fake.wrote(&texts);
+    are_mine(&mut fake, &[1, 2, 3]);
+    fake.says(serde_json::json!([{"case": "new_person", "at_ms": 5, "room": "team_1", "account": "acc_ada", "login": "ada"}]));
+    let place =
+        |cx: &mut VisualTestContext, what: &str| bounds(cx, what.to_owned().leak()).unwrap_or_else(|| panic!("no {what}"));
+    for width in [1000., 1600.] {
+        cx.simulate_resize(gpui::size(px(width), px(1100.)));
+        fake.show(cx);
+        fake.run(cx);
+        let [theirs, short, next, whole] = [0, 1, 2, 3].map(|n| place(cx, &format!("message msg_{n}")));
+        let [hi, yes, all] = [1, 2, 3].map(|n| place(cx, &format!("own msg_{n}")));
+        let morning = place(cx, "words Good morning");
+        for own in [hi, yes, all] {
+            assert!(own.right() <= theirs.right() && theirs.right() - own.right() < px(16.), "{own:?} in {theirs:?}");
+            assert!(own.left() >= morning.left(), "one sees at the left edge as well whose it is: {own:?}");
+        }
+        // As wide as their words, and not wider than they may be.
+        assert!(hi.size.width < px(120.) && hi.left() > theirs.center().x, "{hi:?} in {theirs:?}");
+        assert!(all.size.width < whole.size.width * 0.9 && all.size.width > whole.size.width * 0.5, "{all:?} in {whole:?}");
+        let words = place(cx, "words Hi");
+        assert!(words.left() > hi.left() && words.right() < hi.right() && words.top() > hi.top(), "{words:?} in {hi:?}");
+        // One head for all three, and less room between them than to somebody else.
+        assert!(place(cx, "cut You").bottom() <= hi.top());
+        assert!(next.top() - short.bottom() <= px(1.) && yes.top() - hi.bottom() < px(8.), "{hi:?} {yes:?}");
+        assert!(bounds(cx, "own msg_0").is_none() && bounds(cx, "own msg_4").is_none());
+        let news = place(cx, "words ada is new in the team.");
+        assert!(news.left() - theirs.left() < px(40.), "{news:?} in {theirs:?}");
+    }
+    let _ = shell;
+}
+
+/// How far it came stands at the lower right in one's own message, after what else is said of it.
+#[gpui::test]
+fn the_state_of_ones_own_message_stands_at_its_lower_right(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = in_room("team_1", cx);
+    fake.wrote(&[("can", true, "Has somebody seen the ledger of last week, please?"), ("elif", true, "No")]);
+    are_mine(&mut fake, &[0]);
+    {
+        let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+        all[0].state = weavr_client::TalkState::Sending;
+        all[0].locked = Some(false);
+    }
+    fake.show(cx);
+    fake.run(cx);
+    let place = |cx: &mut VisualTestContext, what| bounds(cx, what).unwrap();
+    let (own, state) = (place(cx, "own msg_0"), place(cx, "state msg_0"));
+    let words = place(cx, "words Has somebody seen the ledger of last week, please?");
+    assert!(state.top() >= words.bottom() && state.bottom() <= own.bottom());
+    assert!(own.right() - state.right() < px(16.), "{state:?} in {own:?}");
+    let (mark, on_its_way) = (place(cx, "words not encrypted"), place(cx, "words on its way…"));
+    assert!(own.right() - on_its_way.right() < px(16.), "{on_its_way:?} in {own:?}");
+    assert!(
+        on_its_way.right() <= state.right() && mark.right() <= on_its_way.left() + px(1.),
+        "{mark:?} {on_its_way:?} {state:?}"
+    );
+    assert!(bounds(cx, "state msg_1").is_none(), "that is only for one's own");
+}
+
+/// Its actions and a command's buttons stand at its side, and the keyboard and the mouse find it.
+#[gpui::test]
+fn what_can_be_done_with_ones_own_message_stands_at_the_right(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room("team_1", cx);
+    fake.wrote(&[("elif", true, "Good morning"), ("can", true, "Hi")]);
+    are_mine(&mut fake, &[1]);
+    fake.show(cx);
+    fake.run(cx);
+    let own = bounds(cx, "own msg_1").unwrap();
+    let more = bounds(cx, "more msg_1").unwrap();
+    assert!(more.right() <= own.left() && own.left() - more.right() < px(12.), "{more:?} beside {own:?}");
+    cx.simulate_mouse_down(own.center(), MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(shell.read_with(cx, |s, _| s.talks.panel.chosen.clone()).as_deref(), Some("msg_1"));
+    let copy = bounds(cx, "button Copy").unwrap();
+    let (own, theirs) = (bounds(cx, "own msg_1").unwrap(), bounds(cx, "message msg_0").unwrap());
+    assert!(copy.top() >= own.bottom() && theirs.right() - copy.right() < px(16.), "{copy:?} below {own:?}");
+    // The strip of a command it calls has the same bounds as a long message.
+    shell.update(cx, |s, _| s.settings.commands = vec![command("review")]);
+    fake.wrote(&[("elif", true, "Good morning"), ("can", true, "/review")]);
+    are_mine(&mut fake, &[1]);
+    fake.show(cx);
+    fake.run(cx);
+    let not_now = bounds(cx, "button Not now").unwrap();
+    assert!(not_now.left() - theirs.left() > theirs.size.width * 0.14, "{not_now:?} in {theirs:?}");
+}

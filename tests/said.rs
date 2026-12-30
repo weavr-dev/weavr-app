@@ -707,3 +707,21 @@ fn the_messages_at_a_side_say_what_they_are(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.put_messages(weavr_app_model::sides::Side::Left, window, cx));
     assert!(told(&Said::now(&shell, cx), "The team messages were moved: Left side of the window."));
 }
+
+/// Whose a message is, is heard and not only seen by its side, for each of several in a row.
+#[gpui::test]
+fn whoever_hears_the_messages_knows_who_wrote_each(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        fake.log_in();
+        fake.wrote(&[("elif", true, "Good morning"), ("can", true, "Hi"), ("can", true, "Any news?")]);
+        let all = fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap();
+        all[1..].iter_mut().for_each(|m| (m.mine, m.unread) = (true, false));
+        all[2].waits_for = vec!["acc_elif".into()];
+    });
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    let now = Said::now(&shell, cx);
+    let of = |text: &str| now.nodes().map(Said::label).find(|label| label.ends_with(text)).unwrap_or_default();
+    assert!(of("Good morning").starts_with("@elif, "), "{}", now.all());
+    assert!(of(": Hi").starts_with("You, ") && of(": Any news?").starts_with("You, "), "{}", now.all());
+}

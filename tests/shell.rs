@@ -18,6 +18,17 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{RelayError, Request, ShareWhat, UpdateView};
 use weavr_types::{ApprovalMode, Capability, Layout, SessionId, SessionState, SplitDir, workspace_key};
 
+/// The place of the window is counted from its screen, so that one is kept with it.
+#[gpui::test]
+fn the_screen_of_the_window_is_kept(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let screen = cx.update(|window, cx| window.display(cx).unwrap().uuid().unwrap().to_string());
+    let kept = shell.read_with(cx, |s, _| weavr_app_model::settings::Settings::read(&s.settings.write()));
+    assert_eq!((kept.window.map(|w| (w.2, w.3)), kept.screen), (Some((1000, 700)), Some(screen)));
+}
+
 #[gpui::test]
 fn the_project_used_last_is_opened_and_its_terminals_are_shown(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
@@ -1241,4 +1252,26 @@ fn ac_12_a_line_ends_where_it_was_drawn_also_with_larger_text(cx: &mut TestAppCo
         assert!((ends(cx)[which] - to.x).abs() < px(3.), "{which}: {:?} {to:?}", ends(cx));
         assert_eq!(sent(&fake), (saved + 1 - which, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
     }
+}
+
+/// A program that goes by the colours of its terminal hears when they change; the others hear nothing.
+#[cfg(not(windows))]
+#[gpui::test]
+fn a_program_that_follows_the_colours_hears_of_others(cx: &mut TestAppContext) {
+    use weavr_app_model::settings::Look;
+    let (mut fake, shell, cx) = at_work(cx);
+    let set = |look, cx: &mut VisualTestContext| shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.look = look));
+    set(Look::Light, cx);
+    piece(&fake, 1, "\x1b[?2031h");
+    fake.run(cx);
+    fake.typed(1);
+    set(Look::Dark, cx);
+    fake.run(cx);
+    assert_eq!((fake.typed(1), fake.typed(2)), ("\x1b[?997;1n".to_owned(), String::new()));
+    set(Look::Dark, cx);
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "", "nothing changed");
+    set(Look::Light, cx);
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "\x1b[?997;2n");
 }

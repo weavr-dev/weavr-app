@@ -3,7 +3,7 @@
 use weavr_app_model::design::{self, LEAST_HIGH, PANEL_STRIP, Room, dock};
 use weavr_app_model::places::{LEAST_COLUMN, LEAST_MAIN, column_width, strip_width};
 use weavr_app_model::settings::Strip;
-use weavr_app_model::sides::{LOW_STRIP, NARROW, Part, Rooms, Side, Signs, Stand, What, rooms, side_at};
+use weavr_app_model::sides::{LEAST_LONG, LOW_STRIP, NARROW, Part, Rooms, Side, Signs, Stand, What, rooms, shares_at, side_at};
 
 const SIDES: [Side; 3] = [Side::Left, Side::Right, Side::Bottom];
 const FORMS: [Strip; 3] = [Strip::Icons, Strip::Names, Strip::Hidden];
@@ -13,7 +13,7 @@ const LIST: usize = 1;
 
 fn part(what: What, side: Side, small: bool, beside: (f32, f32), below: (f32, f32)) -> Part {
     let (size, least) = if side == Side::Bottom { below } else { beside };
-    Part { what, side, small, size, least }
+    Part { what, side, small, size, least, share: None }
 }
 
 /// The messages, the list and two panels, at every side, open and small.
@@ -283,7 +283,8 @@ fn one_part_alone_has_the_size_of_today() {
         for kept in [None, Some(212), Some(300), Some(480)] {
             // The widest that it may be: how much of that fits is for `rooms` to say.
             let size = kept.map_or(column_width(None, width, false), f32::from);
-            let list = Part { what: What::List(Strip::Icons), side: Side::Left, small: false, size, least: LEAST_COLUMN };
+            let list =
+                Part { what: What::List(Strip::Icons), side: Side::Left, small: false, size, least: LEAST_COLUMN, share: None };
             let room = open(&rooms(&[list], width, height, HEAD).parts[0]).unwrap();
             let today = column_width(kept, width, false).min(width - LEAST_MAIN);
             assert_eq!(room, Room { x: 0., y: 0., width: today, height }, "{kept:?} in {width}");
@@ -294,7 +295,7 @@ fn one_part_alone_has_the_size_of_today() {
         {
             for size in [160., 320., 900.] {
                 let least = f32::from(at.within(0));
-                let panel = Part { what: What::Other, side, small: false, size, least };
+                let panel = Part { what: What::Other, side, small: false, size, least, share: None };
                 let all = rooms(&[panel], width, height, HEAD);
                 let (today, left) = dock(&[(at, size)], width, height - HEAD);
                 let below = |r: Room| Room { y: r.y + HEAD, ..r };
@@ -336,4 +337,37 @@ fn a_part_lands_at_the_nearest_side() {
     for (at, any, of_list) in table {
         assert_eq!((side_at(at, (1000., 800.), &all), side_at(at, (1000., 800.), &list)), (any, of_list), "{at:?}");
     }
+}
+
+/// The line between two parts at one side stands where it was let go, and nothing else moves.
+#[test]
+fn the_line_between_two_parts_stands_where_it_was_let_go() {
+    for side in SIDES {
+        let one = |what| part(what, side, false, (320., 160.), (300., 48.));
+        let mut parts = vec![one(What::Other), one(What::List(Strip::Icons)), one(What::Other)];
+        let place = |parts: &[Part]| rooms(parts, 1920., 1080., HEAD);
+        let long = |parts: &[Part], at: usize| {
+            let room = open(&place(parts).parts[at]).unwrap();
+            if side == Side::Bottom { room.width } else { room.height }
+        };
+        let (main, list, both) = (place(&parts).main, long(&parts, LIST), long(&parts, 0) + long(&parts, 2));
+        for (first, stands) in [(200., 200.), (333., 333.), (-50., LEAST_LONG), (9_000., both - LEAST_LONG)] {
+            let (a, b) = shares_at((&parts[0], &parts[2]), both, first);
+            (parts[0].share, parts[2].share) = (Some(a), Some(b));
+            assert!((long(&parts, 0) - stands).abs() <= 1., "{side:?} {first}: {}", long(&parts, 0));
+            assert!((long(&parts, LIST) - list).abs() <= 1., "{side:?} {first}");
+            assert_eq!(place(&parts).main, main, "{side:?}: the terminals stay as they are");
+        }
+    }
+}
+
+/// Where there is no room for the least of both, each has a half; nothing chosen leaves no part out.
+#[test]
+fn a_share_never_takes_a_part_away() {
+    let one = part(What::Other, Side::Right, false, (320., 160.), (300., 48.));
+    assert_eq!(shares_at((&one, &one), 100., 90.), (2000, 2000));
+    let none = Part { share: Some(0), ..one };
+    let all = rooms(&[none, one], 1920., 1080., HEAD);
+    let [a, b] = [0, 1].map(|at| open(&all.parts[at]).unwrap().height);
+    assert_eq!(a, b);
 }

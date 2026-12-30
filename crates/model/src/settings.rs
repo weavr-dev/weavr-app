@@ -1,5 +1,7 @@
 //! What a person chose for the app on this computer. A file of the app's own: the terminal
 //! interface keeps its choices in another one.
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -63,6 +65,9 @@ pub struct Settings {
     pub talk_small: bool,
     pub talk_hidden: bool,
     pub talk_width: Option<u16>,
+    /// The shares of parts that stand at one side together, where a person pulled the line between
+    /// them: `list`, `messages`, or `panel` and the id of its mod.
+    pub side_shares: BTreeMap<String, u16>,
     /// Whether F1 opens the command list; otherwise the program in the terminal gets it.
     pub f1: bool,
     /// Windows notifications while the window is not in front.
@@ -103,6 +108,8 @@ pub struct Settings {
     pub emojis: Vec<String>,
     /// Left, top, width, height, and whether the window was maximised.
     pub window: Option<(i32, i32, i32, i32, bool)>,
+    /// The screen it was on, by the id the system gives it. On a Mac its place is counted from there.
+    pub screen: Option<String>,
 }
 
 impl Default for Settings {
@@ -123,6 +130,7 @@ impl Default for Settings {
             talk_small: false,
             talk_hidden: false,
             talk_width: None,
+            side_shares: BTreeMap::new(),
             f1: true,
             tell_waiting: true,
             tell_questions: true,
@@ -144,6 +152,7 @@ impl Default for Settings {
             commands: Vec::new(),
             emojis: Vec::new(),
             window: None,
+            screen: None,
         }
     }
 }
@@ -185,6 +194,7 @@ impl Settings {
         take(&mut from, "talk_small", &mut s.talk_small);
         take(&mut from, "talk_hidden", &mut s.talk_hidden);
         take(&mut from, "talk_width", &mut s.talk_width);
+        take(&mut from, "side_shares", &mut s.side_shares);
         take(&mut from, "f1", &mut s.f1);
         take(&mut from, "tell_waiting", &mut s.tell_waiting);
         take(&mut from, "tell_questions", &mut s.tell_questions);
@@ -206,6 +216,7 @@ impl Settings {
         take(&mut from, "commands", &mut s.commands);
         take(&mut from, "emojis", &mut s.emojis);
         take(&mut from, "window", &mut s.window);
+        take(&mut from, "screen", &mut s.screen);
         s.grow_text(0);
         s
     }
