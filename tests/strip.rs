@@ -239,6 +239,12 @@ fn the_title_bar_begins_beside_the_strip(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1400.), px(800.)));
     assert_eq!(bounds(cx, "new tab").left(), px(46. + beside_strip(MAC, false, 46.)));
     assert!(!there(cx, "show column"));
+    // The line of the strip begins below them, and not where they are over its edge.
+    assert_eq!(there(cx, "edge below the buttons"), MAC);
+    if MAC {
+        let (edge, strip, tab) = (bounds(cx, "edge below the buttons"), bounds(cx, "strip"), bounds(cx, "whole tab 0"));
+        assert_eq!((edge.top(), edge.right(), edge.bottom()), (tab.bottom(), strip.right(), strip.bottom()));
+    }
 }
 
 // ---- a look at it ----

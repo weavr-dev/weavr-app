@@ -1,10 +1,10 @@
 //! The left column while it is small: the same rows at the same heights, without most of their
 //! words. What is told there by a colour is told by a form too.
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, Window, WindowControlArea, div, prelude::*,
+    AnyElement, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, Window, WindowControlArea, div, prelude::*, px,
 };
 use weavr_app_model::keymap::Command;
-use weavr_app_model::mac::MAC;
+use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::names::two_letters;
 use weavr_app_model::places::strip_width;
 use weavr_app_model::settings::Strip;
@@ -99,8 +99,15 @@ impl Shell {
         }));
         let top = top.when(!MAC || window.is_fullscreen() || self.list_at_right(), |d| d.child(sign));
         let top = self.opens_part_menu(top, &Peeked::Column, cx);
+        // The window's own buttons go on over its edge there: no line goes through them.
+        let below = beside_strip(MAC, window.is_fullscreen(), strip_width(strip)) > 0. && !self.list_at_right();
+        let edge = below.then(|| {
+            let edge = div().debug_selector(|| "edge below the buttons".into()).absolute().right(px(-1.)).w(px(1.));
+            edge.top(u(TITLE_HEIGHT)).bottom_0().bg(c(t_.line))
+        });
         lined(div(), self.settings.list_side)
             .id("strip")
+            .relative()
             .role(Role::Group)
             .aria_label(t(cx, "part.list"))
             .debug_selector(|| "strip".into())
@@ -110,7 +117,7 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(c(t_.base))
-            .border_color(c(t_.line))
+            .border_color(if below { gpui::transparent_black() } else { c(t_.line) })
             // For who has no pointer that can rest: what is pressed for itself opens nothing.
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.overlay.is_none() && !this.peek.is_done() {
@@ -125,6 +132,7 @@ impl Shell {
             .child(line(cx))
             .child(self.draw_foot(Some(strip), cx))
             .children(self.faded(&list, cx))
+            .children(edge)
     }
 
     fn draw_little_find(&self, strip: Strip, cx: &mut Context<Self>) -> Stateful<Div> {
