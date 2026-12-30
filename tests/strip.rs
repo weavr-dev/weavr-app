@@ -237,7 +237,7 @@ fn ac_6_borders_and_marks_are_where_they_are_drawn(cx: &mut TestAppContext) {
 fn the_title_bar_begins_beside_the_strip(cx: &mut TestAppContext) {
     let (_fake, _shell, cx) = at_work_with(small(Strip::Icons), cx, |_| {});
     cx.simulate_resize(size(px(1400.), px(800.)));
-    assert_eq!(bounds(cx, "new tab").left(), px(46. + beside_strip(MAC, false, 46.)));
+    assert_eq!(bounds(cx, "whole tab 0").left(), px(46. + beside_strip(MAC, false, 46.)));
     assert!(!there(cx, "show column"));
 }
 
