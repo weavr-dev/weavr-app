@@ -462,7 +462,10 @@ fn a_message_written_on_a_phone_says_so(cx: &mut TestAppContext) {
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
     fake.run(cx);
     assert!(is_there("words from Pixel 8", cx));
-    assert!(is_there("words from Pixel 8 · waits until this computer is on: @elif", cx));
+    // How far it came stands behind that, in the place of its own.
+    let [phone, waits, place] = ["words from Pixel 8", "words waits until this computer is on: @elif", "state msg_1"]
+        .map(|what| cx.debug_bounds(what).unwrap());
+    assert!(place.contains(&phone.center()) && place.contains(&waits.center()), "{phone:?} {waits:?} in {place:?}");
     let marks = shell.read_with(cx, |s, _| s.talks.messages.iter().map(|m| m.written_on.is_some()).collect::<Vec<_>>());
     assert_eq!(marks, [true, true, false]);
 }

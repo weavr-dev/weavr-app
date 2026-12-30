@@ -558,6 +558,7 @@ fn the_state_of_ones_own_message_stands_at_its_lower_right(cx: &mut TestAppConte
     assert!(state.top() >= words.bottom() && state.bottom() <= own.bottom());
     assert!(own.right() - state.right() < px(16.), "{state:?} in {own:?}");
     let (mark, on_its_way) = (place(cx, "words not encrypted"), place(cx, "words on its way…"));
+    assert!(own.right() - on_its_way.right() < px(16.), "{on_its_way:?} in {own:?}");
     assert!(
         on_its_way.right() <= state.right() && mark.right() <= on_its_way.left() + px(1.),
         "{mark:?} {on_its_way:?} {state:?}"
