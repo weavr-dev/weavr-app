@@ -34,6 +34,8 @@ struct Places {
     column_width: Option<u16>,
     /// The team's messages: their side, their width, small, hidden.
     talk: (Option<Side>, Option<u16>, bool, bool),
+    /// How those at one side share it.
+    shares: BTreeMap<String, u16>,
     /// Those that are not the default.
     panels: BTreeMap<String, Place>,
 }
@@ -59,6 +61,7 @@ impl Shell {
             column: s.column,
             column_width: s.column_width,
             talk: (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden),
+            shares: s.side_shares.clone(),
             panels: panels.filter(|(_, place)| *place != Place::default()).collect(),
         }
     }
@@ -115,6 +118,7 @@ impl Shell {
         self.set(window, cx, |s| {
             (s.look, s.list_side, s.column, s.column_width) = (before.look, before.list_side, before.column, before.column_width);
             (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden) = before.talk;
+            s.side_shares = before.shares;
         });
         self.after_places(window, cx);
     }
@@ -180,6 +184,7 @@ impl Shell {
                 (s.list_side, s.column) = (Side::Left, design.column.shown.unwrap_or(true));
                 s.column_width = design.column.width;
                 (s.talk_side, s.talk_width, s.talk_small, s.talk_hidden) = Default::default();
+                s.side_shares.clear();
             });
         });
         self.after_places(window, cx);

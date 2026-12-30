@@ -3981,6 +3981,42 @@ fn the_edge_at_the_bottom_is_pulled_with_larger_text(cx: &mut TestAppContext) {
     assert!(sizes[0] == sizes[1] && sizes[0].is_some_and(|size| size.abs_diff(200) <= 1) && sizes[2].is_none(), "{sizes:?}");
 }
 
+/// The line between parts that share a side is pulled: the team's messages with a panel below them, and
+/// two panels beside each other at the bottom. The terminals keep their size, and with a panel goes what
+/// was kept about it.
+#[gpui::test]
+fn the_line_between_two_parts_is_pulled(cx: &mut TestAppContext) {
+    for (side, over, below) in [("right", "messages beside", "panel first"), ("bottom", "panel first", "panel second")] {
+        let mut cx = cx.clone();
+        let home = Home::new(&format!("between-{side}"));
+        let panels: &[_] = if side == "right" { &[("first", side, 320)] } else { &[("first", side, 160), ("second", side, 160)] };
+        let settings = Settings { talk_side: (side == "right").then_some(sides::Side::Right), ..Settings::default() };
+        let (mut fake, shell, cx) = at_sides(&home, settings, panels, &mut cx);
+        fake.log_in();
+        fake.wrote(&[]);
+        fake.show(cx);
+        fake.run(cx);
+        let long = |cx: &mut VisualTestContext, of: &str| {
+            let size = place(cx, of).unwrap_or_else(|| panic!("no {of}")).size;
+            f32::from(if side == "right" { size.height } else { size.width })
+        };
+        let (before, sizes) = ([over, below].map(|of| long(cx, of)), [1, 2].map(|n| fake.sizes_of(n).len()));
+        assert!((before[0] - before[1]).abs() <= 1., "{before:?}");
+        let from = place(cx, &format!("line over {below}")).unwrap().center();
+        let to = from + if side == "right" { point(px(0.), px(100.)) } else { point(px(100.), px(0.)) };
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        fake.run(cx);
+        let now = [over, below].map(|of| long(cx, of));
+        assert!((now[0] - before[0] - 100.).abs() <= 1. && (before[1] - now[1] - 100.).abs() <= 1., "{side}: {before:?} {now:?}");
+        assert_eq!([1, 2].map(|n| fake.sizes_of(n).len()), sizes, "{side}");
+        assert!(fake.kept().side_shares.contains_key(below));
+        shell.update_in(cx, |s, window, cx| s.remove_mod(below.trim_start_matches("panel "), window, cx));
+        assert!(!shell.read_with(cx, |s, _| s.settings.side_shares.contains_key(below)));
+    }
+}
+
 /// AC-14: a question that waits and the sign of who may watch are seen and pressed with a panel at the
 /// bottom, open, small, and looked at as high as it goes.
 #[gpui::test]

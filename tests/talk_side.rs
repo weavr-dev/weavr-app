@@ -1244,3 +1244,53 @@ fn a_line_beside_them_stays_where_it_is_pressed(cx: &mut TestAppContext) {
     wait(cx, 300);
     assert!(!there(cx, "messages beside") && there(cx, "button Undo"));
 }
+
+fn pull(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    point_at(cx, from);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The line between them and the list is pulled: one gets what the other gives, no terminal has another
+/// size, and it is there after a restart. Pressed twice, and "as usual", both have their usual shares.
+#[gpui::test]
+fn the_line_between_them_and_the_list_is_pulled(cx: &mut TestAppContext) {
+    for side in BOTH {
+        let mut cx = cx.clone();
+        let (mut fake, shell, cx) = beside(Settings { list_side: side, ..at(side, false) }, &mut cx);
+        let high = |cx: &mut VisualTestContext| place(cx, "messages beside").unwrap().size.height;
+        let (usual, before) = (high(cx), sizes(&fake));
+        let line = place(cx, "line over messages").unwrap().center();
+        pull(line, line - point(px(0.), px(90.)), cx);
+        fake.run(cx);
+        assert!((high(cx) - usual - px(90.)).abs() <= px(1.), "{side:?}: {:?} after {usual:?}", high(cx));
+        assert_eq!(sizes(&fake), before, "no terminal has another size");
+        assert_eq!(fake.kept().side_shares.len(), 2);
+        let line = place(cx, "line over messages").unwrap().center();
+        pull(line, point(line.x, px(795.)), cx);
+        assert!((high(cx) - px(120.)).abs() <= px(1.), "its least: {:?}", high(cx));
+        run(&shell, Command::UsualPlaces, cx);
+        assert!(settings(&shell, cx).side_shares.is_empty());
+        press_on(cx, "button Undo");
+        assert!((high(cx) - px(120.)).abs() <= px(1.), "{:?}", high(cx));
+        let line = weavr_app::ui::pulling::Line::Between(Peeked::Column, Peeked::Messages);
+        shell.update_in(cx, |s, window, cx| s.forget_size(&line, window, cx));
+        assert_eq!(high(cx), usual);
+    }
+}
+
+/// Pulled to its least and then in a low window it is still there, and so is the line that brings it back.
+#[gpui::test]
+fn a_part_that_was_pulled_small_comes_back_in_a_low_window(cx: &mut TestAppContext) {
+    let (_fake, _shell, cx) = beside(Settings { list_side: Side::Right, ..at(Side::Right, false) }, cx);
+    let line = place(cx, "line over messages").unwrap().center();
+    pull(line, point(line.x, px(795.)), cx);
+    cx.simulate_resize(size(px(1500.), px(420.)));
+    assert!(place(cx, "messages beside").unwrap().size.height > px(40.), "its title and its buttons are seen");
+    let line = place(cx, "line over messages").unwrap().center();
+    pull(line, line - point(px(0.), px(100.)), cx);
+    assert!(place(cx, "messages beside").unwrap().size.height > px(119.));
+}
