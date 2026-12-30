@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use weavr_client::{TalkSign, TalkState, TalkView};
 
+use crate::offer::{self, Origin};
 use crate::team::Team;
 use crate::text::printable;
 
@@ -92,6 +93,20 @@ impl Sign {
         Some(Sign { came, to_all: m.room == m.team, until_ms: m.tries_until_ms })
     }
 
+    /// That of several messages which belong together: of the one that is furthest behind. `None`: one of
+    /// them has none, and words say it.
+    pub fn of_all(signs: impl Iterator<Item = Option<Sign>>) -> Option<Sign> {
+        let behind = |sign: &Sign| match sign.came {
+            TalkSign::GivenUp => 0,
+            TalkSign::Late => 1,
+            TalkSign::Here | TalkSign::Unknown => 2,
+            TalkSign::Server => 3,
+            TalkSign::Arrived => 4,
+            TalkSign::Read => 5,
+        };
+        signs.collect::<Option<Vec<_>>>()?.into_iter().min_by_key(behind)
+    }
+
     /// Its name, and that of its picture.
     pub fn picture(self) -> (&'static str, &'static str) {
         match self.came {
@@ -166,7 +181,8 @@ impl Message {
 
     /// Whether it is for this reader by a name in it: one of their own, or that of everyone.
     pub fn is_for(&self, me: &[&str]) -> bool {
-        me.iter().any(|login| self.names(login)) || self.to_all() && names(&self.text, ALL)
+        let is = me.iter().any(|login| self.names(login)) || self.to_all() && names(&self.text, ALL);
+        is && offer::part(self).is_none()
     }
 
     /// Whether the service lets a command in it run without a press (`conversation-10` M-8). It allows
@@ -233,7 +249,7 @@ pub fn rooms(
     me: &str,
     messages: &[Message],
 ) -> Vec<Room> {
-    let unread = |room: &str| messages.iter().filter(|m| m.room == room && m.unread).count();
+    let unread = |room: &str| messages.iter().filter(|m| m.room == room && offer::is_news(m)).count();
     let of_team = |t: &Team| Room {
         id: t.id.clone(),
         team: t.id.clone(),
@@ -289,12 +305,20 @@ pub struct TeamCommand {
     /// Its owner lets it go to the agent without a press (`conversation-8`, 3.2).
     #[serde(default)]
     pub by_itself: bool,
+    /// The teammate whose instructions these are; `None`: one's own (`conversation-11`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Origin>,
 }
 
 impl TeamCommand {
-    /// Never into whatever is in front.
+    /// Never into whatever is in front, and never with instructions of somebody else.
     pub fn goes_alone(&self) -> bool {
-        self.by_itself && self.to.is_some()
+        self.by_itself && self.to.is_some() && self.from.is_none()
+    }
+
+    /// Whether it can be called in the rooms of this team: a teammate's only in the one it was given to.
+    pub fn is_of(&self, team: &str) -> bool {
+        self.from.as_ref().is_none_or(|from| from.team == team)
     }
 }
 
@@ -346,6 +370,9 @@ fn names_somebody(text: &str) -> bool {
 /// team's room for its writer. In a room of two it is not for the reader if its writer names only
 /// themselves. Whoever writes to everyone asks the others.
 pub fn called<'a>(message: &Message, me: &[&str], commands: &'a [TeamCommand]) -> Option<&'a TeamCommand> {
+    if offer::part(message).is_some() {
+        return None;
+    }
     let unnamed = match (message.mine, message.to_all()) {
         (true, to_all) => to_all && !names_somebody(&message.text),
         (false, to_all) => !to_all && !message.names(&message.login),
@@ -356,7 +383,7 @@ pub fn called<'a>(message: &Message, me: &[&str], commands: &'a [TeamCommand]) -
     }
     message.text.split_whitespace().find_map(|word| {
         let word = command_word(word)?;
-        commands.iter().find(|c| c.name.eq_ignore_ascii_case(word))
+        commands.iter().find(|c| c.name.eq_ignore_ascii_case(word) && c.is_of(&message.team))
     })
 }
 
@@ -530,7 +557,14 @@ mod tests {
     }
 
     fn review() -> Vec<TeamCommand> {
-        vec![TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None, shown: true, by_itself: false }]
+        vec![TeamCommand {
+            name: "review".into(),
+            skill: "C:/skills/review.md".into(),
+            to: None,
+            shown: true,
+            by_itself: false,
+            from: None,
+        }]
     }
 
     #[test]

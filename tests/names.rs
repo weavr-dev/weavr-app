@@ -246,8 +246,14 @@ fn a_name_that_names_nobody_for_sure_is_said_and_asked_for_anew(cx: &mut TestApp
 /// It says so wherever it asks for something or is told of.
 #[gpui::test]
 fn what_was_not_encrypted_says_so_on_the_card_and_in_the_notice(cx: &mut TestAppContext) {
-    let review =
-        TeamCommand { name: "review".into(), skill: "C:/skills/review.md".into(), to: None, shown: false, by_itself: false };
+    let review = TeamCommand {
+        name: "review".into(),
+        skill: "C:/skills/review.md".into(),
+        to: None,
+        shown: false,
+        by_itself: false,
+        from: None,
+    };
     let settings = Settings { commands: vec![review], ..Settings::default() };
     let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
         fake.log_in();

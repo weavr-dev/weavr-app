@@ -74,7 +74,8 @@ fn the_menu_is_short_and_in_groups(cx: &mut TestAppContext) {
     let tops: Vec<_> = rows.iter().map(|words| top(cx, words)).collect();
     assert!(tops.is_sorted(), "{tops:?}");
     assert!(there(cx, "menu line 4") && there(cx, "menu line 7") && there(cx, "menu line 12") && !there(cx, "menu line 1"));
-    let (rename, split) = ("words Ctrl+Shift+R", "words Ctrl+Shift+D");
+    let [rename, split] = [Command::RenameTerminal, Command::SplitRight].map(|command| format!("words {}", command.shortcut()));
+    let (rename, split) = (rename.as_str(), split.as_str());
     assert!(there(cx, rename) && !there(cx, split));
     let at = cx.debug_bounds("cut Split side by side").unwrap().center();
     cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -149,7 +150,7 @@ fn with_the_column_hidden_nothing_is_found_on_the_left(cx: &mut TestAppContext) 
     shell.update_in(cx, |s, window, cx| s.run(Command::ToBackground, window, cx));
     fake.run(cx);
     let told = shell.read_with(cx, |s, _| s.messages[0].text.to_string());
-    assert_eq!(told, "api keeps running. Ctrl+Shift+B shows the list with it.");
+    assert_eq!(told, format!("api keeps running. {} shows the list with it.", Command::ToggleColumn.shortcut()));
 }
 
 #[gpui::test]
