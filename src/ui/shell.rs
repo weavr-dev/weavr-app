@@ -217,6 +217,10 @@ pub struct Shell {
     pub start_again: Option<Rc<dyn Fn() -> bool>>,
     pub teaching: super::teaching::Teaching,
     pub sign_in: super::sign_in::SignIn,
+    /// `None`: the service did not say it, or does not know it.
+    pub history: Option<super::history_note::Switch>,
+    /// A press on that switch is on its way.
+    pub history_moves: bool,
     pub taskbar: super::taskbar::Taskbar,
     pub star: super::star::Star,
     /// The line that offers to continue what ended with the service is shown.
@@ -291,6 +295,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("update_broken", "updates.broken"),
     ("update_not_writable", "updates.not_writable"),
     ("update_not_saved", "updates.not_saved"),
+    ("history_bar_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
     // A service from before it was open refuses it in the words of the server.
@@ -509,6 +514,8 @@ impl Shell {
             start_again: None,
             teaching: Default::default(),
             sign_in: Default::default(),
+            history: None,
+            history_moves: false,
             taskbar: Default::default(),
             star,
             offering: false,
@@ -565,6 +572,8 @@ impl Shell {
                 if back {
                     self.tell_the_count_anew();
                     self.look_at_the_count(window, cx);
+                    (self.history, self.history_moves) = (None, false);
+                    self.load_history(window, cx);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
                     self.others_go_on_next();
@@ -669,6 +678,7 @@ impl Shell {
         self.place_started_soon(window, cx);
         self.look_for_skill(cx);
         self.note_the_day(window);
+        self.tell_of_history(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -1340,6 +1350,7 @@ impl Shell {
             self.look_at_sign_in(cx);
         }
         if matches!(self.service, Service::Up) {
+            self.load_history(window, cx);
             self.look_at_layout(window, cx);
             self.look_at_the_count(window, cx);
         }

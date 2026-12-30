@@ -88,6 +88,10 @@ pub struct Settings {
     pub ask_before_closing: bool,
     /// A paste of some lines is shown by Claude Code as it was written.
     pub open_pastes: bool,
+    /// The head of a terminal says that Claude Code has no history bar in it.
+    pub history_label: bool,
+    /// It was said once that Claude Code opens with the history bar.
+    pub history_told: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// The project that was open.
@@ -142,6 +146,8 @@ impl Default for Settings {
             goes_on: true,
             ask_before_closing: false,
             open_pastes: true,
+            history_label: true,
+            history_told: false,
             last_start: None,
             project: None,
             folded: Vec::new(),
@@ -206,6 +212,8 @@ impl Settings {
         take(&mut from, "goes_on", &mut s.goes_on);
         take(&mut from, "ask_before_closing", &mut s.ask_before_closing);
         take(&mut from, "open_pastes", &mut s.open_pastes);
+        take(&mut from, "history_label", &mut s.history_label);
+        take(&mut from, "history_told", &mut s.history_told);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);

@@ -692,6 +692,7 @@ impl Shell {
             tools
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
+        tools.extend(self.draw_no_history(id, cx).map(IntoElement::into_any_element));
         // Always on the screen while teammates may reach it.
         tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
@@ -928,11 +929,13 @@ impl Shell {
             },
         ));
         // Said for itself: a click beside it takes nothing back.
-        let has_button = |offer: &mut Offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..));
+        let has_button =
+            |offer: &mut Offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..) | Offer::Terminals);
         let undo = offer.take_if(has_button).map(|offer| {
             let words = match offer {
                 Offer::Unpin(_) => "button.unpin",
                 Offer::TakeOut(..) => "team.change_again",
+                Offer::Terminals => "cmd.settings",
                 _ => "button.undo",
             };
             button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(

@@ -8,7 +8,7 @@ use weavr_app_model::panes;
 use weavr_types::workspace_key;
 
 use super::closing::{Part, Spot};
-use super::overlay::Overlay;
+use super::overlay::{Overlay, Page};
 use super::sealed_view::Back;
 use super::shell::{MESSAGE_SHOWN, Shell, in_front};
 use super::style::{t, tf};
@@ -67,6 +67,8 @@ pub enum Offer {
     Watch(String),
     /// To take a computer out of the account once more, by its id and name.
     TakeOut(String, String),
+    /// The settings of terminals.
+    Terminals,
 }
 
 impl Shell {
@@ -246,6 +248,7 @@ impl Shell {
             Offer::Unpin(spot) => self.pin_tab(&spot, false, window, cx),
             Offer::Watch(id) => self.watch_theirs(&id, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
+            Offer::Terminals => self.open_settings_page(Page::Terminals, window, cx),
             Offer::TakeOut(device, name) => {
                 self.ask_to_take_out(device, name, Back::Messages, window, cx);
             }
