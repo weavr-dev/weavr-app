@@ -84,6 +84,8 @@ pub struct TerminalView {
     pub marks: Marks,
     /// When somebody typed here last.
     typed: Option<Instant>,
+    /// When its program was last sent a key or something of the mouse.
+    used: Option<Instant>,
     pub find: Option<Find>,
     /// A look at new output for the search is under way.
     looking: bool,
@@ -110,7 +112,11 @@ impl Focusable for TerminalView {
 /// Neighbouring cells with one look, drawn as one line of text.
 /// Output is drawn at most this often: a program that prints without a pause must not take the
 /// computer from others.
-pub const DRAW_EVERY: Duration = Duration::from_millis(33);
+pub const DRAW_EVERY: Duration = Duration::from_millis(100);
+/// So often where somebody types, scrolls or uses the mouse: that has to look smooth.
+pub const DRAW_IN_USE: Duration = Duration::from_millis(33);
+/// It counts as in use this long after that.
+const USED_WITHIN: Duration = Duration::from_secs(1);
 /// What comes this soon after a key is the answer to it, and is drawn at once.
 const ECHO_WITHIN: Duration = Duration::from_millis(100);
 
@@ -148,9 +154,17 @@ impl TerminalView {
         let Attachment { screen, send, mut dirty } = attachment;
         cx.spawn_in(window, async move |this, cx| {
             while dirty.recv().await.is_some() {
-                let Ok(wait) = this.update(cx, |this: &mut TerminalView, cx| this.wait_to_draw(cx)) else { return };
-                if !wait.is_zero() {
-                    cx.background_executor().timer(wait).await;
+                let Ok(mut wait) = this.update(cx, |this: &mut TerminalView, cx| this.wait_to_draw(cx)) else { return };
+                while !wait.is_zero() {
+                    let step = wait.min(DRAW_IN_USE);
+                    cx.background_executor().timer(step).await;
+                    wait -= step;
+                    // Who begins to type meanwhile does not wait for the rest.
+                    match this.update(cx, |this, cx| this.is_in_use(cx)) {
+                        Ok(true) => break,
+                        Ok(false) => {}
+                        Err(_) => return,
+                    }
                 }
                 let told = this.update_in(cx, |this, window, cx| {
                     cx.set_global(LastDrawn(cx.background_executor().now()));
@@ -199,6 +213,7 @@ impl TerminalView {
             bar: Bar::default(),
             marks: Marks::default(),
             typed: None,
+            used: None,
             find: None,
             looking: false,
             over_link: Vec::new(),
@@ -264,6 +279,10 @@ impl TerminalView {
         self.typed.is_some_and(|typed| now.saturating_duration_since(typed) < ECHO_WITHIN)
     }
 
+    fn is_in_use(&self, cx: &App) -> bool {
+        self.used.is_some_and(|used| cx.background_executor().now().saturating_duration_since(used) < USED_WITHIN)
+    }
+
     /// How long new output waits before it is drawn. All terminals wait for the same moment, for
     /// each time costs as much as drawing the whole window.
     fn wait_to_draw(&self, cx: &App) -> Duration {
@@ -271,7 +290,8 @@ impl TerminalView {
         if self.answers(now) || self.end().is_some() {
             return Duration::ZERO;
         }
-        let last = cx.try_global::<LastDrawn>().map(|last| last.0 + DRAW_EVERY);
+        let every = if self.is_in_use(cx) { DRAW_IN_USE } else { DRAW_EVERY };
+        let last = cx.try_global::<LastDrawn>().map(|last| last.0 + every);
         last.map(|next| next.saturating_duration_since(now)).unwrap_or_default()
     }
 
@@ -377,6 +397,7 @@ impl TerminalView {
         }
         self.selection = None;
         self.typed = Some(cx.background_executor().now());
+        self.used = self.typed;
         // Whoever types wants to see the answer, also with a search open.
         self.screen.hold(false);
         self.screen.parser().screen_mut().set_scrollback(0);
@@ -510,13 +531,14 @@ impl TerminalView {
     }
 
     /// Tells the program about the mouse if it asked for it.
-    fn report(&mut self, act: Act, at: Cell) -> bool {
+    fn report(&mut self, act: Act, at: Cell, cx: &App) -> bool {
         let bytes = {
             let parser = self.screen.parser();
             let screen = parser.screen();
             mouse::report(screen.mouse_protocol_mode(), screen.mouse_protocol_encoding(), act, at.0, at.1)
         };
         let Some(bytes) = bytes.filter(|_| !self.frozen && self.end().is_none()) else { return false };
+        self.used = Some(cx.background_executor().now());
         self.send.send(Send::Input(bytes)).is_ok()
     }
 
@@ -538,7 +560,7 @@ impl TerminalView {
             });
         }
         // Shift keeps the mouse for selecting.
-        if !ev.modifiers.shift && self.report(Act::Press, at) {
+        if !ev.modifiers.shift && self.report(Act::Press, at, cx) {
             self.selection = None;
             self.reporting = Some(at);
             return;
@@ -574,7 +596,7 @@ impl TerminalView {
         if let Some(last) = self.reporting {
             if last != at {
                 self.reporting = Some(at);
-                self.report(Act::Drag, at);
+                self.report(Act::Drag, at, cx);
             }
         } else if self.selecting
             && ev.position != self.bounds.origin
@@ -588,7 +610,7 @@ impl TerminalView {
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.reporting.take().is_some() {
             let at = self.cell_at(ev.position);
-            self.report(Act::Release, at);
+            self.report(Act::Release, at, cx);
         }
         self.selecting = false;
         // A plain click selects nothing.
@@ -616,7 +638,7 @@ impl TerminalView {
         let act = if lines > 0. { Act::WheelUp } else { Act::WheelDown };
         if !ev.modifiers.shift && self.screen.parser().screen().mouse_protocol_mode() != MouseProtocolMode::None {
             for _ in 0..lines.abs().min(20.) as usize {
-                self.report(act, at);
+                self.report(act, at, cx);
             }
             return;
         }
@@ -624,6 +646,7 @@ impl TerminalView {
             // A full-screen program has no history of ours: the wheel is its arrow keys.
             let arrow: &[u8] = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
             if !self.frozen {
+                self.used = Some(cx.background_executor().now());
                 let _ = self.send.send(Send::Input(arrow.repeat(lines.abs() as usize)));
             }
             return;
