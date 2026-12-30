@@ -571,6 +571,7 @@ fn ac_15_the_messages_have_room_at_each_side() {
             cx.simulate_accessibility_activation();
             shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
             look_at_team(&mut room, &mut fake, &shell, cx);
+            look_at_offers(&mut room, &mut fake, &shell, cx);
             let place = format!("{side:?}, small {small}, {talk_width:?}");
             fake.wrote(&[("elif", true, "Good morning")]);
             fake.show(cx);
@@ -1089,6 +1090,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.question(|q| q["way"] = json!("yourself"));
     fake.show(cx);
     look_at_team(room, &mut fake, &shell, cx);
+    look_at_offers(room, &mut fake, &shell, cx);
     look_at_codes(room, &mut fake, &shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_questions(Some("req_1".into()), window, cx));
     room.look("nobody can answer it", cx);
@@ -2177,6 +2179,63 @@ fn look_at_codes(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &m
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
 }
 
+/// The cards of what teammates gave, and the window in which it is read, before and after its end.
+fn look_at_offers(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let (login, name) = ("somebody-with-a-name-of-39-signs-in-all", "ask-the-one-who-knows-the-ledger");
+    let given = |text: &str| weavr_app_model::offer::written(name, text, |n, of| format!("{n} of {of}")).unwrap();
+    let long = given(&"Read the change that is named in the message, and docs/rules.md.\n".repeat(200));
+    let (old, half) = (given("old"), given(&"Another text.\n".repeat(700)));
+    let review = TeamCommand { name: name.into(), skill: "C:/x.md".into(), to: None, shown: true, by_itself: false, from: None };
+    shell.update(cx, |s, _| s.settings.commands = vec![review]);
+    fake.wrote(&[(login, true, &old[0]), ("deniz", true, &half[0]), (login, true, &long[0]), (login, true, &long[1])]);
+    fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap()[3].locked = Some(false);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
+    fake.run(cx);
+    room.look("cards of commands for the team", cx);
+    // One in the way first: that is the most that is said there.
+    for place in ["a command of a teammate, another is in the way", "a command of a teammate"] {
+        shell.update_in(cx, |s, window, cx| {
+            let first = s.talks.messages[2].id.clone();
+            s.open_offer(&first, window, cx);
+        });
+        fake.run(cx);
+        room.look(place, cx);
+        (0..60).for_each(|_| press(cx, "pagedown"));
+        fake.run(cx);
+        room.look(&format!("{place}, read to its end"), cx);
+        shell.update_in(cx, |s, window, cx| s.leave_overlay(window, cx));
+        shell.update(cx, |s, _| s.settings.commands.clear());
+    }
+}
+
+/// A long text for the team, with everything that is said about it: both buttons are in sight.
+fn look_at_giving(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let skill = std::env::temp_dir().join(format!("weavr-fit-{}-{:?}.md", std::process::id(), std::thread::current().id()));
+    let files = "docs/how-we-work-together/rules-for-everybody.md docs/prices.md docs/ledger.md";
+    std::fs::write(&skill, format!("{files}\n{}", "Read the change that is named in the message.\n".repeat(200))).unwrap();
+    let name = "ask-the-one-who-knows-the-ledger";
+    let was = shell.update(cx, |s, _| {
+        let command = s.settings.commands.iter_mut().find(|c| c.name == name).unwrap();
+        std::mem::replace(&mut command.skill, skill.clone())
+    });
+    shell.update_in(cx, |s, window, cx| s.open_giving(name, window, cx));
+    fake.run(cx);
+    room.look("a command for the team", cx);
+    let over = cx.debug_bounds("over").unwrap();
+    // In the lowest window with the largest letters all of it scrolls.
+    let is_low = over.size.height < px(400.);
+    for key in ["offer.give", "button.cancel"].into_iter().filter(|_| !is_low) {
+        let label = Texts::new(room.lang).get(key);
+        match cx.debug_bounds(format!("button {label}").leak()) {
+            Some(b) if b.bottom() <= over.bottom() && b.right() <= over.right() => {}
+            found => room.tell("a command for the team", &format!("{label} is at {found:?} in {over:?}")),
+        }
+    }
+    std::fs::remove_file(&skill).unwrap();
+    shell.update(cx, |s, _| s.settings.commands.iter_mut().filter(|c| c.name == name).for_each(|c| c.skill = was.clone()));
+}
+
 /// The panel for the team: the rooms, a message with a command and its actions, the commands.
 fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     let project = shell.read_with(cx, |s, _| s.terminals[0].project.clone());
@@ -2186,6 +2245,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         to,
         shown: false,
         by_itself: false,
+        from: None,
     };
     let there = Target { project, name: "a-terminal-with-a-long-name".into() };
     shell.update(cx, |s, _| {
@@ -2206,6 +2266,7 @@ fn look_at_team(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &mu
         room.look(&format!("team, room {id}"), cx);
     }
     look_at_own(room, fake, shell, &long, cx);
+    look_at_giving(room, fake, shell, cx);
     shell.update_in(cx, |s, window, cx| s.open_team(Some("team_1".into()), window, cx));
     // The field is within reach also in a low window, and what comes up over it stands in the panel.
     let above = |room: &mut Room, place: &str, what: &'static str, cx: &mut VisualTestContext| {

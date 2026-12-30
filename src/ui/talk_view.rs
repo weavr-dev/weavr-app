@@ -9,7 +9,7 @@ use gpui::{
 use weavr_app_model::conversation::{Day, Line, Mark, day, is_large, letter, lines, marks};
 use weavr_app_model::numbers::{Number, numbers_in, shortened};
 use weavr_app_model::sealed::{self, Waits};
-use weavr_app_model::talk::{Message, Room, TeamCommand};
+use weavr_app_model::talk::{Message, Place, Room, TeamCommand};
 use weavr_app_model::time::{DAY, date};
 use weavr_client::TalkState;
 
@@ -23,7 +23,7 @@ use super::settings_view::switch;
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, stop_in, watch};
 use super::style::{c, mono_font, t, tf, theme, u, ui_font};
-use super::talk::{Carried, CommandForm, TELLS_NAMES, TeamPanel};
+use super::talk::{Carried, CommandForm, TELLS_NAMES, TeamPanel, no_file};
 use super::writing::INSET;
 use crate::clock::{local, time_of_day};
 
@@ -34,12 +34,12 @@ const NUMBERS: usize = 3;
 /// Between two things that are said of one message.
 const BETWEEN: &str = " · ";
 /// The circle at the left of what somebody writes.
-const CIRCLE: f32 = 28.;
+pub const CIRCLE: f32 = 28.;
 /// Above and below the words of one's own message, and how high one with a single line is.
 const OWN_PAD: f32 = 5.;
 const OWN_ROW: f32 = 19. + 2. * OWN_PAD + 2.;
 /// So much of the width one's own message takes at most, so that its side is seen.
-const OWN_WIDTH: f32 = 0.85;
+pub const OWN_WIDTH: f32 = 0.85;
 
 /// The first letter of somebody's name, in the colour that is theirs. Always beside the name.
 pub fn circle(name: &str, size: f32, cx: &gpui::App) -> Div {
@@ -142,7 +142,7 @@ impl Shell {
     }
 
     fn draw_messages_of(&self, room: &Room, panel: &TeamPanel, over: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let all: Vec<&Message> = self.talks.messages.iter().filter(|m| m.room == room.id).collect();
+        let all: Vec<&Message> = self.talks.messages.iter().filter(|m| m.room == room.id && !self.is_told_elsewhere(m)).collect();
         let shown = &all[all.len().saturating_sub(DRAWN)..];
         let mut news = sealed::among(&self.talks.lines, &room.id, room.to_all);
         if let Some(first) = shown.first().filter(|_| shown.len() < all.len()) {
@@ -161,13 +161,20 @@ impl Shell {
         }
         let known = self.known_in(room, shown);
         // What has just come is said to somebody who hears the screen.
-        let last = shown.last().filter(|m| !m.mine).map(|m| format!("@{}: {}", m.login, m.text)).unwrap_or_default();
+        let last = shown.last().filter(|m| !m.mine).map(|m| match self.offer_at(&m.id) {
+            Some(offer) => self.offer_words(offer, cx).to_string(),
+            None => format!("@{}: {}", m.login, m.text),
+        });
+        let last = last.unwrap_or_default();
         let mut list = telling(list, last);
         for line in lines(shown, &news, local) {
             list = match line {
                 Line::Day(day) => list.child(draw_day(day, cx)),
                 Line::News(line) => list.child(self.draw_news(line, cx)),
-                Line::Message { of, head } => list.child(self.draw_written(of, head, panel, &known, cx)),
+                Line::Message { of, head } => match self.offer_at(&of.id) {
+                    Some(offer) => list.child(self.draw_offer_card(of, offer, cx)),
+                    None => list.child(self.draw_written(of, head, panel, &known, cx)),
+                },
             };
         }
         list
@@ -323,7 +330,7 @@ impl Shell {
     }
 
     /// How far a message came, and whether that is worth a look.
-    fn state_of_message(&self, m: &Message, cx: &gpui::App) -> Option<(SharedString, bool)> {
+    pub fn state_of_message(&self, m: &Message, cx: &gpui::App) -> Option<(SharedString, bool)> {
         if let Some(line) = self.mods.lines.iter().find(|line| line.message.as_ref() == Some(&m.id)) {
             let terminal = self.full_name(&line.terminal).unwrap_or_default();
             return Some((tf(cx, "talk.waits_agent", &[("terminal", &terminal)]), false));
@@ -604,7 +611,15 @@ impl Shell {
         };
         out = out.child(wrap(t(cx, "talk.command_name"))).child(frame(&form.name));
         out = out.child(wrap(t(cx, "talk.command_file"))).child(frame(&form.skill));
-        out = out.child(wrap(t(cx, "talk.command_to"))).child(self.draw_targets(form, cx));
+        out = out.child(wrap(t(cx, "talk.command_to"))).child({
+            let set = |this: &mut Shell, place: Option<Place>| {
+                if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
+                    form.by_itself &= place.is_some();
+                    form.to = place;
+                }
+            };
+            self.draw_targets(&form.to, set, cx)
+        });
         let on = switch("command-shown", form.shown, t(cx, "talk.sees_name"), cx).on_click(cx.listener(|this, _, _, cx| {
             if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
                 form.shown = !form.shown;
@@ -638,12 +653,16 @@ impl Shell {
         };
         let there = command.skill.is_file();
         let file = command.skill.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let what = if there { format!("{file} · {to}").into() } else { tf(cx, "talk.no_file", &[("command", &command.name)]) };
-        let words = div().flex_1().min_w(u(120.)).child(cut(format!("/{}", command.name)).font_weight(FontWeight::SEMIBOLD));
+        let what = match &command.from {
+            _ if !there => no_file(command, cx),
+            Some(from) => Self::accepted_what(from, &to, cx),
+            None => format!("{file} · {to}").into(),
+        };
+        let words = div().w_full().child(cut(format!("/{}", command.name)).font_weight(FontWeight::SEMIBOLD));
         let words = words.child(small(cx).when(!there, |d| d.text_color(c(theme(cx).warning))).child(wrap(what)));
         let id = |what: &str| SharedString::from(format!("{what} {}", command.name));
         let (name, skill, gone) = (command.name.clone(), command.skill.clone(), command.name.clone());
-        let open = there.then(|| {
+        let open = (there && command.from.is_none()).then(|| {
             button(id("open"), t(cx, "talk.open_file"), Kind::Plain, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_skill(&skill, cx)))
         });
@@ -660,16 +679,23 @@ impl Shell {
         let on = switch(id("alone"), alone, tf(cx, "talk.alone_which", &[("command", &name)]), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.let_run(&name, !alone, window, cx)));
         let what = small(cx).flex_1().when(alone, |d| d.text_color(c(theme(cx).warning))).child(wrap(t(cx, "talk.alone")));
-        let runs = div().w_full().flex().items_center().gap(u(8.)).child(what).child(on);
+        // Instructions of a teammate wait for a press each time.
+        let runs = command.from.is_none().then(|| div().w_full().flex().items_center().gap(u(8.)).child(what).child(on));
+        let given = command.name.clone();
+        let give = (command.from.is_none() && !self.desk.teams().is_empty()).then(|| {
+            button(id("give"), t(cx, "offer.give"), Kind::Plain, cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.open_giving(&given, window, cx)))
+        });
         let actions = div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change);
-        actions.child(remove).child(sees).child(runs)
+        // The longest one last: where it finds no room it has a row of its own.
+        actions.child(remove).children(give).child(sees).children(runs)
     }
 
     /// The terminal in front, or one of those with an agent now.
-    fn draw_targets(&self, form: &CommandForm, cx: &mut Context<Self>) -> Div {
+    pub fn draw_targets(&self, to: &Option<Place>, set: fn(&mut Shell, Option<Place>), cx: &mut Context<Self>) -> Div {
         let mut places = vec![None];
         // The one it had may not be open now.
-        places.extend(form.to.clone().map(Some));
+        places.extend(to.clone().map(Some));
         for place in self.with_agents().iter().filter_map(|id| self.place_of(id)).map(Some) {
             if !places.contains(&place) {
                 places.push(place);
@@ -677,7 +703,7 @@ impl Shell {
         }
         let mut out = div().mt(u(4.));
         for (n, place) in places.into_iter().enumerate() {
-            let chosen = place == form.to;
+            let chosen = place == *to;
             let terminal =
                 place.as_ref().and_then(|p| self.terminals.iter().find(|t| t.project == p.project && t.name == p.name));
             let name = match &place {
@@ -687,10 +713,7 @@ impl Shell {
             let mark = terminal.map(|t| sign(t.mark, 14., cx));
             let row = row(format!("target {n}"), chosen, cx).aria_label(name.clone()).h(u(30.)).children(mark);
             out = out.child(row.child(cut(name).flex_1()).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(TeamPanel { commands: Some(form), .. }) = this.team_panel() {
-                    form.to = place.clone();
-                    form.by_itself &= place.is_some();
-                }
+                set(this, place.clone());
                 cx.notify();
             })));
         }

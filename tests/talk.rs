@@ -45,7 +45,8 @@ fn with_review<'a>(
     to: Option<Place>,
     cx: &'a mut TestAppContext,
 ) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
-    let commands = vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to, shown: false, by_itself: false }];
+    let commands =
+        vec![TeamCommand { name: "review".into(), skill: skill.0.clone(), to, shown: false, by_itself: false, from: None }];
     let (mut fake, shell, cx) = at_work_with(Settings { commands, ..Settings::default() }, cx, |fake| {
         fake.log_in();
         fake.wrote(&[]);
@@ -433,7 +434,14 @@ fn it_waits_for_the_agent_and_not_when_it_is_turned_off_meanwhile(cx: &mut TestA
 #[gpui::test]
 fn what_was_there_before_the_window_waits_for_a_press(cx: &mut TestAppContext) {
     let skill = Skill::new("alone-before");
-    let review = TeamCommand { name: "review".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true };
+    let review = TeamCommand {
+        name: "review".into(),
+        skill: skill.0.clone(),
+        to: Some(cart()),
+        shown: false,
+        by_itself: true,
+        from: None,
+    };
     let (mut fake, _, cx) = at_work_with(Settings { commands: vec![review], ..Settings::default() }, cx, |fake| {
         fake.log_in();
         fake.wrote(&[("elif", false, "/review")]);
@@ -648,7 +656,8 @@ fn a_hidden_command_that_was_not_told_disturbs_nobody(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| told(&shell, cx).iter().filter(|m| m.starts_with("Your teammates may not see")).count();
     fake.refuse = Some("invalid_command_name");
     let new = |name: &str, shell: &Entity<Shell>, fake: &mut Fake, cx: &mut VisualTestContext| {
-        let command = TeamCommand { name: name.into(), skill: skill.0.clone(), to: None, shown: false, by_itself: false };
+        let command =
+            TeamCommand { name: name.into(), skill: skill.0.clone(), to: None, shown: false, by_itself: false, from: None };
         shell.update_in(cx, |s, window, cx| {
             s.settings.commands.push(command);
             s.tell_names(window, cx);
@@ -761,7 +770,14 @@ fn the_fifty_first_name_is_not_shown(cx: &mut TestAppContext) {
     let skill = Skill::new("most");
     let (mut fake, shell, cx) = with_review(&skill, None, cx);
     shell.update(cx, |s, _| {
-        let make = |n| TeamCommand { name: format!("c{n:02}"), skill: skill.0.clone(), to: None, shown: true, by_itself: false };
+        let make = |n| TeamCommand {
+            name: format!("c{n:02}"),
+            skill: skill.0.clone(),
+            to: None,
+            shown: true,
+            by_itself: false,
+            from: None,
+        };
         s.settings.commands.extend((0..50).map(make));
     });
     shell.update_in(cx, |s, window, cx| s.show_command("review", true, window, cx));
@@ -934,7 +950,8 @@ fn m_8_the_card_says_what_the_press_means_for_other_commands(cx: &mut TestAppCon
     decides(&mut fake, &[("acc_elif", Some(false))]);
     fake.show(cx);
     assert!(is_called(cx) && !seen(cx, next), "none does");
-    let ship = TeamCommand { name: "ship".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true };
+    let ship =
+        TeamCommand { name: "ship".into(), skill: skill.0.clone(), to: Some(cart()), shown: false, by_itself: true, from: None };
     shell.update(cx, |s, cx| {
         s.settings.commands.push(ship);
         cx.notify();

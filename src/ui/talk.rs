@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, prelude::*};
+use weavr_app_model::offer::{self, Offer};
 use weavr_app_model::sealed;
 use weavr_app_model::settings::Settings;
 use weavr_app_model::talk::{
@@ -60,6 +61,8 @@ pub struct Talks {
     /// What is open among them, wherever they stand. Read through `open_panel`.
     pub panel: TeamPanel,
     pub messages: Vec<Message>,
+    /// The commands that somebody gave to a team, from the same messages.
+    pub offers: Vec<Offer>,
     revision: Option<u64>,
     /// What was begun in each room.
     pub begun: HashMap<String, Entity<Field>>,
@@ -105,7 +108,7 @@ pub fn given_file(settings: &Path) -> PathBuf {
 impl Talks {
     /// What somebody else reads: nothing of it is for another account.
     pub fn forget_account(&mut self) {
-        (self.messages, self.revision) = (Vec::new(), None);
+        (self.messages, self.offers, self.revision) = (Vec::new(), Vec::new(), None);
         (self.lines, self.line, self.confirming) = (Vec::new(), None, None);
         self.people.clear();
         self.picked = None;
@@ -116,6 +119,7 @@ impl Talks {
         Talks {
             panel: TeamPanel::default(),
             messages: Vec::new(),
+            offers: Vec::new(),
             revision: None,
             begun: HashMap::new(),
             begun_to: HashMap::new(),
@@ -168,7 +172,7 @@ impl Shell {
     }
 
     pub fn unread_messages(&self) -> usize {
-        self.talks.messages.iter().filter(|m| m.unread).count()
+        self.talks.messages.iter().filter(|m| offer::is_news(m)).count()
     }
 
     pub fn carried(&self) -> Carried {
@@ -198,6 +202,7 @@ impl Shell {
         }
         self.load_computers(window, cx);
         self.talks.given.name_writers(&new);
+        self.talks.offers = offer::offers(&new);
         let before = std::mem::replace(&mut self.talks.messages, new);
         let new = |m: &&Message| !before.iter().any(|b| m.is_same(b));
         let news: Vec<Message> = self.talks.messages.iter().filter(new).cloned().collect();
@@ -213,7 +218,10 @@ impl Shell {
                 self.talks.scroll.scroll_to_bottom();
                 continue;
             }
-            self.tell_message(&m, window, cx);
+            // An offer is told once, not with each of its messages.
+            if offer::is_news(&m) {
+                self.tell_message(&m, window, cx);
+            }
         }
         if first || self.talks.messages.last().is_some_and(|m| m.mine) {
             self.talks.scroll.scroll_to_bottom();
@@ -510,6 +518,12 @@ impl Shell {
         let text = quoted(&m.text);
         let who = quoted(&m.login);
         match command {
+            // Whose instructions they are is said, for they are followed.
+            Some(TeamCommand { name, skill, from: Some(from), .. }) => {
+                let key = if m.mine { "offer.line_own" } else { "offer.line" };
+                let (file, maker) = (skill.display().to_string(), quoted(&from.login));
+                tf(cx, key, &[("who", &who), ("command", name), ("maker", &maker), ("file", &file), ("text", &text)])
+            }
             Some(command) => {
                 let key = if m.mine { "talk.line_skill_own" } else { "talk.line_skill" };
                 let file = command.skill.display().to_string();
@@ -562,14 +576,15 @@ impl Shell {
     /// The person gave this message to the agent in `terminal`.
     pub fn give_message(&mut self, id: &str, terminal: &str, with_command: bool, cx: &mut Context<Self>) {
         let Some(m) = self.talks.messages.iter().find(|m| m.id == id).cloned() else { return };
-        if self.waits_for_agent(id) || !self.has_agent(terminal) {
+        // An offer is read in its window and is work for nobody.
+        if self.waits_for_agent(id) || !self.has_agent(terminal) || offer::part(&m).is_some() {
             return;
         }
         let command = self.called_by(&m).filter(|_| with_command).cloned();
         if let Some(command) = &command
             && !command.skill.is_file()
         {
-            return self.say(tf(cx, "talk.no_file", &[("command", &command.name)]), None, true, cx);
+            return self.say(no_file(command, cx), None, true, cx);
         }
         // From now on commands from the computer that wrote it may run by themselves. One that the
         // service did not hear of is asked about once more, and nothing else comes of it.
@@ -632,6 +647,10 @@ impl Shell {
     /// The fields for one of them, or for a new one.
     pub fn open_command(&mut self, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let old = name.and_then(|name| self.settings.commands.iter().find(|c| c.name == name)).cloned();
+        // What a teammate wrote is not changed here.
+        if let Some(TeamCommand { name, from: Some(_), .. }) = &old {
+            return self.open_accepted(name, window, cx);
+        }
         let (typed, file) = old.as_ref().map(|c| (c.name.clone(), c.skill.display().to_string())).unwrap_or_default();
         let name = cx.new(|cx| Field::new(t(cx, "talk.command_name"), "review".into(), &typed, false, cx));
         let skill = cx.new(|cx| Field::new(t(cx, "talk.command_file"), t(cx, "talk.command_file_hint"), &file, false, cx));
@@ -686,7 +705,7 @@ impl Shell {
                 return cx.notify();
             }
         };
-        let command = TeamCommand { name, skill: skill.clone(), to, shown, by_itself };
+        let command = TeamCommand { name, skill: skill.clone(), to, shown, by_itself, from: None };
         self.change_commands(window, cx, |s| {
             s.commands.retain(|c| Some(&c.name) != old.as_ref());
             s.commands.push(command);
@@ -698,7 +717,7 @@ impl Shell {
         self.open_commands(window, cx);
     }
 
-    fn change_commands(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub fn change_commands(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         self.set(window, cx, change);
         self.tell_names(window, cx);
     }
@@ -716,6 +735,9 @@ impl Shell {
     /// Whether a command goes to the agent without a press.
     pub fn let_run(&mut self, name: &str, by_itself: bool, window: &mut Window, cx: &mut Context<Self>) {
         let of = |c: &TeamCommand| c.name == name;
+        if by_itself && self.settings.commands.iter().any(|c| of(c) && c.from.is_some()) {
+            return;
+        }
         if by_itself && self.settings.commands.iter().any(|c| of(c) && c.to.is_none()) {
             return self.say(t(cx, "talk.alone_where"), None, true, cx);
         }
@@ -723,7 +745,7 @@ impl Shell {
     }
 
     /// Whether there is no room for another name beside those shown, `but` one.
-    fn shows_most(&self, but: Option<&str>) -> bool {
+    pub fn shows_most(&self, but: Option<&str>) -> bool {
         let others = self.settings.commands.iter().filter(|c| c.shown && Some(c.name.as_str()) != but);
         others.count() >= MOST_SHOWN
     }
@@ -771,6 +793,14 @@ impl Shell {
     pub fn open_skill(&mut self, file: &Path, cx: &mut Context<Self>) {
         self.say(tf(cx, "talk.file_is", &[("file", &file.display().to_string())]), None, false, cx);
         cx.open_with_system(file);
+    }
+}
+
+/// Where the instructions of a command are gone: who can bring them back.
+pub fn no_file(command: &TeamCommand, cx: &gpui::App) -> SharedString {
+    match &command.from {
+        Some(from) => tf(cx, "offer.gone", &[("command", &command.name), ("who", &from.login)]),
+        None => tf(cx, "talk.no_file", &[("command", &command.name)]),
     }
 }
 
