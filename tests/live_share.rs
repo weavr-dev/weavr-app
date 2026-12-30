@@ -11,7 +11,7 @@ use support::*;
 use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app_model::keymap::Command;
-use weavr_app_model::share::{Form, May, Who};
+use weavr_app_model::share::{Form, May, Teammate, Who};
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{PairCode, PairState, RemoteShared, RemoteStatus, Request, Response, ShareWhat};
 use weavr_types::{ApprovalMode, Capability, iso8601_utc};
@@ -380,7 +380,7 @@ fn ac_4_a_terminal_cannot_be_shared_before_its_warning_was_shown(cx: &mut TestAp
     let change = |may, who: &str, cx: &mut VisualTestContext| {
         shell.update(cx, |s, cx| {
             let Some(Overlay::Share(form)) = &mut s.overlay else { panic!("no window") };
-            form.choose(Who::One(who.into()));
+            form.choose(Who::One(Teammate { account: format!("acc_{who}"), ..who.into() }));
             form.choose_may(may);
             cx.notify();
         });

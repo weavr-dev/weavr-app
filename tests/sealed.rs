@@ -77,9 +77,9 @@ const ALONE: &str = "words Somebody writes as elif from a new computer: “Lapto
 #[gpui::test]
 fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
     let theirs = &["It is elif", "Compare by a code"][..];
-    let cases: [(Value, &str, &[&str]); 25] = [
+    let cases: [(Value, &str, &[&str]); 27] = [
         (line("not_locked"), "Not encrypted for elif: Weavr is old there, or cannot keep a key.", &[]),
-        (own("not_locked_here"), "Not encrypted: this system does not keep a key over a restart.", &[]),
+        (own("not_locked_here"), "Not encrypted: this computer does not keep a key over a restart.", &[]),
         (line("no_key"), "elif cannot get this yet: Weavr is old there, or cannot keep a key.", &[]),
         (
             line("refused_not_locked"),
@@ -87,7 +87,11 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
             &[],
         ),
         (line("new_person"), "elif is new in the team.", &[]),
-        (line("new_computer"), "elif has a new computer: “Laptop”. elif can confirm it at “Desktop”.", &[]),
+        (
+            line("new_computer"),
+            "elif has a new computer: “Laptop”. elif can confirm it at “Desktop”. If elif does not have “Desktop” any more, they take it out of their account first.",
+            &[],
+        ),
         (line("new_computer_alone"), &ALONE["words ".len()..], theirs),
         (line("first_key_late"), "Weavr was updated at elif's computer “Laptop”. Call elif and ask.", theirs),
         (line("other_account"), "Another account calls itself elif. Call elif and ask.", theirs),
@@ -101,8 +105,8 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
         ),
         (
             own("own_not_joined"),
-            "This computer is new in your account. Type its code at one of your other computers, and messages come here too.",
-            &["Show the code"],
+            "This computer is new in your account. Type its code at one of your other computers, and messages come here too. You do not have the other one any more? Take it out of your account.",
+            &["Show the code", "Your computers"],
         ),
         (line("compared"), "This computer and elif's “Laptop” were compared by a code.", &[]),
         (
@@ -129,15 +133,30 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
         (line("server_too_old"), "What you write here waits: Weavr's server cannot carry it yet.", &[]),
         (
             own("not_sent_here"),
-            "What you write here is not sent: this system does not keep a key over a restart. Use your other computer.",
+            "What you write here is not sent: this computer does not keep a key over a restart. Use your other computer.",
             &[],
         ),
         (
             own("no_key_here"),
-            "Nothing can be sent or received here: this system does not keep a key over a restart. Use another computer.",
+            "Nothing can be sent or received here: this computer does not keep a key over a restart. Use another computer.",
             &[],
         ),
-        (own("list_unreadable"), "Weavr cannot read here which computers are known, so messages wait.", &[]),
+        (
+            own("list_unreadable"),
+            "Weavr cannot read here which computers are known, so messages wait. The page “Troubleshooting” says what helps.",
+            &[],
+        ),
+        (
+            own("own_first_seen"),
+            "Your account also has the computer “Laptop”, and it gets your messages. If it is not yours, log it out.",
+            &["Log it out"],
+        ),
+        (
+            own("first_day_again"),
+            "This computer knows nobody yet under this account: the computers of your teammates are taken as the server names \
+             them now.",
+            &[],
+        ),
         (
             own("went_on"),
             "This account came with another number. The people known here stayed known. Your other computers have to be confirmed anew.",
@@ -145,8 +164,16 @@ fn ac_26_each_case_has_its_line_and_its_buttons(cx: &mut TestAppContext) {
         ),
     ];
     let (mut fake, _, cx) = in_room(json!([]), cx);
-    let all =
-        ["It is elif", "Compare by a code", "Yes, type its code", "Log it out", "Show the code", "Log in again", "Next (1 of 1)"];
+    let all = [
+        "It is elif",
+        "Compare by a code",
+        "Yes, type its code",
+        "Log it out",
+        "Show the code",
+        "Your computers",
+        "Log in again",
+        "Next (1 of 1)",
+    ];
     for (line, words, buttons) in cases {
         says(&mut fake, json!([line]), cx);
         assert!(seen(cx, &format!("words {words}")), "{line}");
@@ -224,7 +251,18 @@ fn a_room_that_is_not_open_has_a_sign(cx: &mut TestAppContext) {
 fn the_row_of_the_team_has_the_sign_while_something_needs_its_person(cx: &mut TestAppContext) {
     let mut elsewhere = line("new_computer_alone");
     elsewhere["room"] = json!("acc_mert");
-    let quiet = ["not_locked", "no_key", "server_too_old", "new_person", "new_computer", "compared", "computer_not_named"];
+    let quiet = [
+        "own_first_seen",
+        "first_day_again",
+        "went_on",
+        "not_locked",
+        "no_key",
+        "server_too_old",
+        "new_person",
+        "new_computer",
+        "compared",
+        "computer_not_named",
+    ];
     for (column, strip) in [(true, Strip::Icons), (false, Strip::Icons), (false, Strip::Names)] {
         for unread in [false, true] {
             let mut cx = cx.clone();
@@ -425,7 +463,7 @@ fn a_code_that_was_used_up_says_so_at_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_code_that_cannot_be_had_says_why(cx: &mut TestAppContext) {
     let cases = [
-        ("key_not_kept", "This system does not keep a key over a restart, so no code can be shown or typed here."),
+        ("key_not_kept", "This computer does not keep a key over a restart, so no code can be shown or typed here."),
         (
             "not_linked",
             "This computer is not connected to the server, and without it two computers cannot be compared. Try again when it is.",
@@ -692,7 +730,8 @@ fn the_settings_say_how_each_computer_is_known(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_list_that_cannot_be_read_says_so(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = on_page(json!([own("list_unreadable")]), cx);
-    let words = "words Weavr cannot read here which computers are known, so messages wait.";
+    let words =
+        "words Weavr cannot read here which computers are known, so messages wait. The page “Troubleshooting” says what helps.";
     assert!(seen(cx, "cut Spare") && !seen(cx, words));
     let again = |fake: &mut Fake, cx: &mut VisualTestContext| {
         shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
@@ -705,6 +744,32 @@ fn a_list_that_cannot_be_read_says_so(cx: &mut TestAppContext) {
     fake.refuse_computers = None;
     again(&mut fake, cx);
     assert!(seen(cx, "cut Spare") && !seen(cx, words));
+}
+
+/// N-5: the other computer is gone, so that nobody can type the code there. The line leads to the list,
+/// and there each computer of one's own can be taken out.
+#[gpui::test]
+fn n_5_a_computer_that_is_no_more_is_taken_out_from_the_list(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = in_room(json!([own("own_not_joined")]), cx);
+    fake.people = serde_json::from_value(json!([
+        {"account": "acc_1", "login": "can", "computers": [
+            {"device": "dev_1", "name": "Desktop", "known": "first_sight", "has_key": true, "by_press": false},
+            {"device": "dev_3", "name": "Gone one", "known": "gone", "has_key": true, "by_press": false}]},
+        {"account": "acc_elif", "login": "elif", "computers": [
+            {"device": "dev_2", "name": "Theirs", "known": "code", "has_key": true, "by_press": false}]},
+    ]))
+    .unwrap();
+    assert!(click(cx, "Your computers"));
+    fake.run(cx);
+    assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Team)))));
+    let button = cx.debug_bounds("button Log it out").expect("one for it");
+    // The last one that is drawn is found: none stands at the one that is gone, or at somebody else's.
+    let (its, gone) = (cx.debug_bounds("cut Desktop").unwrap(), cx.debug_bounds("cut Gone one").unwrap());
+    assert!(button.bottom() > its.top() && button.bottom() < gone.top(), "{button:?} {its:?}");
+    assert!(click_seen(cx, "Log it out") && seen(cx, "words Log out “Desktop”?"));
+    assert!(click_seen(cx, "Log it out"));
+    fake.run(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::DeviceRemove { device } if device == "dev_1")), 1);
 }
 
 /// A service that has a list of lines and still does not know the request: no list, and no trouble.

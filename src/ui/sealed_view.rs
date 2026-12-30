@@ -13,9 +13,10 @@ use weavr_app_model::talk::Person;
 use weavr_client::{KnownComputer, LineCase, PairCode, Request, Response};
 
 use super::dialogs::{body, buttons};
+use super::keyboard::Offer;
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, icon, read, said, small, telling, wrap};
-use super::shell::{Shell, now_ms, refusal};
+use super::shell::{FAILURE_SHOWN, Shell, now_ms, refusal};
 use super::stops::Stops;
 use super::style::{c, mono_font, t, tf, theme, u};
 
@@ -181,6 +182,10 @@ impl Shell {
             LineCase::OwnNotJoined => {
                 let show = button("show-own-code", t(cx, "sealed.show_code"), Kind::Plain, cx);
                 out.push(show.on_click(cx.listener(|this, _, window, cx| this.show_own_code(window, cx))));
+                let list = button("to-the-computers", t(cx, "sealed.to_list"), Kind::Plain, cx);
+                out.push(list.on_click(cx.listener(|this, _, window, cx| {
+                    this.open_settings_page(Page::Team, window, cx);
+                })));
             }
             LineCase::KeyLost => {
                 let again = button("log-in-again", t(cx, "sealed.log_in"), Kind::Plain, cx);
@@ -208,14 +213,25 @@ impl Shell {
         let yes = yes.on_click(cx.listener(move |this, _, window, cx| {
             this.open_type_code(None, Some((id.clone(), name.clone())), back, window, cx);
         }));
+        vec![yes, self.log_out_button(device, computer, back, Some(place), cx)]
+    }
+
+    /// Asks before it does anything. `place`: whatever stood there before may have been meant.
+    pub fn log_out_button(
+        &self,
+        device: &str,
+        computer: &str,
+        back: Back,
+        place: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let (id, name) = (device.to_owned(), computer.to_owned());
-        let no = button(of("log it out"), t(cx, "sealed.log_it_out"), Kind::Plain, cx);
-        let no = no.on_click(cx.listener(move |this, _, window, cx| {
-            if this.steady(place) {
+        let no = button(SharedString::from(format!("log it out {device}")), t(cx, "sealed.log_it_out"), Kind::Plain, cx);
+        no.on_click(cx.listener(move |this, _, window, cx| {
+            if place.is_none_or(|place| this.steady(place)) {
                 this.open_overlay(Overlay::TakeOut { device: id.clone(), name: name.clone(), back }, window, cx);
             }
-        }));
-        vec![yes, no]
+        }))
     }
 
     /// "It is elif". `place`: where the button stands; it does nothing in the first moment after what is
@@ -236,10 +252,22 @@ impl Shell {
 
     // ---- among the messages and at the field ----
 
-    pub fn draw_news(&self, line: &Line, cx: &gpui::App) -> Div {
+    pub fn draw_news(&self, line: &Line, cx: &mut Context<Self>) -> Div {
         let words = line_words(line, cx);
         let part = read(small(cx).flex_1().min_w_0(), words.clone()).child(wrap(words));
-        div().flex_none().flex().gap(u(10.)).px(u(8.)).py(u(6.)).child(part)
+        // One of one's own computers that nobody confirmed: it needs a look, and nothing if it is right.
+        let its = line.device.as_ref().filter(|_| line.case == LineCase::OwnFirstSeen);
+        let out = its.map(|device| self.log_out_button(device, &line.computer, Back::Messages, None, cx).h(u(26.)));
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(10.))
+            .px(u(8.))
+            .py(u(6.))
+            .child(part.min_w(u(150.)))
+            .children(out)
     }
 
     /// Who is not covered by what is written there now, before it is sent.
@@ -423,10 +451,16 @@ impl Shell {
     }
 
     fn take_out(&mut self, device: &str, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let request = Request::DeviceRemove { device: device.to_owned() };
+        let id = device.to_owned();
+        let request = Request::DeviceRemove { device: id.clone() };
         self.ask_as_now(request, window, cx, move |this, reply, window, cx| {
             match reply {
                 Ok(_) => this.say(tf(cx, "sealed.out_done", &[("computer", &or_unknown(&name, cx))]), None, false, cx),
+                Err(code) if code == "removed_here_only" => {
+                    // Its line is gone with the press, so the way to try again stands here.
+                    let words = tf(cx, "sealed.out_here_only", &[("computer", &or_unknown(&name, cx))]);
+                    this.say_and_offer(words, Offer::TakeOut(id, name), FAILURE_SHOWN, cx);
+                }
                 Err(code) => this.say_refusal(&code, cx),
             }
             this.load_computers(window, cx);

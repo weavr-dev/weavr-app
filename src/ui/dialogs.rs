@@ -501,6 +501,8 @@ pub fn segments<T: Clone + 'static>(
             .role(Role::RadioButton)
             .aria_label(label.clone())
             .aria_selected(chosen)
+            // One that is longer than there is room for takes a second line: all of it has to be read.
+            .max_w_full()
             .px(u(12.))
             .py(u(5.))
             .border_1()

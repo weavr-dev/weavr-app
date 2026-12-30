@@ -201,6 +201,8 @@ fn ac_26_every_code_has_its_words() {
         "computer_not_saved",
         "key_not_kept",
         "nobody_to_compare",
+        "other_person",
+        "person_not_known",
         "list_unreadable",
     ]);
     let codes: Vec<_> = codes.collect();
@@ -239,6 +241,7 @@ fn ac_26_no_text_says_what_is_not_said_yet() {
     // And Weavr on this computer, not the server, is what cannot read the list of computers.
     let before = [
         "sealed.list_unreadable",
+        "sealed.first_day_again",
         "talk.none_team",
         "talk.none_shown",
         "team.change_github",

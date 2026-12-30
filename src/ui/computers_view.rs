@@ -104,6 +104,10 @@ impl Shell {
         let mut buttons = div().flex().flex_wrap().gap(u(8.));
         if is_me && waits {
             buttons = buttons.children(self.own_buttons(&computer.device, &computer.name, Back::Settings, cx));
+        } else if is_me && computer.known != KnownBy::Gone {
+            // One that its person does not have any more is taken out here.
+            let out = self.log_out_button(&computer.device, &computer.name, Back::Settings, Some("team"), cx);
+            buttons = buttons.child(out.h(u(26.)));
         } else if computer.by_press {
             let device = computer.device.clone();
             let yes = it_is(format!("it is, in the list {device}"), &person.login, cx).h(u(26.));

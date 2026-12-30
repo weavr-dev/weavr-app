@@ -108,7 +108,7 @@ fn enter_sends_to_the_open_room_and_a_refusal_brings_the_text_back(cx: &mut Test
     fake.run(cx);
     let sent = |fake: &Fake| {
         let one = |r: &Request| match r {
-            Request::TalkSend { team, to, text } => Some((team.clone(), to.clone(), text.clone())),
+            Request::TalkSend { team, to, text, .. } => Some((team.clone(), to.clone(), text.clone())),
             _ => None,
         };
         fake.asked.iter().filter_map(one).collect::<Vec<_>>()

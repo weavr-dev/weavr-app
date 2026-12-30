@@ -2003,7 +2003,7 @@ fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
         ("key_lost", vec![texts.get("sealed.log_in")]),
         ("key_unreadable", none()),
         ("list_unreadable", none()),
-        ("own_not_joined", vec![texts.get("sealed.show_code")]),
+        ("own_not_joined", vec![texts.get("sealed.show_code"), texts.get("sealed.to_list")]),
         ("new_computer_alone", theirs.to_vec()),
         ("first_key_late", theirs.to_vec()),
         ("refused_not_locked", none()),
@@ -2017,9 +2017,16 @@ fn look_at_sealed(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &
         within(room, &format!("team, {case}"), ["line above".to_owned()].into_iter().chain(buttons).collect(), cx);
     }
     let quiet = ["not_locked", "not_locked_here", "no_key", "server_too_old", "new_person", "new_computer", "other_login"];
-    for case in
-        quiet.into_iter().chain(["computer_removed", "computer_not_named", "compared", "not_sent_here", "no_key_here", "went_on"])
-    {
+    for case in quiet.into_iter().chain([
+        "computer_removed",
+        "computer_not_named",
+        "compared",
+        "not_sent_here",
+        "no_key_here",
+        "went_on",
+        "own_first_seen",
+        "first_day_again",
+    ]) {
         fake.says(json!([line(case, "acc_elif")]));
         fake.show(cx);
         let line = weavr_app_model::sealed::lines(&[serde_json::from_value(line(case, "acc_elif")).unwrap()]).remove(0);
@@ -2083,6 +2090,21 @@ fn look_at_codes(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &m
             found => room.tell("the computers of the team", &format!("{label} is at {found:?}")),
         }
     }
+    // Two names for one person, in the list of the team and where something is shared with them.
+    let called = "another-login-with-as-many-as-39-signs-x";
+    fake.about_member.insert("elif", json!({"login": login, "called": called}));
+    shell.update_in(cx, |s, window, cx| s.load_team(window, cx));
+    fake.run(cx);
+    let both = texts.with("team.now_called", &[("login", login), ("called", called)]);
+    shell.update_in(cx, |s, window, cx| s.open_share(&id(1), window, cx));
+    fake.run(cx);
+    room.look("shared with somebody of two names", cx);
+    let over = cx.debug_bounds("over").unwrap();
+    match cx.debug_bounds(format!("choice {both}").leak()) {
+        Some(b) if b.left() >= over.left() && b.right() <= over.right() => {}
+        found => room.tell("shared with somebody of two names", &format!("they are at {found:?} in {over:?}")),
+    }
+    fake.about_member.clear();
     fake.people.clear();
     fake.look.talk = None;
     fake.show(cx);

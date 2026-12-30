@@ -73,7 +73,9 @@ pub const PROTOCOL: u32 = 1;
 /// [`TalkList`]; [`Request::TalkGiven`], [`Request::Computers`], [`Request::ComputerConfirm`],
 /// [`Request::CodeShow`], [`Request::CodeEnter`]. The number says that these have a meaning, not
 /// that the service locks anything: one that does not leaves the fields out and answers the
-/// requests with `unsupported_request`. A surface goes by what it is told.
+/// requests with `unsupported_request`. A surface goes by what it is told. The same holds of
+/// `login` in [`Request::TalkSend`], and of `known`, `called` and `called_is_another` in a member of
+/// [`Request::TeamMembers`] and [`Request::TeamFind`], which came to it later.
 pub const CONTRACT: u32 = 23;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
@@ -331,6 +333,10 @@ pub enum Request {
         /// An account id; `None`: everybody.
         #[serde(default)]
         to: Option<String>,
+        /// The login under which the surface showed `to`. If this computer knows somebody else
+        /// there, the message is refused with `other_person`, also later, before it leaves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
         text: String,
     },
     /// A person has read what is in this room. A person's.
@@ -546,6 +552,13 @@ pub enum Request {
         #[serde(default)]
         member: Option<String>,
     },
+    /// The members, as the relay gives them, with the `login` that this computer knows each by. In a
+    /// member can stand besides: `called`, what the relay calls them now, if that is another login;
+    /// instead of it `called_is_another: true`, if it is the login of somebody else here; and
+    /// `known: false` for somebody this computer does not know yet, who cannot be written to alone.
+    ///
+    /// The relay finds people by `called`. So whoever sends it (a [`Request::Grant`]) has to show it
+    /// to the person first, beside the login; without that the answer is `login_changed`.
     TeamMembers {
         team: String,
     },
@@ -748,6 +761,11 @@ pub enum LineCase {
     /// The server gave this login another account, and it goes on with the list of the one before
     /// (N-13).
     WentOn,
+    /// Another computer of this person's own account that the server named on the first day, and
+    /// nobody confirmed since: it gets their messages.
+    OwnFirstSeen,
+    /// A login under another name came in the place of one here, so nobody is known yet.
+    FirstDayAgain,
     /// One that this surface has no words for; it shows nothing.
     #[serde(other)]
     Unknown,
@@ -1777,6 +1795,8 @@ mod tests {
             "list_unreadable",
             "code_used_up",
             "went_on",
+            "own_first_seen",
+            "first_day_again",
         ];
         for name in names {
             let case: LineCase = serde_json::from_value(name.into()).unwrap();

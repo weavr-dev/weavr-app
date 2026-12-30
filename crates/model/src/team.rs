@@ -100,14 +100,33 @@ pub fn teams(reply: &[Value]) -> Vec<Team> {
     reply.iter().map(one).filter(|t| !t.id.is_empty()).collect()
 }
 
-/// Login of each member, and the text for the role.
-pub fn members(reply: &Value) -> Vec<(String, &'static str)> {
+/// Somebody in the team, under the login that this computer knows them by (`conversation-10` N-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub account: String,
+    pub login: String,
+    /// What the server calls them now, if that is another login. It finds people by this one.
+    pub called: Option<String>,
+    /// It calls them like somebody else here: nobody can name them to it.
+    pub called_is_another: bool,
+    /// The text for their role.
+    pub role: &'static str,
+}
+
+pub fn members(reply: &Value) -> Vec<Member> {
     let role = |m: &Value| match m["role"].as_str() {
         Some("owner") => "team.owner",
         Some("admin") => "team.admin",
         _ => "team.member",
     };
-    list(reply).map(|m| (text(m, "login"), role(m))).filter(|(login, _)| !login.is_empty()).collect()
+    let one = |m: &Value| Member {
+        account: text(m, "account_id"),
+        login: text(m, "login"),
+        called: Some(text(m, "called")).filter(|called| !called.is_empty()),
+        called_is_another: m["called_is_another"] == true,
+        role: role(m),
+    };
+    list(reply).map(one).filter(|m| !m.login.is_empty()).collect()
 }
 
 pub fn theirs(reply: &Value) -> Vec<Theirs> {
