@@ -624,8 +624,13 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| this.let_run(&name, !alone, window, cx)));
         let what = small(cx).flex_1().when(alone, |d| d.text_color(c(theme(cx).warning))).child(wrap(t(cx, "talk.alone")));
         let runs = div().w_full().flex().items_center().gap(u(8.)).child(what).child(on);
+        let given = command.name.clone();
+        let give = (command.from.is_none() && !self.desk.teams().is_empty()).then(|| {
+            button(id("give"), t(cx, "offer.give"), Kind::Plain, cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.open_giving(&given, window, cx)))
+        });
         let actions = div().mt(u(12.)).flex().flex_wrap().items_center().gap(u(8.)).child(words).children(open).child(change);
-        actions.child(remove).child(sees).child(runs)
+        actions.children(give).child(remove).child(sees).child(runs)
     }
 
     /// The terminal in front, or one of those with an agent now.

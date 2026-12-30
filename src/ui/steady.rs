@@ -45,6 +45,7 @@ impl Shell {
                 | Overlay::Restart(_)
                 | Overlay::Paste(_)
                 | Overlay::Forget { .. }
+                | Overlay::Give(_)
                 | Overlay::LogOut
                 | Overlay::EndLive(..)
                 | Overlay::RemoveAccount(_)

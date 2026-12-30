@@ -38,6 +38,7 @@ pub mod mods_view;
 pub mod mouse;
 pub mod moving;
 pub mod numbers;
+pub mod offers;
 pub mod overlay;
 pub mod pair_picture;
 pub mod palette;

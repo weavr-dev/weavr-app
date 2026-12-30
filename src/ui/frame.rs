@@ -997,6 +997,10 @@ impl Shell {
             }
             Overlay::RemoveAccount(account) => Self::remove_account_words(account, cx),
             Overlay::Code(code) => self.code_words(code, cx),
+            Overlay::Give(giving) => {
+                let (title, words) = self.giving_words(giving, cx);
+                (title, words.join(" ").into())
+            }
             Overlay::TakeOut { device, name, .. } => self.take_out_words(device, name, cx),
             Overlay::Permit(id) => (tf(cx, "mods.permit", &[("name", &self.name_of_mod(id, cx))]), t(cx, "mods.may_not")),
             Overlay::RemoveMod(id) => {
@@ -1059,6 +1063,7 @@ impl Shell {
             Overlay::EndLive(to, ends) => high(40., named(over(self.draw_end_live(to, ends, cx), cx))),
             Overlay::RemoveAccount(account) => high(40., named(over(self.draw_remove_account(account, cx), cx))),
             Overlay::Code(code) => high(40., named(over(self.draw_code_window(code, cx), cx))),
+            Overlay::Give(giving) => high(40., named(over(self.draw_giving(giving, window, cx), cx))),
             Overlay::TakeOut { device, name, back } => high(40., named(over(self.draw_take_out(device, name, *back, cx), cx))),
             Overlay::Permit(id) => high(40., named(over(self.draw_permit(id, cx), cx))),
             Overlay::RemoveMod(id) => high(40., named(over(self.draw_removal(id, cx), cx))),
