@@ -165,7 +165,11 @@ pub fn shown_in(room: &Room, people: &[Person], me: &Person, all: &[ShownCommand
     let of = |p: &Person| all.iter().filter(|c| c.account == p.account).flat_map(|c| &c.names).cloned().collect::<Vec<_>>();
     let theirs = |p: &Person| of(p).into_iter().map(|name| Shown { owner: p.clone(), name, mine: false }).collect::<Vec<_>>();
     let mut shown: Vec<Shown> = people.iter().filter(reads).flat_map(theirs).collect();
-    shown.extend(own.iter().map(|c| Shown { owner: me.clone(), name: c.name.clone(), mine: true }));
+    shown.extend(own.iter().filter(|c| c.is_of(&room.team)).map(|c| Shown {
+        owner: me.clone(),
+        name: c.name.clone(),
+        mine: true,
+    }));
     // One writes to them: theirs come first, also with the same name.
     shown.sort_by_key(|c| (c.mine, c.name.to_lowercase(), c.owner.login.to_lowercase()));
     shown

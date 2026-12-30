@@ -1,5 +1,5 @@
-//! What only a Mac has: the place of its window buttons, how its window is moved, and the menu with
-//! `Quit`.
+//! What only a Mac has: the place of its window buttons, how its window is moved, and the menus with
+//! `Quit`, `Hide` and `Minimise`.
 use gpui::{
     App, Context, Div, Global, KeyBinding, Menu, MenuItem, MouseButton, Pixels, Point, Window, actions, point, prelude::*, px,
 };
@@ -9,7 +9,7 @@ use weavr_app_model::mac::{BarPress, LIGHT, LIGHTS_LEFT, MAC};
 use super::shell::{Shell, TITLE_HEIGHT};
 use super::style::{Style, t};
 
-actions!(mac, [Quit]);
+actions!(mac, [Quit, Hide, Minimise]);
 
 #[derive(Default)]
 struct Bar(BarPress);
@@ -68,17 +68,37 @@ impl Shell {
     }
 }
 
-/// Cmd+Q, and the menu it belongs to. Like closing the window it ends nothing: the terminals go on
+/// Cmd+Q, Cmd+H and Cmd+M, and the menus they belong to. Like closing the window, quitting ends nothing: the terminals go on
 /// in the service.
 pub fn menu(cx: &mut App) {
     if !MAC {
         return;
     }
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    // The window is busy with the key that asked for it.
+    cx.on_action(|_: &Minimise, cx| {
+        cx.defer(|cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+        });
+    });
     // Once for the life of the app: the toolkit wants names that stay.
-    let quit = MAC_TABLE.iter().filter(|(command, _)| *command == MacCommand::Quit);
-    cx.bind_keys(quit.map(|(_, keys)| KeyBinding::new(keys.to_lowercase().replace('+', "-").leak(), Quit, None)));
-    let show = |cx: &mut App| cx.set_menus([Menu::new("Weavr").items([MenuItem::action(t(cx, "menu.quit"), Quit)])]);
+    cx.bind_keys(MAC_TABLE.iter().filter_map(|(command, keys)| {
+        let keys: &str = keys.to_lowercase().replace('+', "-").leak();
+        match command {
+            MacCommand::Quit => Some(KeyBinding::new(keys, Quit, None)),
+            MacCommand::Hide => Some(KeyBinding::new(keys, Hide, None)),
+            MacCommand::Minimise => Some(KeyBinding::new(keys, Minimise, None)),
+            _ => None,
+        }
+    }));
+    let show = |cx: &mut App| {
+        let own = [MenuItem::action(t(cx, "menu.hide"), Hide), MenuItem::separator(), MenuItem::action(t(cx, "menu.quit"), Quit)];
+        let window = [MenuItem::action(t(cx, "window.minimise"), Minimise)];
+        cx.set_menus([Menu::new("Weavr").items(own), Menu::new(t(cx, "menu.window")).items(window)]);
+    };
     show(cx);
     // Another language.
     cx.observe_global::<Style>(show).detach();

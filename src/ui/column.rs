@@ -333,7 +333,11 @@ impl Shell {
 
     fn draw_find(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
-        let keys = if self.settings.f1 { "F1" } else { "Ctrl+Shift+P" };
+        let keys = match self.settings.f1 {
+            _ if MAC => Command::Commands.shortcut(),
+            true => "F1".to_owned(),
+            false => "Ctrl+Shift+P".to_owned(),
+        };
         div()
             .id("find")
             .role(Role::Button)

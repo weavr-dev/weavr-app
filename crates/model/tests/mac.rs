@@ -30,11 +30,20 @@ fn option_makes_text_only_on_a_mac() {
 #[test]
 fn cmd_means_something_only_on_a_mac() {
     assert_eq!(mac_command(true, "q"), Some(MacCommand::Quit));
+    assert_eq!(mac_command(true, "h"), Some(MacCommand::Hide));
+    assert_eq!(mac_command(true, "m"), Some(MacCommand::Minimise));
     assert_eq!(mac_command(true, "c"), Some(MacCommand::Copy));
     assert_eq!(mac_command(true, "v"), Some(MacCommand::Paste));
     for (key, command) in [
         ("t", Command::NewShellTab),
         ("w", Command::CloseTab),
+        ("n", Command::NewTerminal),
+        ("o", Command::OpenProject),
+        ("d", Command::SplitRight),
+        ("b", Command::ToggleColumn),
+        ("p", Command::Commands),
+        ("1", Command::GoToTab(0)),
+        ("9", Command::GoToTab(8)),
         ("f", Command::Find),
         (",", Command::Settings),
         ("+", Command::LargerText),
@@ -57,6 +66,9 @@ fn a_mac_shows_the_keys_with_cmd_and_others_what_they_did() {
         (Command::NewShellTab, "Cmd+T", "Ctrl+Shift+T"),
         (Command::CloseTab, "Cmd+W", ""),
         (Command::Find, "Cmd+F", "Ctrl+Shift+F"),
+        (Command::ToggleColumn, "Cmd+B", "Ctrl+Shift+B"),
+        (Command::Commands, "Cmd+P", "F1"),
+        (Command::GoToTab(2), "Cmd+3", "Ctrl+3"),
         (Command::Settings, "Cmd+,", "Ctrl+,"),
         (Command::Copy, "Cmd+C", "Ctrl+Shift+C"),
         (Command::Paste, "Cmd+V", "Ctrl+Shift+V"),

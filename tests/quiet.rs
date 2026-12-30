@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui::{TestAppContext, WindowVisibility};
 use support::*;
-use weavr_app::ui::terminal::DRAW_EVERY;
+use weavr_app::ui::terminal::{DRAW_EVERY, DRAW_IN_USE};
 
 const PIECE: Duration = Duration::from_millis(1);
 
@@ -22,7 +22,7 @@ fn drawn(n: u8, shell: &gpui::Entity<weavr_app::ui::shell::Shell>, cx: &mut gpui
     count
 }
 
-/// A program that prints without a pause leaves the computer to others: it is drawn thirty times
+/// A program that prints without a pause leaves the computer to others: it is drawn ten times
 /// a second, not for each piece.
 #[gpui::test]
 fn a_flood_is_drawn_now_and_then(cx: &mut TestAppContext) {
@@ -38,13 +38,51 @@ fn a_flood_is_drawn_now_and_then(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     for count in [&one, &two] {
-        assert!((9..=12).contains(&count.get()), "{} times in 330 ms", count.get());
+        assert!((3..=5).contains(&count.get()), "{} times in 330 ms", count.get());
     }
     piece(&fake, 1, "the end");
     let before = one.get();
     cx.executor().advance_clock(DRAW_EVERY);
     cx.run_until_parked();
     assert!(one.get() > before, "the last piece is seen");
+}
+
+/// Where somebody types or turns the wheel it is drawn thirty times a second for a while, also if that
+/// begins while output waits.
+#[gpui::test]
+fn a_terminal_in_use_is_drawn_more_often(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = at_work(cx);
+    let one = drawn(1, &shell, cx);
+    let flood = |ms: u32, cx: &mut gpui::VisualTestContext| {
+        let before = one.get();
+        for _ in 0..ms {
+            piece(&fake, 1, "more\r\n");
+            cx.executor().advance_clock(PIECE);
+            cx.run_until_parked();
+        }
+        one.get() - before
+    };
+    assert!((3..=5).contains(&flood(330, cx)));
+    // The program takes the mouse, as those of agents do.
+    piece(&fake, 1, "\x1b[?1000h\x1b[?1006h");
+    flood(110, cx);
+    let place = shell.read_with(cx, |s, cx| s.views[&id(1)].0.read(cx).place().0);
+    let delta = gpui::ScrollDelta::Lines(gpui::point(0., 1.));
+    let position = place + gpui::point(gpui::px(20.), gpui::px(20.));
+    piece(&fake, 1, "it waits");
+    cx.run_until_parked();
+    cx.simulate_event(gpui::ScrollEvent { position, delta, ..Default::default() });
+    let before = one.get();
+    cx.executor().advance_clock(DRAW_IN_USE);
+    cx.run_until_parked();
+    assert!(one.get() > before, "it does not wait for the rest");
+    // The first tenth is left out: a view may be drawn for the wheel itself.
+    flood(100, cx);
+    let often = flood(330, cx);
+    assert!((9..=12).contains(&often), "{often} times in 330 ms");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!((3..=5).contains(&flood(330, cx)));
 }
 
 /// What somebody types is seen at once, whatever another terminal prints.
