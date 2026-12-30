@@ -51,6 +51,7 @@ pub mod picked;
 pub mod pins;
 pub mod pulling;
 pub mod questions_view;
+pub mod read_note;
 pub mod readme_view;
 pub mod restarting;
 pub mod rows;

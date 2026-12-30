@@ -221,6 +221,10 @@ pub struct Shell {
     pub history: Option<super::history_note::Switch>,
     /// A press on that switch is on its way.
     pub history_moves: bool,
+    /// "Tell that I read". `None`: the service did not say it, or does not know it.
+    pub tells_read: Option<bool>,
+    /// A press on that switch is on its way.
+    pub tells_read_moves: bool,
     pub taskbar: super::taskbar::Taskbar,
     pub star: super::star::Star,
     /// The line that offers to continue what ended with the service is shown.
@@ -296,6 +300,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("update_not_writable", "updates.not_writable"),
     ("update_not_saved", "updates.not_saved"),
     ("history_bar_not_saved", "refused.history_not_saved"),
+    ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
     // A service from before it was open refuses it in the words of the server.
@@ -516,6 +521,8 @@ impl Shell {
             sign_in: Default::default(),
             history: None,
             history_moves: false,
+            tells_read: None,
+            tells_read_moves: false,
             taskbar: Default::default(),
             star,
             offering: false,
@@ -574,6 +581,7 @@ impl Shell {
                     self.look_at_the_count(window, cx);
                     (self.history, self.history_moves) = (None, false);
                     self.load_history(window, cx);
+                    (self.tells_read, self.tells_read_moves) = (None, false);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
                     self.others_go_on_next();

@@ -102,6 +102,9 @@ pub struct Fake {
     /// know it.
     pub history: Option<(bool, bool)>,
     pub refuse_history: Option<&'static str>,
+    /// "Tell that I read"; `None`: it does not lock messages.
+    pub tells_read: Option<bool>,
+    pub refuse_tells_read: Option<&'static str>,
 }
 
 /// A request whose answer comes when the test says so.
@@ -328,6 +331,16 @@ impl Fake {
                 }
                 Response::HistoryBar { on: *on, own_variable: *own_variable }
             }
+            Request::ReadNotesSet { .. } if self.refuse_tells_read.is_some() => {
+                Response::Error { code: self.refuse_tells_read.unwrap().into() }
+            }
+            Request::ReadNotes | Request::ReadNotesSet { .. } if self.tells_read.is_some() => {
+                if let Request::ReadNotesSet { on } = request {
+                    self.tells_read = Some(*on);
+                }
+                Response::ReadNotes { on: self.tells_read.unwrap() }
+            }
+            Request::ReadNotes | Request::ReadNotesSet { .. } => Response::Error { code: "unsupported_request".into() },
             // Today's service answers all of these so (`conversation-10`).
             Request::TalkGiven { .. }
             | Request::Computers { .. }
@@ -788,6 +801,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_computers: None,
         history: None,
         refuse_history: None,
+        tells_read: None,
+        refuse_tells_read: None,
     };
     (fake, shell, cx)
 }

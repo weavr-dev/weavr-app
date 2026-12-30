@@ -512,6 +512,7 @@ impl Shell {
             page = page.child(note(t(cx, "team.is_offline"), cx));
         }
         page = page.child(self.draw_accounts(cx)).child(self.draw_team_itself(cx)).children(self.draw_computers(cx));
+        page = page.children(self.draw_tells_read(cx));
         let theirs: Vec<_> = self.their_shares().iter().map(|s| self.draw_theirs(s, cx)).collect();
         let held = self.draw_held(self.shares.all(), cx);
         let none = |empty: bool, key: &str, cx: &Context<Self>| empty.then(|| note(t(cx, key), cx));

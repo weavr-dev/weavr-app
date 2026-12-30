@@ -894,6 +894,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     cx.simulate_accessibility_activation();
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
     fake.log_in();
+    fake.tells_read = Some(true);
     let label = "Firefox on Windows, at home".to_owned();
     fake.kept = Some(accounts_here());
     fake.look.older = true;

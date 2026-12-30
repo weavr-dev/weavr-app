@@ -77,7 +77,7 @@ impl Shell {
             }
             // Whatever is above a button of the page moves it.
             Some(Overlay::Settings(Page::Team)) => {
-                now.insert("team", format!("{} {:?} {:?}", self.desk.as_drawn(), held(), self.talks.lines));
+                now.insert("team", format!("{} {:?} {:?} {:?}", self.desk.as_drawn(), held(), self.talks.lines, self.tells_read));
             }
             Some(Overlay::Settings(Page::Remote)) => {
                 let remote = self.look.remote.as_ref();
