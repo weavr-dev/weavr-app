@@ -273,3 +273,25 @@ fn one_that_ended_is_no_chat_any_more(cx: &mut TestAppContext) {
     fake.show(cx);
     assert!(!has(cx, "words go"));
 }
+
+/// C-10: one that cannot go back is tried once, not with every look at the service.
+#[gpui::test]
+fn a_chat_that_cannot_go_back_is_tried_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    chat(&mut fake, &shell, &[person("go")], cx);
+    fake.refuse_view = Some("did_not_stop");
+    let turn = |on: bool, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.chat_view = on));
+    };
+    let closes = |fake: &Fake| fake.count(|r| matches!(r, Request::ChatClose { .. }));
+    turn(false, cx);
+    fake.show(cx);
+    fake.show(cx);
+    assert_eq!(closes(&fake), 1);
+    // Its person tries it again.
+    turn(true, cx);
+    fake.show(cx);
+    turn(false, cx);
+    fake.show(cx);
+    assert_eq!(closes(&fake), 2);
+}

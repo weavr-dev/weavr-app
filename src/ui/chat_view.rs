@@ -40,6 +40,8 @@ pub struct Chats {
     open: HashMap<String, Chat>,
     /// Agents that change between terminal and chat now.
     pub moving: HashSet<String>,
+    /// Those that were sent back to their terminals because the setting was turned off: once each.
+    sent_back: HashSet<String>,
 }
 
 struct Chat {
@@ -262,13 +264,18 @@ impl Shell {
         let shown: Vec<String> = self.shown_terminals().into_iter().filter(|id| self.is_chat(id)).collect();
         shown.iter().for_each(|id| self.open_chat(id, window, cx));
         if self.settings.chat_view {
+            self.chats.sent_back.clear();
             return;
         }
         // C-10: each once its agent is at rest.
         let here = self.look.sessions.iter().filter(|s| self.is_chat(&s.id) && self.pane_of(&s.id).is_some());
-        let rests = |id: &String| self.view_waits(id).is_none() && !self.chats.moving.contains(id);
+        let rests =
+            |id: &String| self.view_waits(id).is_none() && !self.chats.moving.contains(id) && !self.chats.sent_back.contains(id);
         let back: Vec<String> = here.map(|s| s.id.clone()).filter(rests).collect();
-        back.iter().for_each(|id| self.move_view(id, false, false, window, cx));
+        for id in back {
+            self.move_view(&id, false, false, window, cx);
+            self.chats.sent_back.insert(id);
+        }
     }
 
     // ---- writing ----
