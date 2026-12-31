@@ -76,8 +76,13 @@ impl Shell {
         let title = tf(cx, "new.title", &[("project", &self.project_name())]);
         let places = [(Place::Tab, "new.tab"), (Place::Right, "new.right"), (Place::Below, "new.below")];
         let places = places.map(|(place, key)| (t(cx, key), new.place == place, place)).to_vec();
-        let missing = (!new.missing.is_empty())
-            .then(|| small(cx).mt(u(10.)).child(wrap(tf(cx, "new.missing", &[("names", &new.missing.join(", "))]))));
+        // Without an agent the words are what one looks for, and stand by the list.
+        let words = self.words_about_agents(&new.choices, cx);
+        let (none, account) = if new.choices.iter().any(|choice| !choice.is_shell()) {
+            (None, Some(words))
+        } else {
+            (Some(words).filter(|words| !words.is_empty()), None)
+        };
         let places = self.can_split().then(|| {
             let choice = segments("where", places, cx, |this, place, _, cx| {
                 if let Some(Overlay::New(new)) = &mut this.overlay {
@@ -88,12 +93,13 @@ impl Shell {
             let word = div().text_color(c(theme(cx).muted)).child(wrap(t(cx, "new.where")));
             div().mt(u(14.)).flex().items_center().gap(u(12.)).child(word).child(choice)
         });
+        let scroll = new.moved.take().then(|| cx.global::<Stops>().scroll.clone());
         body(480.)
             .child(self.draw_title(title, cx))
-            .child(self.draw_choices(&new.choices, Some(new.at), None, None, cx))
-            .children(missing)
+            .child(self.draw_choices(&new.choices, Some(new.at), None, scroll, cx))
+            .children(none.map(|words| wrap(words).mt(u(12.))))
             .children(places)
-            .child(small(cx).mt(u(14.)).child(wrap(t(cx, "new.account"))))
+            .children(account.map(|words| small(cx).mt(u(14.)).child(wrap(words))))
             .child(hints(&["hint.digits", "hint.choose", "hint.where", "hint.start", "hint.close"], cx).px_0())
     }
 
@@ -110,7 +116,7 @@ impl Shell {
         let t_ = theme(cx);
         let mut list = div().flex().flex_col();
         for (i, choice) in choices.iter().enumerate() {
-            let label = choice.label.map_or_else(|| t(cx, "new.shell"), SharedString::from);
+            let label = choice.label.clone().map_or_else(|| t(cx, "new.shell"), SharedString::from);
             let used = self.settings.last_start.as_ref() == Some(&choice.id);
             list = list.child(
                 row(("row", i), at == Some(i), cx)

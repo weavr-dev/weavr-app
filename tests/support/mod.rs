@@ -12,8 +12,9 @@ use weavr_app::ui::shell::{Shell, now_ms, style_for};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_client::{
-    Account, AccountView, CONTRACT, CountView, GoingOnView, KnownPerson, LinkState, PairCode, RelayError, RemoteStatus, Request,
-    Response, SessionView, ShownCommands, StageView, TalkList, TalkSign, TalkState, TalkView, UpdateView, WentOn, WorkspaceView,
+    Account, AccountView, CONTRACT, CountView, GoingOnView, KnownPerson, LinkState, OtherTool, PairCode, RelayError,
+    RemoteStatus, Request, Response, SessionView, ShownCommands, StageView, TalkList, TalkSign, TalkState, TalkView, UpdateView,
+    WentOn, WorkspaceView,
 };
 use weavr_types::{Continues, Layout, SessionId, SessionState, SplitDir, Stage, Work, workspace_key};
 
@@ -50,6 +51,8 @@ pub struct Fake {
     tried: Vec<String>,
     /// Where something goes on, what, and what an agent there does; `None`: it cannot tell.
     pub going: Option<Vec<(u8, &'static str, Option<Stage>)>>,
+    /// The agents without an adapter on its computer; `None`: it does not know the request.
+    pub other_tools: Option<Vec<OtherTool>>,
     /// Whether it refuses a question to a teammate, and what it says to one instead.
     pub refuse_ask: bool,
     pub unreadable: Option<serde_json::Value>,
@@ -227,6 +230,13 @@ impl Fake {
                 self.look.sessions.push(new.clone());
                 Response::Session { session: Box::new(new) }
             }
+            Request::AgentTools if self.other_tools.is_some() => Response::AgentTools {
+                answering: Vec::new(),
+                added: Vec::new(),
+                broken: Vec::new(),
+                starting: Vec::new(),
+                others: self.other_tools.clone().unwrap(),
+            },
             Request::StartAgent { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StartAgent { tool, alias, cwd, .. } => {
                 let before = self.asked.iter().filter(|asked| matches!(asked, Request::StartAgent { .. })).count();
@@ -769,6 +779,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         revision: 1,
         ended: Vec::new(),
         refuse: None,
+        other_tools: None,
         refuse_ask: false,
         goes_on: false,
         cannot_go_on: Vec::new(),

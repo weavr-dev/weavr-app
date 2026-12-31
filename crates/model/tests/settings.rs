@@ -191,3 +191,15 @@ fn what_is_kept_about_the_history_bar() {
     let kept = Settings { history_label: false, history_told: true, ..Settings::default() };
     assert_eq!(Settings::read(&kept.write()), kept);
 }
+
+/// `adapter-15` AC-11: the counts outlive the app, and a broken one costs no other setting.
+#[test]
+fn ac_11_how_often_something_was_started_is_kept() {
+    let mut kept = Settings::default();
+    kept.count_start("copilot");
+    kept.count_start("copilot");
+    assert_eq!(Settings::read(&kept.write()), kept);
+    assert_eq!(kept.started.get("copilot"), Some(&2));
+    let broken = Settings::read(r#"{"started": {"copilot": -1}, "text_size": 15}"#);
+    assert_eq!(broken, Settings { text_size: 15, ..Settings::default() });
+}

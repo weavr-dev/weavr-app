@@ -62,10 +62,14 @@ type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 const PAGES: [Page; 9] =
     [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
 
-const WINDOWS: [(&str, Open); 23] = [
+const WINDOWS: [(&str, Open); 24] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
     ("commands", |s, window, cx| s.open_palette(window, cx)),
     ("new terminal", |s, window, cx| s.open_new_terminal(Place::Tab, window, cx)),
+    ("new terminal without an agent", |s, window, cx| {
+        (s.finds, s.other_tools) = (|_| None, Some(Vec::new()));
+        s.open_new_terminal(Place::Tab, window, cx);
+    }),
     ("rename", |s, window, cx| s.run(Command::RenameTerminal, window, cx)),
     ("rename a tab in its place", |s, window, cx| s.rename_tab_here(s.spot_of_tab(0).unwrap(), window, cx)),
     ("rename a workspace in its place", |s, window, cx| s.rename_project_here("C:/code/shop-api".into(), window, cx)),

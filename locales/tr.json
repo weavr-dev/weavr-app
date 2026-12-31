@@ -363,7 +363,7 @@
   "new.account": "Ajan, o araca verdiğin hesabı ve ayarları kullanır.",
   "new.below": "Alta",
   "new.last": "son kullanılan",
-  "new.missing": "Kurulu değil: {names}",
+  "new.no_agent": "Bu bilgisayarda kodlama ajanı bulunamadı. Kurduğun ajan burada çıkar.",
   "new.right": "Sağa",
   "new.shell": "Komut satırı (kabuk)",
   "new.tab": "Yeni sekme",

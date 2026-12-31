@@ -363,7 +363,7 @@
   "new.account": "An agent uses the account and the settings you gave that tool.",
   "new.below": "Below",
   "new.last": "used last",
-  "new.missing": "Not installed: {names}",
+  "new.no_agent": "No coding agent was found on this computer. One that you install appears here.",
   "new.right": "Right",
   "new.shell": "Command line (shell)",
   "new.tab": "New tab",

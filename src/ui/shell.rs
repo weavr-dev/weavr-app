@@ -26,8 +26,8 @@ use weavr_app_model::text::Lang;
 use weavr_app_model::tree::{self, Ended, Project, Row, Terminal};
 use weavr_app_model::unsent::{Begun, Unsent};
 use weavr_app_model::watch::{Mark, News, Sample, Watch};
-use weavr_client::{PairPicture, RelayError, RemoteStatus, Request, Response, SessionView, StageView};
-use weavr_types::{Direction, Layout, PaneId, Panes, Rect, SessionId, SessionState, SplitDir, workspace_key};
+use weavr_client::{OtherTool, PairPicture, RelayError, RemoteStatus, Request, Response, SessionView, StageView};
+use weavr_types::{Direction, Layout, PaneId, Panes, Provider, Rect, SessionId, SessionState, SplitDir, workspace_key};
 
 use super::closing::{Part, Spot};
 use super::column::LIST_TOP;
@@ -202,6 +202,10 @@ pub struct Shell {
     pub stored: HashMap<String, Stored>,
     /// The other projects as they were when their tabs were asked for.
     pub looked_at: LookedAt,
+    /// The agents without an adapter that the service found here; `None` until it told.
+    pub other_tools: Option<Vec<OtherTool>>,
+    /// Knows the file of an agent with an adapter.
+    pub finds: fn(Provider) -> Option<PathBuf>,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
     /// A key moved it or the keyboard: where it is now is brought into sight once.
@@ -508,6 +512,8 @@ impl Shell {
             known: HashMap::new(),
             stored: HashMap::new(),
             looked_at: LookedAt::default(),
+            other_tools: None,
+            finds: weavr_client::find,
             empty_at: 0,
             empty_moved: Cell::new(false),
             opened: 0,
@@ -577,6 +583,7 @@ impl Shell {
                     self.say(t(cx, "updates.older"), None, false, cx);
                 }
                 if back {
+                    self.look_for_others(cx);
                     self.tell_the_count_anew();
                     self.look_at_the_count(window, cx);
                     (self.history, self.history_moves) = (None, false);
@@ -1495,6 +1502,11 @@ impl Shell {
         let by_tab = open.layout.active().filter(|_| place != Place::Tab).and_then(|tab| panes::name_in_tab(tab, alias));
         let by_program = || choice.name.as_deref().and_then(weavr_types::Alias::from_text).map(|a| a.free(taken).to_string());
         let name = by_tab.or_else(by_program);
+        if choice.by_service {
+            let (tool, cwd) = (choice.id, open.path.clone());
+            let request = Request::StartAgent { tool, model: None, task: None, alias: name, cwd, cols: 100, rows: 30 };
+            return self.start_with(request, place, true, window, cx);
+        }
         self.start_named(name, choice.program, choice.args, place, window, cx);
     }
 
@@ -1625,8 +1637,7 @@ impl Shell {
 
     /// Starts entry `index` of the list in an empty place.
     pub fn start_empty(&mut self, index: usize, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, _) = weavr_app_model::launch::choices(weavr_client::find);
-        if let Some(choice) = choices.get(index).cloned() {
+        if let Some(choice) = self.startable().get(index).cloned() {
             self.start_chosen(choice, place, window, cx);
         }
     }
@@ -2135,7 +2146,7 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
 }
 
 pub fn shell_choice() -> Choice {
-    Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), name: None }
+    Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), by_service: false, name: None }
 }
 
 fn sample(agent: &StageView) -> Sample {

@@ -7,7 +7,6 @@ use gpui::{
     px,
 };
 use weavr_app_model::keymap::Command;
-use weavr_app_model::launch;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mac::{MAC, bar_left, beside_strip};
 use weavr_app_model::names::short_browser;
@@ -778,10 +777,16 @@ impl Shell {
     /// A place without a terminal: what can be started, and what runs without a place.
     /// It begins at its title where it is higher than its place, and is scrolled.
     fn draw_empty(&self, pane: Option<PaneId>, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (choices, _) = launch::choices(weavr_client::find);
+        let choices = self.startable();
         let id = ("empty", pane.map_or(0, |pane| pane.0 as usize));
         // Kept as long as this page is on the screen: another one begins at its title.
-        let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let shell = cx.entity();
+        let appears = move |_: &mut Window, cx: &mut Context<ScrollHandle>| {
+            // Not while the window is drawn.
+            cx.defer(move |cx| shell.update(cx, |this, cx| this.look_for_others(cx)));
+            ScrollHandle::new()
+        };
+        let scroll = window.use_keyed_state(id, cx, appears).read(cx).clone();
         let moved = focused && self.empty_moved.take();
         let on_close = cx.global::<Stops>().is_on("close-empty", window);
         if moved && !on_close && self.empty_at == 0 {
@@ -797,7 +802,7 @@ impl Shell {
             .child(headline(t(cx, "empty.title")).mb(u(6.)).debug_selector(|| "empty title".into()));
         if let Some(open) = &self.open {
             let place = tf(cx, "empty.where", &[("folder", &open.path.display().to_string())]);
-            let account = t(cx, "new.account");
+            let account = self.words_about_agents(&choices, cx);
             let words = wrap(format!("{place} {account}")).mb(u(14.)).line_height(u(18.));
             list = list.child(words.text_color(c(theme(cx).muted)));
         }
@@ -987,7 +992,9 @@ impl Shell {
         let title = |key: &str| (t(cx, key), SharedString::default());
         match overlay {
             Overlay::Palette(_) => title("cmd.commands"),
-            Overlay::New(_) => (tf(cx, "new.title", &[("project", &self.project_name())]), t(cx, "new.account")),
+            Overlay::New(new) => {
+                (tf(cx, "new.title", &[("project", &self.project_name())]), self.words_about_agents(&new.choices, cx))
+            }
             Overlay::Menu { title, .. } => (title.clone(), t(cx, "pane.menu")),
             Overlay::Dialog(dialog) => (dialog.title.clone(), Self::ask_words(dialog, cx).join(" ").into()),
             Overlay::End { name, .. } => (tf(cx, "end.title", &[("name", name)]), t(cx, "end.what")),

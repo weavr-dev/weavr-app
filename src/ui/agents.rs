@@ -28,16 +28,26 @@ pub fn installed() -> AgentIcons {
     AgentIcons(Provider::ALL.into_iter().filter_map(of).collect())
 }
 
+/// The agents with letters and a colour of their own, by the name that the service gives them.
+const KNOWN: [(&str, &str, usize); 12] = [
+    ("Claude Code", "Cl", 11),
+    ("Antigravity", "Ag", 12),
+    ("OpenCode", "Oc", 13),
+    ("Codex", "Cx", 14),
+    ("GitHub Copilot", "Cp", 9),
+    ("Cursor", "Cu", 10),
+    ("Cline", "Cn", 3),
+    ("Gemini CLI", "Ge", 4),
+    ("Qwen Code", "Qw", 5),
+    ("Pi", "Pi", 2),
+    ("Goose", "Go", 1),
+    ("Kimi Code", "Ki", 6),
+];
+
 /// The letters for an agent and which of the terminal's colours they have.
 fn letters(agent: &str) -> (String, usize) {
-    let known = |tool: Provider| match tool {
-        Provider::ClaudeCode => ("Cl", 11),
-        Provider::Antigravity => ("Ag", 12),
-        Provider::OpenCode => ("Oc", 13),
-        Provider::Codex => ("Cx", 14),
-    };
-    match Provider::ALL.into_iter().find(|tool| tool.name() == agent).map(known) {
-        Some((letters, colour)) => (letters.to_owned(), colour),
+    match KNOWN.iter().find(|(name, ..)| *name == agent) {
+        Some((_, letters, colour)) => ((*letters).to_owned(), *colour),
         None => (agent.chars().take(1).flat_map(char::to_uppercase).collect(), 10),
     }
 }
@@ -70,12 +80,19 @@ pub fn badge_alone(terminal: &str, agent: Option<&str>, cx: &App) -> Stateful<gp
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
     fn no_two_agents_look_the_same() {
-        let all: std::collections::HashSet<_> = Provider::ALL.iter().map(|tool| letters(tool.name())).collect();
-        assert_eq!(all.len(), Provider::ALL.len());
+        let drawn = KNOWN.map(|(name, ..)| letters(name));
+        let signs: HashSet<_> = drawn.iter().map(|(letters, _)| letters.to_lowercase()).collect();
+        let colours: HashSet<_> = drawn.iter().map(|(_, colour)| colour).collect();
+        assert_eq!((signs.len(), colours.len()), (KNOWN.len(), KNOWN.len()));
+        for tool in Provider::ALL {
+            assert!(KNOWN.iter().any(|(name, ..)| *name == tool.name()), "{}", tool.name());
+        }
         assert_eq!(letters("some tool").0, "S");
     }
 }

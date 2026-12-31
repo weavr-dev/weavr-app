@@ -1,16 +1,23 @@
 //! What a new terminal can start: a shell, or an installed agent.
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use weavr_client::OtherTool;
 use weavr_types::{Provider, below_a_shell};
+
+use crate::text::printable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     /// Kept to offer the same one next time.
     pub id: String,
     /// The tool's own name; `None` for the shell, whose name is in the catalog.
-    pub label: Option<&'static str>,
+    pub label: Option<String>,
     pub program: Option<String>,
     pub args: Vec<String>,
+    /// The service knows how it is started, and this app only its name (`adapter-15`).
+    pub by_service: bool,
     /// What the terminal is called at first.
     pub name: Option<String>,
 }
@@ -27,7 +34,15 @@ fn tool(provider: Provider, found: &Path) -> Choice {
     let shell = std::env::var("SHELL").ok();
     let (program, args) = below_a_shell(provider, cfg!(windows), found, shell.as_deref());
     let name = provider.program().to_owned();
-    Choice { id: provider.id().to_owned(), label: Some(provider.name()), program: Some(program), args, name: Some(name) }
+    let label = Some(provider.name().to_owned());
+    Choice { id: provider.id().to_owned(), label, program: Some(program), args, by_service: false, name: Some(name) }
+}
+
+fn other(tool: &OtherTool) -> Choice {
+    // The person's own file may have named it: one row, as it is written.
+    let on_one_row = |text: &str| printable(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let (label, name) = (Some(on_one_row(&tool.name)), Some(on_one_row(&tool.program)));
+    Choice { id: tool.id.clone(), label, program: None, args: Vec::new(), by_service: true, name }
 }
 
 /// An agent that a mod can start (`mods-3`).
@@ -47,17 +62,21 @@ pub fn tools(find: impl Fn(Provider) -> Option<PathBuf>, starting: &[String]) ->
     there.filter(|provider| find(*provider).is_some()).map(one).collect()
 }
 
-/// What can be started, the shell first, and the names of the tools that are not installed;
-/// `find` knows the file of one that is. The order is always the same, so that the numbers can
-/// be learned.
-pub fn choices(find: impl Fn(Provider) -> Option<PathBuf>) -> (Vec<Choice>, Vec<&'static str>) {
-    let shell = Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), name: None };
-    let (mut offered, mut missing) = (vec![shell], Vec::new());
-    for provider in Provider::ALL {
-        match find(provider) {
-            Some(file) => offered.push(tool(provider, &file)),
-            None => missing.push(provider.name()),
-        }
-    }
-    (offered, missing)
+/// What can be started: the shell, the installed tools, of which `find` knows the file, and the
+/// `others` that the service found. What was started most often stands first; else the order is
+/// always the same.
+pub fn choices(find: impl Fn(Provider) -> Option<PathBuf>, others: &[OtherTool], started: &BTreeMap<String, u32>) -> Vec<Choice> {
+    let shell = Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), by_service: false, name: None };
+    let adapted = Provider::ALL.into_iter().filter_map(|provider| Some(tool(provider, &find(provider)?)));
+    let mut all: Vec<_> = std::iter::once(shell).chain(adapted).chain(others.iter().map(other)).collect();
+    all.sort_by_key(|choice| Reverse(started.get(&choice.id).copied().unwrap_or(0)));
+    all
+}
+
+/// `now` for a list that somebody looks at: what is `shown` keeps its place, so that no row moves
+/// under a click or a number, and what is new comes below.
+pub fn renewed(shown: &[Choice], now: Vec<Choice>) -> Vec<Choice> {
+    let mut now = now;
+    now.sort_by_key(|new| shown.iter().position(|old| old.id == new.id).unwrap_or(shown.len()));
+    now
 }
