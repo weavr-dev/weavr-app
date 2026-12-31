@@ -130,6 +130,7 @@ impl Shell {
             .child(self.draw_lists(Some(strip), window, cx))
             .children(self.draw_mods_part(Some(strip), window, cx))
             .child(line(cx))
+            .children(self.draw_used(Some(strip), window, cx))
             .child(self.draw_foot(Some(strip), cx))
             .children(self.faded(&list, cx))
             .children(edge)

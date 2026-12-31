@@ -93,6 +93,10 @@ impl Shell {
                 let logged_in = !matches!(self.look.link, None | Some(LinkState::Local));
                 now.insert("notices", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices))));
             }
+            // The answers of the tools move what is below them.
+            Some(Overlay::Settings(Page::Usage)) => {
+                now.insert("usage", format!("{window} {}", self.usage.state()));
+            }
             // The system is asked again whenever the window comes to the front.
             Some(Overlay::Settings(Page::Terminals)) => {
                 // What is said about the switch above moves this one.

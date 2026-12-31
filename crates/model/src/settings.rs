@@ -94,6 +94,9 @@ pub struct Settings {
     pub history_label: bool,
     /// It was said once that Claude Code opens with the history bar.
     pub history_told: bool,
+    /// How much of the accounts is used stands below the list of terminals, and is asked for by itself.
+    pub usage_bars: bool,
+    pub usage_asks: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// How often a person started each entry of that window, by its id. It is what orders the list.
@@ -153,6 +156,8 @@ impl Default for Settings {
             open_pastes: true,
             history_label: true,
             history_told: false,
+            usage_bars: true,
+            usage_asks: true,
             last_start: None,
             started: BTreeMap::new(),
             project: None,
@@ -221,6 +226,8 @@ impl Settings {
         take(&mut from, "open_pastes", &mut s.open_pastes);
         take(&mut from, "history_label", &mut s.history_label);
         take(&mut from, "history_told", &mut s.history_told);
+        take(&mut from, "usage_bars", &mut s.usage_bars);
+        take(&mut from, "usage_asks", &mut s.usage_asks);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "started", &mut s.started);
         take(&mut from, "project", &mut s.project);

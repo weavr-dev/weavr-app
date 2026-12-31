@@ -231,6 +231,7 @@ pub struct Shell {
     pub history: Option<super::history_note::Switch>,
     /// A press on that switch is on its way.
     pub history_moves: bool,
+    pub usage: super::usage_view::Usage,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
     /// A press on that switch is on its way.
@@ -536,6 +537,7 @@ impl Shell {
             sign_in: Default::default(),
             history: None,
             history_moves: false,
+            usage: Default::default(),
             tells_read: None,
             tells_read_moves: false,
             taskbar: Default::default(),
@@ -567,6 +569,8 @@ impl Shell {
         match update {
             Update::Starting => self.service = Service::Starting,
             Update::Down(trouble) => {
+                // The next service knows nothing of what the tools said.
+                self.usage.asked_ms = 0;
                 let since = match &self.service {
                     Service::Up => Some(Instant::now()),
                     Service::Down(_, since) => *since,
@@ -703,6 +707,7 @@ impl Shell {
         self.look_for_skill(cx);
         self.note_the_day(window);
         self.tell_of_history(window, cx);
+        self.look_at_usage(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -1753,7 +1758,7 @@ impl Shell {
 
     /// Where the lists of the column end, from the top of the column.
     fn list_bottom(&self, window: &Window) -> f32 {
-        self.column_room(window).height - self.foot_height() - 1. - self.mods_height(window)
+        self.column_room(window).height - self.foot_height() - self.usage_height(window) - 1. - self.mods_height(window)
     }
 
     /// The same from the top of the window.

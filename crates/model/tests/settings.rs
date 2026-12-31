@@ -192,6 +192,17 @@ fn what_is_kept_about_the_history_bar() {
     assert_eq!(Settings::read(&kept.write()), kept);
 }
 
+/// `adapter-16` D-2.
+#[test]
+fn how_much_is_used_is_shown_until_somebody_turns_it_off() {
+    let before = Settings::read("{}");
+    assert!(before.usage_bars && before.usage_asks);
+    for (usage_bars, usage_asks) in [(false, true), (true, false)] {
+        let kept = Settings { usage_bars, usage_asks, ..Settings::default() };
+        assert_eq!(Settings::read(&kept.write()), kept);
+    }
+}
+
 /// `adapter-15` AC-11: the counts outlive the app, and a broken one costs no other setting.
 #[test]
 fn ac_11_how_often_something_was_started_is_kept() {
