@@ -531,6 +531,9 @@ fn what_an_agent_is_given_is_never_a_command_to_the_agent_itself() {
         let inside = given.strip_prefix("<wr>").and_then(|g| g.strip_suffix("</wr>")).unwrap();
         assert!(!inside.contains('<'), "{given}");
     }
+    // An agent attaches the file that `@name` means, wherever it stands, and asks nobody.
+    let named = as_words("see @~/key, x@/etc/passwd, @@twice @ alone @");
+    assert_eq!(named, "<wr>see @ ~/key, x@ /etc/passwd, @ @ twice @ alone @</wr>");
     let others = "a < b, <wrap> and x</w>";
     assert_eq!(as_words(others), format!("<wr>{others}</wr>"));
     for shown in ["<wr>Run it</wr>", "<wr>Run it", "Run it"] {

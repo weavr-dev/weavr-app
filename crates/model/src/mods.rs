@@ -625,7 +625,8 @@ const MARKS: (&str, &str) = ("<wr>", "</wr>");
 
 /// What goes to an agent that its owner did not type there: always between Weavr's own marks. So it
 /// never begins with a sign that the agent takes for a command to itself, as `!` or `/` is, and
-/// it cannot end the marks before its end.
+/// it cannot end the marks before its end. Every `@` is set apart from the word after it: an agent
+/// attaches the file that `@name` means without asking.
 pub fn as_words(text: &str) -> String {
     let is_mark = |after: &str| {
         let name = after.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
@@ -635,6 +636,9 @@ pub fn as_words(text: &str) -> String {
     let mut out = String::from(MARKS.0);
     for (at, c) in text.char_indices() {
         out.push(if c == '<' && is_mark(&text[at + 1..]) { '(' } else { c });
+        // The end of the text is followed by a mark, which is no name.
+        let next = text[at + 1..].chars().next().filter(|_| c == '@');
+        out.extend(next.filter(|next| !next.is_whitespace()).map(|_| ' '));
     }
     out + MARKS.1
 }
