@@ -602,6 +602,12 @@ impl Shell {
             .rounded(u(cx.global::<Style>().radius))
             .bg(c(t_.screen))
             .when(self.is_carried_pane(pane), |d| d.opacity(0.4));
+        if let Some(inside) = id.as_ref().and_then(|id| self.draw_chat(id, cx)) {
+            let id = id.unwrap_or_default();
+            let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
+            let inside = div().flex_1().min_h_0().relative().on_mouse_down(MouseButton::Left, press).child(inside);
+            return frame.child(self.draw_header(&id, pane, focused, cx)).child(inside);
+        }
         let view = id.as_ref().and_then(|id| self.views.get(id)).map(|(view, _)| view.clone());
         if let (Some(id), None, true) = (&id, &view, self.carries_panes()) {
             // It is attached as soon as nothing is carried any more.
@@ -724,6 +730,7 @@ impl Shell {
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
         tools.extend(self.draw_no_history(id, cx).map(IntoElement::into_any_element));
+        tools.extend(self.is_chat(id).then(|| self.draw_view_switch("head-view", id, cx).into_any_element()));
         // Always on the screen while teammates may reach it.
         tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
@@ -1037,6 +1044,7 @@ impl Shell {
                 (title, format!("{runs} {}", first.join(" ")).into())
             }
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
+            Overlay::ToChat { id, drops } => self.to_chat_words(id, *drops, cx),
             Overlay::LogOut => (t(cx, "team.log_out_title"), self.log_out_words(cx)),
             Overlay::EndLive(to, ends) => {
                 let (title, lines) = Self::end_live_words(to, ends, cx);
@@ -1149,6 +1157,7 @@ impl Shell {
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Paste(lines) => high(40., named(over(self.draw_paste(lines, cx), cx))),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
+            Overlay::ToChat { id, drops } => high(40., named(over(self.draw_to_chat(id, *drops, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),
             Overlay::EndLive(to, ends) => high(40., named(over(self.draw_end_live(to, ends, cx), cx))),
             Overlay::RemoveAccount(account) => high(40., named(over(self.draw_remove_account(account, cx), cx))),

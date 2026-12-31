@@ -327,6 +327,7 @@ fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, A
         Page::Team => "words.team",
         Page::Remote => "words.remote",
         Page::Updates => "words.updates",
+        Page::Experimental => "words.experimental",
         Page::About => "words.about",
     };
     let page = |(page, name): &(Page, &str)| (t(cx, name), t(cx, "cmd.settings"), t(cx, words(*page)), Act::Page(*page));

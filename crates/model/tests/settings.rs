@@ -203,6 +203,14 @@ fn how_much_is_used_is_shown_until_somebody_turns_it_off() {
     }
 }
 
+/// `session-16` C-1.
+#[test]
+fn agents_are_no_chats_until_somebody_turns_that_on() {
+    assert!(!Settings::read("{}").chat_view);
+    let on = Settings { chat_view: true, ..Settings::default() };
+    assert_eq!(Settings::read(&on.write()), on);
+}
+
 /// `adapter-15` AC-11: the counts outlive the app, and a broken one costs no other setting.
 #[test]
 fn ac_11_how_often_something_was_started_is_kept() {

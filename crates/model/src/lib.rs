@@ -3,6 +3,7 @@
 pub mod asked;
 pub mod at_sign_in;
 pub mod calls;
+pub mod chat;
 pub mod conversation;
 pub mod design;
 pub mod diff;

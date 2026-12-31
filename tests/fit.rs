@@ -52,14 +52,17 @@ use weavr_client::{
     AccountView, CONTRACT, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching,
     Request, SessionView, TalkSign, ToolUsage, UpdateView, WentOn,
 };
-use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, UsageLimit, Work};
+use weavr_types::{
+    ChatField, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, StepState,
+    UsageLimit, Work,
+};
 
 /// The size of small words beside that of the others.
 const SMALL: f32 = 12. / 13.;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 10] = [
+const PAGES: [Page; 11] = [
     Page::Look,
     Page::Terminals,
     Page::Usage,
@@ -69,6 +72,7 @@ const PAGES: [Page; 10] = [
     Page::Team,
     Page::Remote,
     Page::Updates,
+    Page::Experimental,
     Page::About,
 ];
 
@@ -296,6 +300,7 @@ fn every_text_has_the_room_it_needs() {
             look_at_count(&mut room, size(px(width), px(height)), &mut cx);
             room.behind.clear();
             look_at_star(&mut room, size(px(width), px(height)), &mut cx);
+            look_at_chat(&mut room, size(px(width), px(height)), &mut cx);
             look_at_shut(&mut room, &mut cx);
             problems.extend(room.problems.into_iter().map(|p| format!("{width} {p}")));
             cx.quit();
@@ -398,6 +403,63 @@ fn look_at_count(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut Test
         }
     }
 }
+
+/// An agent as a chat (`session-16`): the switch in the menu and in the head, what was said, a
+/// question that can be answered and one that cannot be seen whole, and what is asked before it.
+fn look_at_chat(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {
+    let (scale, place) = (room.scale, "a chat");
+    let (mut fake, shell, cx) = at_work_as(room.lang, cx, |fake| {
+        fake.stage(&[(1, "idle")]);
+        fake.look.agents.as_mut().unwrap()[0].name = "Claude Code".into();
+    });
+    cx.simulate_resize(window_size);
+    shell.update_in(cx, |s, window, cx| {
+        s.follow_text_scale(scale, window, cx);
+        s.set(window, cx, |s| s.chat_view = true);
+    });
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), true, point(px(300.), px(100.)), window, cx));
+    room.look("the menu with the switch", cx);
+    shell.update_in(cx, |s, window, cx| {
+        s.open_overlay(Overlay::ToChat { id: id(1), drops: true }, window, cx);
+    });
+    room.look("before a chat", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    let answer = |text: &str| ChatPiece::Answer { text: text.into(), whole: true };
+    let pieces = [
+        ChatPiece::Said { text: STRANGE_WORDS.into() },
+        answer(
+            "## Başlık\n\n- `a_very_long_name_without_any_space_in_it_that_goes_on_and_on_and_on_and_on` **ş**\n\n```\nlet x = 1;\n```",
+        ),
+        ChatPiece::Step { name: "WebFetch".into(), about: STRANGE_WORDS.into(), state: StepState::Failed },
+        ChatPiece::Trouble { text: STRANGE_WORDS.into() },
+    ];
+    fake.chats.insert("next".into(), said(3, &pieces));
+    shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
+    fake.run(cx);
+    room.look("a chat", cx);
+    let now = shell.read_with(cx, |s, _| s.current().unwrap());
+    let texts = Texts::new(room.lang);
+    for whole in [true, false] {
+        let field = ChatField { name: "command".into(), text: STRANGE_WORDS.into() };
+        let question = ChatQuestion { id: format!("q{whole}"), step: "Bash".into(), fields: vec![field], whole };
+        let chat = fake.chats.get_mut(&now).unwrap();
+        (chat.state, chat.question, chat.revision) = (ChatState::Asks, Some(question), chat.revision + 1);
+        fake.run(cx);
+        room.look(&format!("a question in a chat, {whole}"), cx);
+        let window = cx.update(|window, _| window.viewport_size().width);
+        let no = format!("button {}", texts.get("chat.no"));
+        for part in [no.as_str(), &format!("chat question q{whole}"), &format!("chat field {now}")] {
+            match cx.debug_bounds(part.to_owned().leak()) {
+                Some(b) if b.right() <= window && b.size.width > px(20.) => {}
+                found => room.tell(place, &format!("{part} has {found:?}")),
+            }
+        }
+    }
+}
+
+const STRANGE_WORDS: &str =
+    "rm -r C:/a_very_long_folder_name_without_any_space/that_goes_on/and_on/and_on/and_on/and_on/and_on/and_on ş";
 
 /// The request for a star (`arrange-7`): all of its words are in the line, beside or above the buttons.
 fn look_at_star(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAppContext) {

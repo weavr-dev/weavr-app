@@ -97,6 +97,8 @@ pub struct Settings {
     /// How much of the accounts is used stands below the list of terminals, and is asked for by itself.
     pub usage_bars: bool,
     pub usage_asks: bool,
+    /// Agents can be shown as a chat (`session-16`). Not finished yet, so off at first.
+    pub chat_view: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// How often a person started each entry of that window, by its id. It is what orders the list.
@@ -158,6 +160,7 @@ impl Default for Settings {
             history_told: false,
             usage_bars: true,
             usage_asks: true,
+            chat_view: false,
             last_start: None,
             started: BTreeMap::new(),
             project: None,
@@ -228,6 +231,7 @@ impl Settings {
         take(&mut from, "history_told", &mut s.history_told);
         take(&mut from, "usage_bars", &mut s.usage_bars);
         take(&mut from, "usage_asks", &mut s.usage_asks);
+        take(&mut from, "chat_view", &mut s.chat_view);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "started", &mut s.started);
         take(&mut from, "project", &mut s.project);
