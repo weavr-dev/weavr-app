@@ -42,6 +42,9 @@ enum Look {
     Filled,
     /// The letters are bold and have a colour, and a line stands above the first row.
     Coloured,
+    /// The sign is pale, below an empty row. Where the agent knows of enough colours, all these rows
+    /// have a background; otherwise the words end at the next empty one.
+    Pale,
 }
 
 impl Look {
@@ -50,7 +53,8 @@ impl Look {
         match Provider::ALL.into_iter().find(|tool| tool.name() == agent)? {
             Provider::ClaudeCode => Some(Look::Filled),
             Provider::Antigravity => Some(Look::Coloured),
-            Provider::OpenCode | Provider::Codex => None,
+            Provider::Codex => Some(Look::Pale),
+            Provider::OpenCode => None,
         }
     }
 
@@ -58,7 +62,7 @@ impl Look {
     /// depends on the agent's theme.
     fn paint(self, cell: &vt100::Cell) -> Option<vt100::Color> {
         let colour = match self {
-            Look::Filled => cell.bgcolor(),
+            Look::Filled | Look::Pale => cell.bgcolor(),
             Look::Coloured if cell.bold() => cell.fgcolor(),
             Look::Coloured => return None,
         };
@@ -69,6 +73,7 @@ impl Look {
         match self {
             Look::Filled => matches!(cell.contents(), "❯" | ">"),
             Look::Coloured => cell.contents() == ">",
+            Look::Pale => cell.contents() == "›",
         }
     }
 }
@@ -149,9 +154,18 @@ impl Rows<'_> {
             let at = rows.bring(row - 1);
             rows.screen.cell(at, 0).is_some_and(|cell| cell.contents() == "─")
         };
+        let below_an_empty_one = |rows: &mut Self| rows.paint(row - 1) == rows.paint(row) && rows.words(row - 1, 0).is_empty();
         self.has_sign(row)
-            && self.paint(row).is_some()
-            && (matches!(self.look, Look::Filled) || row == self.oldest || below_a_line(self))
+            && match self.look {
+                Look::Filled => self.paint(row).is_some(),
+                Look::Coloured => self.paint(row).is_some() && (row == self.oldest || below_a_line(self)),
+                Look::Pale => self.is_pale(row) && (row == self.oldest || below_an_empty_one(self)),
+            }
+    }
+
+    fn is_pale(&mut self, row: usize) -> bool {
+        let at = self.bring(row);
+        self.screen.cell(at, 0).is_some_and(vt100::Cell::dim)
     }
 
     /// How many rows of the screen are settled: a prompt that is sent from now on stands below them.
@@ -181,6 +195,9 @@ impl Rows<'_> {
             }
             let begins = self.has_sign(row);
             let more = self.words(row, u16::from(begins));
+            if more.is_empty() && paint.is_none() {
+                break;
+            }
             if begins {
                 // A window made narrower or wider leaves the row at its upper edge there twice,
                 // broken at another place. Prompts that follow each other have a row between them.
@@ -344,6 +361,7 @@ mod tests {
 
     const CLAUDE: &str = "Claude Code";
     const AGY: &str = "Antigravity";
+    const CODEX: &str = "Codex";
 
     fn screen(cols: u16, rows: u16, history: usize) -> std::sync::Arc<Screen> {
         Screen::sized(cols, rows, history)
@@ -388,6 +406,16 @@ mod tests {
         [line].into_iter().chain(rows.iter().enumerate().map(row)).chain(["\r\n".to_owned()]).collect()
     }
 
+    /// The same from Codex 0.180.0: a painted block with an empty row at its top and its bottom.
+    fn codex(cols: usize, rows: &[&str]) -> String {
+        let row = |(i, text): (usize, &&str)| {
+            let sign = if i == 0 { "\x1b[2m› \x1b[22m" } else { "  " };
+            format!("\x1b[38;5;255;48;5;238m{sign}{text:<0$}\x1b[m\r\n", cols - 2)
+        };
+        let edge = || "\x1b[38;5;255;48;5;238m\x1b[K\x1b[m\r\n".to_owned();
+        [edge()].into_iter().chain(rows.iter().enumerate().map(row)).chain([edge(), "\r\n".to_owned()]).collect()
+    }
+
     fn lines(count: usize) -> String {
         (1..=count).map(|n| format!("  {n}\r\n")).collect()
     }
@@ -420,6 +448,45 @@ mod tests {
         let found_here = found(&screen, AGY, 5);
         assert_eq!((texts(&found_here), found_here[0].row), (vec!["Count the orders > of deniz"], 1));
         assert_eq!(found(&screen, CLAUDE, 5), [], "each agent has its own way");
+    }
+
+    /// `session-15` AC-4, in a wide and in a narrow pane.
+    #[test]
+    fn ac_4_codex_paints_a_block_around_what_was_sent() {
+        let line = "─".repeat(30);
+        for (cols, first) in [(60, &["Count the orders by month"][..]), (24, &["Count the orders", "by month"][..])] {
+            let screen = screen(cols, 12, 100);
+            screen.feed(codex(cols.into(), first).as_bytes());
+            screen.feed("\x1b[2m• \x1b[m1\r\n".as_bytes());
+            screen.feed(lines(20).as_bytes());
+            // Quoted by the agent, at the edge too; a row of a menu; one painted without the block.
+            screen.feed("  › a quoted message\r\n› another\r\n\x1b[36;1m› 1. Yes\x1b[m\r\n".as_bytes());
+            screen.feed("\x1b[48;5;238m› chosen\x1b[m\r\n\r\n".as_bytes());
+            screen.feed(codex(cols.into(), &["Say only OK."]).as_bytes());
+            screen.feed(format!("• OK\r\n{line}\r\n\x1b[1m›\x1b[m not sent yet\r\n{line}").as_bytes());
+            let found_here = found(&screen, CODEX, 5);
+            assert_eq!(texts(&found_here), ["Count the orders by month", "Say only OK."], "{cols}");
+            assert_eq!(found_here[0].row, 1);
+            assert_eq!(text_at(&screen, found_here[1].row), "› Say only OK.");
+            assert_eq!(found(&screen, CLAUDE, 5), [], "each agent has its own way");
+        }
+    }
+
+    /// `session-15` AC-4: so it draws where it does not know how many colours there are, as on Windows.
+    #[test]
+    fn ac_4_codex_without_colours_is_told_by_its_pale_sign() {
+        let screen = screen(24, 12, 100);
+        screen.feed("› not from it\r\n\r\n\x1b[2m› \x1b[mCount the orders\r\n  by month\r\n\r\n\r\n".as_bytes());
+        screen.feed("\x1b[2m• \x1b[m1\r\n".as_bytes());
+        screen.feed(lines(20).as_bytes());
+        // Below its own words, in its answer, and in a menu there is no such sign after an empty row.
+        screen.feed("\r\n  \x1b[2m› \x1b[mquoted\r\n• words\r\n\x1b[2m› \x1b[mno row between\r\n\r\n› 1. Yes\r\n".as_bytes());
+        screen.feed(
+            "\r\n\x1b[2m› \x1b[mSay only OK.\r\n\r\n\r\n\x1b[2m• \x1b[mOK\r\n\r\n\x1b[1m›\x1b[m not sent yet\r\n".as_bytes(),
+        );
+        let found_here = found(&screen, CODEX, 5);
+        assert_eq!(texts(&found_here), ["Count the orders by month", "Say only OK."]);
+        assert_eq!(found_here[0].row, 2);
     }
 
     #[test]
@@ -682,7 +749,7 @@ mod tests {
     fn a_program_that_fills_the_screen_and_an_unknown_agent_have_none() {
         let screen = screen(60, 12, 100);
         screen.feed(claude(60, &["Add a cart"]).as_bytes());
-        for agent in ["OpenCode", "Codex", "", "cmd"] {
+        for agent in ["OpenCode", "", "cmd"] {
             assert_eq!(found(&screen, agent, 5), [], "{agent}");
         }
         screen.feed(b"\x1b[?1049h");
