@@ -12,7 +12,7 @@ use super::column::ago;
 use super::dialogs::segments;
 use super::overlay::{Overlay, Page};
 use super::pair_picture::{draw_pair_picture, fits_in};
-use super::parts::{Kind, button, cut, icon_button, read, small, wrap};
+use super::parts::{Kind, button, cut, read, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, into_sight_if, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
@@ -21,14 +21,21 @@ use crate::program::{BUILD, notices_file};
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
-    (Page::Mods, "settings.mods"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
+    (Page::Mods, "settings.mods"),
     (Page::Team, "settings.team"),
     (Page::Remote, "settings.remote"),
     (Page::Updates, "settings.updates"),
     (Page::About, "settings.about"),
 ];
+
+/// A line stands above these in the list of pages.
+const APART: [Page; 3] = [Page::Alerts, Page::Team, Page::Updates];
+/// Where there is less room than this the pages stand above the chosen one.
+const BESIDE: f32 = 630.;
+/// Rows of settings that are wider are hard to follow from their words to their switch.
+const WIDEST: f32 = 860.;
 
 type Flag = fn(&mut Settings) -> &mut bool;
 
@@ -53,35 +60,35 @@ impl Shell {
         true
     }
 
-    pub fn draw_settings(&self, page: Page, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// In the place of the terminals, which is `room` wide.
+    pub fn draw_settings(&self, page: Page, room: f32, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
+        let beside = room >= BESIDE;
+        let heading = || div().text_size(u(18.)).line_height(u(24.)).font_weight(FontWeight::SEMIBOLD);
         let mut pages = div()
             .id("pages")
             .role(Role::TabList)
             .aria_label(t(cx, "cmd.settings"))
             .track_focus(&self.panel)
-            .w(u(if Self::width(window) < 760. { 172. } else { 186. }))
-            .h_full()
+            .debug_selector(|| "pages".into())
             .flex_none()
-            .px(u(8.))
-            .py(u(14.))
+            .flex()
+            .map(|d| match beside {
+                true => d.flex_col().w(u(if room < 800. { 190. } else { 230. })).h_full().px(u(12.)).py(u(20.)),
+                false => d.flex_wrap().w_full().px(u(8.)).py(u(6.)),
+            })
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_visible(|d| d.border_color(c(t_.accent)))
-            .child(
-                div()
-                    .px(u(10.))
-                    .mb(u(12.))
-                    .text_size(u(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(wrap(t(cx, "cmd.settings"))),
-            );
+            .when(beside, |d| d.child(heading().px(u(10.)).mb(u(14.)).child(wrap(t(cx, "cmd.settings")))));
         let mut title = SharedString::default();
         for (i, (this_page, key)) in PAGES.iter().enumerate() {
             let (this_page, chosen, label) = (*this_page, *this_page == page, t(cx, key));
             if chosen {
                 title = label.clone();
             }
+            let line = beside && APART.contains(&this_page);
+            pages = pages.children(line.then(|| div().h(u(1.)).flex_none().mx(u(6.)).my(u(8.)).bg(c(t_.line))));
             pages = pages.child(
                 super::palette::row(("row", i), chosen, cx)
                     .role(Role::Tab)
@@ -103,26 +110,26 @@ impl Shell {
             Page::Updates => self.draw_updates(cx),
             Page::About => self.draw_about(cx),
         };
-        let close = icon_button("close-settings", "close", t(cx, "button.close"), cx)
-            .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)));
-        let head = div().flex_none().pt(u(14.)).pb(u(6.)).pl(u(24.)).pr(u(14.)).flex().items_center();
-        let head = head.child(div().flex_1().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child(title)).child(close);
+        let side = if beside { 36. } else { 18. };
+        let head = heading().flex_none().pt(u(if beside { 20. } else { 10. })).pb(u(8.)).px(u(side)).child(cut(title));
         let content = div()
             .id(("page", page as usize))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&cx.global::<Stops>().scroll)
-            .px(u(24.))
+            .debug_selector(|| "page".into())
+            .px(u(side))
             .pb(u(18.))
-            .child(body);
+            .child(div().w_full().max_w(u(WIDEST)).child(body));
+        let line = div().flex_none().bg(c(t_.line));
         div()
-            .w(u(780_f32.min(Self::width(window) - 32.)))
-            .h(u(540_f32.min(Self::height(window) - 90.)))
+            .size_full()
             .flex()
+            .when(!beside, |d| d.flex_col())
             .child(pages)
-            .child(div().w(u(1.)).h_full().flex_none().bg(c(t_.line)))
-            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(head).child(content))
+            .child(if beside { line.w(u(1.)).h_full() } else { line.h(u(1.)).w_full() })
+            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(head).child(content))
     }
 
     fn draw_look(&self, cx: &mut Context<Self>) -> Div {

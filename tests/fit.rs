@@ -155,7 +155,7 @@ impl Room {
     fn look(&mut self, place: &str, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let whole = cx.update(|window, _| Bounds { origin: Default::default(), size: window.viewport_size() });
-        let (over, beside) = (cx.debug_bounds("over"), cx.debug_bounds("messages beside"));
+        let (over, beside) = (cx.debug_bounds("over").or(cx.debug_bounds("settings place")), cx.debug_bounds("messages beside"));
         // Its foot is inside the window: what is longer can be scrolled to.
         if let Some(over) = over
             && (over.bottom() > whole.bottom() || over.right() > whole.right() || over.left() < px(0.))
@@ -349,7 +349,7 @@ fn look_at_count(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut Test
     shell.update_in(cx, |s, window, cx| s.show_what_is_sent(window, cx));
     fake.run(cx);
     room.look("what is sent", cx);
-    let over = find("over", cx).unwrap();
+    let over = find("settings place", cx).unwrap();
     for (on, why) in [(true, None), (false, Some("said_no")), (false, Some("environment")), (false, Some("later"))] {
         let view = fake.count.as_mut().unwrap();
         (view.on, view.off_because) = (on, why.map(str::to_owned));
@@ -1840,7 +1840,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
     let entries = shell.read_with(cx, |s, _| s.mods.gallery.clone()).unwrap();
     assert_eq!(entries.len(), STRANGE.len());
     let narrow = cx.update(|window, _| window.viewport_size().width);
-    let over = cx.debug_bounds("over").unwrap();
+    let over = cx.debug_bounds("settings place").unwrap();
     let inside = |room: &mut Room, place: &str, selector: String, cx: &mut VisualTestContext| match cx
         .debug_bounds(selector.clone().leak())
     {
@@ -2167,7 +2167,7 @@ fn look_at_codes(room: &mut Room, fake: &mut Fake, shell: &Entity<Shell>, cx: &m
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Team, window, cx));
     fake.run(cx);
     room.look("the computers of the team", cx);
-    let over = cx.debug_bounds("over").unwrap();
+    let over = cx.debug_bounds("settings place").unwrap();
     let theirs = texts.with("sealed.it_is", &[("who", SHORT)]);
     for label in [theirs, texts.get("sealed.compare"), texts.get("sealed.type_code"), texts.get("sealed.log_it_out")] {
         match cx.debug_bounds(format!("button {label}").leak()) {

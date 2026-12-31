@@ -22,7 +22,7 @@ use super::dialogs::MENU_WIDTH;
 use super::keyboard::Offer;
 use super::keys::opens_links;
 use super::mac;
-use super::overlay::Overlay;
+use super::overlay::{Overlay, Page};
 use super::palette::hints;
 use super::parts::{Kind, button, cut, icon, icon_button, logo, said, sign, small, telling, telling_with, tip, wrap};
 use super::peek::Peeked;
@@ -235,7 +235,9 @@ impl Shell {
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
         });
         // Behind the last tab, where the new one comes; with many tabs it stays at the end of their room.
-        let new = self.open.is_some().then(|| {
+        let settings = matches!(self.over_the_terminals(), Some(Overlay::Settings(_)));
+        let back = settings.then(|| self.draw_settings_back(tabs - DRAG, window, cx));
+        let new = (self.open.is_some() && !settings).then(|| {
             div()
                 .id("new")
                 .debug_selector(|| "new tab".into())
@@ -281,11 +283,12 @@ impl Shell {
                     .pl(u(self.beside_strip(window)))
                     .children(show)
                     .children(weave)
-                    .children((tabs >= LEAST_ROOM).then(|| self.draw_tabs(tabs, window, cx)).flatten())
+                    .children(back)
+                    .children((tabs >= LEAST_ROOM && !settings).then(|| self.draw_tabs(tabs, window, cx)).flatten())
                     .children(new)
                     .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
-            .children(self.has_changes_button(window).then(|| self.draw_changes_button(cx)))
+            .children((self.has_changes_button(window) && !settings).then(|| self.draw_changes_button(cx)))
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .children(guests.map(|sign| self.draw_sign(sign, cx)))
             .children(controls.into_iter().flatten())
@@ -1072,6 +1075,46 @@ impl Shell {
         }
     }
 
+    /// The settings stand where the terminals are (`arrange-8`): those go on below, as large as they
+    /// were, and the list beside them stays in use.
+    fn draw_settings_place(&self, page: Page, name: SharedString, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let room = self.dock(window).1;
+        let width = room.width;
+        placed(room)
+            .id("settings place")
+            .debug_selector(|| "settings place".into())
+            .role(Role::Region)
+            .aria_label(name)
+            .occlude()
+            .overflow_hidden()
+            .bg(c(theme(cx).screen))
+            .track_focus(&self.over)
+            .child(self.draw_settings(page, width, cx))
+    }
+
+    /// In the place of the tabs while the settings are open.
+    fn draw_settings_back(&self, room: f32, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (t_, words) = (theme(cx), t(cx, "settings.back"));
+        // The icon, the key and what is around them; without room for all of it the arrow is enough.
+        let needs = Self::text_width(&words, FontWeight::NORMAL, window).ceil() + 14. + 2. * 8. + 2. * 14. + 24.;
+        let whole = room >= needs;
+        let back = mac::keeps_press(div().id("settings-back"))
+            .debug_selector(|| "settings back".into())
+            .role(Role::Button)
+            .aria_label(words.clone())
+            .when(!whole, |d| d.tooltip(tip(words.clone())))
+            .flex_none()
+            .px(u(14.))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .cursor_pointer()
+            .hover(|d| d.bg(c(t_.select)))
+            .child(icon("back", 14., c(t_.muted)))
+            .when(whole, |d| d.child(cut(words)).child(small(cx).flex_none().child("Esc")));
+        back.on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
+    }
+
     fn draw_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t_ = theme(cx);
         let size = window.viewport_size();
@@ -1081,8 +1124,7 @@ impl Shell {
         let scroll = cx.global::<Stops>().scroll.clone();
         let high = |from: f32, inner: Stateful<Div>| {
             let inner = inner.max_h(u(Self::height(window) - TITLE_HEIGHT - from - 8.)).overflow_y_scroll();
-            // The settings scroll inside, beside their list of pages.
-            let inner = inner.when(!matches!(overlay, Overlay::Settings(_)), |d| d.track_scroll(&scroll));
+            let inner = inner.track_scroll(&scroll);
             high(from).child(inner.max_w(u(Self::width(window) - 16.)))
         };
         // A menu that was opened in the window of a mod lies over it. A press there only leaves the menu.
@@ -1120,10 +1162,7 @@ impl Shell {
             Overlay::Mod(id) => high(40., named(over(self.draw_mod_window(id, window, cx), cx)).track_focus(&self.panel)),
             Overlay::Read(title, lines) => high(40., named(over(self.draw_read(title, lines, cx), cx))),
             Overlay::Work(looked) => high(FROM_TOP, named(over(self.draw_work(looked, window, cx), cx)).track_focus(&self.panel)),
-            Overlay::Settings(page) => {
-                let settings = named(over(self.draw_settings(*page, window, cx), cx));
-                div().absolute().inset_0().flex().items_center().justify_center().child(settings)
-            }
+            Overlay::Settings(page) => return Some(self.draw_settings_place(*page, name, window, cx)),
             Overlay::Menu { title, items, at, chosen } => {
                 scrim = below.is_some();
                 let title_bar = if scrim { TITLE_HEIGHT } else { 0. };
