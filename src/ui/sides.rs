@@ -7,6 +7,7 @@ use weavr_app_model::places::{self, LEAST_BESIDE, LEAST_COLUMN, MOST_COLUMN};
 use weavr_app_model::settings::Strip;
 use weavr_app_model::sides::{Part, Rooms, Side, Signs, Stand, What, rooms, shares_at};
 
+use super::changes::{LIST, column_at_right};
 use super::part_menu::side_of_panel;
 use super::peek::Peeked;
 use super::shell::{Shell, TITLE_HEIGHT};
@@ -19,6 +20,8 @@ pub const LETTERS: f32 = 42.;
 pub struct Sides {
     parts: Vec<(Peeked, Part)>,
     pub rooms: Rooms,
+    /// Where the list of changes stands instead of the parts at the right.
+    pub changes: Option<Room>,
 }
 
 impl Sides {
@@ -199,8 +202,27 @@ impl Shell {
         // How wide everything is does not depend on the line over the terminals, whose height does
         // depend on how wide it is.
         let head = rooms(&all, width, height, TITLE_HEIGHT).head.width;
-        let rooms = rooms(&all, width, height, TITLE_HEIGHT + self.band_in(head, window));
-        Sides { parts, rooms }
+        let top = TITLE_HEIGHT + self.band_in(head, window);
+        let mut room = rooms(&all, width, height, top);
+        let mut changes = None;
+        if self.changes.is_some() {
+            changes = column_at_right(&all, &room);
+            if changes.is_some() {
+                // The list stands where they were, so nothing of them is drawn or has the keyboard.
+                for (part, stand) in all.iter().zip(&mut room.parts) {
+                    if part.side == Side::Right && matches!(stand, Stand::Open(_)) {
+                        *stand = Stand::NoRoom;
+                    }
+                }
+            } else {
+                // Where there is nothing wide enough at the right, the terminals give it room.
+                let head = room.head;
+                room = rooms(&all, width - LIST, height, top);
+                room.head = head;
+                changes = Some(Room { x: width - LIST, y: room.main.y, width: LIST, height: height - room.main.y });
+            }
+        }
+        Sides { parts, rooms: room, changes }
     }
 
     /// Where a small part at the left or the right lies while it is looked at: beside its strip, so that

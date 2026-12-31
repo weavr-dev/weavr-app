@@ -68,6 +68,8 @@ pub struct Settings {
     /// The shares of parts that stand at one side together, where a person pulled the line between
     /// them: `list`, `messages`, or `panel` and the id of its mod.
     pub side_shares: BTreeMap<String, u16>,
+    /// Changes of a file are shown side by side, not one below the other.
+    pub changes_beside: bool,
     /// Whether F1 opens the command list; otherwise the program in the terminal gets it.
     pub f1: bool,
     /// Windows notifications while the window is not in front.
@@ -135,6 +137,7 @@ impl Default for Settings {
             talk_hidden: false,
             talk_width: None,
             side_shares: BTreeMap::new(),
+            changes_beside: false,
             f1: true,
             tell_waiting: true,
             tell_questions: true,
@@ -201,6 +204,7 @@ impl Settings {
         take(&mut from, "talk_hidden", &mut s.talk_hidden);
         take(&mut from, "talk_width", &mut s.talk_width);
         take(&mut from, "side_shares", &mut s.side_shares);
+        take(&mut from, "changes_beside", &mut s.changes_beside);
         take(&mut from, "f1", &mut s.f1);
         take(&mut from, "tell_waiting", &mut s.tell_waiting);
         take(&mut from, "tell_questions", &mut s.tell_questions);

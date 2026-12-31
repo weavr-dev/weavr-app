@@ -7,6 +7,7 @@ pub mod earlier;
 pub mod find;
 pub mod folders;
 pub mod gh;
+pub mod git;
 pub mod last_screen;
 pub mod link;
 pub mod links;

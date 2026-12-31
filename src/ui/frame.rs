@@ -168,6 +168,8 @@ impl Render for Shell {
             .children(talk)
             .children(panels)
             .children(between)
+            .children(self.draw_changes_file(window, cx))
+            .children(self.draw_changes_list(window, cx))
             .children(over)
             .children(messages)
             .children(below)
@@ -284,9 +286,29 @@ impl Shell {
                     .children(new)
                     .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
+            .children(self.open.is_some().then(|| self.draw_changes_button(cx)))
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .children(guests.map(|sign| self.draw_sign(sign, cx)))
             .children(controls.into_iter().flatten())
+    }
+
+    /// At the right end of the title bar: what has changed.
+    fn draw_changes_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t_ = theme(cx);
+        mac::keeps_press(div().id("changes"))
+            .debug_selector(|| "changes button".into())
+            .role(Role::Button)
+            .aria_label(t(cx, "cmd.changes"))
+            .flex_none()
+            .w(u(NEW))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|d| d.bg(c(t_.select)))
+            .tooltip(tip(t(cx, "changes.title")))
+            .child(icon("branch", 15., c(t_.muted)))
+            .on_click(cx.listener(|this, _, window, cx| this.run(Command::Changes, window, cx)))
     }
 
     /// What fits into the title bar. The window's own buttons always do, and the name of the tab in
@@ -310,7 +332,8 @@ impl Shell {
             false => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
             true => self.beside_strip(window),
         };
-        self.main_width(window) - self.beside_controls() - DRAG - new - show
+        // The button for the changes stands where the one for a new terminal does not.
+        self.main_width(window) - self.beside_controls() - DRAG - 2. * new - show
     }
 
     /// On a Mac the window's own buttons are wider than a strip, and all of them are in the title

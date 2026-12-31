@@ -712,6 +712,9 @@ impl Shell {
         if ev.keystroke.key == "escape" && self.drop_it(window, cx) {
             return cx.stop_propagation();
         }
+        if self.copy_changes(ev, window, cx) {
+            return cx.stop_propagation();
+        }
         if self.copy_picked(ev, window, cx) {
             return cx.stop_propagation();
         }
@@ -753,6 +756,8 @@ impl Shell {
         }
         let taken = if self.overlay.is_some() {
             plain && self.overlay_key(ev, window, cx)
+        } else if self.reads_changes(window) {
+            plain && self.changes_key(&ev.keystroke.key, window, cx)
         } else if self.finding(window, cx) {
             plain && self.find_key(&ev.keystroke.key, m.shift, window, cx)
         } else if self.tree_focus.is_focused(window) {
