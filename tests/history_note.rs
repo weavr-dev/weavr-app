@@ -180,8 +180,7 @@ fn the_switch_is_the_services(cx: &mut TestAppContext) {
     // Set by the person: it says so and does not move.
     fake.history = Some((true, true));
     page(&mut fake, &shell, cx);
-    let own =
-        "words You have set CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN on this computer yourself. That counts, and not this switch.";
+    let own = "words You have set CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN on this computer yourself. For Claude that counts, and not this switch.";
     assert!(sees(cx, own));
     let sets = |fake: &Fake| fake.count(|r| matches!(r, Request::HistoryBarSet { .. }));
     let before = sets(&fake);
