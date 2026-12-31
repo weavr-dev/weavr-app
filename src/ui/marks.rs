@@ -8,6 +8,7 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::marks::{Kind, MOST, stand};
+use weavr_app_model::mods::without_marks;
 use weavr_app_model::rail::Rail;
 use weavr_app_model::text::printable;
 
@@ -178,7 +179,8 @@ impl TerminalView {
 
     /// The beginning of what stands at a place.
     fn text_of(&self, (kind, row): Of) -> Option<String> {
-        let prompt = || self.prompts().iter().find(|prompt| prompt.row == row).map(|prompt| prompt.text.clone());
+        let prompt =
+            || self.prompts().iter().find(|prompt| prompt.row == row).map(|prompt| without_marks(&prompt.text).to_owned());
         let text = if kind == Kind::Prompt { prompt() } else { self.marks.marked.text(&self.screen, row) };
         text.map(|text| printable(&text))
     }
@@ -447,7 +449,7 @@ impl Shell {
     /// The list of the last prompts to the agent in a terminal, the newest first.
     pub fn open_prompts(&mut self, id: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((view, _)) = self.views.get(id) else { return };
-        let item = |prompt: &Prompt| MenuItem::Prompt(id.to_owned(), prompt.row, printable(&prompt.text).into());
+        let item = |prompt: &Prompt| MenuItem::Prompt(id.to_owned(), prompt.row, printable(without_marks(&prompt.text)).into());
         let items: Vec<_> = view.read(cx).prompts().iter().rev().map(item).collect();
         if !items.is_empty() {
             self.open_overlay(Overlay::Menu { title: t(cx, "pane.prompts"), items, at, chosen: 0 }, window, cx);

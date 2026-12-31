@@ -7,6 +7,7 @@ use gpui::Context;
 use serde_json::json;
 use weavr_app_model::calls::Start;
 use weavr_app_model::launch::{Tool, tools};
+use weavr_app_model::mods::as_words;
 use weavr_app_model::text::printable;
 use weavr_app_model::tree::Project;
 use weavr_app_model::unseen::{Facts, Kind, OPEN_AT_ONCE, There, Word};
@@ -183,7 +184,7 @@ impl Shell {
         let taken = |name: &str| self.terminals.iter().any(|t| t.name.eq_ignore_ascii_case(name));
         let name = new.name.clone().or_else(|| Alias::from_text(&new.tool.program));
         let alias = name.map(|name| name.free(taken).to_string());
-        let (tool, task, cwd) = (new.tool.id.clone(), Some(task.to_owned()), new.folder.clone());
+        let (tool, task, cwd) = (new.tool.id.clone(), Some(as_words(task)), new.folder.clone());
         Request::StartAgent { tool, model: None, task, alias, cwd, cols: 100, rows: 30 }
     }
 

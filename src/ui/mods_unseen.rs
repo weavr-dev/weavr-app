@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
 use tokio::sync::mpsc::unbounded_channel;
+use weavr_app_model::mods::as_words;
 use weavr_app_model::unseen::{Deed, Deeds, Facts, Kind as What, Next, Word, next};
 use weavr_app_model::watch::Mark;
 
@@ -147,9 +148,10 @@ fn all_ask_words(cx: &gpui::App) -> SharedString {
     tf(cx, "mods.lets_all_ask", &[("switch", &t(cx, "mods.unseen_all"))])
 }
 
-/// Types the line and Enter.
+/// Types the line and Enter. Every line for an agent goes through here.
 async fn write(line: String, way: &Attachment, timer: &gpui::BackgroundExecutor) {
     let Attachment { screen, send, .. } = way;
+    let line = as_words(&line);
     let bracketed = screen.parser().screen().bracketed_paste();
     let text = if bracketed { format!("\x1b[200~{line}\x1b[201~") } else { line };
     let _ = send.send(Send::Input(text.into_bytes()));
