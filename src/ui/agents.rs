@@ -2,10 +2,12 @@
 //! this computer has an icon it is that one, read when the app starts; else it is ours, letters
 //! in a colour. Its name is always there in words too.
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use gpui::{App, FontWeight, Global, Image, ImageFormat, SharedString, Stateful, div, img, prelude::*};
 use weavr_app_model::program_icon;
+use weavr_client::OtherTool;
 use weavr_types::Provider;
 
 use super::parts::{icon, tip};
@@ -13,7 +15,7 @@ use super::style::{c, theme, u};
 
 /// By the agent's name.
 #[derive(Default)]
-pub struct AgentIcons(HashMap<&'static str, Arc<Image>>);
+pub struct AgentIcons(HashMap<String, Arc<Image>>);
 
 impl Global for AgentIcons {}
 
@@ -23,9 +25,28 @@ pub fn installed() -> AgentIcons {
         // What starts something else through the command shell has the icon of another program.
         let path = weavr_client::find(tool).filter(|path| path.extension().is_some_and(|end| end.eq_ignore_ascii_case("exe")))?;
         let icon = program_icon::of(&mut std::fs::File::open(path).ok()?, tool.name())?;
-        Some((tool.name(), Arc::new(Image::from_bytes(ImageFormat::Ico, icon))))
+        Some((tool.name().to_owned(), Arc::new(Image::from_bytes(ImageFormat::Ico, icon))))
     };
     AgentIcons(Provider::ALL.into_iter().filter_map(of).collect())
+}
+
+/// Those of agents that only the service knows how to start, with their names. It reads files too.
+pub fn of_others(tools: &[OtherTool], path: &OsStr) -> Vec<(String, Arc<Image>)> {
+    let of = |tool: &OtherTool| {
+        let icon = program_icon::on(path, &tool.program, &tool.name)?;
+        Some((tool.name.clone(), Arc::new(Image::from_bytes(ImageFormat::Ico, icon))))
+    };
+    tools.iter().filter_map(of).collect()
+}
+
+impl AgentIcons {
+    pub fn add(&mut self, more: Vec<(String, Arc<Image>)>) {
+        self.0.extend(more);
+    }
+
+    pub fn has(&self, agent: &str) -> bool {
+        self.0.contains_key(agent)
+    }
 }
 
 /// The agents with letters and a colour of their own, by the name that the service gives them.
@@ -74,8 +95,8 @@ pub fn badge_alone(terminal: &str, agent: Option<&str>, cx: &App) -> Stateful<gp
     }
     let (letters, colour) = letters(agent);
     let colour = c(t.ansi[colour]);
-    let place = place.rounded(u(4.)).border_1().border_color(colour).bg(c(t.screen)).text_color(colour);
-    place.text_size(u(10.)).line_height(u(12.)).font_weight(FontWeight::BOLD).child(letters)
+    // No box around them: beside an icon with nothing behind it one looks like a button.
+    place.text_color(colour).text_size(u(12.)).line_height(u(SIZE)).font_weight(FontWeight::BOLD).child(letters)
 }
 
 #[cfg(test)]

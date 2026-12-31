@@ -1,6 +1,7 @@
 //! The window: what is open, what the service said last, and every command.
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -209,6 +210,8 @@ pub struct Shell {
     pub other_tools: Option<Vec<OtherTool>>,
     /// Knows the file of an agent with an adapter.
     pub finds: fn(Provider) -> Option<PathBuf>,
+    /// Where the programs of the other agents are looked for.
+    pub looks_on: fn() -> OsString,
     /// Chosen row of an empty pane's list.
     pub empty_at: usize,
     /// A key moved it or the keyboard: where it is now is brought into sight once.
@@ -519,6 +522,7 @@ impl Shell {
             looked_at: LookedAt::default(),
             other_tools: None,
             finds: weavr_client::find,
+            looks_on: weavr_client::search_path,
             empty_at: 0,
             empty_moved: Cell::new(false),
             opened: 0,
