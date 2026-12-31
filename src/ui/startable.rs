@@ -4,6 +4,7 @@ use gpui::{Context, SharedString};
 use weavr_app_model::launch::{Choice, choices, renewed};
 use weavr_client::{Request, Response};
 
+use super::agents::{AgentIcons, of_others};
 use super::overlay::Overlay;
 use super::shell::{Service, Shell};
 use super::style::t;
@@ -27,8 +28,16 @@ impl Shell {
                 Ok(Ok(_)) => Vec::new(),
                 _ => return,
             };
+            let (named, looks_on) = (found.clone(), this.read_with(cx, |this, _| this.looks_on));
             let _ = this.update(cx, |this, cx| {
                 this.change_startable(|this| this.other_tools = Some(found));
+                cx.notify();
+            });
+            let Ok(looks_on) = looks_on else { return };
+            // It reads files, and asks the system where they may be.
+            let icons = cx.background_executor().spawn(async move { of_others(&named, &looks_on()) }).await;
+            let _ = this.update(cx, |_, cx| {
+                cx.default_global::<AgentIcons>().add(icons);
                 cx.notify();
             });
         })

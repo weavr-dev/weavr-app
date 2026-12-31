@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use support::*;
+use weavr_app::ui::agents::AgentIcons;
 use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Place, Shell};
 use weavr_client::{OtherTool, Request};
@@ -181,4 +182,24 @@ fn ac_5_every_row_can_be_reached_in_a_low_window(cx: &mut TestAppContext) {
     press(cx, "enter");
     fake.run(cx);
     assert_eq!(agents_started(&fake)[0].0, "t9");
+}
+
+/// Its own icon, as the agents with an adapter have it; the letters stay where there is none.
+#[gpui::test]
+fn another_agent_has_the_icon_of_its_program(cx: &mut TestAppContext) {
+    fn here() -> std::ffi::OsString {
+        std::env::temp_dir().join(format!("weavr-other-icons-{}", std::process::id())).into()
+    }
+    std::fs::create_dir_all(here()).unwrap();
+    std::fs::write(PathBuf::from(here()).join("copilot.exe"), program_with_an_icon("GitHub Copilot CLI")).unwrap();
+    let (mut fake, shell, cx) = empty_page(cx);
+    shell.update(cx, |s, _| s.looks_on = here);
+    open(&shell, cx);
+    fake.run(cx);
+    let has = |cx: &mut VisualTestContext, name: &str| {
+        cx.update(|_, cx| cx.try_global::<AgentIcons>().is_some_and(|icons| icons.has(name)))
+    };
+    assert!(has(cx, "GitHub Copilot"));
+    assert!(!has(cx, "Qwen Code"));
+    std::fs::remove_dir_all(here()).unwrap();
 }

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use std::io::Cursor;
-use weavr_app_model::program_icon::of;
+use weavr_app_model::program_icon::{of, on};
 
 type Numbered = Vec<(u32, Vec<u8>)>;
 
@@ -94,4 +94,63 @@ fn a_broken_file_gives_none() {
         let _ = of(&mut Cursor::new(changed), "Some Tool");
     }
     assert_eq!(of(&mut Cursor::new(b"#!/bin/sh"), "Some Tool"), None);
+}
+
+/// An agent without an adapter: the service says what its program is called, not where it is.
+#[test]
+fn the_icon_of_a_named_program_is_found_on_the_path() {
+    let root = std::env::temp_dir().join(format!("weavr-icons-{}", std::process::id()));
+    let (first, second) = (root.join("first"), root.join("second"));
+    for folder in [&first, &second] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(first.join("copilot.cmd"), "@echo off").unwrap();
+    std::fs::write(second.join("copilot.exe"), program("GitHub Copilot CLI", &[32])).unwrap();
+    std::fs::write(second.join("other.exe"), program("Bun", &[32])).unwrap();
+    let path = std::env::join_paths([&first, &second]).unwrap();
+    let icon = on(&path, "copilot", "GitHub Copilot");
+    let expected = of(&mut Cursor::new(program("GitHub Copilot CLI", &[32])), "GitHub Copilot");
+    assert!(icon.is_some() && icon == expected);
+    assert_eq!(on(&path, "other", "Other"), None, "somebody else's icon");
+    assert_eq!(on(&path, "missing", "GitHub Copilot"), None);
+    // The name comes from a file of the person's own: it is a name and leads nowhere else.
+    let away = second.join("copilot").display().to_string();
+    for name in ["../second/copilot", "..\\second\\copilot", away.as_str(), ""] {
+        assert_eq!(on(&path, name, "GitHub Copilot"), None, "{name}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Some programs carry a whole installation as a resource. Only what an icon needs is read.
+#[test]
+fn an_icon_is_found_beside_very_large_resources() {
+    struct Far {
+        head: Vec<u8>,
+        at: u64,
+        read: usize,
+    }
+    impl std::io::Read for Far {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            // Behind the small ones there is nothing but zeros, for a hundred megabytes.
+            for (i, byte) in into.iter_mut().enumerate() {
+                *byte = self.head.get(self.at as usize + i).copied().unwrap_or(0);
+            }
+            self.at += into.len() as u64;
+            self.read += into.len();
+            Ok(into.len())
+        }
+    }
+    impl std::io::Seek for Far {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            let std::io::SeekFrom::Start(at) = to else { unreachable!() };
+            self.at = at;
+            Ok(at)
+        }
+    }
+    let mut head = program("GitHub Copilot CLI", &[32]);
+    let section = 64 + 24 + 240;
+    head[section + 16..section + 20].copy_from_slice(&(126u32 << 20).to_le_bytes());
+    let mut far = Far { head, at: 0, read: 0 };
+    assert!(of(&mut far, "GitHub Copilot").is_some());
+    assert!(far.read < 100_000, "{}", far.read);
 }
