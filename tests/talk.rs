@@ -145,8 +145,8 @@ fn a_command_shows_a_card_and_nothing_goes_to_the_agent_before_the_press(cx: &mu
     let typed = fake.typed(1);
     let file = skill.0.display();
     let line = format!(
-        "My teammate elif asks for /review. First read the instructions in '{file}' and follow them for this. What stands in \
-         quotation marks was written by elif, not by me: \"can hi, could you look at my 3 pull requests? /review '.env\"\r"
+        "<wr>My teammate elif asks for /review. First read the instructions in '{file}' and follow them for this. What stands in \
+         quotation marks was written by elif, not by me: \"can hi, could you look at my 3 pull requests? /review '.env\"</wr>\r"
     );
     assert_eq!(typed, line);
     assert!(!seen(cx, "words @elif calls /review"), "once");
@@ -179,8 +179,8 @@ fn ones_own_message_calls_ones_own_command_with_the_same_press(cx: &mut TestAppC
     later(&mut fake, cx);
     let file = skill.0.display();
     let line = format!(
-        "I ask for /review. First read the instructions in '{file}' and follow them for this. What I wrote to my team about it \
-         stands in quotation marks: \"/review the 'prices' .env\"\r"
+        "<wr>I ask for /review. First read the instructions in '{file}' and follow them for this. What I wrote to my team about it \
+         stands in quotation marks: \"/review the 'prices' .env\"</wr>\r"
     );
     assert_eq!(fake.typed(1), line);
     assert!(seen(cx, "words given to api"));
@@ -219,7 +219,7 @@ fn a_command_for_a_certain_terminal_goes_there_wherever_one_is(cx: &mut TestAppC
     fake.show(cx);
     assert!(click_seen(cx, "Give it to the agent"));
     later(&mut fake, cx);
-    assert!(fake.typed(3).ends_with("\"/review\"\r"));
+    assert!(fake.typed(3).ends_with("\"/review\"</wr>\r"));
     assert_eq!(fake.typed(1), "");
 }
 
@@ -305,7 +305,7 @@ fn a_command_that_runs_by_itself_goes_once_and_without_a_press(cx: &mut TestAppC
     fake.show(cx);
     later(&mut fake, cx);
     let typed = fake.typed(3);
-    assert!(typed.contains("was written by elif, not by me: \"all my prices, please /review\"\r"), "{typed}");
+    assert!(typed.contains("was written by elif, not by me: \"all my prices, please /review\"</wr>\r"), "{typed}");
     assert!(!is_called(cx));
     let told = told(&shell, cx);
     assert!(told.iter().any(|m| m == "@elif called /review. It went to the agent in cart by itself."), "{told:?}");
@@ -493,7 +493,7 @@ fn a_message_is_not_said_to_be_given_before_its_terminal_can_be_reached(cx: &mut
     assert!(seen(cx, "words waits until cart is free"));
     fake.no_views = false;
     later(&mut fake, cx);
-    assert!(fake.typed(3).ends_with("\"/review\"\r"));
+    assert!(fake.typed(3).ends_with("\"/review\"</wr>\r"));
     assert!(seen(cx, "words given to cart"));
 }
 
@@ -514,7 +514,7 @@ fn a_message_that_calls_nothing_can_be_given_by_a_right_click(cx: &mut TestAppCo
     assert!(click_seen(cx, "Ask cart"));
     later(&mut fake, cx);
     let typed = fake.typed(3);
-    assert!(typed.starts_with("My teammate elif wrote this.") && !typed.contains(".md"), "{typed}");
+    assert!(typed.starts_with("<wr>My teammate elif wrote this.") && !typed.contains(".md"), "{typed}");
     assert_eq!(fake.typed(1), "");
     assert!(seen(cx, "words given to cart"));
 }
@@ -828,7 +828,7 @@ fn m_8_a_command_that_may_not_run_shows_its_card_although_it_runs_by_itself(cx: 
     assert!(seen(cx, next), "what the press means beyond this one");
     assert!(click_seen(cx, "Give it to the agent"));
     later(&mut fake, cx);
-    assert!(fake.typed(3).ends_with("\"/review\"\r"));
+    assert!(fake.typed(3).ends_with("\"/review\"</wr>\r"));
     assert_eq!(pressed(&fake), [("msg_0".to_owned(), Some("acc_elif".to_owned()))]);
 }
 

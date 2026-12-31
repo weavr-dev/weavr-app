@@ -243,7 +243,7 @@ fn a_line_for_an_agent_is_seen_first_and_waits_until_it_is_free(cx: &mut TestApp
     fake.show(cx);
     cx.executor().advance_clock(Duration::from_secs(2));
     fake.run(cx);
-    assert_eq!(fake.typed(1), "look at the tests now\r");
+    assert_eq!(fake.typed(1), "<wr>look at the tests now</wr>\r");
     until(&mut fake, &shell, cx, "that it was sent", |cx| seen(cx, "said yes"));
 }
 
@@ -318,7 +318,8 @@ fn shared_with(login: &str) -> RemoteStatus {
     RemoteStatus { shared: vec![one], ..RemoteStatus::default() }
 }
 
-const LINE: &str = "look at the tests now\r";
+/// Between the marks it is words for the agent and never one of its own commands.
+const LINE: &str = "<wr>look at the tests now</wr>\r";
 
 #[gpui::test]
 fn a_line_reaches_an_agent_that_no_pane_shows(cx: &mut TestAppContext) {
@@ -729,7 +730,7 @@ fn an_agent_starts_only_after_its_owner_saw_the_task(cx: &mut TestAppContext) {
     begin_asks(&mut fake, &shell, cx);
     assert!(click_seen(cx, "Start"));
     until(&mut fake, &shell, cx, "the start", |cx| seen(cx, "said started codex"));
-    assert_eq!(begun(&fake), [("codex".to_owned(), "--look at the tests".to_owned())]);
+    assert_eq!(begun(&fake), [("codex".to_owned(), "<wr>--look at the tests</wr>".to_owned())]);
     let described = fake.asked.iter().find_map(|asked| match asked {
         Request::Describe { target, description } => Some((target.clone(), description.clone())),
         _ => None,

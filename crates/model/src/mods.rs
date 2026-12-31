@@ -621,6 +621,34 @@ pub fn plain_task(text: &str) -> String {
     spaced(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const MARKS: (&str, &str) = ("<wr>", "</wr>");
+
+/// What goes to an agent that its owner did not type there: always between Weavr's own marks. So it
+/// never begins with a sign that the agent takes for a command to itself, as `!` or `/` is, and
+/// it cannot end the marks before its end. Every `@` is set apart from the word after it: an agent
+/// attaches the file that `@name` means without asking.
+pub fn as_words(text: &str) -> String {
+    let is_mark = |after: &str| {
+        let name = after.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+        let is_ours = name.get(..2).is_some_and(|two| two.eq_ignore_ascii_case("wr"));
+        is_ours && !name[2..].starts_with(|c: char| c.is_alphanumeric())
+    };
+    let mut out = String::from(MARKS.0);
+    for (at, c) in text.char_indices() {
+        out.push(if c == '<' && is_mark(&text[at + 1..]) { '(' } else { c });
+        // The end of the text is followed by a mark, which is no name.
+        let next = text[at + 1..].chars().next().filter(|_| c == '@');
+        out.extend(next.filter(|next| !next.is_whitespace()).map(|_| ' '));
+    }
+    out + MARKS.1
+}
+
+/// A prompt as a person reads it, without the marks of [`as_words`]. Its end may be cut off.
+pub fn without_marks(prompt: &str) -> &str {
+    let inside = prompt.strip_prefix(MARKS.0);
+    inside.map_or(prompt, |inside| inside.strip_suffix(MARKS.1).unwrap_or(inside))
+}
+
 /// A line as it is typed for an agent: one line, and nothing in it that a terminal takes for a key.
 pub fn plain_line(text: &str) -> String {
     let mut line = String::new();
