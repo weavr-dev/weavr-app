@@ -84,6 +84,8 @@ fn the_column_tells_a_terminal_without_a_tab_and_counts_no_tabs(cx: &mut TestApp
 fn the_list_says_what_starts_and_where(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     shell.update_in(cx, |s, window, cx| {
+        // Not what the computer that runs the tests happens to have.
+        s.finds = |tool| (tool == weavr_types::Provider::ClaudeCode).then(|| "/bin/claude".into());
         s.open.as_mut().unwrap().layout.new_tab("2");
         s.focus_terminal(window, cx);
     });
