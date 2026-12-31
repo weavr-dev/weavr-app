@@ -41,6 +41,18 @@ function Write-Release($folder, $version, $programs, $sha256, $url) {
     if (-not $url) { $url = "$script:base/releases$($folder.Replace('\', '/'))/files/$file" }
     $list = @{ version = $version; commit = "test"; targets = @{ "windows-x86_64" = @{ url = $url; sha256 = $sha256 } } }
     [IO.File]::WriteAllText("$releases$folder\latest.json", ($list | ConvertTo-Json -Depth 5))
+    # GitHub's half: the same SHA-256 under the tag of that version.
+    if ($folder) { Set-AtGithub $version "$sha256  $file" } else {
+        $there = "$releases\github\weavr-dev\weavr\releases\download\v$version"
+        New-Item -ItemType Directory -Force $there | Out-Null
+        [IO.File]::WriteAllText("$there\SHA256SUMS", "$sha256  $file`n")
+    }
+}
+function Set-AtGithub($version, $text) {
+    $there = "$releases\github\weavr-dev\weavr-app\releases\download\app-$version"
+    New-Item -ItemType Directory -Force $there | Out-Null
+    $sum = "$there\weavr-app-$version-windows-x86_64.zip.sha256"
+    if ($text) { [IO.File]::WriteAllText($sum, "$text`n") } else { Remove-Item $sum }
 }
 function Write-Core($version) { Write-Release "" $version @("weavr", "weavr-core") }
 function Write-App($version, $sha256, $url) { Write-Release "\app" $version @("weavr-app") $sha256 $url }
@@ -89,6 +101,13 @@ try {
     Write-App "1.0.0" ("0" * 64)
     Install-It
     Check "a damaged app installs nothing, not even the service" ($said -match "checksum|toplam" -and -not (Test-Path $dir))
+    # Whole by the site's own list, but GitHub knows another file, or none.
+    Write-App "1.0.0"
+    foreach ($other in "$("3" * 64)  weavr-app-1.0.0-windows-x86_64.zip", "$("3" * 64)  another.zip", "") {
+        Set-AtGithub "1.0.0" $other
+        Install-It
+        Check "what GitHub does not name so is not installed ($(if ($other) { $other.Substring(60) } else { "nothing there" }))" ($said -match "GitHub" -and -not (Test-Path $dir))
+    }
     Write-App "1.0.0" $null "http://example.com/weavr-app.zip"
     Install-It
     Check "a list that points to plain HTTP is refused" ($said -match "HTTPS" -and -not (Test-Path $dir))

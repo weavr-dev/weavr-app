@@ -154,6 +154,34 @@ fn a_restart_names_what_goes_on(cx: &mut TestAppContext) {
     assert_eq!((stopped(&fake), steps(cx)), (1, vec![]));
 }
 
+/// A version that waits may be a day old. The newest one is fetched first, so that one restart does.
+#[gpui::test]
+fn a_restart_fetches_the_newest_first(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = UpdateView { installed: Some("1.0.2+bbbbbbb".into()), ..newer(true) };
+    page(&mut fake, &shell, cx);
+    fake.newer.installed = Some("1.0.9+ccccccc".into());
+    assert!(click_seen(cx, RESTART));
+    cx.run_until_parked();
+    assert_eq!(steps(cx), [""; 0], "while it downloads there is nothing to press");
+    fake.run(cx);
+    let asked = |wanted: fn(&Request) -> bool| fake.asked.iter().position(wanted);
+    let fetched = asked(|r| matches!(r, Request::UpdateNow)).expect("the newest is fetched");
+    assert!(fetched < asked(|r| matches!(r, Request::StopDaemon)).expect("then it restarts"));
+}
+
+/// Whoever left the page meanwhile is not surprised by a restart.
+#[gpui::test]
+fn a_page_that_was_closed_restarts_nothing(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    fake.newer = UpdateView { installed: Some("1.0.2+bbbbbbb".into()), ..newer(true) };
+    page(&mut fake, &shell, cx);
+    assert!(click_seen(cx, RESTART));
+    press(cx, "escape");
+    fake.run(cx);
+    assert_eq!((fake.count(|r| matches!(r, Request::UpdateNow)), stopped(&fake)), (1, 0));
+}
+
 #[gpui::test]
 fn what_cannot_be_told_is_asked(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);

@@ -79,6 +79,28 @@ case "$url" in
     "$releases"/*) ;;
     *) fail "the list of the app points outside HTTPS: $url" "uygulamanın listesi HTTPS dışını gösteriyor: $url" ;;
 esac
+# It becomes a part of an address below.
+case "$version" in *[!0-9A-Za-z.+-]*) fail "unknown version: $version" "bilinmeyen sürüm: $version" ;; esac
+# Whoever changed what weavr.dev offers would have to change the release at GitHub as well. The
+# address is made here and not read from the list. Weavr's own updates ask the same.
+github="https://github.com"
+case "$releases" in http://*) github="$releases/github" ;; esac
+file="weavr-app-$version-$target.tar.gz"
+code="$(curl -sL --connect-timeout 20 --max-time 40 -w '%{http_code}' -o "$tmp/sum" \
+    "$github/weavr-dev/weavr-app/releases/download/app-$version/$file.sha256" || true)"
+named="$(awk -v file="$file" '$2 == file { print $1; exit }' "$tmp/sum" 2>/dev/null || true)"
+# A network that blocks GitHub gives no answer, or a page of its own. Nobody at weavr.dev can bring
+# that about, so it is said, and the installation goes on.
+if [ "$code" = 404 ] || { [ "$code" = 200 ] && [ -z "$named" ] && ! head -c 200 "$tmp/sum" | grep -q '<'; }; then
+    fail "GitHub has no app $version for $target, so it cannot be told whether this one is ours; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr-app/issues" \
+        "GitHub'da $target için uygulama $version yok, bu yüzden dosyanın bizim olup olmadığı anlaşılamıyor; hiçbir şey kurulmadı. Lütfen bize bildir: https://github.com/weavr-dev/weavr-app/issues"
+elif [ -n "$named" ] && [ "$named" != "$expected" ]; then
+    fail "GitHub names another file for the app $version than weavr.dev does; nothing was installed. Please tell us: https://github.com/weavr-dev/weavr-app/issues" \
+        "GitHub, uygulama $version için weavr.dev'dekinden başka bir dosya gösteriyor; hiçbir şey kurulmadı. Lütfen bize bildir: https://github.com/weavr-dev/weavr-app/issues"
+elif [ -z "$named" ]; then
+    say "GitHub does not answer here, so the app could not be compared with GitHub; it is compared with the list of weavr.dev alone" \
+        "GitHub buradan yanıt vermiyor, bu yüzden uygulama GitHub'dakiyle karşılaştırılamadı; yalnızca weavr.dev'in listesiyle karşılaştırılıyor"
+fi
 need "$site/install.sh" "$tmp/install.sh"
 say "downloading the app $version..." "uygulama $version indiriliyor..."
 # The file may be at GitHub, which some networks block. A copy is beside the list, and is compared

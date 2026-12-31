@@ -151,10 +151,30 @@ impl Shell {
             Step::Look if automatic => self.ask_updates(Request::UpdateNow, Some(Doing::Looking), window, cx),
             Step::Look => self.ask_updates(Request::UpdateStatus { look: true }, Some(Doing::Looking), window, cx),
             Step::Install => self.ask_updates(Request::UpdateNow, Some(Doing::Installing), window, cx),
-            Step::Restart => self.restart(window, cx),
-            Step::Reopen => {
+            // A version that waits may be a day old: the newest first, so that one restart does.
+            Step::Restart | Step::Reopen if automatic && !self.updates.by_others() => self.fetch_and_start(window, cx),
+            Step::Restart | Step::Reopen => self.start_newer(window, cx),
+        }
+    }
+
+    fn fetch_and_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = self.opened;
+        self.ask_updates_then(Request::UpdateNow, Some(Doing::Installing), window, cx, move |this, window, cx| {
+            // The page was closed meanwhile, or something else was opened.
+            if this.opened == opened && this.overlay.is_some() {
+                this.start_newer(window, cx);
+            }
+        });
+    }
+
+    /// Puts what is installed into use: the service and the app, or the app alone.
+    fn start_newer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.next_step() {
+            Some(Step::Restart) => self.restart(window, cx),
+            Some(Step::Reopen) => {
                 self.reopen(window, cx);
             }
+            _ => {}
         }
     }
 
@@ -212,9 +232,21 @@ impl Shell {
     }
 
     fn ask_updates(&mut self, request: Request, doing: Option<Doing>, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_updates_then(request, doing, window, cx, |_, _, _| {});
+    }
+
+    /// `then` follows the answer, also one that says why there is none.
+    fn ask_updates_then(
+        &mut self,
+        request: Request,
+        doing: Option<Doing>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
         self.updates.doing = doing;
         self.updates.trouble = None;
-        self.try_ask(request, window, cx, move |this, reply, _, cx| {
+        self.try_ask(request, window, cx, move |this, reply, window, cx| {
             if this.updates.doing == doing {
                 this.updates.doing = None;
             }
@@ -224,6 +256,7 @@ impl Shell {
                 Ok(_) => {}
                 Err(code) => this.updates.trouble = Some(refusal(&code, cx)),
             }
+            then(this, window, cx);
         });
         cx.notify();
     }

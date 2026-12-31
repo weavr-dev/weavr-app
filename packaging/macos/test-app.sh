@@ -62,6 +62,8 @@ core() { # version
     program "$stage/weavr" "weavr $1"; program "$stage/weavr-core" "weavr-core $1+abc1234"
     tar -czf "$releases/files/weavr-$1-$target.tar.gz" -C "$stage" weavr weavr-core
     list "$releases/latest.json" "$base/releases/files/weavr-$1-$target.tar.gz" "$(sha "$releases/files/weavr-$1-$target.tar.gz")" "$1"
+    there="$releases/github/weavr-dev/weavr/releases/download/v$1"; mkdir -p "$there"
+    echo "$(sha "$releases/files/weavr-$1-$target.tar.gz")  weavr-$1-$target.tar.gz" > "$there/SHA256SUMS"
 }
 app() { # version, SHA-256 or nothing, address or nothing, what the program does or nothing
     stage="$root/app-$1"; mkdir -p "$stage"
@@ -73,6 +75,11 @@ app() { # version, SHA-256 or nothing, address or nothing, what the program does
     file="weavr-app-$1-$target.tar.gz"
     tar -czf "$releases/app/files/$file" -C "$stage" weavr-app Weavr.app
     list "$releases/app/latest.json" "${3:-$base/releases/app/files/$file}" "${2:-$(sha "$releases/app/files/$file")}" "$1"
+    at_github "$1" "${2:-$(sha "$releases/app/files/$file")}  $file"
+}
+at_github() { # version, what GitHub has for it
+    there="$releases/github/weavr-dev/weavr-app/releases/download/app-$1"; mkdir -p "$there"
+    echo "$2" > "$there/weavr-app-$1-$target.tar.gz.sha256"
 }
 run() { # script
     status=0
@@ -95,6 +102,16 @@ run app.sh; check "without a release of the app nothing is installed" nothing
 app 1.0.0 0000000000000000000000000000000000000000000000000000000000000000
 run app.sh; check "a changed download is refused, and nothing is installed" nothing
 check "and it says so" holds "checksum mismatch" "$root/said"
+# Whole by the site's own list, but GitHub knows another file, or none.
+three=3333333333333333333333333333333333333333333333333333333333333333
+app 1.0.0
+at_github 1.0.0 "$three  weavr-app-1.0.0-$target.tar.gz"
+run app.sh; check "another file at GitHub is refused" nothing
+check "and it says so" holds "GitHub names another file" "$root/said"
+at_github 1.0.0 "$three  another.tar.gz"
+run app.sh; check "a file that GitHub does not name is refused" nothing
+rm -r "$releases/github/weavr-dev/weavr-app"
+run app.sh; check "a version that GitHub does not have is refused" nothing
 app 1.0.0 "" "http://example.org/app.tar.gz"
 run app.sh; check "a list that points outside HTTPS is refused" nothing
 app 1.0.0 "" "" "exit 137"
@@ -130,6 +147,10 @@ check "nothing half done is left" clean
 app 1.0.3 "" "$base/releases/gone.tar.gz"; cp "$releases/app/files/weavr-app-1.0.3-$target.tar.gz" "$releases/app/files/gone.tar.gz"
 run app.sh
 check "where the file cannot be had, the copy beside the list is taken" installed 1.0.3 1.0.0
+at_github 1.0.3 "<html>blocked</html>"
+run app.sh
+check "where GitHub cannot be asked, it goes on" installed 1.0.3 1.0.0
+check "and it says so" holds "could not be compared with GitHub" "$root/said"
 speak=tr_TR.UTF-8 run app.sh
 check "it speaks Turkish" holds "tamam. Weavr'ı" "$root/said"
 speak=
@@ -156,9 +177,19 @@ if [ -n "$archive" ]; then
     cp "$archive" "$releases/app/files/"
     number="$(basename "$archive" | sed 's/^weavr-app-//; s/-macos-.*//')"
     list "$releases/app/latest.json" "$base/releases/app/files/$(basename "$archive")" "$(sha "$archive")" "$number"
-    # The service and the command that people have.
+    at_github "$number" "$(sha "$archive")  $(basename "$archive")"
+    # The service and the command that people have, from GitHub: they run on the machine that builds
+    # the release, so nothing that weavr.dev names is started here.
     mkdir -p "$root/real"
-    curl -fsSL https://weavr.dev/releases/latest.json -o "$releases/latest.json"
+    github="https://github.com/weavr-dev/weavr/releases/download"
+    # install.sh reads an address; the list at GitHub names the file, whose number is its release.
+    curl -fsSL --retry 5 "$github/edge/manifest.json" |
+        sed "s|\"file\": *\"\(weavr-\([0-9.]*\)-[^\"/]*\)\"|\"url\": \"$github/v\2/\1\"|" > "$releases/latest.json"
+    # What GitHub names for them, which install.sh compares.
+    for one in $(sed -n 's|.*/v\([0-9.]*\)/weavr-.*|\1|p' "$releases/latest.json" | sort -u); do
+        mkdir -p "$releases/github/weavr-dev/weavr/releases/download/v$one"
+        curl -fsSL --retry 5 "$github/v$one/SHA256SUMS" -o "$releases/github/weavr-dev/weavr/releases/download/v$one/SHA256SUMS"
+    done
     run app.sh
     check "the build is installed with the service people have" [ "$status" = 0 ]
     home="$root/home"; mkdir "$home"
