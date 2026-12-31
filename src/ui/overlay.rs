@@ -40,6 +40,7 @@ use crate::folders;
 pub enum Page {
     Look,
     Terminals,
+    Usage,
     Mods,
     Alerts,
     Keyboard,
@@ -701,6 +702,7 @@ impl Shell {
                 self.look_at_sign_in(cx);
                 self.load_history(window, cx);
             }
+            Page::Usage => self.load_usage(window, cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }

@@ -421,6 +421,8 @@ pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::Unbounded
     let (near, near_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), near_asks, times.clone()));
     runtime.spawn(answer_all(paths.clone(), far_asks, times.clone()));
+    let (used, used_asks) = mpsc::unbounded_channel();
+    runtime.spawn(answer_all(paths.clone(), used_asks, times.clone()));
     let (updating, update_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), update_asks, times));
     runtime.spawn(async move {
@@ -428,6 +430,8 @@ pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::Unbounded
             let line = match &ask.0 {
                 // As long as a download takes: not even the team waits for that.
                 Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => &updating,
+                // As long as the tools need to answer.
+                Request::Usage { .. } => &used,
                 far_one if goes_far(far_one) => &far,
                 _ => &near,
             };

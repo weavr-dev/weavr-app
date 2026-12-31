@@ -37,6 +37,7 @@ mod provider;
 mod started;
 mod state;
 mod time;
+mod usage;
 
 pub use agent::{AgentState, AnswerSource, Child, Kind, Said, Stage, Work};
 pub use alias::{Alias, AliasError, default_name, is_shown, shown_text};
@@ -54,6 +55,7 @@ pub use layout::{
     Tab, pane_rects, split_border_at, workspace_key,
 };
 pub use provider::{ADD_MCP_TOOLS, Provider};
-pub use started::{Continues, below_a_shell, tool_in};
+pub use started::{Continues, below_a_shell, claude_dir_of, tool_in};
 pub use state::{SessionState, TermSize};
 pub use time::{iso8601_utc, ms_of_iso8601};
+pub use usage::UsageLimit;

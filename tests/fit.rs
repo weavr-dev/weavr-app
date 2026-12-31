@@ -50,17 +50,52 @@ use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
     AccountView, CONTRACT, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching,
-    Request, SessionView, TalkSign, UpdateView, WentOn,
+    Request, SessionView, TalkSign, ToolUsage, UpdateView, WentOn,
 };
-use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, Work};
+use weavr_types::{Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, UsageLimit, Work};
 
 /// The size of small words beside that of the others.
 const SMALL: f32 = 12. / 13.;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 9] =
-    [Page::Look, Page::Terminals, Page::Mods, Page::Alerts, Page::Keyboard, Page::Team, Page::Remote, Page::Updates, Page::About];
+const PAGES: [Page; 10] = [
+    Page::Look,
+    Page::Terminals,
+    Page::Usage,
+    Page::Mods,
+    Page::Alerts,
+    Page::Keyboard,
+    Page::Team,
+    Page::Remote,
+    Page::Updates,
+    Page::About,
+];
+
+/// What three tools say about their limits: one that cannot be asked, one in trouble, and one with
+/// limits of every length.
+fn used(trouble: &str) -> Vec<ToolUsage> {
+    let limit = |window_mins, minutes: i64| UsageLimit {
+        window_mins,
+        about: window_mins.is_none().then(|| "Gemini Models: Five Hour Limit".into()),
+        used_percent: 100,
+        renews_at_ms: Some(now_ms() + minutes * 60_000),
+    };
+    let limits = vec![limit(Some(300), 59), limit(Some(1440), 1439), limit(Some(10_080), 9000), limit(None, -9)];
+    let tool = |name: &str, says, limits: &[UsageLimit], trouble: Option<&str>| ToolUsage {
+        tool: name.to_lowercase(),
+        name: name.into(),
+        says,
+        limits: limits.to_vec(),
+        read_at_ms: (!limits.is_empty()).then(|| now_ms() - 3_000_000),
+        trouble: trouble.map(str::to_owned),
+    };
+    vec![
+        tool("Antigravity", true, &limits, Some(trouble)),
+        tool("Codex", true, &[], Some(trouble)),
+        tool("GitHub Copilot", false, &[], None),
+    ]
+}
 
 const WINDOWS: [(&str, Open); 24] = [
     ("nothing", |s, window, cx| s.close_overlay(window, cx)),
@@ -1129,6 +1164,19 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
+        if page == Page::Usage {
+            // Every reason, every length, and a bar for each below the list.
+            for trouble in ["not_installed", "too_old", "timed_out", "refused", "unreadable", "not_yet"] {
+                fake.usage = used(trouble);
+                shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+                fake.run(cx);
+                room.look(&format!("how much is used, {trouble}"), cx);
+            }
+            shell.update(cx, |s, _| s.look.contract = 26);
+            room.look("how much is used, a service from before", cx);
+            shell.update(cx, |s, _| s.look.contract = CONTRACT);
+            fake.usage.clear();
+        }
         if page == Page::Terminals {
             let there = format!("button {}", Texts::new(room.lang).get("sign_in.open_settings"));
             assert!(cx.debug_bounds(there.leak()).is_some());

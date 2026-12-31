@@ -105,6 +105,8 @@ pub struct Fake {
     /// know it.
     pub history: Option<(bool, bool)>,
     pub refuse_history: Option<&'static str>,
+    /// What the tools say about their limits.
+    pub usage: Vec<weavr_client::ToolUsage>,
     /// "Tell that I read"; `None`: it does not lock messages.
     pub tells_read: Option<bool>,
     pub refuse_tells_read: Option<&'static str>,
@@ -329,6 +331,7 @@ impl Fake {
             Request::DeviceRemove { .. } if self.refuse_removal.is_some() => {
                 Response::Error { code: self.refuse_removal.unwrap().into() }
             }
+            Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
             Request::HistoryBarSet { .. } if self.refuse_history.is_some() => {
                 Response::Error { code: self.refuse_history.unwrap().into() }
             }
@@ -812,6 +815,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_computers: None,
         history: None,
         refuse_history: None,
+        usage: Vec::new(),
         tells_read: None,
         refuse_tells_read: None,
     };

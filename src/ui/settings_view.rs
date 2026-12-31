@@ -21,6 +21,7 @@ use crate::program::{BUILD, notices_file};
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
+    (Page::Usage, "settings.usage"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Mods, "settings.mods"),
@@ -102,6 +103,7 @@ impl Shell {
         let body = match page {
             Page::Look => self.draw_look(cx),
             Page::Terminals => self.draw_terminals(cx),
+            Page::Usage => self.draw_usage(cx),
             Page::Mods => self.draw_mods(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
