@@ -1166,7 +1166,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         room.look(&format!("{page:?}"), cx);
         if page == Page::Usage {
             // Every reason, every length, and a bar for each below the list.
-            for trouble in ["not_installed", "too_old", "timed_out", "refused", "unreadable"] {
+            for trouble in ["not_installed", "too_old", "timed_out", "refused", "unreadable", "not_yet"] {
                 fake.usage = used(trouble);
                 shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
                 fake.run(cx);

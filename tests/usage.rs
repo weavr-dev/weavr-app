@@ -216,3 +216,26 @@ fn no_name_is_broken_in_a_narrow_window(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// U-3: what Claude Code told by itself is seen a minute later at most, also with the switch off:
+/// that starts no program.
+#[gpui::test]
+fn what_a_tool_told_by_itself_comes_every_minute(cx: &mut TestAppContext) {
+    let settings = Settings { usage_asks: false, ..Settings::default() };
+    let not_yet = ToolUsage { trouble: Some("not_yet".into()), ..tool("Claude Code", vec![]) };
+    let (mut fake, shell, cx) = with(settings, vec![not_yet], cx);
+    let known = |fake: &Fake| fake.count(|r| matches!(r, Request::Usage { look: UsageLook::Known }));
+    let before = known(&fake);
+    assert!(!sees(cx, "used Claude Code 91 warns"));
+    fake.usage = vec![tool("Claude Code", vec![limit(300, 20, 100), limit(10_080, 91, 3000)])];
+    fake.show(cx);
+    assert_eq!(known(&fake), before, "not with every look");
+    shell.update(cx, |s, _| s.usage.known_ms -= MINUTE);
+    fake.show(cx);
+    assert_eq!((known(&fake), asked(&fake)), (before + 1, 0));
+    assert!(sees(cx, "used Claude Code 91 warns"));
+    cx.deactivate_window();
+    shell.update(cx, |s, _| s.usage.known_ms -= MINUTE);
+    fake.show(cx);
+    assert_eq!(known(&fake), before + 1, "behind another window");
+}

@@ -1477,5 +1477,6 @@
   "usage.bars_hint": "One bar for each tool below the list of terminals: its fullest limit.",
   "usage.asks": "Ask by itself",
   "usage.asks_hint": "Every 15 minutes while this window is in front, for agents that run here. Otherwise only on this page.",
+  "usage.not_yet": "It tells them after its first answer in a terminal that Weavr started, unless you have a status line of your own.",
   "usage.refresh": "Refresh"
 }

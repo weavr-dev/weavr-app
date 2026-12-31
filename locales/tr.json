@@ -1477,5 +1477,6 @@
   "usage.bars_hint": "Terminal listesinin altında araç başına bir çubuk: en dolu limiti.",
   "usage.asks": "Kendiliğinden sor",
   "usage.asks_hint": "Bu pencere öndeyken 15 dakikada bir, burada çalışan ajanlar için. Kapalıyken yalnız bu sayfada sorar.",
+  "usage.not_yet": "Weavr'ın açtığı bir terminalde ilk cevabından sonra söyler. Kendi durum satırın varsa söylemez.",
   "usage.refresh": "Yenile"
 }

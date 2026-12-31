@@ -10,7 +10,7 @@ use weavr_types::UsageLimit;
 
 use super::agents::badge_alone;
 use super::column::ago;
-use super::overlay::Page;
+use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, small, tip, wrap};
 use super::settings_view::{note, setting, switch};
 use super::shell::{Shell, in_front, now_ms};
@@ -20,6 +20,8 @@ use super::style::{c, t, tf, theme, u};
 const KNOWS: u32 = 27;
 /// U-5.
 const AGAIN_AFTER: i64 = 15 * 60_000;
+/// What a tool told by itself is fetched so often. No program is started for it.
+const KNOWN_AFTER: i64 = 60_000;
 /// U-6: from here on a limit has the colour of a warning.
 const WARNS_FROM: u8 = 80;
 /// A bar that is older than this is drawn weaker.
@@ -33,6 +35,8 @@ pub struct Usage {
     pub tools: Vec<ToolUsage>,
     /// When it was asked last.
     pub asked_ms: i64,
+    /// When it was asked for what it knows already, or for more.
+    pub known_ms: i64,
     /// The agents that ran then.
     asked_for: BTreeSet<String>,
     /// How many answers are on their way.
@@ -104,8 +108,11 @@ impl Shell {
     }
 
     fn ask_usage(&mut self, look: UsageLook, window: &mut Window, cx: &mut Context<Self>) {
-        self.usage.asked_ms = now_ms();
-        self.usage.asked_for = self.agents_here();
+        self.usage.known_ms = now_ms();
+        if look != UsageLook::Known {
+            self.usage.asked_ms = now_ms();
+            self.usage.asked_for = self.agents_here();
+        }
         self.usage.asking += 1;
         self.try_ask(Request::Usage { look }, window, cx, move |this, reply, _, cx| {
             this.usage.asking = this.usage.asking.saturating_sub(1);
@@ -129,14 +136,17 @@ impl Shell {
 
     /// With every look at the service.
     pub fn look_at_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.settings.usage_bars && self.settings.usage_asks && self.knows_usage();
-        if !wanted || self.usage.asking > 0 || !in_front(window) {
+        let shown = self.settings.usage_bars || matches!(self.overlay, Some(Overlay::Settings(Page::Usage)));
+        let here = self.agents_here();
+        if !shown || !self.knows_usage() || self.usage.asking > 0 || !in_front(window) || here.is_empty() {
             return;
         }
-        let here = self.agents_here();
+        let asks = self.settings.usage_bars && self.settings.usage_asks;
         let new = !here.is_subset(&self.usage.asked_for);
-        if !here.is_empty() && (new || now_ms() - self.usage.asked_ms >= AGAIN_AFTER) {
+        if asks && (new || now_ms() - self.usage.asked_ms >= AGAIN_AFTER) {
             self.ask_usage(UsageLook::Running, window, cx);
+        } else if now_ms() - self.usage.known_ms >= KNOWN_AFTER {
+            self.ask_usage(UsageLook::Known, window, cx);
         }
     }
 
@@ -265,6 +275,7 @@ impl Shell {
             "too_old" => "usage.too_old",
             "timed_out" => "usage.timed_out",
             "refused" => "usage.refused",
+            "not_yet" => "usage.not_yet",
             _ => "usage.unreadable",
         });
         let trouble = if tool.says { trouble } else { Some("usage.silent") };
