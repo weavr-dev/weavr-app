@@ -43,7 +43,7 @@ pub fn of_windows(name: &str) -> PathBuf {
 pub fn full_path(command: &mut Command) {
     // On Windows the own `PATH` is the whole one, and naming it would change where is looked first.
     #[cfg(unix)]
-    command.env("PATH", absolute(weavr_client::search_path()));
+    command.env("PATH", absolute(&weavr_client::search_path()));
     #[cfg(not(unix))]
     let _ = command;
 }
@@ -353,6 +353,6 @@ mod tests {
         let args = vec!["-c".into(), "printf %s \"$PATH\"".into()];
         let ask = Exec { program: "sh".into(), args, input: None, folder: None, login: None };
         let said = exec(&ask, &std::env::temp_dir()).unwrap();
-        assert_eq!(said["out"].as_str(), absolute(weavr_client::search_path()).to_str());
+        assert_eq!(said["out"].as_str(), absolute(&weavr_client::search_path()).to_str());
     }
 }
