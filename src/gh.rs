@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn it_and_what_it_starts_are_looked_for_where_the_person_has_theirs() {
         let gh = StandIn::new("path", "", "printf %s \"$PATH\"");
-        let path = outside::absolute(weavr_client::search_path()).into_string().unwrap();
+        let path = outside::absolute(&weavr_client::search_path()).into_string().unwrap();
         assert_eq!(run_of(&gh.0, None, &["api"], LIMIT).unwrap().out, path);
         assert_eq!(said(own(&gh.0), LIMIT).unwrap().out, path);
     }
