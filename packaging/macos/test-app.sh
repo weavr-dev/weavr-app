@@ -156,9 +156,13 @@ if [ -n "$archive" ]; then
     cp "$archive" "$releases/app/files/"
     number="$(basename "$archive" | sed 's/^weavr-app-//; s/-macos-.*//')"
     list "$releases/app/latest.json" "$base/releases/app/files/$(basename "$archive")" "$(sha "$archive")" "$number"
-    # The service and the command that people have.
+    # The service and the command that people have, from GitHub: they run on the machine that builds
+    # the release, so nothing that weavr.dev names is started here.
     mkdir -p "$root/real"
-    curl -fsSL https://weavr.dev/releases/latest.json -o "$releases/latest.json"
+    github="https://github.com/weavr-dev/weavr/releases/download"
+    # install.sh reads an address; the list at GitHub names the file, whose number is its release.
+    curl -fsSL --retry 5 "$github/edge/manifest.json" |
+        sed "s|\"file\": *\"\(weavr-\([0-9.]*\)-[^\"/]*\)\"|\"url\": \"$github/v\2/\1\"|" > "$releases/latest.json"
     run app.sh
     check "the build is installed with the service people have" [ "$status" = 0 ]
     home="$root/home"; mkdir "$home"

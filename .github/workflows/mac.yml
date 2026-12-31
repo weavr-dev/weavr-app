@@ -177,7 +177,8 @@ jobs:
         env:
           WEAVR_PICTURE: ${{ github.workspace }}/seen.png
         run: |
-          curl -fsSL --retry 5 https://raw.githubusercontent.com/weavr-dev/weavr/main/install/install.sh -o install.sh
+          # At one commit, as in package.yml: this runs where the release is built.
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/weavr-dev/weavr/0e942dbb4ffacace547bcce036e8636ebe888d47/install/install.sh -o install.sh
           sh packaging/macos/test-app.sh install.sh "out/weavr-app-$VERSION-macos-$CPU.tar.gz"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
