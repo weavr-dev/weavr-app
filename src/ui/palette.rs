@@ -356,6 +356,7 @@ fn picture(command: Command) -> &'static str {
         Command::OpenProject => "folder",
         Command::Questions => "question",
         Command::Team => "people",
+        Command::Changes => "branch",
         Command::Settings => "settings",
         Command::ToggleColumn | Command::UsualPlaces | Command::FocusTree => "column",
         Command::CutBrowsers => "browser",

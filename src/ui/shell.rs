@@ -164,6 +164,9 @@ pub struct Shell {
     /// The keyboard is here when no terminal, field or tree has it.
     pub focus: FocusHandle,
     pub tree_focus: FocusHandle,
+    /// The list of what changed in the projects, while it is open.
+    pub changes: Option<Box<super::changes::Changes>>,
+    pub changes_opened: u64,
     /// Said already that the running service is older.
     told_older: bool,
     /// All of what lies over the terminals: Tab stays in it.
@@ -486,6 +489,8 @@ impl Shell {
             next_message: 0,
             focus,
             tree_focus: cx.focus_handle(),
+            changes: None,
+            changes_opened: 0,
             told_older: false,
             over: cx.focus_handle(),
             panel: cx.focus_handle().tab_index(0).tab_stop(true),
@@ -1296,6 +1301,7 @@ impl Shell {
         match event {
             TerminalEvent::Focused => {
                 self.found_keyboard();
+                self.show_terminals_again(cx);
                 let Some(open) = &mut self.open else { return };
                 let Some((tab, pane)) = panes::tab_of(&open.layout, id) else { return };
                 if tab == open.layout.active_tab && open.layout.tabs[tab].focus != pane {
@@ -1854,6 +1860,14 @@ impl Shell {
         if !self.possible(command) {
             return;
         }
+        // A terminal that a file of the changes covers is not acted on unseen: the file goes first, and
+        // what closes, closes only that.
+        if self.changes.as_ref().is_some_and(|changes| changes.is_read()) && (command.is_for_terminal() || command.is_for_tab()) {
+            self.leave_changed_file(window, cx);
+            if matches!(command, Command::CloseTab | Command::ClosePane) {
+                return;
+            }
+        }
         self.close_visits(window, cx);
         self.close_choice(window, cx);
         if self.overlay.is_some() && self.over_the_terminals().is_none() {
@@ -1951,6 +1965,7 @@ impl Shell {
             Command::Questions => self.open_questions(None, window, cx),
             Command::Team => self.open_team(None, window, cx),
             Command::Settings => self.open_settings(window, cx),
+            Command::Changes => self.toggle_changes(window, cx),
             Command::LargerText => self.grow_text(1, cx),
             Command::SmallerText => self.grow_text(-1, cx),
             _ => {}

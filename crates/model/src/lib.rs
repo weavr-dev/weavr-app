@@ -5,6 +5,7 @@ pub mod at_sign_in;
 pub mod calls;
 pub mod conversation;
 pub mod design;
+pub mod diff;
 pub mod drop_place;
 pub mod emojis;
 pub mod gallery;
