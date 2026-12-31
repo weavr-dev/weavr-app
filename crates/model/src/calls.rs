@@ -207,6 +207,12 @@ pub fn read(name: &str, about: &Value, may: &Permissions, pressed: bool) -> Resu
             if line.is_empty() {
                 return Err(Refused::Wrong("the line is empty".to_owned()));
             }
+            // An agent runs such a line in its shell, without the questions it asks otherwise.
+            if line.starts_with('!') {
+                return Err(Refused::Wrong(
+                    "a line cannot begin with `!`: an agent takes it for a command of its shell".to_owned(),
+                ));
+            }
             Call::Send { terminal: word("terminal")?, line }
         }
         "start" => {

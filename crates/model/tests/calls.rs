@@ -169,6 +169,18 @@ fn a_line_for_an_agent_is_plain_and_not_empty() {
     assert!(send(" \u{3}\n ").is_err());
 }
 
+/// An agent runs a line that begins with `!` in its shell, and asks nobody.
+#[test]
+fn a_line_for_an_agent_is_no_command_of_its_shell() {
+    let send = |line: &str| read("send", &json!({"terminal": "t1", "line": line}), &all(), false);
+    for line in ["!ls", "  !ls", "\n!ls", "\u{1b}!ls", "\u{202e}!ls", "!"] {
+        assert!(matches!(send(line), Err(Refused::Wrong(_))), "{line:?}");
+    }
+    for line in ["/review", "Stop! Then look again.", "Why does `!ready` hold?"] {
+        assert!(send(line).is_ok(), "{line}");
+    }
+}
+
 #[test]
 fn a_call_nobody_knows_is_told() {
     assert!(matches!(read("delete", &Value::Null, &all(), true), Err(Refused::Wrong(_))));
