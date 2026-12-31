@@ -47,6 +47,7 @@ pub enum Page {
     Team,
     Remote,
     Updates,
+    Experimental,
     About,
 }
 
@@ -72,6 +73,8 @@ pub enum MenuItem {
     Places(String, Point<Pixels>),
     /// One of them, by its kind, its row and its beginning.
     Place(String, Kind, usize, SharedString),
+    /// A terminal or a chat: the switch for the agent in this one.
+    View(String),
     /// An agent that ended and takes up its conversation.
     /// One that ended: with its conversation, or anew.
     StartOver(String, bool),
@@ -101,6 +104,7 @@ impl MenuItem {
         let command = match self {
             MenuItem::Run(command) | MenuItem::For(command, _) | MenuItem::ForTab(command, _) => *command,
             MenuItem::Open(_)
+            | MenuItem::View(_)
             | MenuItem::StartOver(..)
             | MenuItem::Continue(_)
             | MenuItem::Prompt(..)
@@ -237,6 +241,11 @@ pub enum Overlay {
     Forget {
         path: PathBuf,
         name: String,
+    },
+    /// What becoming a chat would end: words that were typed and not sent (`drops`), or a share.
+    ToChat {
+        id: String,
+        drops: bool,
     },
     LogOut,
     /// What a switch to this account would end now.
@@ -377,7 +386,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut commands = if in_pane { vec![Command::Paste, Command::Find] } else { Vec::new() };
+        let mut commands = if in_pane && !self.is_chat(id) { vec![Command::Paste, Command::Find] } else { Vec::new() };
         // A terminal of another project, or without a tab, has no pane to do these in.
         let has_pane = self.spot_of(id).is_some();
         if !has_pane {
@@ -425,6 +434,9 @@ impl Shell {
         let spot = self.spot_of(id).filter(|spot| spot.pane().and_then(|pane| self.turns_pin(Panes::One(pane))).is_some());
         items.extend(spot.map(|spot| MenuItem::ForTab(Command::PinTab, spot)));
         items.sort_by_key(MenuItem::group);
+        if self.offers_view(id) {
+            items.insert(0, MenuItem::View(id.to_owned()));
+        }
         let title = self.full_name(id).unwrap_or_default().into();
         self.open_overlay(Overlay::Menu { title, items, at, chosen: 0 }, window, cx);
     }
@@ -765,6 +777,8 @@ impl Shell {
             plain && self.changes_key(&ev.keystroke.key, window, cx)
         } else if self.finding(window, cx) {
             plain && self.find_key(&ev.keystroke.key, m.shift, window, cx)
+        } else if self.in_chat(window, cx) {
+            plain && self.chat_key(ev, window, cx)
         } else if self.tree_focus.is_focused(window) {
             // With Alt a row is moved.
             (plain || m.alt && !m.control && !m.platform) && self.tree_key(ev, window, cx)
@@ -798,7 +812,8 @@ impl Shell {
         }
         let Some(command) = command else { return };
         // While something is typed into a field these belong to it.
-        let in_field = self.overlay.is_some() || self.in_a_mod_field(window, cx) || self.in_messages(window, cx);
+        let in_field =
+            self.overlay.is_some() || self.in_a_mod_field(window, cx) || self.in_messages(window, cx) || self.in_chat(window, cx);
         if in_field && matches!(command, Command::Copy | Command::Paste) {
             return;
         }
@@ -1008,6 +1023,7 @@ impl Shell {
             MenuItem::Open(address) => self.open_link(&address, cx),
             MenuItem::StartOver(id, going_on) => self.start_over(&id, going_on, true, window, cx),
             MenuItem::Continue(id) => self.start_over(&id, true, true, window, cx),
+            MenuItem::View(id) => self.turn_view(&id, !self.is_chat(&id), window, cx),
             MenuItem::Prompts(id, at) => self.open_prompts(&id, at, window, cx),
             MenuItem::Prompt(id, row, _) => self.go_to_mark(&id, Kind::Prompt, row, cx),
             MenuItem::Place(id, kind, row, _) => self.go_to_mark(&id, kind, row, cx),

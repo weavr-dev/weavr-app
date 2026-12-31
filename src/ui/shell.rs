@@ -232,6 +232,7 @@ pub struct Shell {
     /// A press on that switch is on its way.
     pub history_moves: bool,
     pub usage: super::usage_view::Usage,
+    pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
     /// A press on that switch is on its way.
@@ -311,6 +312,19 @@ const REFUSALS: &[(&str, &str)] = &[
     ("update_not_writable", "updates.not_writable"),
     ("update_not_saved", "updates.not_saved"),
     ("history_bar_not_saved", "refused.history_not_saved"),
+    ("agent_works", "chat.waits_work"),
+    ("agent_asks", "chat.waits_ask"),
+    ("agent_left_work", "chat.waits_left"),
+    ("agent_unclear", "chat.unclear"),
+    ("nothing_said", "chat.nothing_said"),
+    ("open_elsewhere", "chat.open_elsewhere"),
+    ("line_unknown", "chat.line_unknown"),
+    ("did_not_stop", "chat.did_not_stop"),
+    ("chat_did_not_start", "chat.gave_up"),
+    ("chat_silent", "chat.gave_up"),
+    ("chat_over", "chat.over"),
+    ("question_gone", "chat.question_gone"),
+    ("invalid_text", "chat.too_long"),
     ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
@@ -538,6 +552,7 @@ impl Shell {
             history: None,
             history_moves: false,
             usage: Default::default(),
+            chats: Default::default(),
             tells_read: None,
             tells_read_moves: false,
             taskbar: Default::default(),
@@ -708,6 +723,7 @@ impl Shell {
         self.note_the_day(window);
         self.tell_of_history(window, cx);
         self.look_at_usage(window, cx);
+        self.look_at_chats(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
         let running: HashSet<&str> = self.terminals.iter().map(|t| t.id.as_str()).collect();
@@ -1278,6 +1294,11 @@ impl Shell {
             return;
         }
         for id in self.shown_terminals() {
+            if self.is_chat(&id) {
+                self.views.remove(&id);
+                self.open_chat(&id, window, cx);
+                continue;
+            }
             // Letting go comes back here.
             if self.views.contains_key(&id) || self.carries_panes() {
                 continue;
@@ -1395,6 +1416,9 @@ impl Shell {
             return;
         }
         self.found_keyboard();
+        if let Some(field) = self.current().and_then(|id| self.chat_field(&id)) {
+            return window.focus(&field.read(cx).focus.clone(), cx);
+        }
         let view = self.current().and_then(|id| self.views.get(&id));
         let handle = view.map_or(self.focus.clone(), |(view, _)| view.read(cx).focus.clone());
         window.focus(&handle, cx);
@@ -1561,6 +1585,10 @@ impl Shell {
         self.asked_to_start += 1;
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
             this.asked_to_start -= 1;
+            if let Some(before) = &before {
+                this.chats.moving.remove(before);
+                cx.notify();
+            }
             let mut held = this.held(window, cx);
             // Somebody who typed on meanwhile is in the middle of a line.
             let goes = front && this.typed() == typed;
@@ -1569,6 +1597,12 @@ impl Shell {
             }
             let session = match reply {
                 Ok(Response::Session { session }) => session,
+                Ok(Response::ChatMoved { session, trouble }) => {
+                    if let Some(code) = trouble {
+                        this.say_refusal(&code, cx);
+                    }
+                    session
+                }
                 Ok(_) => return,
                 Err(code)
                     if code == "still_running"
@@ -1595,6 +1629,12 @@ impl Shell {
                             _ => this.say_refusal(&code, cx),
                         }
                     });
+                }
+                Err(code)
+                    if code == "text_typed"
+                        && let Some(id) = before.clone() =>
+                {
+                    return this.open_overlay(Overlay::ToChat { id, drops: true }, window, cx);
                 }
                 Err(code) => return this.say_refusal(&code, cx),
             };

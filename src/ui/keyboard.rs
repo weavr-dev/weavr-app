@@ -114,7 +114,10 @@ impl Shell {
             Keys::Part
         } else if first || self.finding(window, cx) || adrift.is_some_and(Option::is_none) {
             Keys::Field
-        } else if adrift.is_some() || self.views.values().any(|(view, _)| view.read(cx).focus.is_focused(window)) {
+        } else if adrift.is_some()
+            || self.in_chat(window, cx)
+            || self.views.values().any(|(view, _)| view.read(cx).focus.is_focused(window))
+        {
             Keys::Terminal
         } else if self.focus.is_focused(window) || window.focused(cx).is_none() {
             Keys::Window

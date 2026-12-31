@@ -105,6 +105,12 @@ pub struct Fake {
     /// know it.
     pub history: Option<(bool, bool)>,
     pub refuse_history: Option<&'static str>,
+    /// The chats, by the id of their session, whole.
+    pub chats: HashMap<String, weavr_client::ChatView>,
+    /// Whoever waits for news of a chat.
+    waits: Vec<Held>,
+    /// The code with which it refuses to change between terminal and chat.
+    pub refuse_view: Option<&'static str>,
     /// What the tools say about their limits.
     pub usage: Vec<weavr_client::ToolUsage>,
     /// "Tell that I read"; `None`: it does not lock messages.
@@ -129,6 +135,22 @@ impl Held {
         let reply = fake.reply(&self.request);
         self.answer(reply, cx);
         fake.run(cx);
+    }
+}
+
+/// A chat at rest with these pieces.
+pub fn said(revision: u64, pieces: &[weavr_types::ChatPiece]) -> weavr_client::ChatView {
+    let item = |(number, piece): (u64, &weavr_types::ChatPiece)| weavr_types::ChatItem { number, piece: piece.clone() };
+    weavr_client::ChatView {
+        session_id: String::new(),
+        name: "Claude Code".into(),
+        state: weavr_types::ChatState::Idle,
+        mode: weavr_types::ChatMode::Ask,
+        question: None,
+        items: (0..).zip(pieces).map(item).collect(),
+        first: 0,
+        revision,
+        more: false,
     }
 }
 
@@ -164,6 +186,7 @@ pub fn session(n: u8, alias: &str, project: &str) -> SessionView {
         exit_code: None,
         pid: None,
         unplaced: false,
+        chat: false,
         description: None,
         program: None,
         args: Vec::new(),
@@ -330,6 +353,15 @@ impl Fake {
             Request::Grant { .. } if self.refuse_grant.is_some() => Response::Error { code: self.refuse_grant.unwrap().into() },
             Request::DeviceRemove { .. } if self.refuse_removal.is_some() => {
                 Response::Error { code: self.refuse_removal.unwrap().into() }
+            }
+            Request::ChatOpen { .. } | Request::ChatClose { .. } if self.refuse_view.is_some() => {
+                Response::Error { code: self.refuse_view.unwrap().into() }
+            }
+            Request::ChatOpen { target, .. } => self.changes_view(target, true),
+            Request::ChatClose { target, .. } => self.changes_view(target, false),
+            Request::ChatRead { target, after, .. } => self.read_chat(target, *after),
+            Request::ChatSay { .. } | Request::ChatAnswer { .. } | Request::ChatMode { .. } => {
+                Response::Json { value: serde_json::Value::Null }
             }
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
             Request::HistoryBarSet { .. } if self.refuse_history.is_some() => {
@@ -617,11 +649,54 @@ impl Fake {
                 self.attached.push(attach);
             }
             self.hear();
+            for held in std::mem::take(&mut self.waits) {
+                self.answer_when_new(held);
+            }
             let Ok((request, answer)) = self.ends.asks.try_recv() else { return };
+            if matches!(request, Request::ChatRead { .. }) {
+                self.waits.push(Held { request, answer });
+                continue;
+            }
             let reply = self.reply(&request);
             self.asked.push(request);
             let _ = answer.send(Ok(reply));
         }
+    }
+
+    /// As the service does: nothing is said before there is something new.
+    fn answer_when_new(&mut self, held: Held) {
+        let Request::ChatRead { target, after, .. } = &held.request else { return };
+        let nothing_new = self.chats.get(target).is_some_and(|chat| chat.revision == *after && *after > 0);
+        if nothing_new {
+            return self.waits.push(held);
+        }
+        let reply = self.read_chat(target, *after);
+        let _ = held.answer.send(Ok(reply));
+    }
+
+    fn read_chat(&self, target: &str, _after: u64) -> Response {
+        match self.chats.get(target) {
+            Some(chat) => Response::Chat(Box::new(chat.clone())),
+            None => Response::Error { code: "chat_over".into() },
+        }
+    }
+
+    /// The agent goes on as the session after the last one.
+    fn changes_view(&mut self, target: &str, chat: bool) -> Response {
+        let at = self.look.sessions.iter().position(|s| s.id == target).unwrap();
+        let new = id(100 + self.asked.len() as u8);
+        let session = &mut self.look.sessions[at];
+        (session.id, session.chat) = (new.clone(), chat);
+        for stage in self.look.agents.iter_mut().flatten().filter(|a| a.session_id == target) {
+            stage.session_id.clone_from(&new);
+        }
+        if chat {
+            let whole = self.chats.remove("next").unwrap_or_else(|| said(1, &[]));
+            self.chats.insert(new.clone(), weavr_client::ChatView { session_id: new, ..whole });
+        } else {
+            self.chats.remove(target);
+        }
+        Response::ChatMoved { session: Box::new(self.look.sessions[at].clone()), trouble: None }
     }
 
     /// Answers everything but this, and hands those back to be answered later.
@@ -816,6 +891,9 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         history: None,
         refuse_history: None,
         usage: Vec::new(),
+        chats: HashMap::new(),
+        waits: Vec::new(),
+        refuse_view: None,
         tells_read: None,
         refuse_tells_read: None,
     };

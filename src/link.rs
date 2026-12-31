@@ -425,11 +425,21 @@ pub fn serve(runtime: &Handle, paths: StatePaths, ends: Ends) -> mpsc::Unbounded
     runtime.spawn(answer_all(paths.clone(), used_asks, times.clone()));
     let (updating, update_asks) = mpsc::unbounded_channel();
     runtime.spawn(answer_all(paths.clone(), update_asks, times));
+    let own = paths.clone();
     runtime.spawn(async move {
         while let Some(ask) = asks.recv().await {
             let line = match &ask.0 {
                 // As long as a download takes: not even the team waits for that.
                 Request::UpdateStatus { .. } | Request::UpdateNow | Request::UpdateAutomatic { .. } => &updating,
+                // It waits for news, for each chat; and an agent takes a while to become one.
+                Request::ChatRead { .. } | Request::ChatOpen { .. } | Request::ChatClose { .. } => {
+                    let paths = own.clone();
+                    tokio::spawn(async move {
+                        let (request, reply) = ask;
+                        let _ = reply.send(answer(&paths, &mut None, request).await);
+                    });
+                    continue;
+                }
                 // As long as the tools need to answer.
                 Request::Usage { .. } => &used,
                 far_one if goes_far(far_one) => &far,

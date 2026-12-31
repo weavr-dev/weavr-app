@@ -1,0 +1,275 @@
+//! An agent as a chat instead of a terminal (`session-16`): the switch, the conversation and the
+//! questions.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod support;
+
+use std::time::Duration;
+
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use support::*;
+use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
+use weavr_app::ui::shell::Shell;
+use weavr_app_model::settings::Settings;
+use weavr_client::{ChatView, Request};
+use weavr_types::{ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
+
+fn on() -> Settings {
+    Settings { chat_view: true, ..Settings::default() }
+}
+
+/// A window in which Claude Code is in the first terminal and Codex in the second.
+fn with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| stages(fake, "idle"));
+    cx.simulate_resize(size(px(1400.), px(850.)));
+    fake.show(cx);
+    (fake, shell, cx)
+}
+
+fn stages(fake: &mut Fake, first: &str) {
+    fake.stage(&[(1, first), (2, "idle")]);
+    let agents = fake.look.agents.as_mut().unwrap();
+    (agents[0].agent, agents[0].name) = ("claude-code".into(), "Claude Code".into());
+    (agents[1].agent, agents[1].name) = ("codex".into(), "Codex".into());
+}
+
+fn has(cx: &mut VisualTestContext, what: &str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(what.to_owned().leak()).is_some()
+}
+
+fn menu(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) -> bool {
+    shell.update_in(cx, |s, window, cx| s.open_terminal_menu(id, true, Default::default(), window, cx));
+    cx.run_until_parked();
+    let there = shell.read_with(cx, |s, _| match &s.overlay {
+        Some(Overlay::Menu { items, .. }) => items.iter().any(|item| matches!(item, MenuItem::View(_))),
+        _ => panic!(),
+    });
+    assert_eq!(there, has(cx, "choice GUI"));
+    there
+}
+
+fn click(fake: &mut Fake, what: &str, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let at = cx.debug_bounds(what.to_owned().leak()).unwrap_or_else(|| panic!("no {what}")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(fake, cx);
+}
+
+/// The breath between two looks at an agent that writes passes.
+fn settle(fake: &mut Fake, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        fake.run(cx);
+        cx.executor().advance_clock(Duration::from_millis(100));
+    }
+    fake.run(cx);
+}
+
+fn answer(text: &str) -> ChatPiece {
+    ChatPiece::Answer { text: text.into(), whole: true }
+}
+
+fn person(text: &str) -> ChatPiece {
+    ChatPiece::Said { text: text.into() }
+}
+
+/// Turned to a chat with these pieces; its id.
+fn chat(fake: &mut Fake, shell: &Entity<Shell>, pieces: &[ChatPiece], cx: &mut VisualTestContext) -> String {
+    fake.chats.insert("next".into(), said(5, pieces));
+    shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
+    settle(fake, cx);
+    let now = shell.read_with(cx, |s, _| s.current().unwrap());
+    assert!(shell.read_with(cx, |s, _| s.is_chat(&now)) && now != id(1));
+    now
+}
+
+fn news(fake: &mut Fake, id: &str, change: impl FnOnce(&mut ChatView), cx: &mut VisualTestContext) {
+    let view = fake.chats.get_mut(id).unwrap();
+    view.revision += 1;
+    change(view);
+    settle(fake, cx);
+}
+
+fn question(whole: bool) -> ChatQuestion {
+    let field = |name: &str, text: &str| ChatField { name: name.into(), text: text.into() };
+    let fields = vec![field("command", "rm -r build"), field("description", "Clean")];
+    ChatQuestion { id: format!("q{whole}"), step: "Bash".into(), fields, whole }
+}
+
+/// AC-1.
+#[gpui::test]
+fn without_the_setting_nothing_of_it_is_seen(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(Settings::default(), cx);
+    assert!(!menu(&shell, &id(1), cx));
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    assert!(!has(cx, "choice CLI"));
+    shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
+    fake.show(cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. } | Request::ChatRead { .. })), 0);
+}
+
+/// C-1, C-2.
+#[gpui::test]
+fn the_menu_of_an_agent_that_can_be_both_has_the_switch(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    assert!(menu(&shell, &id(1), cx));
+    let (cli, gui) = (cx.debug_bounds("choice CLI").unwrap(), cx.debug_bounds("choice GUI").unwrap());
+    assert!(cli.right() <= gui.left() + px(1.), "CLI left, GUI right");
+    // The one that is chosen changes nothing.
+    click(&mut fake, "choice CLI", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 0);
+    assert!(!menu(&shell, &id(2), cx), "only a terminal");
+    shell.update(cx, |s, _| s.look.contract = 27);
+    assert!(!menu(&shell, &id(1), cx), "the service is from before it");
+}
+
+/// C-4, C-5: there and back in the same pane.
+#[gpui::test]
+fn it_goes_to_the_chat_and_back_in_its_place(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let pane = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active().unwrap().focus);
+    fake.chats.insert("next".into(), said(5, &[person("çilek"), answer("**tamam**")]));
+    assert!(menu(&shell, &id(1), cx));
+    click(&mut fake, "choice GUI", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { drops_text: false, .. })), 1);
+    assert!(has(cx, "words çilek") && has(cx, "words tamam"), "without its signs");
+    let now = shell.read_with(cx, |s, _| s.current().unwrap());
+    let same = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active().unwrap().focus);
+    assert_eq!(pane, same);
+    // The keyboard is in it.
+    cx.simulate_input("mavi");
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    let told = fake.asked.iter().find_map(|r| match r {
+        Request::ChatSay { target, text } => Some((target.clone(), text.clone())),
+        _ => None,
+    });
+    assert_eq!(told, Some((now.clone(), "mavi".into())));
+    assert_eq!(fake.typed(1), "");
+    fake.show(cx);
+    click(&mut fake, "choice CLI", cx);
+    assert!(!shell.read_with(cx, |s, _| s.is_chat(&s.current().unwrap())));
+    assert!(!has(cx, "choice CLI") && fake.attached.last().unwrap().id != now);
+}
+
+/// C-3.
+#[gpui::test]
+fn it_waits_until_the_agent_is_at_rest(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    for (stage, why) in [("working", "The agent is at work."), ("waiting", "The agent asks something.")] {
+        stages(&mut fake, stage);
+        fake.show(cx);
+        shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
+        fake.run(cx);
+        assert!(shell.read_with(cx, |s, _| s.messages.iter().any(|m| m.text.contains(why))), "{stage}");
+    }
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 0);
+}
+
+/// C-3, C-9: what would be lost is asked about first.
+#[gpui::test]
+fn text_that_was_not_sent_is_asked_about(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    fake.refuse_view = Some("text_typed");
+    shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
+    settle(&mut fake, cx);
+    assert!(has(cx, "words What you typed in the terminal and did not send gets lost."));
+    assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(1)), "nothing changed");
+    fake.refuse_view = None;
+    read_it(cx);
+    click(&mut fake, "button Change to GUI", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { drops_text: true, .. })), 1);
+}
+
+/// C-7: the whole command, and only a press that was meant for it.
+#[gpui::test]
+fn a_question_shows_all_and_is_answered_by_its_person(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("clean")], cx);
+    let asks = |whole| {
+        move |view: &mut ChatView| {
+            view.state = ChatState::Asks;
+            view.question = Some(question(whole));
+        }
+    };
+    let answers = |fake: &Fake| -> Vec<bool> {
+        let yes = |r: &Request| if let Request::ChatAnswer { yes, .. } = r { Some(*yes) } else { None };
+        fake.asked.iter().filter_map(yes).collect()
+    };
+    news(&mut fake, &now, asks(true), cx);
+    assert!(has(cx, "words rm -r build") && has(cx, "words Claude Code wants to do this: Bash"));
+    // Enter in the field is no answer, and what is written stays.
+    cx.simulate_input("wait");
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert!(answers(&fake).is_empty() && fake.count(|r| matches!(r, Request::ChatSay { .. })) == 0);
+    news(&mut fake, &now, |view| view.question.as_mut().unwrap().id = "q9".into(), cx);
+    let at = cx.debug_bounds("button Allow once").unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    assert!(answers(&fake).is_empty(), "it stood there for a moment only");
+    read_it(cx);
+    click(&mut fake, "button Allow once", cx);
+    assert_eq!(answers(&fake), [true]);
+    assert!(!has(cx, "button Allow once"), "once");
+    news(&mut fake, &now, asks(false), cx);
+    assert!(!has(cx, "button Allow once") && has(cx, "button No"), "not seen whole");
+    read_it(cx);
+    click(&mut fake, "button No", cx);
+    assert_eq!(answers(&fake), [true, false]);
+}
+
+/// What the agent writes grows in its place, and an error is not left out.
+#[gpui::test]
+fn it_shows_what_goes_on(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let step = |state| ChatPiece::Step { name: "Read".into(), about: "stock.py".into(), state };
+    let piece = |view: &mut ChatView, piece| {
+        let mut pieces: Vec<ChatPiece> = view.items.iter().map(|i| i.piece.clone()).collect();
+        pieces.push(piece);
+        view.items = said(1, &pieces).items;
+    };
+    news(&mut fake, &now, |v| (piece(v, step(StepState::Runs)), v.state = ChatState::Working).1, cx);
+    assert!(has(cx, "cut stock.py") && has(cx, "words works…"));
+    news(&mut fake, &now, |v| piece(v, ChatPiece::Trouble { text: "Limit reached".into() }), cx);
+    news(&mut fake, &now, |v| v.state = ChatState::Idle, cx);
+    assert!(has(cx, "words Limit reached") && !has(cx, "words works…"));
+    click(&mut fake, "choice Accept edits", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatMode { mode: ChatMode::Edits, .. })), 1);
+}
+
+/// C-10.
+#[gpui::test]
+fn turned_off_open_chats_go_back_once_they_are_at_rest(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let work = |fake: &mut Fake, stage: &str| {
+        let agents = fake.look.agents.as_mut().unwrap();
+        agents[0].stage = serde_json::from_value(serde_json::json!(stage)).unwrap();
+    };
+    work(&mut fake, "working");
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Experimental, window, cx));
+    read_it(cx);
+    click(&mut fake, "switch Chat view", cx);
+    fake.show(cx);
+    let closes = |fake: &Fake| fake.count(|r| matches!(r, Request::ChatClose { .. }));
+    assert_eq!(closes(&fake), 0, "it works");
+    work(&mut fake, "idle");
+    fake.show(cx);
+    settle(&mut fake, cx);
+    assert_eq!(closes(&fake), 1);
+    assert!(!shell.read_with(cx, |s, _| s.is_chat(&now)));
+}
+
+/// A chat that ended leaves its pane to what the service says of it.
+#[gpui::test]
+fn one_that_ended_is_no_chat_any_more(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    fake.chats.remove(&now);
+    fake.look.sessions.retain(|s| s.id != now);
+    settle(&mut fake, cx);
+    fake.show(cx);
+    assert!(!has(cx, "words go"));
+}

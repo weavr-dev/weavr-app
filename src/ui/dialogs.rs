@@ -254,6 +254,7 @@ impl Shell {
             let ends = matches!(item, MenuItem::For(Command::EndProgram, _) | MenuItem::EndSharing { .. })
                 || matches!(item, MenuItem::OfMod { row, .. } if row.danger);
             let first = i > 0 && items[i - 1].group() != item.group();
+            let view_of = if let MenuItem::View(id) = item { Some(id.clone()) } else { None };
             let item = item.clone();
             let words = div().flex_1().min_w_0().when(ends, |d| d.text_color(c(theme(cx).danger)));
             let words = words.child(cut(label.clone())).children(hint.clone().map(|hint| small(cx).child(cut(hint))));
@@ -266,6 +267,7 @@ impl Shell {
                 .when_some(hint.clone(), |d, hint| d.aria_description(hint))
                 .h(u(if hint.is_some() { ROW_WITH_HINT } else { ROW }))
                 .child(words)
+                .when_some(view_of, |d, id| d.child(self.draw_view_switch("menu-view", &id, cx)))
                 .when(is_so == Some(true), |d| d.child(icon("check", 14., c(theme(cx).accent))))
                 // On every row they are more to read than the menu itself.
                 .when(i == chosen && !keys.is_empty(), |d| d.child(small(cx).flex_none().child(wrap(keys))))
@@ -328,6 +330,9 @@ impl Shell {
                 return MenuWords { keys: Command::PinLine.shortcut().into(), ..words.into() };
             }
             MenuItem::Continue(id) => return SharedString::from(self.agent_name(id)).into(),
+            MenuItem::View(id) => {
+                return MenuWords { hint: self.view_waits(id).map(|why| t(cx, why)), ..t(cx, "chat.view").into() };
+            }
             MenuItem::RenameProject(_) => return t(cx, "menu.rename").into(),
             MenuItem::ShareProject(_) => return t(cx, "menu.share").into(),
             MenuItem::ForgetProject(_) => return t(cx, "project.forget").into(),

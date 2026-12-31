@@ -45,6 +45,7 @@ impl Shell {
                 | Overlay::Restart(_)
                 | Overlay::Paste(_)
                 | Overlay::Forget { .. }
+                | Overlay::ToChat { .. }
                 | Overlay::Give(_)
                 | Overlay::LogOut
                 | Overlay::EndLive(..)
@@ -111,6 +112,8 @@ impl Shell {
             }
             _ => {}
         }
+        // A yes is about the question that stood there, not about one that came a moment ago.
+        now.insert("chat", self.chat_questions());
         if let Some(question) = self.waiting_question().filter(|_| self.over_the_terminals().is_none()) {
             now.insert("card", format!("{question:?}"));
         }

@@ -28,6 +28,7 @@ pub const PAGES: &[(Page, &str)] = &[
     (Page::Team, "settings.team"),
     (Page::Remote, "settings.remote"),
     (Page::Updates, "settings.updates"),
+    (Page::Experimental, "settings.experimental"),
     (Page::About, "settings.about"),
 ];
 
@@ -110,6 +111,7 @@ impl Shell {
             Page::Team => self.draw_team(cx),
             Page::Remote => self.draw_remote(cx),
             Page::Updates => self.draw_updates(cx),
+            Page::Experimental => self.draw_experimental(cx),
             Page::About => self.draw_about(cx),
         };
         let side = if beside { 36. } else { 18. };
