@@ -67,6 +67,7 @@ pub mod sides;
 pub mod sign_in;
 pub mod spoken;
 pub mod star;
+pub mod startable;
 pub mod steady;
 pub mod stops;
 pub mod strip;

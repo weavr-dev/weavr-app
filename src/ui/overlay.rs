@@ -1,11 +1,12 @@
 //! What lies over the terminals: one thing at a time. Esc closes it and gives the keyboard
 //! back to the terminal. Opening something here never ends, shares or sends anything.
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Div, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, div, point, prelude::*, px};
 use weavr_app_model::asked;
 use weavr_app_model::keymap::{Chord, Command, MacCommand, Side, command_for};
-use weavr_app_model::launch::{self, Choice};
+use weavr_app_model::launch::Choice;
 use weavr_app_model::marks::Kind;
 use weavr_app_model::names::why_no_name;
 use weavr_app_model::panes::{self, names_after_tab, shown_name};
@@ -192,8 +193,9 @@ struct Sent {
 pub struct NewTerminal {
     pub place: Place,
     pub choices: Vec<Choice>,
-    pub missing: Vec<&'static str>,
     pub at: usize,
+    /// A key moved it: it is brought into sight once.
+    pub moved: Cell<bool>,
     /// The pane beside which it goes, if not in a tab of its own.
     pub beside: Option<Spot>,
 }
@@ -344,10 +346,11 @@ impl Shell {
     }
 
     pub fn open_new_terminal(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (choices, missing) = launch::choices(weavr_client::find);
+        let choices = self.startable();
         let at = choices.iter().position(|c| Some(&c.id) == self.settings.last_start.as_ref()).unwrap_or(0);
         let beside = self.spot_of_focus();
-        self.open_overlay(Overlay::New(NewTerminal { place, choices, missing, at, beside }), window, cx);
+        self.open_overlay(Overlay::New(NewTerminal { place, choices, at, moved: Cell::new(true), beside }), window, cx);
+        self.look_for_others(cx);
     }
 
     pub fn open_menu(&mut self, items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -899,6 +902,7 @@ impl Shell {
         let last = new.choices.len() - 1;
         let places: &[Place] = if can_split { &[Place::Tab, Place::Right, Place::Below] } else { &[Place::Tab] };
         let place = places.iter().position(|p| *p == new.place).unwrap_or(0);
+        new.moved.set(matches!(key, "up" | "down"));
         match key {
             "up" => new.at = new.at.saturating_sub(1),
             "down" => new.at = (new.at + 1).min(last),
@@ -931,6 +935,7 @@ impl Shell {
         if matches!(place, Place::Right | Place::Below) && !beside.is_some_and(|spot| self.to_front(&spot)) {
             place = Place::Tab;
         }
+        self.change_startable(|this| this.settings.count_start(&choice.id));
         self.start_chosen(choice, place, window, cx);
     }
 
@@ -1288,7 +1293,7 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return false;
         }
-        let (choices, _) = launch::choices(weavr_client::find);
+        let choices = self.startable();
         self.empty_moved.set(matches!(key, "up" | "down"));
         let start = match key {
             "up" => {

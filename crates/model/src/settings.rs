@@ -96,6 +96,8 @@ pub struct Settings {
     pub history_told: bool,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
+    /// How often a person started each entry of that window, by its id. It is what orders the list.
+    pub started: BTreeMap<String, u32>,
     /// The project that was open.
     pub project: Option<String>,
     /// Projects folded in the tree, by key.
@@ -152,6 +154,7 @@ impl Default for Settings {
             history_label: true,
             history_told: false,
             last_start: None,
+            started: BTreeMap::new(),
             project: None,
             folded: Vec::new(),
             open_work: Vec::new(),
@@ -219,6 +222,7 @@ impl Settings {
         take(&mut from, "history_label", &mut s.history_label);
         take(&mut from, "history_told", &mut s.history_told);
         take(&mut from, "last_start", &mut s.last_start);
+        take(&mut from, "started", &mut s.started);
         take(&mut from, "project", &mut s.project);
         take(&mut from, "folded", &mut s.folded);
         take(&mut from, "open_work", &mut s.open_work);
@@ -235,6 +239,12 @@ impl Settings {
 
     pub fn write(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    /// A person chose the entry `id` of the window for a new terminal.
+    pub fn count_start(&mut self, id: &str) {
+        let times = self.started.entry(id.to_owned()).or_default();
+        *times = times.saturating_add(1);
     }
 
     pub fn grow_text(&mut self, by: i8) {
