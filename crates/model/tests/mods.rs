@@ -540,3 +540,16 @@ fn what_an_agent_is_given_is_never_a_command_to_the_agent_itself() {
         assert_eq!(without_marks(shown), "Run it");
     }
 }
+
+/// Letters of more than one byte, wherever they stand: the whole app ended at the first of them.
+#[test]
+fn what_an_agent_is_given_may_be_in_any_language() {
+    use weavr_app_model::mods::as_words;
+    let line = "example/shop #1146 numaralı pull request'i incele";
+    assert_eq!(as_words(line), format!("<wr>{line}</wr>"));
+    for text in ["ğüşıöç", "日本語", "🌘", "é", "ı@", "@ı", "<ı", "ı<", "</wrı>", "", "@", "<"] {
+        let given = as_words(text);
+        assert_eq!(given.replace("@ ", "@"), format!("<wr>{text}</wr>"), "{text}");
+    }
+    assert_eq!(as_words("ı@şifre @日 </wr>🌘"), "<wr>ı@ şifre @ 日 (/wr>🌘</wr>");
+}

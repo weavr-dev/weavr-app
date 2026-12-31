@@ -634,11 +634,14 @@ pub fn as_words(text: &str) -> String {
         is_ours && !name[2..].starts_with(|c: char| c.is_alphanumeric())
     };
     let mut out = String::from(MARKS.0);
-    for (at, c) in text.char_indices() {
-        out.push(if c == '<' && is_mark(&text[at + 1..]) { '(' } else { c });
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        let after = rest.as_str();
+        out.push(if c == '<' && is_mark(after) { '(' } else { c });
         // The end of the text is followed by a mark, which is no name.
-        let next = text[at + 1..].chars().next().filter(|_| c == '@');
-        out.extend(next.filter(|next| !next.is_whitespace()).map(|_| ' '));
+        if c == '@' && after.starts_with(|next: char| !next.is_whitespace()) {
+            out.push(' ');
+        }
     }
     out + MARKS.1
 }
