@@ -51,7 +51,7 @@ jobs:
       # change what is built afterwards, so nothing that weavr.dev or a later commit could alter.
       - name: Weavr's installer
         timeout-minutes: 3
-        run: curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/weavr-dev/weavr/0e942dbb4ffacace547bcce036e8636ebe888d47/install/install.ps1 -o install.ps1
+        run: curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/weavr-dev/weavr/9d5061c9cd37567d7e9cf66a7fcacecdfd74b509/install/install.ps1 -o install.ps1
 
       - name: Installer
         shell: powershell
