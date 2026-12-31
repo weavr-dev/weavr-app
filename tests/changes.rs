@@ -92,6 +92,10 @@ fn a_program_that_a_repository_names_is_not_started() {
 
 const FOLLOWS: std::time::Duration = std::time::Duration::from_millis(600);
 
+fn same(a: &Path, b: &Path) -> bool {
+    a.canonicalize().unwrap() == b.canonicalize().unwrap()
+}
+
 fn there(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.run_until_parked();
     cx.debug_bounds(selector.to_owned().leak()).is_some()
@@ -195,6 +199,9 @@ fn the_list_stands_beside_the_terminals_and_a_tab_leads_back(cx: &mut TestAppCon
     assert!(fake.kept().changes_beside);
     click_on(cx, "changes button");
     assert!(!there(cx, "changes list"));
+    // In a narrow window the tabs and the signs need the whole title bar.
+    cx.simulate_resize(size(px(640.), px(420.)));
+    assert!(!there(cx, "changes button"));
 }
 
 /// Of another project only the checkout is listed in which something runs, and a folder that only
@@ -238,11 +245,9 @@ fn the_list_is_of_the_work_of_the_open_workspace(cx: &mut TestAppContext) {
             .map(|c| (c.folder, c.files.into_iter().map(|f| f.path).collect::<Vec<_>>()))
             .collect()
     });
-    assert_eq!(
-        listed,
-        [(started.clone(), vec!["login.ts".to_owned(), "pay.ts".to_owned()])],
-        "other work there, and the other project"
-    );
+    assert_eq!(listed.len(), 1, "other work there, and the other project: {listed:?}");
+    assert!(same(&listed[0].0, &started));
+    assert_eq!(listed[0].1, ["login.ts", "pay.ts"]);
     assert!(shell.read_with(cx, |s, _| s.changes.is_some()));
 }
 
@@ -262,7 +267,8 @@ fn settings_and_odd_names_do_not_hide_or_mix_lines() {
     // A checkout inside another is no file of it.
     run(main, &["worktree", "add", "-q", "-b", "inside", ".trees/inside"]);
     let repos = git::look(std::slice::from_ref(main), &[]);
-    let here = repos[0].checkouts.iter().find(|one| one.folder == *main).unwrap();
+    // Git writes a folder's name in another form than ours on Windows.
+    let here = repos[0].checkouts.iter().find(|one| same(&one.folder, main)).unwrap();
     assert!(here.files.iter().all(|file| !file.path.ends_with('/')), "{:?}", here.files);
     let file = here.files.iter().find(|file| file.path == "a[1].txt").unwrap();
     let Diff::Rows(rows) = git::diff(&here.folder, &here.base, file) else { panic!("no rows") };

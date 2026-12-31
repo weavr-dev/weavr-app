@@ -286,10 +286,16 @@ impl Shell {
                     .children(new)
                     .child(mac::moves_window(div()).flex_1().min_w(u(DRAG)).window_control_area(WindowControlArea::Drag)),
             )
-            .children(self.open.is_some().then(|| self.draw_changes_button(cx)))
+            .children(self.has_changes_button(window).then(|| self.draw_changes_button(cx)))
             .children(marker.map(|marker| self.draw_browser_marker(marker, cx)))
             .children(guests.map(|sign| self.draw_sign(sign, cx)))
             .children(controls.into_iter().flatten())
+    }
+
+    /// Where the title bar is narrow the tabs and the signs need all of it; the command list still
+    /// opens what has changed.
+    fn has_changes_button(&self, window: &Window) -> bool {
+        self.open.is_some() && !self.is_tight(window)
     }
 
     /// At the right end of the title bar: what has changed.
@@ -332,8 +338,8 @@ impl Shell {
             false => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
             true => self.beside_strip(window),
         };
-        // The button for the changes stands where the one for a new terminal does not.
-        self.main_width(window) - self.beside_controls() - DRAG - 2. * new - show
+        let changes = if self.has_changes_button(window) { NEW } else { 0. };
+        self.main_width(window) - self.beside_controls() - DRAG - new - changes - show
     }
 
     /// On a Mac the window's own buttons are wider than a strip, and all of them are in the title
