@@ -539,6 +539,8 @@ fn what_is_sent_leads_to_the_lines_and_the_question_waits(cx: &mut TestAppContex
     let (mut fake, shell, cx) = with(CountView { messages: vec![line.into()], ..open_question() }, cx);
     fake.newer.automatic = true;
     later(&mut fake, cx);
+    cx.simulate_resize(size(px(1000.), px(420.)));
+    cx.run_until_parked();
     assert!(click_seen(cx, WHAT));
     fake.run(cx);
     for _ in 0..4 {

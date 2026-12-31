@@ -3,7 +3,22 @@ Copyright 2026 The Weavr authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-The logo and the icons in assets/ were drawn for Weavr. No font is part of this repository or of
+The logo and the icons in assets/ were drawn for Weavr, except those in assets/agents/. These are
+the logos of the coding agents, made smaller from files that their makers publish with them:
+
+  Cline       github.com/cline/cline               apps/cline-hub/src/webview/public/icon.svg           Apache-2.0
+  Gemini CLI  github.com/google-gemini/gemini-cli  packages/vscode-ide-companion/assets/icon.png        Apache-2.0
+  Goose       github.com/aaif-goose/goose          ui/desktop/src/images/glyph.svg                      Apache-2.0
+  Kimi Code   github.com/MoonshotAI/kimi-code      apps/vscode/resources/kimi-icon.svg                  MIT
+  OpenCode    github.com/anomalyco/opencode        packages/desktop/apps/web/pwa/icons/favicon-96.png   MIT
+  Pi          github.com/earendil-works/pi         apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg    MIT
+  Qwen Code   github.com/QwenLM/qwen-code          packages/desktop/bootstrap/qwen-code-logo.svg        Apache-2.0
+
+Those of one colour (Cline, Goose, Kimi Code) take the colour of the text. The names and logos are
+marks of their owners and only say which agent runs in a terminal. They are not Weavr's, and no
+owner made or endorses Weavr.
+
+ No font is part of this repository or of
 the program: the app uses fonts that come with Windows.
 
 The program contains Rust crates under licences of their own. packaging/third_party.py writes

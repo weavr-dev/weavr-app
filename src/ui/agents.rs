@@ -1,9 +1,9 @@
 //! The small picture beside a terminal: which agent is in it. Where the agent's own program on
-//! this computer has an icon it is that one, read when the app starts; else it is ours, letters
-//! in a colour. Its name is always there in words too.
+//! this computer has an icon it is that one, read when the app starts; else the logo that its
+//! makers publish with it, or letters in a colour. Its name is always there in words too.
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui::{App, FontWeight, Global, Image, ImageFormat, SharedString, Stateful, div, img, prelude::*};
 use weavr_app_model::program_icon;
@@ -65,6 +65,33 @@ const KNOWN: [(&str, &str, usize); 12] = [
     ("Kimi Code", "Ki", 6),
 ];
 
+macro_rules! logo {
+    ($name:literal) => {
+        include_bytes!(concat!("../../assets/agents/", $name, ".png"))
+    };
+}
+
+/// The logos of agents whose makers publish them with the source of the agent; `NOTICE` says where
+/// each is from. For a dark and for a light window.
+const LOGOS: [(&str, &[u8], &[u8]); 7] = [
+    ("OpenCode", logo!("opencode"), logo!("opencode")),
+    ("Cline", logo!("cline-dark"), logo!("cline-light")),
+    ("Gemini CLI", logo!("gemini"), logo!("gemini")),
+    ("Qwen Code", logo!("qwen"), logo!("qwen")),
+    ("Pi", logo!("pi"), logo!("pi")),
+    ("Goose", logo!("goose-dark"), logo!("goose-light")),
+    ("Kimi Code", logo!("kimi-dark"), logo!("kimi-light")),
+];
+
+fn logo(agent: &str, dark: bool) -> Option<Arc<Image>> {
+    type Pair = [Arc<Image>; 2];
+    static MADE: LazyLock<HashMap<&str, Pair>> = LazyLock::new(|| {
+        let made = |png: &[u8]| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
+        LOGOS.iter().map(|(name, dark, light)| (*name, [made(light), made(dark)])).collect()
+    });
+    MADE.get(agent).map(|pair| pair[usize::from(dark)].clone())
+}
+
 /// The letters for an agent and which of the terminal's colours they have.
 fn letters(agent: &str) -> (String, usize) {
     match KNOWN.iter().find(|(name, ..)| *name == agent) {
@@ -90,8 +117,9 @@ pub fn badge_alone(terminal: &str, agent: Option<&str>, cx: &App) -> Stateful<gp
     let place = place.items_center().justify_center();
     let Some(agent) = agent else { return place.child(icon("terminal", 15., c(t.muted))) };
     let place = place.debug_selector(|| format!("agent {agent}"));
-    if let Some(own) = cx.try_global::<AgentIcons>().and_then(|icons| icons.0.get(agent)) {
-        return place.child(img(own.clone()).size(u(SIZE - 1.)));
+    let own = cx.try_global::<AgentIcons>().and_then(|icons| icons.0.get(agent)).cloned();
+    if let Some(own) = own.or_else(|| logo(agent, t.dark)) {
+        return place.child(img(own).size(u(SIZE - 1.)));
     }
     let (letters, colour) = letters(agent);
     let colour = c(t.ansi[colour]);
@@ -104,6 +132,19 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn every_logo_is_a_small_picture_of_a_known_agent() {
+        for (name, dark, light) in LOGOS {
+            assert!(KNOWN.iter().any(|(known, ..)| *known == name), "{name}");
+            for png in [dark, light] {
+                assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n", "{name}");
+                assert_eq!(png[16..24], [0, 0, 0, 64, 0, 0, 0, 64], "{name}");
+            }
+            assert!(logo(name, true).is_some() && logo(name, false).is_some());
+        }
+        assert!(logo("some tool", true).is_none());
+    }
 
     #[test]
     fn no_two_agents_look_the_same() {
