@@ -319,6 +319,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("nothing_said", "chat.nothing_said"),
     ("conversation_unclear", "chat.conversation_unclear"),
     ("version_untried", "chat.version_untried"),
+    ("invalid_name", "remote.name_wrong"),
+    ("remote_name_not_saved", "remote.notices_failed"),
     ("open_elsewhere", "chat.open_elsewhere"),
     ("line_unknown", "chat.line_unknown"),
     ("did_not_stop", "chat.did_not_stop"),

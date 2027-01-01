@@ -216,7 +216,7 @@ fn a_click_to_cut_browsers_off_does_not_let_them_in(cx: &mut TestAppContext) {
     read_it(cx);
     fake.look.remote = Some(weavr_client::RemoteStatus::default());
     fake.show(cx);
-    let at = place(cx, "switch Reach this computer from your own browser");
+    let at = place(cx, "switch Reach this computer from your own devices");
     click_at(cx, at);
     fake.run(cx);
     assert_eq!(fake.count(|r| matches!(r, Request::RemoteSet { on: true })), 0);
@@ -335,6 +335,7 @@ fn a_list_that_changes_under_the_button_ends_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_browser_is_forgotten_once_and_no_other_one(cx: &mut TestAppContext) {
     let browser = |n: u8| weavr_client::RemoteBrowser {
+        app: Some(true),
         id: format!("web_{n}"),
         label: format!("browser {n}"),
         paired_at_ms: 1,
@@ -373,7 +374,7 @@ fn the_code_for_a_browser_can_be_copied_while_it_works(cx: &mut TestAppContext) 
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
     read_it(cx);
     assert!(!there(cx, "button Copy the code"), "there is no code yet");
-    assert!(click(cx, "New code for a browser"));
+    assert!(click(cx, "Code for a new device"));
     let mut asked = fake.hold(|r| matches!(r, Request::RemotePair), cx);
     let code = weavr_client::PairCode(CODE.into());
     asked.remove(0).answer(Response::RemoteCode { code, offer: 1, expires_in_secs: 300 }, cx);

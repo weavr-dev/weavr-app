@@ -16,6 +16,7 @@ use super::parts::{Kind, button, cut, read, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, into_sight_if, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
+use super::talk_view::date_words;
 use crate::program::{BUILD, notices_file};
 
 pub const PAGES: &[(Page, &str)] = &[
@@ -302,9 +303,21 @@ impl Shell {
                 }
             },
         ));
+        let app = browser.app.map(|app| t(cx, if app { "remote.app" } else { "remote.browser" }));
+        let paired = tf(cx, "remote.paired", &[("when", &date_words(browser.paired_at_ms, cx))]);
+        let about: Vec<_> = app.into_iter().chain([paired]).map(String::from).collect();
+        let about = small(cx).child(wrap(about.join(" · ")));
+        let (of, name) = (browser.id.clone(), browser.label.clone());
+        let knows_names = browser.app.is_some();
+        let rename = button(format!("rename {of}"), t(cx, "menu.rename"), Kind::Plain, cx);
+        let rename = rename.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if this.steady("remote") {
+                this.open_rename_device(&of, &name, window, cx);
+            }
+        }));
         let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
-        let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(when);
-        let row = div().flex().items_center().gap(u(12.)).child(words).child(forget);
+        let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(about).child(when);
+        let row = div().flex().items_center().gap(u(12.)).child(words).children(knows_names.then_some(rename)).child(forget);
         let messages = self.draw_phone_messages(browser, cx).map(|d| d.mt(u(4.)));
         div().py(u(8.)).border_b_1().border_color(c(t_.line)).child(row).children(messages)
     }
