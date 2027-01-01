@@ -791,7 +791,7 @@ impl Shell {
         }
         let taken = if self.overlay.is_some() {
             plain && self.overlay_key(ev, window, cx)
-        } else if self.reads_changes(window) {
+        } else if self.in_changes(window) {
             plain && self.changes_key(&ev.keystroke.key, window, cx)
         } else if self.finding(window, cx) {
             plain && self.find_key(&ev.keystroke.key, m.shift, window, cx)

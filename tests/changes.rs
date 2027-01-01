@@ -312,6 +312,57 @@ fn the_list_stands_instead_of_the_parts_at_the_right(cx: &mut TestAppContext) {
     assert_eq!(fake.sizes_of(1), before);
 }
 
+/// Esc goes back one layer: from the file to the list, then closes the list, brings the parts at
+/// the right back and gives the keyboard to the terminal.
+#[gpui::test]
+fn escape_goes_from_the_file_to_the_list_to_the_terminal(cx: &mut TestAppContext) {
+    let shop = Repository::new("layers");
+    let folder = shop.0.clone();
+    let settings = Settings { talk_side: Some(Side::Right), ..Settings::default() };
+    let (mut fake, _shell, cx) = window_with(settings, cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    fake.project(API, tab_with(1), 10);
+    fake.look.sessions = vec![session(1, "api", API)];
+    let mut one = fake.look.workspaces[0].clone();
+    (one.path, one.updated_at_ms) = (folder, 0);
+    fake.look.workspaces.push(one);
+    fake.log_in();
+    fake.wrote(&[("elif", true, "Good morning")]);
+    fake.show(cx);
+    fake.run(cx);
+    assert!(there(cx, "messages beside"));
+    let before = fake.sizes_of(1);
+
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls", "the terminal has the keyboard first");
+
+    click_on(cx, "changes button");
+    click_on(cx, "changes-all");
+    cx.executor().advance_clock(FOLLOWS);
+    fake.run(cx);
+    assert!(there(cx, "changes list") && !there(cx, "messages beside"));
+
+    // A file takes the keyboard and covers the terminals.
+    click_on(cx, "changed login.ts");
+    fake.run(cx);
+    assert!(there(cx, "changes file") && there(cx, "changes list"));
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, "changes file") && there(cx, "changes list"), "the file closes and the list stays");
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "", "the keyboard stays with the list, not the terminal");
+
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, "changes list") && there(cx, "messages beside"), "the list closes and the panel comes back");
+    assert_eq!(fake.sizes_of(1), before, "no terminal has another size");
+    cx.simulate_input("pwd");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "pwd", "the terminal has the keyboard again");
+}
+
 /// Nor is a program that the settings of a submodule name, also where the repository asks git to
 /// compare inside it.
 #[test]
