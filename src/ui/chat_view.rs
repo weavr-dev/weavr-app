@@ -24,6 +24,8 @@ use super::style::{c, mono_font, t, tf, theme, u};
 
 /// The contract of a service that knows chats.
 const KNOWS: u32 = 28;
+/// The one from which every tool that it starts by itself can be a chat; before, only Claude Code.
+const KNOWS_ALL: u32 = 29;
 /// How long the service may wait with an answer while there is nothing new.
 const WAIT_MS: u32 = 20_000;
 /// While the agent writes, so long passes between two looks: a frame for each word is of no use.
@@ -48,6 +50,8 @@ struct Chat {
     name: String,
     state: ChatState,
     mode: ChatMode,
+    /// Those to choose from; none: all.
+    modes: Vec<ChatMode>,
     question: Option<ChatQuestion>,
     /// By their numbers.
     items: BTreeMap<u64, ChatPiece>,
@@ -74,6 +78,7 @@ impl Chat {
         self.items.retain(|number, _| *number >= view.first);
         self.revision = view.revision;
         self.came |= !view.more;
+        self.modes = view.modes;
         (self.name, self.state, self.mode, self.question) = (view.name, view.state, view.mode, view.question);
         if self.answered.is_some() && self.answered != self.question.as_ref().map(|q| q.id.clone()) {
             self.answered = None;
@@ -97,7 +102,9 @@ impl Shell {
     /// has the way back.
     pub fn offers_view(&self, id: &str) -> bool {
         let agent = self.terminal(id).and_then(|terminal| terminal.agent.as_deref());
-        let can = self.settings.chat_view && self.look.contract >= KNOWS && agent == Some(Provider::ClaudeCode.name());
+        let tool = Provider::ALL.into_iter().find(|tool| Some(tool.name()) == agent);
+        let from = tool.map(|tool| if tool == Provider::ClaudeCode { KNOWS } else { KNOWS_ALL });
+        let can = self.settings.chat_view && from.is_some_and(|from| self.look.contract >= from);
         self.pane_of(id).is_some() && (self.is_chat(id) || can)
     }
 
@@ -116,7 +123,7 @@ impl Shell {
     }
 
     /// CLI at the left, GUI at the right (D-1).
-    pub fn draw_view_switch(&self, place: &'static str, id: &str, cx: &mut Context<Self>) -> Div {
+    pub fn draw_view_switch(&self, place: &'static str, id: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let chat = self.is_chat(id);
         let ways = [("chat.cli", false), ("chat.gui", true)];
         let ways = ways.map(|(key, gui)| (t(cx, key), chat == gui, (id.to_owned(), gui))).to_vec();
@@ -128,7 +135,10 @@ impl Shell {
             }
             this.turn_view(&id, gui, window, cx);
         });
-        switch.flex_none().text_size(u(12.)).line_height(u(14.)).when(self.view_waits(id).is_some(), |d| d.opacity(0.6))
+        let switch = switch.text_size(u(12.)).line_height(u(14.));
+        // Two panes beside each other have one each.
+        let own = div().id(key_of(place, id)).debug_selector(|| format!("{place} {id}")).flex_none();
+        own.when(self.view_waits(id).is_some(), |d| d.opacity(0.6)).child(switch)
     }
 
     pub fn turn_view(&mut self, id: &str, to_chat: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,13 +197,15 @@ impl Shell {
     /// A chat that is on the screen.
     pub fn open_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.open.contains_key(id) {
-            let name = Provider::ClaudeCode.name().to_owned();
+            let agent = self.terminal(id).and_then(|terminal| terminal.agent.clone());
+            let name = agent.unwrap_or_default();
             let hint = tf(cx, "chat.write", &[("name", &name)]);
             let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx));
             let chat = Chat {
                 name,
                 state: ChatState::Idle,
                 mode: ChatMode::Ask,
+                modes: Vec::new(),
                 question: None,
                 items: BTreeMap::new(),
                 revision: 0,
@@ -228,7 +240,9 @@ impl Shell {
                     // Whoever has gone up in it reads there.
                     let at_end = chat.scroll.offset().y <= px(2.) - chat.scroll.max_offset().y;
                     let news = view.revision != chat.revision;
+                    let hint = tf(cx, "chat.write", &[("name", &view.name)]);
                     chat.take(view);
+                    chat.field.update(cx, |field, _| field.hint = hint);
                     if at_end && news {
                         chat.scroll.scroll_to_bottom();
                     }
@@ -486,7 +500,10 @@ impl Shell {
     fn draw_chat_field(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let modes = [(ChatMode::Ask, "chat.ask"), (ChatMode::Edits, "chat.edits"), (ChatMode::Plan, "chat.plan")];
-        let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).to_vec();
+        // A service of contract 28 does not say which; its one tool has all.
+        let has = |mode: &ChatMode| chat.modes.is_empty() || chat.modes.contains(mode);
+        let modes = modes.into_iter().filter(|(mode, _)| has(mode));
+        let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).collect();
         let modes = segments("chat-mode", modes, cx, |this, (target, mode): (String, ChatMode), window, cx| {
             this.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {});
         });

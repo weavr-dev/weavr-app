@@ -28,8 +28,8 @@ const ALL: [(TalkSign, &str, &str, &str); 6] = [
     (
         TalkSign::Late,
         "late",
-        "Not everybody has it yet. Weavr goes on trying until 13 January 2027.",
-        "They do not have it yet. Weavr goes on trying until 13 January 2027.",
+        "Not everybody has it yet. Weavr goes on trying until 13 January 2099.",
+        "They do not have it yet. Weavr goes on trying until 13 January 2099.",
     ),
     (
         TalkSign::GivenUp,

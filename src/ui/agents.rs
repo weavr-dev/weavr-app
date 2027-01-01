@@ -1,6 +1,6 @@
 //! The small picture beside a terminal: which agent is in it. Where the agent's own program on
-//! this computer has an icon it is that one, read when the app starts; else the logo that its
-//! makers publish with it, or letters in a colour. Its name is always there in words too.
+//! this computer has an icon it is that one, read when the app starts; else its logo in `assets`, or
+//! letters in a colour. Its name is always there in words too.
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::sync::{Arc, LazyLock};
@@ -71,9 +71,12 @@ macro_rules! logo {
     };
 }
 
-/// The logos of agents whose makers publish them with the source of the agent; `NOTICE` says where
-/// each is from. For a dark and for a light window.
-const LOGOS: [(&str, &[u8], &[u8]); 7] = [
+/// The logos of agents; `NOTICE` says where each is from. For a dark and for a light window.
+const LOGOS: [(&str, &[u8], &[u8]); 11] = [
+    ("Antigravity", logo!("antigravity"), logo!("antigravity")),
+    ("Codex", logo!("codex-dark"), logo!("codex-light")),
+    ("GitHub Copilot", logo!("copilot-dark"), logo!("copilot-light")),
+    ("Cursor", logo!("cursor-dark"), logo!("cursor-light")),
     ("OpenCode", logo!("opencode"), logo!("opencode")),
     ("Cline", logo!("cline-dark"), logo!("cline-light")),
     ("Gemini CLI", logo!("gemini"), logo!("gemini")),
@@ -144,6 +147,9 @@ mod tests {
             assert!(logo(name, true).is_some() && logo(name, false).is_some());
         }
         assert!(logo("some tool", true).is_none());
+        // Letters are for an agent that somebody added. Claude Code's own program has its icon.
+        let without = KNOWN.iter().filter(|(name, ..)| logo(name, true).is_none());
+        assert_eq!(without.map(|(name, ..)| *name).collect::<Vec<_>>(), ["Claude Code"]);
     }
 
     #[test]

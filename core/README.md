@@ -1,7 +1,7 @@
 # The core's contract
 
 A copy of two crates of [`weavr`](https://github.com/weavr-dev/weavr) at commit
-`4f9357df87fb7809ba416db4ad09d399d24736d4`: `weavr-types` and `weavr-client`, which describe the local channel between the core and its surfaces.
+`0e30b05f401c4163adb410b5b23a973b7131e7f8`: `weavr-types` and `weavr-client`, which describe the local channel between the core and its surfaces.
 
 **Do not change them here.** What the app needs from them is asked for in the `weavr` repository. This folder becomes a Git dependency once that repository is public.
 
