@@ -25,6 +25,7 @@ pub mod guests;
 pub mod here;
 pub mod history_bar;
 pub mod history_note;
+pub mod jobs_view;
 pub mod keyboard;
 pub mod keys;
 pub mod layouts;

@@ -239,6 +239,7 @@ pub struct Shell {
     pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
     pub artifacts: super::artifacts_view::Artifacts,
+    pub jobs: super::jobs_view::Jobs,
     pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
@@ -339,6 +340,12 @@ const REFUSALS: &[(&str, &str)] = &[
     ("awake_not_saved", "refused.history_not_saved"),
     ("artifacts_not_saved", "refused.history_not_saved"),
     ("artifact_not_found", "artifacts.lost"),
+    ("jobs_not_saved", "refused.history_not_saved"),
+    ("job_not_found", "jobs.gone"),
+    ("job_time_invalid", "jobs.wrong_time"),
+    ("job_name_invalid", "jobs.wrong_name"),
+    ("job_task_invalid", "jobs.wrong_task"),
+    ("too_many_jobs", "jobs.too_many"),
     ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
@@ -585,6 +592,7 @@ impl Shell {
             awake_moves: false,
             usage: Default::default(),
             artifacts: Default::default(),
+            jobs: Default::default(),
             chats: Default::default(),
             tells_read: None,
             tells_read_moves: false,
@@ -759,6 +767,7 @@ impl Shell {
         self.tell_of_history(window, cx);
         self.look_at_usage(window, cx);
         self.look_at_artifacts(window, cx);
+        self.look_at_jobs(window, cx);
         self.look_at_chats(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
