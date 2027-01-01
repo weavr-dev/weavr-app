@@ -42,6 +42,7 @@ pub enum Page {
     Terminals,
     Usage,
     Artifacts,
+    Jobs,
     Mods,
     Alerts,
     Keyboard,
@@ -731,6 +732,7 @@ impl Shell {
             }
             Page::Usage => self.load_usage(window, cx),
             Page::Artifacts => self.load_artifacts(window, cx),
+            Page::Jobs => self.load_jobs(window, cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }

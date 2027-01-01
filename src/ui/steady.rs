@@ -103,6 +103,9 @@ impl Shell {
             Some(Overlay::Settings(Page::Artifacts)) => {
                 now.insert("artifacts", format!("{window} {}", self.artifacts.state()));
             }
+            Some(Overlay::Settings(Page::Jobs)) => {
+                now.insert("jobs", format!("{window} {}", self.jobs.state()));
+            }
             // The system is asked again whenever the window comes to the front.
             Some(Overlay::Settings(Page::Terminals)) => {
                 // What is said about the switch above moves this one.

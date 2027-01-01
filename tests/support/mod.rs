@@ -108,6 +108,8 @@ pub struct Fake {
     /// The switch that keeps the computer awake: on, now, possible.
     pub awake: Option<(bool, bool, bool)>,
     pub refuse_awake: Option<&'static str>,
+    /// The work that starts at a set time.
+    pub jobs: Vec<weavr_client::JobView>,
     /// What agents published, and what was decided about it.
     pub artifacts: (weavr_client::ArtifactSettings, Vec<weavr_client::ArtifactView>),
     /// The chats, by the id of their session, whole.
@@ -373,6 +375,17 @@ impl Fake {
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::Jobs | Request::JobSet { .. } | Request::JobDelete { .. } | Request::JobRun { .. } => {
+                match request {
+                    Request::JobSet { job } => match self.jobs.iter_mut().find(|one| one.id == job.id) {
+                        Some(one) => *one = job.clone(),
+                        None => self.jobs.push(weavr_client::JobView { id: "1".into(), ..job.clone() }),
+                    },
+                    Request::JobDelete { id } => self.jobs.retain(|one| one.id != *id),
+                    _ => {}
+                }
+                Response::Jobs { jobs: self.jobs.clone() }
+            }
             Request::Artifacts | Request::ArtifactsSet { .. } | Request::ArtifactPin { .. } | Request::ArtifactDelete { .. } => {
                 let (kept, items) = &mut self.artifacts;
                 match request {
@@ -932,6 +945,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_history: None,
         awake: None,
         refuse_awake: None,
+        jobs: Vec::new(),
         artifacts: Default::default(),
         usage: Vec::new(),
         versions: Vec::new(),
