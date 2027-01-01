@@ -14,6 +14,7 @@ use weavr_app_model::talk::{
 };
 use weavr_client::Request;
 
+use super::clips::To;
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
 use super::picked::Picked;
@@ -321,7 +322,7 @@ impl Shell {
         let writes =
             matches!(self.carried(), Carried::Yes) && !self.rooms().iter().any(|r| Some(&r.id) == room.as_ref() && r.is_unknown);
         if let Some(room) = room.filter(|_| writes) {
-            let field = self.message_field(&room, cx);
+            let field = self.message_field(&room, window, cx);
             window.focus(&field.read(cx).focus.clone(), cx);
         }
     }
@@ -333,7 +334,7 @@ impl Shell {
             self.know_people_of(&team, window, cx);
         }
         if let Some(room) = &room {
-            self.message_field(room, cx);
+            self.message_field(room, window, cx);
         }
         self.talks.panel = TeamPanel { room, ..TeamPanel::default() };
     }
@@ -348,14 +349,18 @@ impl Shell {
         self.open_panel().is_some().then_some(&mut self.talks.panel)
     }
 
-    pub fn message_field(&mut self, room: &str, cx: &mut Context<Self>) -> Entity<Field> {
+    pub fn message_field(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<Field> {
         if let Some(field) = self.talks.begun.get(room) {
             return field.clone();
         }
         let begun = self.unsent.messages.get(room).cloned().unwrap_or_default();
-        let field = cx.new(|cx| Field::of_rows(t(cx, "talk.label"), t(cx, "talk.hint"), &begun, cx));
+        let field = cx.new(|cx| Field::of_rows(t(cx, "talk.label"), t(cx, "talk.hint"), &begun, cx).hands_on());
         self.hear_unsent(&field, cx);
-        cx.subscribe(&field, |this, field, _: &FieldEvent, cx| this.on_written(&field, cx)).detach();
+        let hears = cx.subscribe_in(&field, window, |this, field, event: &FieldEvent, window, cx| match event {
+            FieldEvent::Changed => this.on_written(field, cx),
+            FieldEvent::Clip(clip) => this.on_clip(To::People(field.clone()), clip, window, cx),
+        });
+        hears.detach();
         self.talks.begun.insert(room.to_owned(), field.clone());
         if !begun.is_empty() {
             self.name_again(room);

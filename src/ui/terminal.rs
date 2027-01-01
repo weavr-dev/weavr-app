@@ -15,6 +15,7 @@ use weavr_app_model::open_paste;
 use weavr_app_model::theme::Theme;
 use weavr_types::Provider;
 
+use super::clips::Clip;
 use super::history_bar::Bar;
 use super::keys::{self, Press};
 use super::margin::{self, Light};
@@ -414,7 +415,7 @@ impl TerminalView {
     }
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        let Some(clip) = Clip::read(cx) else { return };
         // The window says why no key arrives.
         if self.frozen {
             return;
@@ -422,11 +423,21 @@ impl TerminalView {
         if self.end().is_some() {
             // The Enter behind it belongs to it, and does not start the program again.
             self.begun = true;
-            cx.emit(TerminalEvent::Paste(Paste::Nowhere));
-        } else if text.len() > pasting::MOST {
+            return cx.emit(TerminalEvent::Paste(Paste::Nowhere));
+        }
+        // A shell may need a key, and has no use for a picture.
+        let text = match (clip, self.agent.is_some()) {
+            (Clip::Picture(image), true) => return cx.emit(TerminalEvent::Paste(Paste::Picture(image))),
+            (Clip::Picture(_), false) => return cx.emit(TerminalEvent::Paste(Paste::NoAgent)),
+            (Clip::Text(text), true) if text.len() <= pasting::MOST && Clip::has_keys(&text) => {
+                return cx.emit(TerminalEvent::Paste(Paste::Keys(text)));
+            }
+            (Clip::Text(text), _) => text,
+        };
+        if text.len() > pasting::MOST {
             cx.emit(TerminalEvent::Paste(Paste::TooLong));
         } else if text.contains(['\r', '\n']) && !self.takes_whole() {
-            cx.emit(TerminalEvent::Paste(Paste::Asks(text.into())));
+            cx.emit(TerminalEvent::Paste(Paste::Asks(text)));
         } else {
             self.put_in(&text, cx);
         }
