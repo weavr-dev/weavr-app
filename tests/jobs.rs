@@ -78,10 +78,15 @@ fn one_is_turned_off_started_and_deleted(cx: &mut TestAppContext) {
         minute: 540,
         on: true,
         next_ms: Some(1_798_761_600_000),
-        runs: vec![JobRun { at_ms: 1_798_000_000_000, came: JobCame::Missed }],
+        runs: vec![
+            JobRun { at_ms: 1_798_000_000_000, came: JobCame::Missed },
+            JobRun { at_ms: 1_797_000_000_000, came: JobCame::Started { session_id: session(1, "api", "x").id } },
+            JobRun { at_ms: 1_796_000_000_000, came: JobCame::Started { session_id: "ses_gone".into() } },
+        ],
         ..JobView::default()
     };
     let (mut fake, _, cx) = page(vec![job], cx);
+    assert!(sees(cx, "open Its terminals that are still open: 1"), "the other one is gone");
     press("switch Özet", &mut fake, cx);
     assert!(!fake.jobs[0].on);
     press("button Start now", &mut fake, cx);

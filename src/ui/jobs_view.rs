@@ -230,6 +230,13 @@ impl Shell {
         let next = job.next_ms.map(|ms| tf(cx, "jobs.next", &[("when", &moment(ms, cx))]));
         let runs = job.runs.iter().take(SHOWN).map(|run| format!("{}: {}", moment(run.at_ms, cx), came_words(&run.came, cx)));
         let runs: Vec<_> = runs.map(|words| small(cx).child(cut(words))).collect();
+        // An agent that is done rests in its terminal, and nobody closes that for its person (J-4).
+        let is_open = |run: &&weavr_client::JobRun| match &run.came {
+            JobCame::Started { session_id } => self.terminals.iter().any(|one| one.id == *session_id),
+            _ => false,
+        };
+        let open = job.runs.iter().filter(is_open).count();
+        let open = (open > 0).then(|| tf(cx, "jobs.open", &[("n", &open.to_string())]));
         let on = job.on;
         let turned = JobView { on: !on, ..job.clone() };
         let turn = switch(named("job-on"), on, job.name.clone().into(), cx).on_click(cx.listener(move |this, _, window, cx| {
@@ -268,7 +275,8 @@ impl Shell {
             .child(cut(job.name.clone()).font_weight(FontWeight::SEMIBOLD))
             .child(small(cx).child(cut(when)))
             .children(next.map(|next| small(cx).child(cut(next))))
-            .children(runs);
+            .children(runs)
+            .children(open.map(|open| small(cx).debug_selector(|| format!("open {open}")).child(cut(open))));
         let row = div().debug_selector(|| format!("job {}", job.name)).py(u(10.)).flex().flex_wrap().items_center();
         row.gap(u(10.))
             .border_b_1()
