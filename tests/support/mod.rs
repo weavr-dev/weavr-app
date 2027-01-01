@@ -105,6 +105,9 @@ pub struct Fake {
     /// know it.
     pub history: Option<(bool, bool)>,
     pub refuse_history: Option<&'static str>,
+    /// The switch that keeps the computer awake: on, now, possible.
+    pub awake: Option<(bool, bool, bool)>,
+    pub refuse_awake: Option<&'static str>,
     /// The chats, by the id of their session, whole.
     pub chats: HashMap<String, weavr_client::ChatView>,
     /// Whoever waits for news of a chat.
@@ -368,6 +371,18 @@ impl Fake {
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::AwakeSet { .. } if self.refuse_awake.is_some() => {
+                Response::Error { code: self.refuse_awake.unwrap().into() }
+            }
+            Request::Awake | Request::AwakeSet { .. } => {
+                let Some((on, now, possible)) = &mut self.awake else {
+                    return Response::Error { code: "unsupported_request".into() };
+                };
+                if let Request::AwakeSet { on: to } = request {
+                    (*on, *now) = (*to, *now && *to);
+                }
+                Response::Awake { on: *on, now: *now, possible: *possible }
+            }
             Request::HistoryBarSet { .. } if self.refuse_history.is_some() => {
                 Response::Error { code: self.refuse_history.unwrap().into() }
             }
@@ -896,6 +911,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_computers: None,
         history: None,
         refuse_history: None,
+        awake: None,
+        refuse_awake: None,
         usage: Vec::new(),
         versions: Vec::new(),
         chats: HashMap::new(),

@@ -179,6 +179,7 @@ impl Shell {
         div()
             .child(self.draw_history_switch(cx))
             .child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
+            .child(self.draw_awake_switch(cx))
             .child(setting("terminals.closing", "terminals.closing_hint", ways, cx))
             .child(self.flag("open-pastes", "terminals.open_pastes", "terminals.open_pastes_hint", |s| &mut s.open_pastes, cx))
             // Last: a line that comes with it moves no other switch.

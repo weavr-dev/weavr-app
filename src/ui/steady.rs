@@ -102,8 +102,9 @@ impl Shell {
             // The system is asked again whenever the window comes to the front.
             Some(Overlay::Settings(Page::Terminals)) => {
                 // What is said about the switch above moves this one.
-                now.insert("sign-in", format!("{} {:?}", self.sign_in.moved, self.history));
+                now.insert("sign-in", format!("{} {:?} {:?}", self.sign_in.moved, self.history, self.awake));
                 now.insert("history", format!("{:?}", self.history));
+                now.insert("awake", format!("{:?} {:?}", self.awake, self.history));
             }
             Some(Overlay::Questions(panel)) => {
                 let question = self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref());

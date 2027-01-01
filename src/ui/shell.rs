@@ -234,6 +234,9 @@ pub struct Shell {
     pub history: Option<super::history_note::Switch>,
     /// A press on that switch is on its way.
     pub history_moves: bool,
+    /// As above, for the switch that keeps the computer awake.
+    pub awake: Option<super::awake_view::Awake>,
+    pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
     pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
@@ -332,6 +335,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("chat_over", "chat.over"),
     ("question_gone", "chat.question_gone"),
     ("invalid_text", "chat.too_long"),
+    ("awake_not_saved", "refused.history_not_saved"),
     ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
@@ -574,6 +578,8 @@ impl Shell {
             sign_in: Default::default(),
             history: None,
             history_moves: false,
+            awake: None,
+            awake_moves: false,
             usage: Default::default(),
             chats: Default::default(),
             tells_read: None,
@@ -639,6 +645,8 @@ impl Shell {
                     self.look_at_the_count(window, cx);
                     (self.history, self.history_moves) = (None, false);
                     self.load_history(window, cx);
+                    (self.awake, self.awake_moves) = (None, false);
+                    self.load_awake(window, cx);
                     (self.tells_read, self.tells_read_moves) = (None, false);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
@@ -1425,6 +1433,7 @@ impl Shell {
         }
         if matches!(self.service, Service::Up) {
             self.load_history(window, cx);
+            self.load_awake(window, cx);
             self.look_at_layout(window, cx);
             self.look_at_the_count(window, cx);
         }
