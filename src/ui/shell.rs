@@ -416,7 +416,18 @@ impl Shell {
         let unsent_file = super::unsent::file_beside(&settings_file);
         let given = crate::given::Given::beside(&settings_file);
         let old = given.clone();
-        cx.background_executor().spawn(async move { old.sweep(std::time::SystemTime::now()) }).detach();
+        let clock = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                // An app stays open for days, and a key is to go after one.
+                let (began, from) = (std::time::SystemTime::now(), clock.now());
+                loop {
+                    let now = began + clock.now().saturating_duration_since(from);
+                    old.sweep(now.max(std::time::SystemTime::now()));
+                    clock.timer(crate::given::SWEPT_EVERY).await;
+                }
+            })
+            .detach();
         let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {

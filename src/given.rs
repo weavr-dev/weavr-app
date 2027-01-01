@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// How long a key stays (K-4), and a picture (P-5).
 const KEYS: Duration = Duration::from_secs(24 * 60 * 60);
 const PICTURES: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How often it is looked whether something is that old.
+pub const SWEPT_EVERY: Duration = Duration::from_secs(60 * 60);
 /// What a picture may have; agents take no larger ones.
 pub const LARGEST: usize = 20 << 20;
 const ENDS: [&str; 4] = ["png", "jpg", "gif", "webp"];

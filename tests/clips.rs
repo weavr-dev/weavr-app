@@ -176,3 +176,21 @@ fn people_get_no_key_without_a_second_look_and_no_picture(cx: &mut TestAppContex
     let field = shell.update_in(cx, |s, window, cx| s.message_field("team_1", window, cx));
     assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), key());
 }
+
+/// K-4: also while the app stays open.
+#[gpui::test]
+fn a_key_goes_after_a_day_while_the_app_is_open(cx: &mut TestAppContext) {
+    let (_fake, shell, cx) = with(cx);
+    paste(&shell, 1, words(&key()), cx);
+    assert!(click_seen(cx, "Give it as a file"));
+    let hours = |count: u32, cx: &mut VisualTestContext| {
+        for _ in 0..count {
+            cx.executor().advance_clock(std::time::Duration::from_secs(60 * 60));
+            cx.run_until_parked();
+        }
+    };
+    hours(23, cx);
+    assert_eq!(given(&shell, cx).len(), 1);
+    hours(3, cx);
+    assert!(given(&shell, cx).is_empty());
+}
