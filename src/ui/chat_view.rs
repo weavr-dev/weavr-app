@@ -1,7 +1,7 @@
 //! An agent as a chat instead of a terminal (`session-16`): the switch for it, what was said, the
 //! questions of the agent and the field one writes in. The service owns the process and says what
 //! may be done; what is said is only in memory here.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use gpui::{
@@ -18,7 +18,7 @@ use super::clips::To;
 use super::dialogs::segments;
 use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
-use super::parts::{Kind, button, cut, icon, read, small, telling, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, read, small, telling, wrap};
 use super::settings_view::note;
 use super::shell::{Place, Shell};
 use super::style::{c, mono_font, t, tf, theme, u};
@@ -67,6 +67,9 @@ struct Chat {
     came: bool,
     /// The question that was answered here; the service may still name it.
     answered: Option<String>,
+    /// What waits until the agent rests, and whether that waits for its person.
+    queue: VecDeque<String>,
+    held: bool,
 }
 
 impl Chat {
@@ -115,6 +118,9 @@ impl Shell {
 
     /// C-3: why it cannot be changed now, as far as that can be seen here.
     pub fn view_waits(&self, id: &str) -> Option<&'static str> {
+        if self.chats.open.get(id).is_some_and(|chat| !chat.queue.is_empty()) {
+            return Some("chat.waits_queue");
+        }
         match self.terminal(id).and_then(|terminal| terminal.mark) {
             Some(Mark::Waiting) => Some("chat.waits_ask"),
             Some(Mark::Background) => Some("chat.waits_left"),
@@ -123,7 +129,7 @@ impl Shell {
         }
     }
 
-    /// CLI at the left, GUI at the right (D-1).
+    /// CLI at the left, the chat at the right (D-1).
     pub fn draw_view_switch(&self, place: &'static str, id: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let chat = self.is_chat(id);
         let ways = [("chat.cli", false), ("chat.gui", true)];
@@ -223,6 +229,8 @@ impl Shell {
                 reads: false,
                 came: false,
                 answered: None,
+                queue: VecDeque::new(),
+                held: false,
             };
             chat.scroll.scroll_to_bottom();
             self.chats.open.insert(id.to_owned(), chat);
@@ -267,6 +275,9 @@ impl Shell {
                 }
                 // Without an answer the next look says what became of it.
                 let shown = came && this.shown_terminals().contains(&id);
+                if came {
+                    this.go_on_with(&id, window, cx);
+                }
                 if there.unwrap_or(false) && shown {
                     this.read_chat(&id, window, cx);
                 }
@@ -330,32 +341,65 @@ impl Shell {
         }
     }
 
+    /// Enter and the button. While the agent works the message waits for its turn.
     fn send_to_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.open.get_mut(id) else { return };
         let text = chat.field.read(cx).text().trim().to_owned();
-        // What is written stays until the agent can be told it.
         let pictures = self.pictures.get(id).is_some_and(|all| !all.is_empty());
-        if text.is_empty() && !pictures || chat.state != ChatState::Idle || !chat.came {
+        if !chat.came {
             return;
         }
-        chat.state = ChatState::Working;
+        let (ready, waits) = (chat.state == ChatState::Idle, !chat.queue.is_empty());
+        if text.is_empty() && !pictures {
+            // What was held after an error goes on by this.
+            if ready && waits {
+                self.send_next(id, window, cx);
+            }
+            return;
+        }
         chat.field.update(cx, |field, cx| field.set("", cx));
         chat.scroll.scroll_to_bottom();
+        let whole = self.with_pictures(id, &text);
+        if let Some(chat) = self.chats.open.get_mut(id) {
+            chat.queue.push_back(whole);
+        }
+        if ready {
+            self.send_next(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The first of those that wait.
+    fn send_next(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.open.get_mut(id).filter(|chat| chat.state == ChatState::Idle) else { return };
+        let Some(text) = chat.queue.pop_front() else { return };
+        (chat.state, chat.held) = (ChatState::Working, false);
         let (target, id) = (id.to_owned(), id.to_owned());
-        let waited = self.pictures.get(&id).cloned().unwrap_or_default();
-        let whole = self.with_pictures(&id, &text);
-        self.try_ask(Request::ChatSay { target, text: whole }, window, cx, move |this, reply, _, cx| {
+        self.try_ask(Request::ChatSay { target, text: text.clone() }, window, cx, move |this, reply, _, cx| {
             let Err(code) = reply else { return };
             if let Some(chat) = this.chats.open.get_mut(&id) {
                 // The service says how it is with the next answer; until then nothing is certain.
                 chat.state = ChatState::Idle;
-                if chat.field.read(cx).text().is_empty() {
-                    chat.field.update(cx, |field, cx| field.set(&text, cx));
-                }
-                this.pictures.entry(id.clone()).or_insert(waited);
+                // It waits for its person: what was refused once is not said again and again.
+                chat.queue.push_front(text);
+                chat.held = true;
             }
             this.say_refusal(&code, cx);
         });
+        cx.notify();
+    }
+
+    /// With every answer of the service: one that rests gets the next message. Not after an error,
+    /// which the next one would meet as well.
+    fn go_on_with(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.open.get_mut(id) else { return };
+        if chat.state != ChatState::Idle || chat.queue.is_empty() || chat.question.is_some() {
+            return;
+        }
+        chat.held |= matches!(chat.items.last_key_value(), Some((_, ChatPiece::Trouble { .. })));
+        if !chat.held {
+            self.send_next(id, window, cx);
+        }
     }
 
     fn answer_chat(&mut self, id: &str, question: &str, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -521,9 +565,8 @@ impl Shell {
         let modes = segments("chat-mode", modes, cx, |this, (target, mode): (String, ChatMode), window, cx| {
             this.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {});
         });
-        let ready = chat.state == ChatState::Idle;
         let of = id.to_owned();
-        let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx).when(!ready, |d| d.opacity(0.5));
+        let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx);
         let send = send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)));
         let below = div().mt(u(8.)).flex().flex_wrap().items_center().justify_between().gap(u(8.));
         let below = below.child(modes.text_size(u(12.)).line_height(u(14.))).child(send);
@@ -535,9 +578,46 @@ impl Shell {
             .border_color(c(t_.border))
             .rounded(u(8.))
             .bg(c(t_.base))
+            .children(self.draw_queue(id, chat, cx))
             .children(self.draw_waiting_pictures(id, cx))
             .child(div().flex().child(chat.field.clone()))
             .child(below)
+    }
+
+    /// What waits, each with a way out and a way back into the field.
+    fn draw_queue(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Option<Div> {
+        if chat.queue.is_empty() {
+            return None;
+        }
+        let rows = chat.queue.iter().enumerate().map(|(at, text)| {
+            let act = |what: &'static str, picture: &'static str, words: &str, back: bool, cx: &mut Context<Self>| {
+                let of = id.to_owned();
+                let button = icon_button((what, at), picture, t(cx, words), cx);
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(chat) = this.chats.open.get_mut(&of) else { return };
+                    let text = chat.queue.remove(at).unwrap_or_default();
+                    chat.held &= !chat.queue.is_empty();
+                    if back {
+                        let before = chat.field.read(cx).text().to_owned();
+                        let both = [text, before].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+                        chat.field.update(cx, |field, cx| field.set(&both, cx));
+                    }
+                    cx.notify();
+                }))
+            };
+            let (words, pictures) = self.given.pictures_in(text);
+            let first = words.lines().next().unwrap_or_default().to_owned();
+            let first = if first.is_empty() { t(cx, "picture.one") } else { first.into() };
+            let sign = (!pictures.is_empty()).then(|| small(cx).flex_none().child(format!("+{}", pictures.len())));
+            let (edit, out) =
+                (act("queue-edit", "back", "chat.queue_edit", true, cx), act("queue-out", "close", "chat.queue_out", false, cx));
+            let row = div().debug_selector(|| format!("queued {at}")).w_full().min_w_0().flex().items_center().gap(u(6.));
+            row.child(cut(first).flex_1()).children(sign).child(edit).child(out)
+        });
+        let rows: Vec<_> = rows.collect();
+        let title = t(cx, if chat.held { "chat.queue_held" } else { "chat.queue" });
+        let card = div().mb(u(8.)).px(u(10.)).py(u(7.)).rounded(u(6.)).bg(c(theme(cx).raised));
+        Some(card.child(small(cx).child(wrap(title))).children(rows))
     }
 
     /// The page of the settings.

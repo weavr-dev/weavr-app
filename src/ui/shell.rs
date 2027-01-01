@@ -1572,7 +1572,7 @@ impl Shell {
         self.start_named(name, choice.program, choice.args, place, window, cx);
     }
 
-    fn start_named(
+    pub fn start_named(
         &mut self,
         alias: Option<String>,
         program: Option<String>,

@@ -239,3 +239,33 @@ fn what_a_tool_told_by_itself_comes_every_minute(cx: &mut TestAppContext) {
     fake.show(cx);
     assert_eq!(known(&fake), before + 1, "behind another window");
 }
+
+/// `adapter-19` AC-4.
+#[gpui::test]
+fn the_versions_stand_below_and_an_update_runs_in_a_terminal(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(Settings::default(), vec![codex()], cx);
+    let version = |tool: &str, name: &str, version: Option<&str>, update: &[&str]| weavr_client::ToolVersion {
+        tool: tool.into(),
+        name: name.into(),
+        version: version.map(str::to_owned),
+        update: update.iter().map(|w| (*w).to_owned()).collect(),
+    };
+    fake.versions = vec![
+        version("codex", "Codex", Some("0.180.0"), &["C:\\bin\\codex.exe", "update"]),
+        version("copilot", "GitHub Copilot", None, &[]),
+    ];
+    cx.simulate_resize(size(px(1400.), px(1100.)));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Usage, window, cx));
+    fake.run(cx);
+    assert!(sees(cx, "version Codex") && sees(cx, "cut 0.180.0") && sees(cx, "cut did not say its version"));
+    assert!(!sees(cx, "button Update GitHub Copilot"));
+    read_it(cx);
+    assert!(click_seen(cx, "Update"));
+    fake.run(cx);
+    let started = fake.asked.iter().filter_map(|r| match r {
+        Request::StartSession { program, args, alias, .. } => Some((program.clone(), args.clone(), alias.clone())),
+        _ => None,
+    });
+    let started: Vec<_> = started.collect();
+    assert_eq!(started, [(Some("C:\\bin\\codex.exe".into()), vec!["update".into()], Some("update-codex".into()))]);
+}
