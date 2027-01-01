@@ -101,6 +101,9 @@ pub struct Shell {
     pub link: Link,
     pub settings: Settings,
     pub settings_file: PathBuf,
+    /// Where pictures and keys go that are pasted for an agent, and which pictures each got.
+    pub given: crate::given::Given,
+    pub pictures: HashMap<String, Vec<PathBuf>>,
     pub service: Service,
     pub look: Look,
     pub watch: Watch,
@@ -231,7 +234,12 @@ pub struct Shell {
     pub history: Option<super::history_note::Switch>,
     /// A press on that switch is on its way.
     pub history_moves: bool,
+    /// As above, for the switch that keeps the computer awake.
+    pub awake: Option<super::awake_view::Awake>,
+    pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
+    pub artifacts: super::artifacts_view::Artifacts,
+    pub jobs: super::jobs_view::Jobs,
     pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
@@ -317,6 +325,10 @@ const REFUSALS: &[(&str, &str)] = &[
     ("agent_left_work", "chat.waits_left"),
     ("agent_unclear", "chat.unclear"),
     ("nothing_said", "chat.nothing_said"),
+    ("conversation_unclear", "chat.conversation_unclear"),
+    ("version_untried", "chat.version_untried"),
+    ("invalid_name", "remote.name_wrong"),
+    ("remote_name_not_saved", "remote.notices_failed"),
     ("open_elsewhere", "chat.open_elsewhere"),
     ("line_unknown", "chat.line_unknown"),
     ("did_not_stop", "chat.did_not_stop"),
@@ -325,6 +337,15 @@ const REFUSALS: &[(&str, &str)] = &[
     ("chat_over", "chat.over"),
     ("question_gone", "chat.question_gone"),
     ("invalid_text", "chat.too_long"),
+    ("awake_not_saved", "refused.history_not_saved"),
+    ("artifacts_not_saved", "refused.history_not_saved"),
+    ("artifact_not_found", "artifacts.lost"),
+    ("jobs_not_saved", "refused.history_not_saved"),
+    ("job_not_found", "jobs.gone"),
+    ("job_time_invalid", "jobs.wrong_time"),
+    ("job_name_invalid", "jobs.wrong_name"),
+    ("job_task_invalid", "jobs.wrong_task"),
+    ("too_many_jobs", "jobs.too_many"),
     ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
@@ -407,6 +428,20 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
+        let given = crate::given::Given::beside(&settings_file);
+        let old = given.clone();
+        let clock = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                // An app stays open for days, and a key is to go after one.
+                let (began, from) = (std::time::SystemTime::now(), clock.now());
+                loop {
+                    let now = began + clock.now().saturating_duration_since(from);
+                    old.sweep(now.max(std::time::SystemTime::now()));
+                    clock.timer(crate::given::SWEPT_EVERY).await;
+                }
+            })
+            .detach();
         let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
@@ -474,6 +509,8 @@ impl Shell {
             unsent,
             unsent_file,
             unsent_soon: None,
+            given,
+            pictures: HashMap::new(),
             settings_file,
             service: Service::Starting,
             look: Look::default(),
@@ -551,7 +588,11 @@ impl Shell {
             sign_in: Default::default(),
             history: None,
             history_moves: false,
+            awake: None,
+            awake_moves: false,
             usage: Default::default(),
+            artifacts: Default::default(),
+            jobs: Default::default(),
             chats: Default::default(),
             tells_read: None,
             tells_read_moves: false,
@@ -616,6 +657,8 @@ impl Shell {
                     self.look_at_the_count(window, cx);
                     (self.history, self.history_moves) = (None, false);
                     self.load_history(window, cx);
+                    (self.awake, self.awake_moves) = (None, false);
+                    self.load_awake(window, cx);
                     (self.tells_read, self.tells_read_moves) = (None, false);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
@@ -723,6 +766,8 @@ impl Shell {
         self.note_the_day(window);
         self.tell_of_history(window, cx);
         self.look_at_usage(window, cx);
+        self.look_at_artifacts(window, cx);
+        self.look_at_jobs(window, cx);
         self.look_at_chats(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();
@@ -1402,6 +1447,7 @@ impl Shell {
         }
         if matches!(self.service, Service::Up) {
             self.load_history(window, cx);
+            self.load_awake(window, cx);
             self.look_at_layout(window, cx);
             self.look_at_the_count(window, cx);
         }
@@ -1549,7 +1595,7 @@ impl Shell {
         self.start_named(name, choice.program, choice.args, place, window, cx);
     }
 
-    fn start_named(
+    pub fn start_named(
         &mut self,
         alias: Option<String>,
         program: Option<String>,

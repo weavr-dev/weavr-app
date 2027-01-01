@@ -11,6 +11,7 @@ use gpui::{
 use weavr_app_model::mac::{MAC, in_a_line};
 use weavr_app_model::writing::{self, Written};
 
+use super::clips::Clip;
 use super::keys::with_cmd;
 use super::rows::Rows;
 use super::stops::bring;
@@ -24,6 +25,8 @@ const ROW: f32 = 20.;
 
 pub enum FieldEvent {
     Changed,
+    /// A picture or a key was pasted; whoever holds the field does the rest ([`Field::hands_on`]).
+    Clip(Clip),
 }
 
 pub struct Field {
@@ -33,6 +36,7 @@ pub struct Field {
     /// Shown while nothing is in it.
     pub hint: SharedString,
     mono: bool,
+    hands_on: bool,
     text: String,
     /// Where the selection began and where the cursor is, in bytes.
     anchor: usize,
@@ -71,6 +75,7 @@ impl Field {
             name,
             hint,
             mono,
+            hands_on: false,
             text: text.to_owned(),
             anchor: 0,
             head: text.len(),
@@ -85,6 +90,12 @@ impl Field {
     /// get here.
     pub fn of_rows(name: SharedString, hint: SharedString, text: &str, cx: &mut Context<Self>) -> Field {
         Field { many: Some(Many::default()), ..Field::new(name, hint, text, false, cx) }
+    }
+
+    /// Hands on what is pasted and more than words.
+    pub fn hands_on(mut self) -> Field {
+        self.hands_on = true;
+        self
     }
 
     /// Whether one line is shown in several rows, as far as it needs them. What is written stays.
@@ -244,11 +255,11 @@ impl Field {
                     }
                 }
             }
-            ("v", true) => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    self.replace(selected, &text, cx);
-                }
-            }
+            ("v", true) => match Clip::read(cx) {
+                Some(Clip::Text(text)) if !self.hands_on || !Clip::has_keys(&text) => self.replace(selected, &text, cx),
+                Some(clip) if self.hands_on => cx.emit(FieldEvent::Clip(clip)),
+                _ => {}
+            },
             // Everything else is text, or belongs to the panel around the field.
             _ => return,
         }

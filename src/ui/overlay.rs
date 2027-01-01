@@ -41,6 +41,8 @@ pub enum Page {
     Look,
     Terminals,
     Usage,
+    Artifacts,
+    Jobs,
     Mods,
     Alerts,
     Keyboard,
@@ -140,6 +142,8 @@ pub enum About {
     Describe(String),
     RenameTab(Spot),
     RenameProject(PathBuf),
+    /// A paired browser or phone, by its id.
+    RenameDevice(String),
     Project,
     CreateTeam,
     JoinTeam,
@@ -237,6 +241,10 @@ pub enum Overlay {
     Restart(Vec<SharedString>),
     /// Lines for a program that would run each of them at once.
     Paste(super::pasting::Lines),
+    /// A key that was pasted for an agent or for people.
+    Keys(super::clips::Keys),
+    /// Pictures that an agent got.
+    Pictures(Vec<PathBuf>),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
@@ -307,6 +315,9 @@ impl Shell {
         };
         if let Some(back) = of_a_computer {
             return self.go_back(back, window, cx);
+        }
+        if matches!(&self.overlay, Some(Overlay::Dialog(Dialog { about: About::RenameDevice(_), .. }))) {
+            return self.open_settings_page(Page::Remote, window, cx);
         }
         if matches!(self.overlay, Some(Overlay::Give(_) | Overlay::Offer(_))) {
             // What was open among the messages still is.
@@ -547,6 +558,11 @@ impl Shell {
         self.open_dialog(About::RenameTerminal(id.to_owned()), title, ("rename.label", "rename.hint"), &name, window, cx);
     }
 
+    pub fn open_rename_device(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let title = tf(cx, "remote.name", &[("name", name)]);
+        self.open_dialog(About::RenameDevice(id.to_owned()), title, ("rename.label", "remote.name_hint"), name, window, cx);
+    }
+
     pub fn open_describe(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = self.terminal(id).cloned() else { return };
         let title = tf(cx, "describe.title", &[("name", &terminal.full_name())]);
@@ -715,6 +731,8 @@ impl Shell {
                 self.load_history(window, cx);
             }
             Page::Usage => self.load_usage(window, cx),
+            Page::Artifacts => self.load_artifacts(window, cx),
+            Page::Jobs => self.load_jobs(window, cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }
@@ -1170,6 +1188,8 @@ impl Shell {
                 Request::Rename { target, alias: text }
             }
             About::Describe(target) => Request::Describe { target, description: text },
+            About::RenameDevice(_) if text == dialog.begun => return self.leave_overlay(window, cx),
+            About::RenameDevice(browser) => Request::RemoteRename { browser, name: text },
             About::RenameProject(path) => Request::RenameWorkspace { path, title: text },
             About::Server => {
                 self.desk.use_server(&text);

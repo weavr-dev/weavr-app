@@ -86,7 +86,20 @@ pub const PROTOCOL: u32 = 1;
 /// 27: [`Request::Usage`], [`Request::UsageTold`].
 ///
 /// 28: [`Request::ChatOpen`] and the five below it; `chat` in a [`SessionView`].
-pub const CONTRACT: u32 = 28;
+///
+/// 29: a chat of every [`Provider`](weavr_types::Provider); `modes` in a [`ChatView`].
+///
+/// 30: [`Request::RemoteRename`]; `app` in a [`RemoteBrowser`].
+///
+/// 31: [`Request::ToolVersions`].
+///
+/// 32: [`Request::Awake`], [`Request::AwakeSet`].
+///
+/// 33: [`Request::Artifacts`], [`Request::ArtifactsSet`], [`Request::ArtifactPin`],
+/// [`Request::ArtifactDelete`].
+///
+/// 34: [`Request::Jobs`], [`Request::JobSet`], [`Request::JobDelete`], [`Request::JobRun`].
+pub const CONTRACT: u32 = 34;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -418,6 +431,12 @@ pub enum Request {
         /// Its id.
         browser: String,
     },
+    /// Gives a paired browser or phone a name, an empty one its own again. [`Response::Saved`],
+    /// [`Response::NotFound`], or refused with `invalid_name`, `remote_name_not_saved`.
+    RemoteRename {
+        browser: String,
+        name: String,
+    },
     /// Whether its owner may decide on teammates' questions in a paired browser
     /// (`conversation-6` S-2). `on` is a person's, for one browser and only while remote access is
     /// on; [`Response::Saved`].
@@ -476,6 +495,44 @@ pub enum Request {
     /// Holds for every session that starts afterwards. A person's.
     HistoryBarSet {
         on: bool,
+    },
+    /// Whether the computer is kept awake while an agent works (`session-17`); [`Response::Awake`], as
+    /// for the one below.
+    Awake,
+    /// Holds at once. A person's.
+    AwakeSet {
+        on: bool,
+    },
+    /// The work that starts at a set time (`session-20`); [`Response::Jobs`], as for the three below. A
+    /// person's.
+    Jobs,
+    /// A new one, or what was changed of one.
+    JobSet {
+        job: crate::JobView,
+    },
+    JobDelete {
+        id: String,
+    },
+    /// Starts it now as well.
+    JobRun {
+        id: String,
+    },
+    /// What the agents here published (`session-19`); [`Response::Artifacts`], as for the three below.
+    /// A person's, for it tells of the work of other agents.
+    Artifacts,
+    /// What its person decided about the copies. Holds at once.
+    ArtifactsSet {
+        settings: crate::ArtifactSettings,
+    },
+    /// A copy with a pin is not deleted for time or room.
+    ArtifactPin {
+        id: String,
+        on: bool,
+    },
+    /// Deletes the copy, never what was published; without an id all of them.
+    ArtifactDelete {
+        #[serde(default)]
+        id: Option<String>,
     },
     /// Whether this computer tells the writer of a message that it was read, and hears it of others
     /// (`conversation-12` 4.4); [`Response::ReadNotes`], as for the one below. A service that locks no
@@ -721,6 +778,9 @@ pub enum Request {
     },
     /// Which AI tools take questions, and which others are followed; [`Response::AgentTools`].
     AgentTools,
+    /// Which versions of the AI tools are on this computer (`adapter-19`); [`Response::ToolVersions`].
+    /// Takes some seconds. A person's: it starts programs.
+    ToolVersions,
     /// How the screen of the agent in a session is read (`adapter-7`); [`Response::Json`].
     AgentExplain {
         target: String,
@@ -864,6 +924,9 @@ pub struct ChatView {
     pub name: String,
     pub state: ChatState,
     pub mode: ChatMode,
+    /// What its person may choose from; empty from a service of contract 28, which has all.
+    #[serde(default)]
+    pub modes: Vec<ChatMode>,
     /// The question that waits longest.
     #[serde(default)]
     pub question: Option<ChatQuestion>,
@@ -1267,6 +1330,27 @@ pub enum Response {
         #[serde(default)]
         own_variable: bool,
     },
+    Awake {
+        on: bool,
+        /// It is being kept awake, as far as it is plugged in.
+        now: bool,
+        /// This system has let Weavr do it, or was not asked yet.
+        possible: bool,
+    },
+    Jobs {
+        jobs: Vec<crate::JobView>,
+    },
+    Artifacts {
+        settings: crate::ArtifactSettings,
+        /// The newest first.
+        items: Vec<crate::ArtifactView>,
+        /// How many copies went by themselves, for time or room.
+        #[serde(default)]
+        gone: u32,
+        /// The stable name and the one for people of each tool that Weavr can hear it of.
+        #[serde(default)]
+        tools: Vec<(String, String)>,
+    },
     ReadNotes {
         on: bool,
     },
@@ -1396,6 +1480,9 @@ pub enum Response {
         detail: String,
         agent: Box<AgentView>,
     },
+    ToolVersions {
+        tools: Vec<ToolVersion>,
+    },
     AgentTools {
         /// The tools that take questions.
         answering: Vec<Provider>,
@@ -1420,6 +1507,20 @@ pub struct OtherTool {
     pub id: String,
     pub name: String,
     pub program: String,
+}
+
+/// An AI tool that is installed here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolVersion {
+    pub tool: String,
+    pub name: String,
+    /// `None`: it did not say one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The program and arguments with which it updates itself, for a terminal; empty where Weavr does
+    /// not know them.
+    #[serde(default)]
+    pub update: Vec<String>,
 }
 
 /// One account of this computer, as its person sees it (`identity-3`).
@@ -1617,7 +1718,11 @@ pub enum PairState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteBrowser {
     pub id: String,
+    /// What its owner called it, or else what it calls itself.
     pub label: String,
+    /// Whether it is the phone app and no browser. `None`: the service is from before it said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<bool>,
     pub paired_at_ms: i64,
     pub last_used_at_ms: i64,
     /// Whether questions may be decided on there ([`Request::RemoteApproval`]). `None`: the

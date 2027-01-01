@@ -260,7 +260,7 @@ fn ac_6_the_menu_says_who_since_when_and_until_when_and_ends_it(cx: &mut TestApp
     assert!(sees(cx, "words Connected to your terminals") && sees(cx, "words @deniz can type in api"));
     assert!(sees(cx, &format!("words for 5 min · until {until}")));
     // Nothing of the switch for one's own browsers (R-11).
-    assert!(!sees(cx, "button Disconnect your browser") && !sees(cx, "button Remote access settings"));
+    assert!(!sees(cx, "button Disconnect your device") && !sees(cx, "button Remote access settings"));
     // It has just come under the pointer: that click was meant for something else.
     press_on(cx, "button End sharing");
     assert_eq!(ended(&mut fake, cx).0, [""; 0]);
@@ -278,7 +278,7 @@ fn ac_6_each_of_several_can_be_ended_and_the_own_browser_too(cx: &mut TestAppCon
     read_it(cx);
     press_on(cx, "end grt_2");
     assert_eq!(ended(&mut fake, cx), (vec!["grt_2".into()], false));
-    press_on(cx, "button Disconnect your browser");
+    press_on(cx, "button Disconnect your device");
     assert_eq!(ended(&mut fake, cx), (vec![], true));
     press_on(cx, "button Remote access settings");
     shell.read_with(cx, |s, _| {
@@ -420,7 +420,7 @@ fn the_key_says_when_nobody_is_connected(cx: &mut TestAppContext) {
     fake.asked.clear();
     press(cx, "ctrl-shift-k");
     assert_eq!(ended(&mut fake, cx), (vec![], false));
-    assert!(sees(cx, "words No browser is connected, and no terminal is shared live. Remote access is in the settings."));
+    assert!(sees(cx, "words No device is connected, and no terminal is shared live. Remote access is in the settings."));
 }
 
 /// AC-14: the window looks once a second, and a visit can be shorter.

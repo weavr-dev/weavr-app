@@ -12,7 +12,7 @@ use gpui::{
 use support::*;
 use weavr_app::link::{Trouble, Update};
 use weavr_app::ui::here::WANTS_TO_KNOW;
-use weavr_app::ui::overlay::Page;
+use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::here::EVERY;
 use weavr_app_model::text::Lang;
@@ -220,6 +220,7 @@ const TEXT: [&str; 3] = [
 
 fn device(id: &str, label: &str, messages: Option<bool>) -> RemoteBrowser {
     RemoteBrowser {
+        app: Some(true),
         id: id.into(),
         label: label.into(),
         paired_at_ms: 1,
@@ -240,6 +241,39 @@ fn devices(browsers: Vec<RemoteBrowser>, cx: &mut TestAppContext) -> (Fake, Enti
     fake.run(cx);
     assert!(shell.read_with(cx, |s, _| !s.desk.teams().is_empty()));
     (fake, shell, cx)
+}
+
+/// Its owner sees what each one is and since when, and can call it what they like.
+#[gpui::test]
+fn a_device_says_what_it_is_and_can_be_named(cx: &mut TestAppContext) {
+    let mut browser = device("rbr_2", "Firefox · Linux", None);
+    (browser.app, browser.paired_at_ms) = (Some(false), 1_767_225_600_000);
+    let mut old = device("rbr_3", "Chrome", None);
+    old.app = None;
+    let (mut fake, shell, cx) = devices(vec![device("rbr_1", PHONE, None), browser, old], cx);
+    assert!(is_there("words Phone app · paired 1 January 1970", cx));
+    assert!(is_there("words Browser · paired 1 January 2026", cx));
+    assert!(is_there("words paired 1 January 1970", cx), "of a service from before");
+    let page =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Remote))));
+    let rename = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| s.open_rename_device("rbr_1", PHONE, window, cx));
+        cx.run_until_parked();
+    };
+    rename(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(page(cx), "back to where it was");
+    rename(cx);
+    shell.update_in(cx, |s, window, cx| {
+        let field = s.dialog_mut().unwrap().field.clone();
+        field.update(cx, |field, cx| field.set("Işıl'ın telefonu", cx));
+        s.finish_dialog(window, cx);
+    });
+    fake.run(cx);
+    let named =
+        |r: &&Request| matches!(r, Request::RemoteRename { browser, name } if browser == "rbr_1" && name == "Işıl'ın telefonu");
+    assert_eq!(fake.asked.iter().filter(named).count(), 1);
+    assert!(page(cx));
 }
 
 fn lets(fake: &Fake) -> Vec<(bool, Option<String>)> {

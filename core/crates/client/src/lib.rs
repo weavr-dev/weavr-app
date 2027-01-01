@@ -48,11 +48,13 @@
 //! ```
 
 mod account;
+mod artifacts;
 mod attach;
 mod computer;
 mod connection;
 pub mod frame;
 mod grants;
+mod jobs;
 pub mod messages;
 mod pair_picture;
 mod paths;
@@ -64,6 +66,7 @@ pub mod transport;
 mod watched;
 
 pub use account::{Account, Owner, account_file, is_safe_address, load_account};
+pub use artifacts::{ArtifactSettings, ArtifactView};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use computer::{now_ms, user_home};
 pub use connection::{
@@ -71,13 +74,14 @@ pub use connection::{
     send_control, shutdown,
 };
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
+pub use jobs::{JobCame, JobRun, JobView};
 pub use messages::{
     AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, ChatView, CountView,
     DaemonFile, FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState,
     OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
     RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
     ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage,
-    UpdateView, UsageLook, WentOn, WorkspaceView,
+    ToolVersion, UpdateView, UsageLook, WentOn, WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;

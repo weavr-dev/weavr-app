@@ -418,6 +418,7 @@ fn look_at_chat(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestA
         s.set(window, cx, |s| s.chat_view = true);
     });
     fake.show(cx);
+    room.look("the head with the switch", cx);
     shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), true, point(px(300.), px(100.)), window, cx));
     room.look("the menu with the switch", cx);
     shell.update_in(cx, |s, window, cx| {
@@ -1004,6 +1005,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         on: true,
         connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1 }],
         browsers: vec![RemoteBrowser {
+            app: Some(true),
             id: "b1".into(),
             label,
             paired_at_ms: 1,
