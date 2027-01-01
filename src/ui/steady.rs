@@ -44,6 +44,7 @@ impl Shell {
                 | Overlay::Close(_)
                 | Overlay::Restart(_)
                 | Overlay::Paste(_)
+                | Overlay::Keys(_)
                 | Overlay::Forget { .. }
                 | Overlay::ToChat { .. }
                 | Overlay::Give(_)

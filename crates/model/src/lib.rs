@@ -14,6 +14,7 @@ pub mod gh;
 pub mod guests;
 pub mod here;
 pub mod keymap;
+pub mod keys_in;
 pub mod launch;
 pub mod live_code;
 pub mod mac;

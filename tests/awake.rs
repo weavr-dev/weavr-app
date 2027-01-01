@@ -18,7 +18,7 @@ fn page(awake: Option<(bool, bool, bool)>, cx: &mut TestAppContext) -> (Fake, En
     let (mut fake, shell, cx) = at_work_with(Settings::default(), cx, |fake| {
         fake.awake = awake;
         if awake.is_none() {
-            fake.look.contract = 30;
+            fake.look.contract = 31;
         }
     });
     cx.simulate_resize(size(px(1400.), px(1000.)));

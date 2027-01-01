@@ -3,9 +3,10 @@
 //! line break.
 use std::rc::Rc;
 
-use gpui::{Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{Context, Div, Image, SharedString, Window, div, prelude::*};
 use weavr_types::is_shown;
 
+use super::clips::{Clip, To};
 use super::dialogs::{body, buttons};
 use super::overlay::Overlay;
 use super::parts::{Kind, button, cut, wrap};
@@ -25,6 +26,11 @@ pub enum Paste {
     TooLong,
     /// No program runs there.
     Nowhere,
+    /// For an agent: something in it looks like a key.
+    Keys(Rc<str>),
+    Picture(Rc<Image>),
+    /// A picture, where no agent is.
+    NoAgent,
 }
 
 /// Lines that wait for a yes, and the one terminal they are meant for.
@@ -76,6 +82,9 @@ impl Shell {
             Paste::Asks(text) => {
                 self.open_overlay(Overlay::Paste(Lines::new(id.to_owned(), text.clone())), window, cx);
             }
+            Paste::Keys(text) => self.ask_about_keys(To::Terminal(id.to_owned()), text.clone(), window, cx),
+            Paste::Picture(image) => self.on_clip(To::Terminal(id.to_owned()), &Clip::Picture(image.clone()), window, cx),
+            Paste::NoAgent => self.say(t(cx, "picture.no_agent"), None, true, cx),
             Paste::TooLong => self.say(t(cx, "paste.too_long"), None, true, cx),
             Paste::Nowhere => self.say(t(cx, "paste.nowhere"), None, true, cx),
         }

@@ -9,7 +9,7 @@ use super::shell::Shell;
 use super::style::t;
 
 /// The contract of a service that knows the switch.
-const KNOWS: u32 = 31;
+const KNOWS: u32 = 32;
 
 /// The switch as the service said it last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

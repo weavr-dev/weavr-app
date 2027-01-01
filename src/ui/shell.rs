@@ -101,6 +101,9 @@ pub struct Shell {
     pub link: Link,
     pub settings: Settings,
     pub settings_file: PathBuf,
+    /// Where pictures and keys go that are pasted for an agent, and which pictures each got.
+    pub given: crate::given::Given,
+    pub pictures: HashMap<String, Vec<PathBuf>>,
     pub service: Service,
     pub look: Look,
     pub watch: Watch,
@@ -415,6 +418,20 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
+        let given = crate::given::Given::beside(&settings_file);
+        let old = given.clone();
+        let clock = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                // An app stays open for days, and a key is to go after one.
+                let (began, from) = (std::time::SystemTime::now(), clock.now());
+                loop {
+                    let now = began + clock.now().saturating_duration_since(from);
+                    old.sweep(now.max(std::time::SystemTime::now()));
+                    clock.timer(crate::given::SWEPT_EVERY).await;
+                }
+            })
+            .detach();
         let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
@@ -482,6 +499,8 @@ impl Shell {
             unsent,
             unsent_file,
             unsent_soon: None,
+            given,
+            pictures: HashMap::new(),
             settings_file,
             service: Service::Starting,
             look: Look::default(),
@@ -1562,7 +1581,7 @@ impl Shell {
         self.start_named(name, choice.program, choice.args, place, window, cx);
     }
 
-    fn start_named(
+    pub fn start_named(
         &mut self,
         alias: Option<String>,
         program: Option<String>,

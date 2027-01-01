@@ -116,6 +116,8 @@ pub struct Fake {
     pub refuse_view: Option<&'static str>,
     /// What the tools say about their limits.
     pub usage: Vec<weavr_client::ToolUsage>,
+    /// The versions of the tools.
+    pub versions: Vec<weavr_client::ToolVersion>,
     /// "Tell that I read"; `None`: it does not lock messages.
     pub tells_read: Option<bool>,
     pub refuse_tells_read: Option<&'static str>,
@@ -367,6 +369,7 @@ impl Fake {
             Request::ChatSay { .. } | Request::ChatAnswer { .. } | Request::ChatMode { .. } => {
                 Response::Json { value: serde_json::Value::Null }
             }
+            Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
             Request::AwakeSet { .. } if self.refuse_awake.is_some() => {
                 Response::Error { code: self.refuse_awake.unwrap().into() }
@@ -911,6 +914,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         awake: None,
         refuse_awake: None,
         usage: Vec::new(),
+        versions: Vec::new(),
         chats: HashMap::new(),
         waits: Vec::new(),
         refuse_view: None,

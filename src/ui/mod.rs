@@ -5,6 +5,7 @@ pub mod awake_view;
 pub mod carried_part;
 pub mod changes;
 pub mod chat_view;
+pub mod clips;
 pub mod closing;
 pub mod column;
 pub mod computers_view;

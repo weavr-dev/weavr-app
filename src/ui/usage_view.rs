@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, relative};
 use weavr_app_model::settings::Strip;
-use weavr_client::{Request, Response, ToolUsage, UsageLook};
+use weavr_client::{Request, Response, ToolUsage, ToolVersion, UsageLook};
 use weavr_types::UsageLimit;
 
 use super::agents::badge_alone;
@@ -13,11 +13,13 @@ use super::column::ago;
 use super::overlay::{Overlay, Page};
 use super::parts::{Kind, button, cut, small, tip, wrap};
 use super::settings_view::{note, setting, switch};
-use super::shell::{Shell, in_front, now_ms};
+use super::shell::{Place, Shell, in_front, now_ms};
 use super::style::{c, t, tf, theme, u};
 
 /// The contract of a service that can be asked.
 const KNOWS: u32 = 27;
+/// The contract of a service that tells versions.
+const KNOWS_VERSIONS: u32 = 31;
 /// U-5.
 const AGAIN_AFTER: i64 = 15 * 60_000;
 /// What a tool told by itself is fetched so often. No program is started for it.
@@ -41,12 +43,15 @@ pub struct Usage {
     asked_for: BTreeSet<String>,
     /// How many answers are on their way.
     asking: usize,
+    /// The versions of the installed agents (`adapter-19`); `None` until they were told.
+    pub versions: Option<Vec<ToolVersion>>,
+    versions_asking: bool,
 }
 
 impl Usage {
     /// What is on the page above its switches.
     pub fn state(&self) -> String {
-        format!("{} {:?}", self.asking, self.tools)
+        format!("{} {:?} {:?}", self.asking, self.tools, self.versions)
     }
 }
 
@@ -132,6 +137,64 @@ impl Shell {
         if self.knows_usage() {
             self.ask_usage(UsageLook::Installed, window, cx);
         }
+        self.load_versions(window, cx);
+    }
+
+    fn load_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look.contract < KNOWS_VERSIONS || self.usage.versions_asking {
+            return;
+        }
+        self.usage.versions_asking = true;
+        self.try_ask(Request::ToolVersions, window, cx, |this, reply, _, cx| {
+            this.usage.versions_asking = false;
+            if let Ok(Response::ToolVersions { tools }) = reply {
+                this.usage.versions = Some(tools);
+            }
+            cx.notify();
+        });
+    }
+
+    /// V-3: the tool's own command, in a terminal where its person sees it.
+    fn update_tool(&mut self, tool: &ToolVersion, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((program, args)) = tool.update.split_first() else { return };
+        if self.open.is_none() {
+            return self.say(t(cx, "versions.no_workspace"), None, true, cx);
+        }
+        self.close_overlay(window, cx);
+        let name = Some(format!("update-{}", tool.tool));
+        self.start_named(name, Some(program.clone()), args.to_vec(), Place::Tab, window, cx);
+    }
+
+    fn draw_versions(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.look.contract < KNOWS_VERSIONS {
+            return None;
+        }
+        let title = wrap(t(cx, "versions.title")).mt(u(22.)).font_weight(FontWeight::SEMIBOLD);
+        let page = div().child(title).child(note(t(cx, "versions.about"), cx));
+        let Some(tools) = &self.usage.versions else {
+            return Some(page.child(note(t(cx, "versions.asking"), cx)));
+        };
+        let rows = tools.iter().map(|tool| {
+            let version = tool.version.clone().map_or_else(|| t(cx, "versions.unknown"), SharedString::from);
+            let of = tool.clone();
+            let update = (!tool.update.is_empty()).then(|| {
+                let words = t(cx, "versions.update");
+                let press = button(SharedString::from(format!("update {}", tool.name)), words, Kind::Plain, cx);
+                press.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.steady("usage") {
+                        this.update_tool(&of, window, cx);
+                    }
+                }))
+            });
+            let row = div().debug_selector(|| format!("version {}", tool.name)).min_h(u(38.)).flex().items_center().gap(u(8.));
+            let row = row.border_b_1().border_color(c(theme(cx).line));
+            row.child(badge_alone(&format!("version {}", tool.tool), Some(&tool.name), cx))
+                .child(cut(tool.name.clone()).flex_1())
+                .child(small(cx).child(cut(version)))
+                .children(update)
+        });
+        let rows: Vec<_> = rows.collect();
+        Some(page.children(rows))
     }
 
     /// With every look at the service.
@@ -243,7 +306,7 @@ impl Shell {
                 cx,
             ));
         }
-        page
+        page.children(self.draw_versions(cx))
     }
 
     /// As the others, but not by a press that was meant for what stood there a moment ago.
