@@ -28,9 +28,7 @@ impl fmt::Display for AliasError {
         f.write_str(match self {
             AliasError::Empty => "an alias cannot be empty",
             AliasError::TooLong => "an alias can have at most 64 characters",
-            AliasError::InvalidCharacter => {
-                "an alias cannot contain spaces, invisible characters, '@' or '/'"
-            }
+            AliasError::InvalidCharacter => "an alias cannot contain spaces, invisible characters, '@' or '/'",
             AliasError::LooksLikeId => "an alias cannot have the shape of a session id",
         })
     }
@@ -114,10 +112,7 @@ impl Alias {
 
     /// A name saved by an earlier version, whose rules allowed more.
     pub fn from_saved(text: &str) -> Alias {
-        Alias::new(text)
-            .ok()
-            .or_else(|| Alias::from_text(text))
-            .unwrap_or_else(Alias::fallback)
+        Alias::new(text).ok().or_else(|| Alias::from_text(text)).unwrap_or_else(Alias::fallback)
     }
 
     /// This name, or with the first number from 2 on that `taken` does not refuse.
@@ -197,14 +192,7 @@ mod tests {
         assert_eq!(Alias::new("a b"), Err(AliasError::InvalidCharacter));
         assert_eq!(Alias::new("a\u{7}"), Err(AliasError::InvalidCharacter));
         assert_eq!(Alias::new("@deniz/api"), Err(AliasError::InvalidCharacter));
-        assert_eq!(
-            Alias::new(&"ş".repeat(64))
-                .unwrap()
-                .as_str()
-                .chars()
-                .count(),
-            64
-        );
+        assert_eq!(Alias::new(&"ş".repeat(64)).unwrap().as_str().chars().count(), 64);
         assert_eq!(Alias::new(&"a".repeat(65)), Err(AliasError::TooLong));
     }
 
@@ -212,15 +200,8 @@ mod tests {
     fn text_with_the_shape_of_an_id_is_not_given_as_a_name() {
         let id = format!("ses_{}", "0a".repeat(16));
         assert_eq!(Alias::given(&id), Err(AliasError::LooksLikeId));
-        assert_eq!(
-            Alias::of_program(Some(&format!("C:/bin/{id}.exe"))),
-            Alias::fallback()
-        );
-        assert_eq!(
-            Alias::from_text(&id),
-            None,
-            "nor made from the title of a tab"
-        );
+        assert_eq!(Alias::of_program(Some(&format!("C:/bin/{id}.exe"))), Alias::fallback());
+        assert_eq!(Alias::from_text(&id), None, "nor made from the title of a tab");
         // A session that has such a name goes on, and what is no id is a name as before.
         assert_eq!(Alias::new(&id).unwrap().as_str(), id);
         for name in ["ses_1", "ses_", "session", &id[..35], &id.to_uppercase()] {
@@ -232,9 +213,7 @@ mod tests {
     /// A name must not turn, hide or join what is written around it.
     #[test]
     fn a_name_has_no_invisible_characters_and_saved_ones_are_cleaned() {
-        for hidden in [
-            '\u{202e}', '\u{200b}', '\u{2066}', '\u{feff}', '\u{2028}', '\u{ad}',
-        ] {
+        for hidden in ['\u{202e}', '\u{200b}', '\u{2066}', '\u{feff}', '\u{2028}', '\u{ad}'] {
             let name = format!("api{hidden}yedek");
             assert_eq!(Alias::new(&name), Err(AliasError::InvalidCharacter));
             assert_eq!(Alias::from_saved(&name).as_str(), "api-yedek");

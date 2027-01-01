@@ -44,7 +44,7 @@ fn menu(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) -> bool {
         Some(Overlay::Menu { items, .. }) => items.iter().any(|item| matches!(item, MenuItem::View(_))),
         _ => panic!(),
     });
-    assert_eq!(there, has(cx, "choice GUI"));
+    assert!(!there || has(cx, "choice GUI"));
     there
 }
 
@@ -148,7 +148,27 @@ fn it_goes_to_the_chat_and_back_in_its_place(cx: &mut TestAppContext) {
     fake.show(cx);
     click(&mut fake, "choice CLI", cx);
     assert!(!shell.read_with(cx, |s, _| s.is_chat(&s.current().unwrap())));
-    assert!(!has(cx, "choice CLI") && fake.attached.last().unwrap().id != now);
+    assert!(fake.attached.last().unwrap().id != now);
+    // And there again from the head of the terminal, without the menu.
+    fake.show(cx);
+    fake.chats.insert("next".into(), said(5, &[answer("yine")]));
+    click(&mut fake, "choice GUI", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 2);
+    assert!(shell.read_with(cx, |s, _| s.is_chat(&s.current().unwrap())));
+}
+
+/// C-2: the head has the switch in both, so whoever went back finds the way there.
+#[gpui::test]
+fn the_head_of_the_terminal_has_the_switch_too(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    assert!(has(cx, "choice CLI") && has(cx, "choice GUI"));
+    let header = cx.debug_bounds(format!("header {}", id(1)).leak()).unwrap();
+    let gui = cx.debug_bounds("choice GUI").unwrap();
+    assert!(header.contains(&gui.center()), "in the head of the terminal");
+    shell.update(cx, |s, _| s.look.contract = 27);
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.chat_view = false));
+    assert!(!has(cx, "choice GUI"), "turned off");
 }
 
 /// C-3.

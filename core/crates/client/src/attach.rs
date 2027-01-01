@@ -80,25 +80,11 @@ impl AttachReader {
                 (frame::FrameKind::Snapshot, bytes) => return Ok(AttachEvent::Snapshot(bytes)),
                 (frame::FrameKind::Output, bytes) => return Ok(AttachEvent::Output(bytes)),
                 (frame::FrameKind::Control, payload) => match serde_json::from_slice(&payload) {
-                    Ok(Response::Ended {
-                        exit_code,
-                        continues,
-                    }) => {
-                        return Ok(AttachEvent::Ended {
-                            exit_code,
-                            continues,
-                        });
+                    Ok(Response::Ended { exit_code, continues }) => {
+                        return Ok(AttachEvent::Ended { exit_code, continues });
                     }
-                    Ok(Response::Resized {
-                        cols,
-                        rows,
-                        by_browser,
-                    }) => {
-                        return Ok(AttachEvent::Resized {
-                            cols,
-                            rows,
-                            by_browser,
-                        });
+                    Ok(Response::Resized { cols, rows, by_browser }) => {
+                        return Ok(AttachEvent::Resized { cols, rows, by_browser });
                     }
                     _ => {}
                 },
@@ -123,29 +109,12 @@ impl AttachWriter {
 
 impl Connection {
     /// Turns this connection into a view of `target`; size of the view in cells.
-    pub async fn attach(
-        mut self,
-        target: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Attached, AttachError> {
-        send_control(
-            &mut self.stream,
-            &Request::Attach {
-                target: target.to_owned(),
-                cols,
-                rows,
-            },
-        )
-        .await?;
+    pub async fn attach(mut self, target: &str, cols: u16, rows: u16) -> Result<Attached, AttachError> {
+        send_control(&mut self.stream, &Request::Attach { target: target.to_owned(), cols, rows }).await?;
         match read_control::<_, Response>(&mut self.stream).await? {
             Response::Session { session } => {
                 let (reader, writer) = tokio::io::split(self.stream);
-                Ok(Attached {
-                    session: *session,
-                    reader: AttachReader { inner: reader },
-                    writer: AttachWriter { inner: writer },
-                })
+                Ok(Attached { session: *session, reader: AttachReader { inner: reader }, writer: AttachWriter { inner: writer } })
             }
             other => Err(AttachError::Refused(other)),
         }

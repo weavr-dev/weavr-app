@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, ChatItem, ChatMode, ChatQuestion,
-    ChatState, Child, Continues, Feature, Layout, Provider, SessionState, Support, UsageLimit,
+    AgentState, AnswerSource, ApprovalMode, Capability, ChatItem, ChatMode, ChatQuestion, ChatState, Child, Continues, Feature,
+    Layout, Provider, SessionState, Support, UsageLimit,
 };
 
 use crate::account::Account;
@@ -1696,11 +1696,9 @@ mod tests {
 
     #[test]
     fn what_the_relay_said_arrives_as_it_was() {
-        for error in [
-            RelayError::Unauthorized,
-            RelayError::Unreachable("no route".into()),
-            RelayError::Failed(409, "last_owner".into()),
-        ] {
+        for error in
+            [RelayError::Unauthorized, RelayError::Unreachable("no route".into()), RelayError::Failed(409, "last_owner".into())]
+        {
             let reply = Response::RelayRefused { error };
             let text = serde_json::to_string(&reply).unwrap();
             assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), reply);
@@ -1710,10 +1708,7 @@ mod tests {
     #[test]
     fn a_field_added_later_may_be_missing() {
         let text = r#"{"type": "TeamFind"}"#;
-        let expected = Request::TeamFind {
-            team: None,
-            member: None,
-        };
+        let expected = Request::TeamFind { team: None, member: None };
         assert_eq!(serde_json::from_str::<Request>(text).unwrap(), expected);
         let text = r#"{"type": "LoginStart", "server": "s", "name": "n", "later": 1}"#;
         assert!(serde_json::from_str::<Request>(text).is_ok());
@@ -1728,16 +1723,7 @@ mod tests {
         let account = r#"{"server":"s","account_id":"acc_1","login":"elif","device_id":"dev_1","device_name":"pc"}"#;
         let text = format!(r#"{{"type":"LoggedIn","account":{account}}}"#);
         let reply: Response = serde_json::from_str(&text).unwrap();
-        let like_any = |r: &Response| {
-            matches!(
-                r,
-                Response::LoggedIn {
-                    same: false,
-                    relay: None,
-                    ..
-                }
-            )
-        };
+        let like_any = |r: &Response| matches!(r, Response::LoggedIn { same: false, relay: None, .. });
         assert!(like_any(&reply));
     }
 
@@ -1746,10 +1732,7 @@ mod tests {
     fn a_switch_ends_nothing_live_unless_it_says_so() {
         let text = r#"{"type":"AccountUse","account":"x"}"#;
         let request: Request = serde_json::from_str(text).unwrap();
-        let expected = Request::AccountUse {
-            account: "x".into(),
-            end_live: false,
-        };
+        let expected = Request::AccountUse { account: "x".into(), end_live: false };
         assert_eq!(request, expected);
     }
 
@@ -1767,10 +1750,7 @@ mod tests {
             assert_eq!(serde_json::json!(browser), said);
         }
         let all = r#"{"type":"RemoteMessages","on":false}"#;
-        let expected = Request::RemoteMessages {
-            on: false,
-            browser: None,
-        };
+        let expected = Request::RemoteMessages { on: false, browser: None };
         assert_eq!(serde_json::from_str::<Request>(all).unwrap(), expected);
     }
 
@@ -1804,16 +1784,11 @@ mod tests {
             "provider": "claude-code", "conversation": null, "ambiguous": false,
             "state": "idle", "current": false,
         });
-        let read = |agent: &serde_json::Value| -> AgentView {
-            serde_json::from_value(agent.clone()).unwrap()
-        };
+        let read = |agent: &serde_json::Value| -> AgentView { serde_json::from_value(agent.clone()).unwrap() };
         assert_eq!(read(&agent).background, None);
         assert!(serde_json::json!(read(&agent)).get("background").is_none());
         agent["background"] = serde_json::json!([{"kind": "shell", "name": "npm run dev"}]);
-        assert_eq!(
-            serde_json::json!(read(&agent))["background"],
-            agent["background"]
-        );
+        assert_eq!(serde_json::json!(read(&agent))["background"], agent["background"]);
     }
 
     /// `conversation-5` G-1 and G-3. A service from before it says nothing of commands.
@@ -1828,11 +1803,9 @@ mod tests {
         }
 
         let mut said = serde_json::json!({"revision": 7, "messages": []});
-        for commands in [
-            None,
-            Some(serde_json::json!([])),
-            Some(serde_json::json!([{"account": "acc_elif", "names": ["review"]}])),
-        ] {
+        for commands in
+            [None, Some(serde_json::json!([])), Some(serde_json::json!([{"account": "acc_elif", "names": ["review"]}]))]
+        {
             if let Some(commands) = commands {
                 said["commands"] = commands;
             }
@@ -1846,10 +1819,7 @@ mod tests {
     fn a_browser_has_a_switch_only_where_the_service_offers_one() {
         let all = r#"{"type":"RemoteApproval","on":false}"#;
         let request: Request = serde_json::from_str(all).unwrap();
-        let expected = Request::RemoteApproval {
-            on: false,
-            browser: None,
-        };
+        let expected = Request::RemoteApproval { on: false, browser: None };
         assert_eq!(request, expected);
 
         let mut said = serde_json::json!({"id": "rbr_1", "label": "Chrome · Android",
@@ -1870,9 +1840,7 @@ mod tests {
     fn when_a_session_ended_is_said_where_it_is_known() {
         let mut said = serde_json::json!({"id": "ses_1", "alias": "api", "workspace": "/shop",
             "state": "exited", "started_at_ms": 5, "exit_code": 0});
-        let read = |said: &serde_json::Value| -> SessionView {
-            serde_json::from_value(said.clone()).unwrap()
-        };
+        let read = |said: &serde_json::Value| -> SessionView { serde_json::from_value(said.clone()).unwrap() };
         assert_eq!(read(&said).ended_at_ms, None);
         assert_eq!(serde_json::to_value(read(&said)).unwrap(), said);
         said["ended_at_ms"] = 70.into();
@@ -2007,14 +1975,7 @@ mod tests {
             assert_ne!(case, LineCase::Unknown, "{name}");
             assert_eq!(serde_json::json!(case), name);
         }
-        for name in [
-            "first_sight",
-            "code",
-            "introduced",
-            "press",
-            "gone",
-            "not_confirmed",
-        ] {
+        for name in ["first_sight", "code", "introduced", "press", "gone", "not_confirmed"] {
             let known: KnownBy = serde_json::from_value(name.into()).unwrap();
             assert_eq!(serde_json::json!(known), name);
         }

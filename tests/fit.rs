@@ -418,6 +418,7 @@ fn look_at_chat(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestA
         s.set(window, cx, |s| s.chat_view = true);
     });
     fake.show(cx);
+    room.look("the head with the switch", cx);
     shell.update_in(cx, |s, window, cx| s.open_terminal_menu(&id(1), true, point(px(300.), px(100.)), window, cx));
     room.look("the menu with the switch", cx);
     shell.update_in(cx, |s, window, cx| {

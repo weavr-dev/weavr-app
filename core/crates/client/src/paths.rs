@@ -60,12 +60,7 @@ impl StatePaths {
     /// Whether a local service holds this directory's lock. If none does, a leftover
     /// `daemon.json` is removed while the lock is held, so it is never trusted (K-1, K-2).
     pub fn service_alive(&self) -> bool {
-        let Ok(file) = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&self.lock)
-        else {
+        let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(&self.lock) else {
             return self.daemon_file.exists();
         };
         match file.try_lock() {

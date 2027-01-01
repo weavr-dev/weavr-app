@@ -67,26 +67,21 @@ pub use account::{Account, Owner, account_file, is_safe_address, load_account};
 pub use attach::{AttachError, AttachEvent, AttachReader, AttachWriter, Attached};
 pub use computer::{now_ms, user_home};
 pub use connection::{
-    BUILD, ConnectError, Connection, built_at, commit, connect, number, other_build, read_control,
-    send_control, shutdown,
+    BUILD, ConnectError, Connection, built_at, commit, connect, number, other_build, read_control, send_control, shutdown,
 };
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
 pub use messages::{
-    AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, ChatView, CountView,
-    DaemonFile, FeatureView, GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState,
-    OtherTool, PROTOCOL, PairCode, PairState, RelayError, RemoteBrowser, RemoteConnected,
-    RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
-    ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage,
-    UpdateView, UsageLook, WentOn, WorkspaceView,
+    AccountView, AgentAnswer, AgentView, Asker, CONTRACT, COUNT_QUESTION, ChatView, CountView, DaemonFile, FeatureView,
+    GoingOnView, KnownBy, KnownComputer, KnownPerson, LineCase, LinkState, OtherTool, PROTOCOL, PairCode, PairState, RelayError,
+    RemoteBrowser, RemoteConnected, RemoteCut, RemoteShared, RemoteStatus, RemoteWatching, Request, Response, SessionView,
+    ShareWhat, ShownCommands, TalkLine, TalkList, TalkSign, TalkState, TalkView, ToolUsage, UpdateView, UsageLook, WentOn,
+    WorkspaceView,
 };
 pub use pair_picture::{PairPicture, pair_address};
 pub use paths::StatePaths;
 pub use program_icon::program_icon;
 pub use search::{find, installed, search_path};
-pub use start::{
-    STATUS_LINE, UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service,
-    update_alone,
-};
+pub use start::{STATUS_LINE, UPDATE_ALONE, WITH_PARENT, connect_or_start, installed_service, run_service, update_alone};
 pub use watched::{Decided, QuestionView, QuestionWait, QuestionWay, StageView};
 
 /// How long the service lets the relay take over one call. A surface that stops waiting for the

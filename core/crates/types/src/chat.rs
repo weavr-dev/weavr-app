@@ -62,11 +62,7 @@ pub enum ChatPiece {
     /// The agent's words; `whole` once nothing more is added to them.
     Answer { text: String, whole: bool },
     /// Something the agent does; `about` says shortly with what.
-    Step {
-        name: String,
-        about: String,
-        state: StepState,
-    },
+    Step { name: String, about: String, state: StepState },
     /// A turn that ended in an error, in the tool's own words.
     Trouble { text: String },
 }

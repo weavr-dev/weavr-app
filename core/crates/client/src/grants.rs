@@ -112,10 +112,8 @@ impl HeldBy {
 /// The device's copy of the grants it made (D-8), as far as they are the active account's. An
 /// entry it cannot read grants nothing.
 pub fn held_grants(paths: &StatePaths) -> Vec<Held> {
-    let entries: Vec<Value> = std::fs::read(grants_file(paths))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let entries: Vec<Value> =
+        std::fs::read(grants_file(paths)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     let active = load_account(paths);
     let entries = entries.into_iter();
     let entries = entries.filter_map(|e| serde_json::from_value::<HeldBy>(e).ok());
@@ -150,10 +148,7 @@ mod tests {
             }
             entry
         };
-        let all = serde_json::json!([
-            entry("elifs", Some(Owner::of(&elif))),
-            entry("from_before", None)
-        ]);
+        let all = serde_json::json!([entry("elifs", Some(Owner::of(&elif))), entry("from_before", None)]);
         std::fs::write(grants_file(&paths), all.to_string()).unwrap();
         let shown = |here: Option<&Account>| {
             let file = crate::account_file(&paths);
@@ -179,11 +174,7 @@ mod tests {
                 "expires_at": end, "unlimited": end.is_none(), "capabilities": ["ask"]}))
             .unwrap()
         };
-        let grants = [
-            held("hour", Some("1970-01-01T01:00:00Z")),
-            held("ever", None),
-            held("odd", Some("soon")),
-        ];
+        let grants = [held("hour", Some("1970-01-01T01:00:00Z")), held("ever", None), held("odd", Some("soon"))];
         const HOUR: i64 = 3_600_000;
         for (own, grant, end) in [
             (24 * HOUR, "hour", HOUR),

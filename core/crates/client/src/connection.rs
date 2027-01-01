@@ -74,35 +74,13 @@ pub async fn connect(paths: &StatePaths) -> Result<Connection, ConnectError> {
     }
     let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
     let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
-    let mut stream = transport::connect_raw(&daemon.endpoint)
-        .await
-        .map_err(|_| ConnectError::NotRunning)?;
-    let hello = Request::Hello {
-        protocol: PROTOCOL,
-        client_version: BUILD.to_owned(),
-        cookie: daemon.cookie.clone(),
-    };
-    send_control(&mut stream, &hello)
-        .await
-        .map_err(|_| ConnectError::NotRunning)?;
+    let mut stream = transport::connect_raw(&daemon.endpoint).await.map_err(|_| ConnectError::NotRunning)?;
+    let hello = Request::Hello { protocol: PROTOCOL, client_version: BUILD.to_owned(), cookie: daemon.cookie.clone() };
+    send_control(&mut stream, &hello).await.map_err(|_| ConnectError::NotRunning)?;
     match read_control::<_, Response>(&mut stream).await {
-        Ok(Response::Welcome {
-            daemon_version,
-            lost,
-            contract,
-        }) => Ok(Connection {
-            stream,
-            daemon_version,
-            contract,
-            lost,
-        }),
-        Ok(Response::Rejected { daemon_version, .. }) => {
-            Err(ConnectError::Incompatible { daemon_version })
-        }
-        Ok(other) => Err(ConnectError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unexpected {other:?}"),
-        ))),
+        Ok(Response::Welcome { daemon_version, lost, contract }) => Ok(Connection { stream, daemon_version, contract, lost }),
+        Ok(Response::Rejected { daemon_version, .. }) => Err(ConnectError::Incompatible { daemon_version }),
+        Ok(other) => Err(ConnectError::Io(io::Error::new(io::ErrorKind::InvalidData, format!("unexpected {other:?}")))),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Err(ConnectError::Rejected),
         Err(e) => Err(ConnectError::Io(e)),
     }
@@ -116,23 +94,13 @@ pub async fn shutdown(paths: &StatePaths) -> Result<(), ConnectError> {
     let text = std::fs::read(&paths.daemon_file).map_err(|_| ConnectError::NotRunning)?;
     let daemon: DaemonFile = serde_json::from_slice(&text).map_err(|_| ConnectError::NotRunning)?;
     let mut stream = transport::connect_raw(&daemon.endpoint).await?;
-    send_control(
-        &mut stream,
-        &Request::Shutdown {
-            cookie: daemon.cookie,
-        },
-    )
-    .await?;
+    send_control(&mut stream, &Request::Shutdown { cookie: daemon.cookie }).await?;
     // The service may close the connection right after replying.
     match read_control::<_, Response>(&mut stream).await {
         Ok(Response::Stopped) | Err(_) => Ok(()),
-        Ok(Response::Error { code }) if code == "answering_question" => {
-            Err(ConnectError::Answering)
-        }
+        Ok(Response::Error { code }) if code == "answering_question" => Err(ConnectError::Answering),
         Ok(Response::Error { code }) if code == "shared_to_type" => Err(ConnectError::OthersType),
-        Ok(other) => Err(ConnectError::Io(io::Error::other(format!(
-            "unexpected {other:?}"
-        )))),
+        Ok(other) => Err(ConnectError::Io(io::Error::other(format!("unexpected {other:?}")))),
     }
 }
 
@@ -151,26 +119,18 @@ impl Connection {
 }
 
 /// Sends one control message.
-pub async fn send_control<S: tokio::io::AsyncWrite + Unpin>(
-    stream: &mut S,
-    message: &impl serde::Serialize,
-) -> io::Result<()> {
-    let payload =
-        serde_json::to_vec(message).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+pub async fn send_control<S: tokio::io::AsyncWrite + Unpin>(stream: &mut S, message: &impl serde::Serialize) -> io::Result<()> {
+    let payload = serde_json::to_vec(message).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     frame::write_frame(stream, frame::FrameKind::Control, &payload).await
 }
 
 /// Reads one control message.
-pub async fn read_control<S: tokio::io::AsyncRead + Unpin, T: serde::de::DeserializeOwned>(
-    stream: &mut S,
-) -> io::Result<T> {
+pub async fn read_control<S: tokio::io::AsyncRead + Unpin, T: serde::de::DeserializeOwned>(stream: &mut S) -> io::Result<T> {
     match frame::read_frame(stream).await? {
-        (frame::FrameKind::Control, payload) => serde_json::from_slice(&payload)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a control frame",
-        )),
+        (frame::FrameKind::Control, payload) => {
+            serde_json::from_slice(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        }
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "expected a control frame")),
     }
 }
 
@@ -188,14 +148,8 @@ mod tests {
     #[test]
     fn a_release_notices_a_service_of_another_build() {
         assert!(other_build("0.1.0+7c1b31b", "0.1.0+9c7c432"));
-        assert!(
-            other_build("0.1.0+7c1b31b", "0.1.0"),
-            "from before builds were noted"
-        );
+        assert!(other_build("0.1.0+7c1b31b", "0.1.0"), "from before builds were noted");
         assert!(!other_build("0.1.0+7c1b31b", "0.1.0+7c1b31b"));
-        assert!(
-            !other_build("0.1.0", "0.1.0+7c1b31b"),
-            "a build made by hand"
-        );
+        assert!(!other_build("0.1.0", "0.1.0+7c1b31b"), "a build made by hand");
     }
 }

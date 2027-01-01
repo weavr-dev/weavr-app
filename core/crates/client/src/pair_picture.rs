@@ -43,10 +43,7 @@ impl PairPicture {
         let modules = made.to_colors();
         let width = inner + 2 * EDGE;
         let dark = (0..width * width).map(|at| {
-            let (x, y) = (
-                (at % width).checked_sub(EDGE),
-                (at / width).checked_sub(EDGE),
-            );
+            let (x, y) = ((at % width).checked_sub(EDGE), (at / width).checked_sub(EDGE));
             let (Some(x), Some(y)) = (x, y) else {
                 return false;
             };
@@ -87,8 +84,7 @@ mod tests {
     // The values of `crates/protocol/contract/remote-1/vectors.json`, which the web client reads
     // its address with too.
     const CODE: &str = "7K3M-Q2XV-9TBD-H4NE";
-    const ADDRESS: &str =
-        "https://app.weavr.dev/devices/dev_1112131415161718191a1b1c#pair=7K3M-Q2XV-9TBD-H4NE";
+    const ADDRESS: &str = "https://app.weavr.dev/devices/dev_1112131415161718191a1b1c#pair=7K3M-Q2XV-9TBD-H4NE";
 
     fn account(server: &str) -> Account {
         Account {
@@ -126,23 +122,12 @@ mod tests {
             }
         }
         // The pattern a camera looks for: dark, light, three dark, light, dark.
-        let seen = |x: usize, y: usize| {
-            (0..7)
-                .map(|n| picture.is_dark(x + n, y))
-                .collect::<Vec<_>>()
-        };
+        let seen = |x: usize, y: usize| (0..7).map(|n| picture.is_dark(x + n, y)).collect::<Vec<_>>();
         let ring = [true, false, true, true, true, false, true];
-        for (x, y) in [
-            (EDGE, EDGE),
-            (width - EDGE - 7, EDGE),
-            (EDGE, width - EDGE - 7),
-        ] {
+        for (x, y) in [(EDGE, EDGE), (width - EDGE - 7, EDGE), (EDGE, width - EDGE - 7)] {
             assert_eq!(seen(x, y + 3), ring, "{x} {y}");
         }
-        assert!(
-            !picture.is_dark(width, 0) && !picture.is_dark(0, width),
-            "outside is light"
-        );
+        assert!(!picture.is_dark(width, 0) && !picture.is_dark(0, width), "outside is light");
     }
 
     #[test]
@@ -163,9 +148,6 @@ mod tests {
     fn no_log_gets_the_picture_and_a_long_address_has_none() {
         assert_eq!(format!("{:?}", picture()), "PairPicture(..)");
         let long = format!("https://{}.example", "a".repeat(4_000));
-        assert_eq!(
-            PairPicture::new(&account(&long), &PairCode(CODE.into())),
-            None
-        );
+        assert_eq!(PairPicture::new(&account(&long), &PairCode(CODE.into())), None);
     }
 }

@@ -26,13 +26,8 @@ impl fmt::Display for DescriptionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DescriptionError::Empty => f.write_str("a description cannot be empty"),
-            DescriptionError::TooLong => write!(
-                f,
-                "a description can have at most {DESCRIPTION_MAX_CHARS} characters"
-            ),
-            DescriptionError::InvalidCharacter => {
-                f.write_str("a description is one line without invisible characters")
-            }
+            DescriptionError::TooLong => write!(f, "a description can have at most {DESCRIPTION_MAX_CHARS} characters"),
+            DescriptionError::InvalidCharacter => f.write_str("a description is one line without invisible characters"),
         }
     }
 }
@@ -87,19 +82,12 @@ mod tests {
     #[test]
     fn a_description_is_one_short_visible_line() {
         let of = |text: &str| Description::new(text).map(String::from);
-        assert_eq!(
-            of("  Ödeme servisine bakar, @elif ile  "),
-            Ok("Ödeme servisine bakar, @elif ile".into())
-        );
+        assert_eq!(of("  Ödeme servisine bakar, @elif ile  "), Ok("Ödeme servisine bakar, @elif ile".into()));
         assert_eq!(of(" "), Err(DescriptionError::Empty));
         assert_eq!(of(&"ö".repeat(160)), Ok("ö".repeat(160)));
         assert_eq!(of(&"ö".repeat(161)), Err(DescriptionError::TooLong));
         for text in ["iki\nsatır", "renk\u{1b}[31m", "ters\u{202e}yazı"] {
-            assert_eq!(
-                of(text),
-                Err(DescriptionError::InvalidCharacter),
-                "{text:?}"
-            );
+            assert_eq!(of(text), Err(DescriptionError::InvalidCharacter), "{text:?}");
         }
     }
 }

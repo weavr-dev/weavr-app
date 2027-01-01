@@ -730,7 +730,8 @@ impl Shell {
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
         tools.extend(self.draw_no_history(id, cx).map(IntoElement::into_any_element));
-        tools.extend(self.is_chat(id).then(|| self.draw_view_switch("head-view", id, cx).into_any_element()));
+        // C-2: at the same place in both, so the way back is where the way there was.
+        tools.extend(self.offers_view(id).then(|| self.draw_view_switch("head-view", id, cx).into_any_element()));
         // Always on the screen while teammates may reach it.
         tools.extend(self.eye_of(id).map(|eye| self.draw_eye_with_words(id, &eye, cx).into_any_element()));
         if focused {
