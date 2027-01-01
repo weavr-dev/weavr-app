@@ -44,7 +44,7 @@ fn menu(shell: &Entity<Shell>, id: &str, cx: &mut VisualTestContext) -> bool {
         Some(Overlay::Menu { items, .. }) => items.iter().any(|item| matches!(item, MenuItem::View(_))),
         _ => panic!(),
     });
-    assert!(!there || has(cx, "choice GUI"));
+    assert!(!there || has(cx, "choice Chat"));
     there
 }
 
@@ -55,7 +55,7 @@ fn click(fake: &mut Fake, what: &str, cx: &mut VisualTestContext) {
     settle(fake, cx);
 }
 
-/// One of the two words in the head of a terminal: CLI at the left, GUI at the right.
+/// One of the two words in the head of a terminal: CLI at the left, the chat at the right.
 fn turn(fake: &mut Fake, id: &str, gui: bool, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let switch = cx.debug_bounds(format!("head-view {id}").leak()).unwrap();
@@ -121,8 +121,8 @@ fn without_the_setting_nothing_of_it_is_seen(cx: &mut TestAppContext) {
 fn the_menu_of_an_agent_that_can_be_both_has_the_switch(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with(on(), cx);
     assert!(menu(&shell, &id(1), cx));
-    let (cli, gui) = (cx.debug_bounds("choice CLI").unwrap(), cx.debug_bounds("choice GUI").unwrap());
-    assert!(cli.right() <= gui.left() + px(1.), "CLI left, GUI right");
+    let (cli, gui) = (cx.debug_bounds("choice CLI").unwrap(), cx.debug_bounds("choice Chat").unwrap());
+    assert!(cli.right() <= gui.left() + px(1.), "CLI left, the chat right");
     // The one that is chosen changes nothing.
     click(&mut fake, "choice CLI", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 0);
@@ -140,7 +140,7 @@ fn it_goes_to_the_chat_and_back_in_its_place(cx: &mut TestAppContext) {
     let pane = shell.read_with(cx, |s, _| s.open.as_ref().unwrap().layout.active().unwrap().focus);
     fake.chats.insert("next".into(), said(5, &[person("çilek"), answer("**tamam**")]));
     assert!(menu(&shell, &id(1), cx));
-    click(&mut fake, "choice GUI", cx);
+    click(&mut fake, "choice Chat", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { drops_text: false, .. })), 1);
     assert!(has(cx, "words çilek") && has(cx, "words tamam"), "without its signs");
     let now = shell.read_with(cx, |s, _| s.current().unwrap());
@@ -181,7 +181,7 @@ fn the_head_of_the_terminal_has_the_switch_too(cx: &mut TestAppContext) {
     shell.update(cx, |s, _| s.look.contract = 27);
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.chat_view = false));
-    assert!(!has(cx, "choice GUI"), "turned off");
+    assert!(!has(cx, "choice Chat"), "turned off");
 }
 
 /// `adapter-17`, AC-6: what the tool has not is not offered.
@@ -222,7 +222,7 @@ fn text_that_was_not_sent_is_asked_about(cx: &mut TestAppContext) {
     assert_eq!(shell.read_with(cx, |s, _| s.current()), Some(id(1)), "nothing changed");
     fake.refuse_view = None;
     read_it(cx);
-    click(&mut fake, "button Change to GUI", cx);
+    click(&mut fake, "button Change to Chat", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { drops_text: true, .. })), 1);
 }
 
@@ -297,7 +297,7 @@ fn turned_off_open_chats_go_back_once_they_are_at_rest(cx: &mut TestAppContext) 
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Experimental, window, cx));
     read_it(cx);
-    click(&mut fake, "switch Chat view", cx);
+    click(&mut fake, "switch Chat UI", cx);
     fake.show(cx);
     let closes = |fake: &Fake| fake.count(|r| matches!(r, Request::ChatClose { .. }));
     assert_eq!(closes(&fake), 0, "it works");
@@ -340,4 +340,55 @@ fn a_chat_that_cannot_go_back_is_tried_once(cx: &mut TestAppContext) {
     turn(false, cx);
     fake.show(cx);
     assert_eq!(closes(&fake), 2);
+}
+
+fn says(fake: &Fake) -> Vec<String> {
+    let said = fake.asked.iter().filter_map(|r| match r {
+        Request::ChatSay { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    said.collect()
+}
+
+/// `session-16` C-11: what is written while the agent works waits for its turn.
+#[gpui::test]
+fn messages_wait_while_the_agent_works_and_go_one_by_one(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("çilek")], cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    for text in ["bir", "iki", "üç"] {
+        cx.simulate_input(text);
+        press(cx, "enter");
+        settle(&mut fake, cx);
+    }
+    assert!(says(&fake).is_empty(), "it works");
+    assert!(has(cx, "queued 0") && has(cx, "queued 2") && !has(cx, "queued 3"));
+    // One is taken out, and nobody leaves for the terminal meanwhile.
+    shell.update_in(cx, |s, window, cx| s.turn_view(&now, false, window, cx));
+    settle(&mut fake, cx);
+    assert!(shell.read_with(cx, |s, _| s.is_chat(&now)));
+    let row = cx.debug_bounds("queued 1").unwrap();
+    cx.simulate_click(gpui::point(row.right() - px(10.), row.center().y), Modifiers::default());
+    settle(&mut fake, cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Idle, cx);
+    assert_eq!(says(&fake), ["bir"]);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Idle, cx);
+    assert_eq!(says(&fake), ["bir", "üç"]);
+    assert!(!has(cx, "queued 0"));
+}
+
+#[gpui::test]
+fn after_an_error_a_message_waits_for_its_person(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[], cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    cx.simulate_input("devam");
+    press(cx, "enter");
+    let trouble = said(1, &[ChatPiece::Trouble { text: "limit".into() }]).items;
+    news(&mut fake, &now, |view| (view.state, view.items) = (ChatState::Idle, trouble), cx);
+    assert!(says(&fake).is_empty() && has(cx, "queued 0"));
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert_eq!(says(&fake), ["devam"]);
 }
