@@ -429,6 +429,7 @@ impl Fake {
                 self.look.remote.as_mut().unwrap().notices = Some(*on);
                 Response::Saved
             }
+            Request::RemoteRename { .. } => Response::Saved,
             Request::RemoteMessages { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::RemoteMessages { on, browser } => {
                 let all = self.look.remote.as_mut().unwrap().browsers.iter_mut();

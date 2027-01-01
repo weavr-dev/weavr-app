@@ -1005,6 +1005,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         on: true,
         connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1 }],
         browsers: vec![RemoteBrowser {
+            app: Some(true),
             id: "b1".into(),
             label,
             paired_at_ms: 1,
