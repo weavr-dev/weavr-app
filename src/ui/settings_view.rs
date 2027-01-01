@@ -6,7 +6,7 @@ use weavr_app_model::keymap::{Command, Side, TABLE};
 use weavr_app_model::mac::MAC;
 use weavr_app_model::settings::{Look, MOST_WORK, Settings, Strip, USUAL_WORK};
 use weavr_app_model::text::Lang;
-use weavr_client::{LinkState, PairPicture, PairState, RemoteBrowser, Request, Response};
+use weavr_client::{LinkState, PairPicture, PairState, RemoteBrowser, RemoteNear, Request, Response};
 
 use super::column::ago;
 use super::dialogs::segments;
@@ -247,10 +247,12 @@ impl Shell {
         if !on {
             return page;
         }
+        // `None`: the service does not offer it, and nothing of it is seen (`remote-6`).
+        let page = page.children(remote.near.as_ref().map(|near| self.draw_near(near, cx)));
         let mut page =
             page.child(div().mt(u(14.)).mb(u(4.)).font_weight(FontWeight::SEMIBOLD).child(wrap(t(cx, "remote.browsers"))));
         for browser in &remote.browsers {
-            let connected = remote.connected.iter().any(|b| b.browser_id == browser.id);
+            let connected = remote.connected.iter().find(|b| b.browser_id == browser.id).map(|b| b.near);
             page = page.child(self.draw_browser(browser, connected, cx));
         }
         if remote.browsers.is_empty() {
@@ -296,13 +298,29 @@ impl Shell {
         setting("remote.notices", "remote.notices_hint", switch, cx)
     }
 
-    fn draw_browser(&self, browser: &RemoteBrowser, connected: bool, cx: &mut Context<Self>) -> Div {
+    /// Whether paired devices may also come straight, and where they find this computer.
+    fn draw_near(&self, near: &RemoteNear, cx: &mut Context<Self>) -> Div {
+        let on = near.on;
+        let switch = switch("near", on, t(cx, "remote.near"), cx).on_click(cx.listener(move |this, _, window, cx| {
+            if this.steady("near") {
+                this.ask(Request::RemoteNear { on: !on }, window, cx, |_, _, _, _| {});
+            }
+        }));
+        let says = on.then(|| match &near.at {
+            Some(at) => tf(cx, "remote.near_at", &[("address", at)]),
+            None => t(cx, "remote.near_nowhere"),
+        });
+        div().child(setting("remote.near", "remote.near_hint", switch, cx)).children(says.map(|says| note(says, cx)))
+    }
+
+    /// `connected`: whether it came straight, in the same network.
+    fn draw_browser(&self, browser: &RemoteBrowser, connected: Option<bool>, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let id = browser.id.clone();
-        let when = if connected {
-            t(cx, "remote.connected_now")
-        } else {
-            tf(cx, "remote.last_used", &[("when", &ago(browser.last_used_at_ms, now_ms(), cx))])
+        let when = match connected {
+            Some(true) => t(cx, "remote.connected_near"),
+            Some(false) => t(cx, "remote.connected_now"),
+            None => tf(cx, "remote.last_used", &[("when", &ago(browser.last_used_at_ms, now_ms(), cx))]),
         };
         let forget = button(format!("forget {id}"), t(cx, "remote.forget"), Kind::Plain, cx);
         let forget = forget.when(self.ending.contains(&id), |d| d.opacity(0.5)).on_click(cx.listener(
@@ -324,7 +342,7 @@ impl Shell {
                 this.open_rename_device(&of, &name, window, cx);
             }
         }));
-        let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
+        let when = small(cx).when(connected.is_some(), |d| d.text_color(c(t_.danger))).child(when);
         let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(about).child(when);
         let row = div().flex().items_center().gap(u(12.)).child(words).children(knows_names.then_some(rename)).child(forget);
         let messages = self.draw_phone_messages(browser, cx).map(|d| d.mt(u(4.)));

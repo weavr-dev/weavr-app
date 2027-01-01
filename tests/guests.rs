@@ -77,7 +77,7 @@ fn there(watching: Vec<RemoteWatching>) -> RemoteStatus {
 }
 
 fn with_own(status: RemoteStatus) -> RemoteStatus {
-    let own = RemoteConnected { browser_id: "b9".into(), label: "Chrome · Windows".into(), since_ms: now_ms() };
+    let own = RemoteConnected { browser_id: "b9".into(), label: "Chrome · Windows".into(), since_ms: now_ms(), near: false };
     RemoteStatus { on: true, connected: vec![own], ..status }
 }
 

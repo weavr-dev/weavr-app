@@ -1003,7 +1003,7 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
     fake.look.older = true;
     fake.look.remote = Some(RemoteStatus {
         on: true,
-        connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1 }],
+        connected: vec![RemoteConnected { browser_id: "b1".into(), label: label.clone(), since_ms: 1, near: false }],
         browsers: vec![RemoteBrowser {
             app: Some(true),
             id: "b1".into(),
@@ -1502,7 +1502,7 @@ fn look_at_guests(
         expires_at: weavr_types::iso8601_utc(now_ms() + 600_000),
     };
     let label = "Samsung Internet · Android".to_owned();
-    let browser = RemoteConnected { browser_id: "b1".into(), label, since_ms: now_ms() };
+    let browser = RemoteConnected { browser_id: "b1".into(), label, since_ms: now_ms(), near: false };
     let status = RemoteStatus {
         on: own,
         connected: own.then_some(browser).into_iter().collect(),
@@ -1626,7 +1626,7 @@ fn the_tab_in_front_keeps_its_name() {
         cx.simulate_resize(size(px(width), px(420.)));
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         if let Some(label) = browser {
-            let one = RemoteConnected { browser_id: "b1".into(), label: label.into(), since_ms: 1 };
+            let one = RemoteConnected { browser_id: "b1".into(), label: label.into(), since_ms: 1, near: false };
             fake.look.remote = Some(RemoteStatus { on: true, connected: vec![one], ..RemoteStatus::default() });
         }
         fake.look.sessions.extend((10..60).map(|n| session(n, &format!("t{n}"), WEB)));

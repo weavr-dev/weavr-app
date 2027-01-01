@@ -304,6 +304,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("count_other_question", "count.other_question"),
     ("count_not_saved", "count.not_saved"),
     ("remote_notices_failed", "remote.notices_failed"),
+    ("remote_near_failed", "remote.near_failed"),
     ("remote_notices_not_saved", "remote.notices_not_saved"),
     ("remote_messages_failed", "remote.messages_failed"),
     ("remote_messages_not_saved", "remote.messages_not_saved"),

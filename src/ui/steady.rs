@@ -93,6 +93,7 @@ impl Shell {
                 now.insert("messages", self.phone_messages_shown());
                 // The line about an account comes and goes above it.
                 let logged_in = !matches!(self.look.link, None | Some(LinkState::Local));
+                now.insert("near", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices, &r.near))));
                 now.insert("notices", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices))));
             }
             // The answers of the tools move what is below them.

@@ -652,7 +652,7 @@ fn ac_14_what_must_be_seen_is_seen_beside_them(cx: &mut TestAppContext) {
         let mut cx = cx.clone();
         let (mut fake, shell, cx) = beside(Settings { list_side, ..at(side, small) }, &mut cx);
         fake.question(|_| {});
-        let own = RemoteConnected { browser_id: "b9".into(), label: "Chrome · Windows".into(), since_ms: 1 };
+        let own = RemoteConnected { browser_id: "b9".into(), label: "Chrome · Windows".into(), since_ms: 1, near: false };
         fake.look.remote = Some(RemoteStatus { on: true, connected: vec![own], ..RemoteStatus::default() });
         fake.show(cx);
         for width in [1500., 1100., 900., 700., 600., 520.] {
