@@ -24,7 +24,8 @@ const BEGINS: [(&str, &str, usize); 17] = [
     ("hf", "_", 30),
 ];
 /// Parts of the names that such values have, as in the line of a settings file.
-const NAMED: [&str; 7] = ["password", "passwd", "secret", "token", "apikey", "api_key", "private_key"];
+const NAMED: [&str; 11] =
+    ["password", "passwd", "secret", "token", "apikey", "api_key", "private_key", "şifre", "sifre", "parola", "anahtar"];
 /// A value behind such a name is at least so long, and has so many different signs.
 const LEAST: usize = 12;
 const DIFFERENT: usize = 8;
@@ -157,7 +158,14 @@ mod tests {
     #[test]
     fn a_value_is_told_by_its_name() {
         let value = "Kq7vLz19pWx3";
-        for text in ["DB_PASSWORD~@", "client-secret^ '@'", "{\"apiKey\"^ \"@\"}", "şifre token ~ @ bitti"] {
+        for text in [
+            "DB_PASSWORD~@",
+            "client-secret^ '@'",
+            "{\"apiKey\"^ \"@\"}",
+            "şifre token ~ @ bitti",
+            "veritabanı şifresi^ @",
+            "PAROLA~@",
+        ] {
             let text = assigned(text).replace('@', value);
             assert_eq!(found(&text), [value], "{text}");
         }
