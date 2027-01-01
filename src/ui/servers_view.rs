@@ -61,10 +61,10 @@ fn trouble_words(code: &str, cx: &gpui::App) -> SharedString {
     t(
         cx,
         match code {
-            "server_asks" => "servers.asks",
-            "server_no_weavr" => "servers.no_weavr",
-            "server_too_old" => "servers.too_old",
-            "server_no_ssh" => "servers.no_ssh",
+            "ssh_asks" => "servers.asks",
+            "ssh_no_weavr" => "servers.no_weavr",
+            "ssh_old_weavr" => "servers.too_old",
+            "ssh_missing" => "servers.no_ssh",
             _ => "servers.away",
         },
     )

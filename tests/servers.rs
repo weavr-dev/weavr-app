@@ -73,10 +73,10 @@ fn the_terminals_of_a_server_stand_in_the_list(cx: &mut TestAppContext) {
 /// H-4, H-6: what is wrong is said, in the list and on the page.
 #[gpui::test]
 fn why_a_server_is_not_there_is_said(cx: &mut TestAppContext) {
-    let view = |code: &str| ServerView { name: code.into(), trouble: Some(format!("server_{code}")), ..Default::default() };
-    let (mut fake, shell, cx) = with(vec![view("asks"), view("no_weavr"), view("away"), view("too_old")], cx);
+    let view = |code: &str| ServerView { name: code.into(), trouble: Some(format!("ssh_{code}")), ..Default::default() };
+    let (mut fake, shell, cx) = with(vec![view("asks"), view("no_weavr"), view("away"), view("old_weavr")], cx);
     page(&mut fake, &shell, cx);
-    for name in ["asks", "no_weavr", "away", "too_old"] {
+    for name in ["asks", "no_weavr", "away", "old_weavr"] {
         assert!(sees(cx, &format!("server page {name}")), "{name}");
     }
     assert!(sees(cx, "button Open shell"));
