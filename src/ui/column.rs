@@ -254,7 +254,8 @@ impl Shell {
                         open.mt(u(ABOVE_HEADING))
                             .text_color(c(t_.muted))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
-                    ),
+                    )
+                    .children(strip.is_none().then(|| self.draw_server_parts(cx)).into_iter().flatten()),
             )
             .children(team)
     }

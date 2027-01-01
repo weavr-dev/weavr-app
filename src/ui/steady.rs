@@ -103,6 +103,9 @@ impl Shell {
             Some(Overlay::Settings(Page::Artifacts)) => {
                 now.insert("artifacts", format!("{window} {}", self.artifacts.state()));
             }
+            Some(Overlay::Settings(Page::Servers)) => {
+                now.insert("servers", format!("{window} {}", self.servers.state()));
+            }
             Some(Overlay::Settings(Page::Jobs)) => {
                 now.insert("jobs", format!("{window} {}", self.jobs.state()));
             }

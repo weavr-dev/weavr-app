@@ -43,6 +43,7 @@ pub enum Page {
     Usage,
     Artifacts,
     Jobs,
+    Servers,
     Mods,
     Alerts,
     Keyboard,
@@ -733,6 +734,7 @@ impl Shell {
             Page::Usage => self.load_usage(window, cx),
             Page::Artifacts => self.load_artifacts(window, cx),
             Page::Jobs => self.load_jobs(window, cx),
+            Page::Servers => self.load_servers(window, cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }
@@ -910,6 +912,9 @@ impl Shell {
             return true;
         }
         if matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.mods_key(key, window, cx) {
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Settings(Page::Servers))) && self.servers_key(key, window, cx) {
             return true;
         }
         match &self.overlay {

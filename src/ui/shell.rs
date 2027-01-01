@@ -240,6 +240,7 @@ pub struct Shell {
     pub usage: super::usage_view::Usage,
     pub artifacts: super::artifacts_view::Artifacts,
     pub jobs: super::jobs_view::Jobs,
+    pub servers: super::servers_view::Servers,
     pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
@@ -340,6 +341,15 @@ const REFUSALS: &[(&str, &str)] = &[
     ("awake_not_saved", "refused.history_not_saved"),
     ("artifacts_not_saved", "refused.history_not_saved"),
     ("artifact_not_found", "artifacts.lost"),
+    ("server_name_invalid", "servers.wrong_name"),
+    ("too_many_servers", "servers.too_many"),
+    ("servers_not_saved", "refused.history_not_saved"),
+    ("server_unknown", "servers.gone"),
+    ("server_asks", "servers.asks"),
+    ("server_away", "servers.away"),
+    ("server_no_weavr", "servers.no_weavr"),
+    ("server_too_old", "servers.too_old"),
+    ("server_no_ssh", "servers.no_ssh"),
     ("jobs_not_saved", "refused.history_not_saved"),
     ("job_not_found", "jobs.gone"),
     ("job_time_invalid", "jobs.wrong_time"),
@@ -593,6 +603,7 @@ impl Shell {
             usage: Default::default(),
             artifacts: Default::default(),
             jobs: Default::default(),
+            servers: Default::default(),
             chats: Default::default(),
             tells_read: None,
             tells_read_moves: false,
@@ -659,6 +670,7 @@ impl Shell {
                     self.load_history(window, cx);
                     (self.awake, self.awake_moves) = (None, false);
                     self.load_awake(window, cx);
+                    self.look_at_servers(window, cx);
                     (self.tells_read, self.tells_read_moves) = (None, false);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
