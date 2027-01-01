@@ -13,6 +13,8 @@ fn page(jobs: Vec<JobView>, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &m
     let (mut fake, shell, cx) = at_work_with(Settings::default(), cx, |fake| fake.jobs = jobs);
     cx.simulate_resize(size(px(1400.), px(1100.)));
     fake.show(cx);
+    // Whatever this computer has installed.
+    shell.update(cx, |s, _| s.finds = |p| (p.id() == "claude-code").then(|| "claude".into()));
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Jobs, window, cx));
     fake.run(cx);
     read_it(cx);
@@ -58,7 +60,8 @@ fn one_is_set_up_with_its_days_and_time(cx: &mut TestAppContext) {
     let job = fake.jobs[0].clone();
     assert_eq!((job.name.as_str(), job.minute, job.on), ("Sabah özeti", 510, true));
     assert_eq!(job.days, [2, 3, 4, 5, 7]);
-    assert!(!job.tool.is_empty() && job.cwd.is_absolute(), "{job:?}");
+    assert_eq!(job.tool, "claude-code");
+    assert!(job.cwd.is_absolute(), "{job:?}");
     assert!(sees(cx, "job Sabah özeti") && !sees(cx, "button Save"));
 }
 
