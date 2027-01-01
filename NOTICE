@@ -14,7 +14,15 @@ the logos of the coding agents, made smaller from files that their makers publis
   Pi          github.com/earendil-works/pi         apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg    MIT
   Qwen Code   github.com/QwenLM/qwen-code          packages/desktop/bootstrap/qwen-code-logo.svg        Apache-2.0
 
-Those of one colour (Cline, Goose, Kimi Code) take the colour of the text. The names and logos are
+These were made smaller from Lobe Icons, github.com/lobehub/lobe-icons, packages/static-png, at
+commit c71762f. Copyright (c) 2023 LobeHub, MIT; its text is in assets/agents/LICENSE-lobe-icons:
+
+  Antigravity     antigravity-color.png
+  Codex           codex.png
+  Cursor          cursor.png
+  GitHub Copilot  githubcopilot.png
+
+Those of one colour take the colour of the text. The names and logos are
 marks of their owners and only say which agent runs in a terminal. They are not Weavr's, and no
 owner made or endorses Weavr.
 

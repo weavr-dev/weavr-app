@@ -321,6 +321,8 @@ fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, A
         Page::Look => "words.look",
         Page::Terminals => "words.terminals",
         Page::Usage => "words.usage",
+        Page::Artifacts => "words.artifacts",
+        Page::Jobs => "words.jobs",
         Page::Mods => "words.mods",
         Page::Alerts => "words.alerts",
         Page::Keyboard => "words.keyboard",

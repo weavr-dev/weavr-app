@@ -105,6 +105,13 @@ pub struct Fake {
     /// know it.
     pub history: Option<(bool, bool)>,
     pub refuse_history: Option<&'static str>,
+    /// The switch that keeps the computer awake: on, now, possible.
+    pub awake: Option<(bool, bool, bool)>,
+    pub refuse_awake: Option<&'static str>,
+    /// The work that starts at a set time.
+    pub jobs: Vec<weavr_client::JobView>,
+    /// What agents published, and what was decided about it.
+    pub artifacts: (weavr_client::ArtifactSettings, Vec<weavr_client::ArtifactView>),
     /// The chats, by the id of their session, whole.
     pub chats: HashMap<String, weavr_client::ChatView>,
     /// Whoever waits for news of a chat.
@@ -113,6 +120,8 @@ pub struct Fake {
     pub refuse_view: Option<&'static str>,
     /// What the tools say about their limits.
     pub usage: Vec<weavr_client::ToolUsage>,
+    /// The versions of the tools.
+    pub versions: Vec<weavr_client::ToolVersion>,
     /// "Tell that I read"; `None`: it does not lock messages.
     pub tells_read: Option<bool>,
     pub refuse_tells_read: Option<&'static str>,
@@ -146,6 +155,7 @@ pub fn said(revision: u64, pieces: &[weavr_types::ChatPiece]) -> weavr_client::C
         name: "Claude Code".into(),
         state: weavr_types::ChatState::Idle,
         mode: weavr_types::ChatMode::Ask,
+        modes: Vec::new(),
         question: None,
         items: (0..).zip(pieces).map(item).collect(),
         first: 0,
@@ -363,7 +373,48 @@ impl Fake {
             Request::ChatSay { .. } | Request::ChatAnswer { .. } | Request::ChatMode { .. } => {
                 Response::Json { value: serde_json::Value::Null }
             }
+            Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::Jobs | Request::JobSet { .. } | Request::JobDelete { .. } | Request::JobRun { .. } => {
+                match request {
+                    Request::JobSet { job } => match self.jobs.iter_mut().find(|one| one.id == job.id) {
+                        Some(one) => *one = job.clone(),
+                        None => self.jobs.push(weavr_client::JobView { id: "1".into(), ..job.clone() }),
+                    },
+                    Request::JobDelete { id } => self.jobs.retain(|one| one.id != *id),
+                    _ => {}
+                }
+                Response::Jobs { jobs: self.jobs.clone() }
+            }
+            Request::Artifacts | Request::ArtifactsSet { .. } | Request::ArtifactPin { .. } | Request::ArtifactDelete { .. } => {
+                let (kept, items) = &mut self.artifacts;
+                match request {
+                    Request::ArtifactsSet { settings } => *kept = settings.clone(),
+                    Request::ArtifactPin { id, on } => {
+                        items.iter_mut().filter(|i| i.id == *id).for_each(|i| i.pinned = *on);
+                    }
+                    Request::ArtifactDelete { id } => items.retain(|i| id.as_ref().is_some_and(|id| i.id != *id)),
+                    _ => {}
+                }
+                Response::Artifacts {
+                    settings: kept.clone(),
+                    items: items.clone(),
+                    gone: 3,
+                    tools: vec![("claude-code".into(), "Claude Code".into())],
+                }
+            }
+            Request::AwakeSet { .. } if self.refuse_awake.is_some() => {
+                Response::Error { code: self.refuse_awake.unwrap().into() }
+            }
+            Request::Awake | Request::AwakeSet { .. } => {
+                let Some((on, now, possible)) = &mut self.awake else {
+                    return Response::Error { code: "unsupported_request".into() };
+                };
+                if let Request::AwakeSet { on: to } = request {
+                    (*on, *now) = (*to, *now && *to);
+                }
+                Response::Awake { on: *on, now: *now, possible: *possible }
+            }
             Request::HistoryBarSet { .. } if self.refuse_history.is_some() => {
                 Response::Error { code: self.refuse_history.unwrap().into() }
             }
@@ -428,6 +479,7 @@ impl Fake {
                 self.look.remote.as_mut().unwrap().notices = Some(*on);
                 Response::Saved
             }
+            Request::RemoteRename { .. } => Response::Saved,
             Request::RemoteMessages { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::RemoteMessages { on, browser } => {
                 let all = self.look.remote.as_mut().unwrap().browsers.iter_mut();
@@ -620,7 +672,8 @@ impl Fake {
         talk.revision += 1;
         let m = &mut talk.messages.as_mut().unwrap()[n];
         (m.mine, m.sign) = (true, sign);
-        m.tries_until_ms = (sign == Some(TalkSign::Late)).then_some(1_799_841_600_000);
+        // In a year that is not the one of today: then the year is said.
+        m.tries_until_ms = (sign == Some(TalkSign::Late)).then_some(4_071_988_800_000);
     }
 
     /// A service that encrypts messages between computers: what it says about them.
@@ -890,7 +943,12 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_computers: None,
         history: None,
         refuse_history: None,
+        awake: None,
+        refuse_awake: None,
+        jobs: Vec::new(),
+        artifacts: Default::default(),
         usage: Vec::new(),
+        versions: Vec::new(),
         chats: HashMap::new(),
         waits: Vec::new(),
         refuse_view: None,

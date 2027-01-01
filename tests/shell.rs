@@ -381,7 +381,7 @@ fn above_the_button_for_a_code_stands_what_a_browser_can_do_and_who_sends_its_pa
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Remote, window, cx));
     cx.run_until_parked();
     let texts = Texts::new(Lang::En);
-    let button = cx.debug_bounds("button New code for a browser").unwrap();
+    let button = cx.debug_bounds("button Code for a new device").unwrap();
     for (key, part) in
         [("remote.allows", "can do on this computer what you can do"), ("remote.page", "comes from Weavr's server")]
     {

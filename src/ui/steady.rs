@@ -44,6 +44,7 @@ impl Shell {
                 | Overlay::Close(_)
                 | Overlay::Restart(_)
                 | Overlay::Paste(_)
+                | Overlay::Keys(_)
                 | Overlay::Forget { .. }
                 | Overlay::ToChat { .. }
                 | Overlay::Give(_)
@@ -98,11 +99,19 @@ impl Shell {
             Some(Overlay::Settings(Page::Usage)) => {
                 now.insert("usage", format!("{window} {}", self.usage.state()));
             }
+            // One more is there as soon as an agent published it.
+            Some(Overlay::Settings(Page::Artifacts)) => {
+                now.insert("artifacts", format!("{window} {}", self.artifacts.state()));
+            }
+            Some(Overlay::Settings(Page::Jobs)) => {
+                now.insert("jobs", format!("{window} {}", self.jobs.state()));
+            }
             // The system is asked again whenever the window comes to the front.
             Some(Overlay::Settings(Page::Terminals)) => {
                 // What is said about the switch above moves this one.
-                now.insert("sign-in", format!("{} {:?}", self.sign_in.moved, self.history));
+                now.insert("sign-in", format!("{} {:?} {:?}", self.sign_in.moved, self.history, self.awake));
                 now.insert("history", format!("{:?}", self.history));
+                now.insert("awake", format!("{:?} {:?}", self.awake, self.history));
             }
             Some(Overlay::Questions(panel)) => {
                 let question = self.questions.iter().find(|q| Some(&q.id) == panel.chosen.as_ref());

@@ -16,12 +16,15 @@ use super::parts::{Kind, button, cut, read, small, wrap};
 use super::shell::{Shell, now_ms};
 use super::stops::{Stops, into_sight_if, stop};
 use super::style::{c, mono_font, t, tf, theme, u};
+use super::talk_view::date_words;
 use crate::program::{BUILD, notices_file};
 
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
     (Page::Usage, "settings.usage"),
+    (Page::Artifacts, "settings.artifacts"),
+    (Page::Jobs, "settings.jobs"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Mods, "settings.mods"),
@@ -96,6 +99,8 @@ impl Shell {
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .px(u(10.))
+                    // Above the page every line of them takes room from it.
+                    .when(!beside, |d| d.h(u(26.)).px(u(8.)))
                     .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(cut(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_settings_page(this_page, window, cx))),
@@ -105,6 +110,8 @@ impl Shell {
             Page::Look => self.draw_look(cx),
             Page::Terminals => self.draw_terminals(cx),
             Page::Usage => self.draw_usage(cx),
+            Page::Artifacts => self.draw_artifacts(cx),
+            Page::Jobs => self.draw_jobs(cx),
             Page::Mods => self.draw_mods(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
@@ -178,6 +185,7 @@ impl Shell {
         div()
             .child(self.draw_history_switch(cx))
             .child(self.flag("goes-on", "terminals.goes_on", "terminals.goes_on_hint", |s| &mut s.goes_on, cx))
+            .child(self.draw_awake_switch(cx))
             .child(setting("terminals.closing", "terminals.closing_hint", ways, cx))
             .child(self.flag("open-pastes", "terminals.open_pastes", "terminals.open_pastes_hint", |s| &mut s.open_pastes, cx))
             // Last: a line that comes with it moves no other switch.
@@ -302,9 +310,21 @@ impl Shell {
                 }
             },
         ));
+        let app = browser.app.map(|app| t(cx, if app { "remote.app" } else { "remote.browser" }));
+        let paired = tf(cx, "remote.paired", &[("when", &date_words(browser.paired_at_ms, cx))]);
+        let about: Vec<_> = app.into_iter().chain([paired]).map(String::from).collect();
+        let about = small(cx).child(wrap(about.join(" · ")));
+        let (of, name) = (browser.id.clone(), browser.label.clone());
+        let knows_names = browser.app.is_some();
+        let rename = button(format!("rename {of}"), t(cx, "menu.rename"), Kind::Plain, cx);
+        let rename = rename.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if this.steady("remote") {
+                this.open_rename_device(&of, &name, window, cx);
+            }
+        }));
         let when = small(cx).when(connected, |d| d.text_color(c(t_.danger))).child(when);
-        let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(when);
-        let row = div().flex().items_center().gap(u(12.)).child(words).child(forget);
+        let words = div().flex_1().min_w_0().child(cut(browser.label.clone())).child(about).child(when);
+        let row = div().flex().items_center().gap(u(12.)).child(words).children(knows_names.then_some(rename)).child(forget);
         let messages = self.draw_phone_messages(browser, cx).map(|d| d.mt(u(4.)));
         div().py(u(8.)).border_b_1().border_color(c(t_.line)).child(row).children(messages)
     }

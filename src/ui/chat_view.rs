@@ -1,7 +1,7 @@
 //! An agent as a chat instead of a terminal (`session-16`): the switch for it, what was said, the
 //! questions of the agent and the field one writes in. The service owns the process and says what
 //! may be done; what is said is only in memory here.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use gpui::{
@@ -14,16 +14,19 @@ use weavr_app_model::watch::Mark;
 use weavr_client::{ChatView, Request, Response};
 use weavr_types::{ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionState, StepState};
 
+use super::clips::To;
 use super::dialogs::segments;
-use super::field::Field;
+use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
-use super::parts::{Kind, button, cut, icon, read, small, telling, wrap};
+use super::parts::{Kind, button, cut, icon, icon_button, read, small, telling, wrap};
 use super::settings_view::note;
 use super::shell::{Place, Shell};
 use super::style::{c, mono_font, t, tf, theme, u};
 
 /// The contract of a service that knows chats.
 const KNOWS: u32 = 28;
+/// The one from which every tool that it starts by itself can be a chat; before, only Claude Code.
+const KNOWS_ALL: u32 = 29;
 /// How long the service may wait with an answer while there is nothing new.
 const WAIT_MS: u32 = 20_000;
 /// While the agent writes, so long passes between two looks: a frame for each word is of no use.
@@ -48,6 +51,8 @@ struct Chat {
     name: String,
     state: ChatState,
     mode: ChatMode,
+    /// Those to choose from; none: all.
+    modes: Vec<ChatMode>,
     question: Option<ChatQuestion>,
     /// By their numbers.
     items: BTreeMap<u64, ChatPiece>,
@@ -62,6 +67,9 @@ struct Chat {
     came: bool,
     /// The question that was answered here; the service may still name it.
     answered: Option<String>,
+    /// What waits until the agent rests, and whether that waits for its person.
+    queue: VecDeque<String>,
+    held: bool,
 }
 
 impl Chat {
@@ -74,6 +82,7 @@ impl Chat {
         self.items.retain(|number, _| *number >= view.first);
         self.revision = view.revision;
         self.came |= !view.more;
+        self.modes = view.modes;
         (self.name, self.state, self.mode, self.question) = (view.name, view.state, view.mode, view.question);
         if self.answered.is_some() && self.answered != self.question.as_ref().map(|q| q.id.clone()) {
             self.answered = None;
@@ -97,7 +106,9 @@ impl Shell {
     /// has the way back.
     pub fn offers_view(&self, id: &str) -> bool {
         let agent = self.terminal(id).and_then(|terminal| terminal.agent.as_deref());
-        let can = self.settings.chat_view && self.look.contract >= KNOWS && agent == Some(Provider::ClaudeCode.name());
+        let tool = Provider::ALL.into_iter().find(|tool| Some(tool.name()) == agent);
+        let from = tool.map(|tool| if tool == Provider::ClaudeCode { KNOWS } else { KNOWS_ALL });
+        let can = self.settings.chat_view && from.is_some_and(|from| self.look.contract >= from);
         self.pane_of(id).is_some() && (self.is_chat(id) || can)
     }
 
@@ -107,6 +118,9 @@ impl Shell {
 
     /// C-3: why it cannot be changed now, as far as that can be seen here.
     pub fn view_waits(&self, id: &str) -> Option<&'static str> {
+        if self.chats.open.get(id).is_some_and(|chat| !chat.queue.is_empty()) {
+            return Some("chat.waits_queue");
+        }
         match self.terminal(id).and_then(|terminal| terminal.mark) {
             Some(Mark::Waiting) => Some("chat.waits_ask"),
             Some(Mark::Background) => Some("chat.waits_left"),
@@ -115,8 +129,8 @@ impl Shell {
         }
     }
 
-    /// CLI at the left, GUI at the right (D-1).
-    pub fn draw_view_switch(&self, place: &'static str, id: &str, cx: &mut Context<Self>) -> Div {
+    /// CLI at the left, the chat at the right (D-1).
+    pub fn draw_view_switch(&self, place: &'static str, id: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let chat = self.is_chat(id);
         let ways = [("chat.cli", false), ("chat.gui", true)];
         let ways = ways.map(|(key, gui)| (t(cx, key), chat == gui, (id.to_owned(), gui))).to_vec();
@@ -128,7 +142,10 @@ impl Shell {
             }
             this.turn_view(&id, gui, window, cx);
         });
-        switch.flex_none().text_size(u(12.)).line_height(u(14.)).when(self.view_waits(id).is_some(), |d| d.opacity(0.6))
+        let switch = switch.text_size(u(12.)).line_height(u(14.));
+        // Two panes beside each other have one each.
+        let own = div().id(key_of(place, id)).debug_selector(|| format!("{place} {id}")).flex_none();
+        own.when(self.view_waits(id).is_some(), |d| d.opacity(0.6)).child(switch)
     }
 
     pub fn turn_view(&mut self, id: &str, to_chat: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,13 +204,22 @@ impl Shell {
     /// A chat that is on the screen.
     pub fn open_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.open.contains_key(id) {
-            let name = Provider::ClaudeCode.name().to_owned();
+            let agent = self.terminal(id).and_then(|terminal| terminal.agent.clone());
+            let name = agent.unwrap_or_default();
             let hint = tf(cx, "chat.write", &[("name", &name)]);
-            let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx));
+            let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx).hands_on());
+            let of = id.to_owned();
+            let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| {
+                if let FieldEvent::Clip(clip) = event {
+                    this.on_clip(To::Chat(of.clone()), clip, window, cx);
+                }
+            });
+            hears.detach();
             let chat = Chat {
                 name,
                 state: ChatState::Idle,
                 mode: ChatMode::Ask,
+                modes: Vec::new(),
                 question: None,
                 items: BTreeMap::new(),
                 revision: 0,
@@ -203,6 +229,8 @@ impl Shell {
                 reads: false,
                 came: false,
                 answered: None,
+                queue: VecDeque::new(),
+                held: false,
             };
             chat.scroll.scroll_to_bottom();
             self.chats.open.insert(id.to_owned(), chat);
@@ -228,7 +256,9 @@ impl Shell {
                     // Whoever has gone up in it reads there.
                     let at_end = chat.scroll.offset().y <= px(2.) - chat.scroll.max_offset().y;
                     let news = view.revision != chat.revision;
+                    let hint = tf(cx, "chat.write", &[("name", &view.name)]);
                     chat.take(view);
+                    chat.field.update(cx, |field, _| field.hint = hint);
                     if at_end && news {
                         chat.scroll.scroll_to_bottom();
                     }
@@ -245,6 +275,9 @@ impl Shell {
                 }
                 // Without an answer the next look says what became of it.
                 let shown = came && this.shown_terminals().contains(&id);
+                if came {
+                    this.go_on_with(&id, window, cx);
+                }
                 if there.unwrap_or(false) && shown {
                     this.read_chat(&id, window, cx);
                 }
@@ -308,28 +341,65 @@ impl Shell {
         }
     }
 
+    /// Enter and the button. While the agent works the message waits for its turn.
     fn send_to_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.open.get_mut(id) else { return };
         let text = chat.field.read(cx).text().trim().to_owned();
-        // What is written stays until the agent can be told it.
-        if text.is_empty() || chat.state != ChatState::Idle || !chat.came {
+        let pictures = self.pictures.get(id).is_some_and(|all| !all.is_empty());
+        if !chat.came {
             return;
         }
-        chat.state = ChatState::Working;
+        let (ready, waits) = (chat.state == ChatState::Idle, !chat.queue.is_empty());
+        if text.is_empty() && !pictures {
+            // What was held after an error goes on by this.
+            if ready && waits {
+                self.send_next(id, window, cx);
+            }
+            return;
+        }
         chat.field.update(cx, |field, cx| field.set("", cx));
         chat.scroll.scroll_to_bottom();
+        let whole = self.with_pictures(id, &text);
+        if let Some(chat) = self.chats.open.get_mut(id) {
+            chat.queue.push_back(whole);
+        }
+        if ready {
+            self.send_next(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The first of those that wait.
+    fn send_next(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.open.get_mut(id).filter(|chat| chat.state == ChatState::Idle) else { return };
+        let Some(text) = chat.queue.pop_front() else { return };
+        (chat.state, chat.held) = (ChatState::Working, false);
         let (target, id) = (id.to_owned(), id.to_owned());
         self.try_ask(Request::ChatSay { target, text: text.clone() }, window, cx, move |this, reply, _, cx| {
             let Err(code) = reply else { return };
             if let Some(chat) = this.chats.open.get_mut(&id) {
                 // The service says how it is with the next answer; until then nothing is certain.
                 chat.state = ChatState::Idle;
-                if chat.field.read(cx).text().is_empty() {
-                    chat.field.update(cx, |field, cx| field.set(&text, cx));
-                }
+                // It waits for its person: what was refused once is not said again and again.
+                chat.queue.push_front(text);
+                chat.held = true;
             }
             this.say_refusal(&code, cx);
         });
+        cx.notify();
+    }
+
+    /// With every answer of the service: one that rests gets the next message. Not after an error,
+    /// which the next one would meet as well.
+    fn go_on_with(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.open.get_mut(id) else { return };
+        if chat.state != ChatState::Idle || chat.queue.is_empty() || chat.question.is_some() {
+            return;
+        }
+        chat.held |= matches!(chat.items.last_key_value(), Some((_, ChatPiece::Trouble { .. })));
+        if !chat.held {
+            self.send_next(id, window, cx);
+        }
     }
 
     fn answer_chat(&mut self, id: &str, question: &str, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -419,9 +489,11 @@ impl Shell {
         let t_ = theme(cx);
         match piece {
             ChatPiece::Said { text } => {
-                let words = read(wrap(text.clone()), text.clone().into()).line_height(u(20.));
+                let (text, pictures) = self.given.pictures_in(text);
+                let words = read(wrap(text.clone()), text.into()).line_height(u(20.));
+                let pictures = self.draw_said_pictures(number, &pictures, cx);
                 let bubble = div().max_w(gpui::relative(0.85)).min_w_0().px(u(14.)).py(u(9.)).rounded(u(9.)).bg(c(t_.select));
-                div().w_full().flex().justify_end().child(bubble.child(words))
+                div().w_full().flex().justify_end().child(bubble.child(words).children(pictures))
             }
             ChatPiece::Answer { text, .. } => {
                 let parts = blocks(text).into_iter().enumerate().map(|(at, block)| draw_block((number, at), block, cx));
@@ -486,13 +558,15 @@ impl Shell {
     fn draw_chat_field(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
         let modes = [(ChatMode::Ask, "chat.ask"), (ChatMode::Edits, "chat.edits"), (ChatMode::Plan, "chat.plan")];
-        let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).to_vec();
+        // A service of contract 28 does not say which; its one tool has all.
+        let has = |mode: &ChatMode| chat.modes.is_empty() || chat.modes.contains(mode);
+        let modes = modes.into_iter().filter(|(mode, _)| has(mode));
+        let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).collect();
         let modes = segments("chat-mode", modes, cx, |this, (target, mode): (String, ChatMode), window, cx| {
             this.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {});
         });
-        let ready = chat.state == ChatState::Idle;
         let of = id.to_owned();
-        let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx).when(!ready, |d| d.opacity(0.5));
+        let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx);
         let send = send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)));
         let below = div().mt(u(8.)).flex().flex_wrap().items_center().justify_between().gap(u(8.));
         let below = below.child(modes.text_size(u(12.)).line_height(u(14.))).child(send);
@@ -504,8 +578,46 @@ impl Shell {
             .border_color(c(t_.border))
             .rounded(u(8.))
             .bg(c(t_.base))
+            .children(self.draw_queue(id, chat, cx))
+            .children(self.draw_waiting_pictures(id, cx))
             .child(div().flex().child(chat.field.clone()))
             .child(below)
+    }
+
+    /// What waits, each with a way out and a way back into the field.
+    fn draw_queue(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Option<Div> {
+        if chat.queue.is_empty() {
+            return None;
+        }
+        let rows = chat.queue.iter().enumerate().map(|(at, text)| {
+            let act = |what: &'static str, picture: &'static str, words: &str, back: bool, cx: &mut Context<Self>| {
+                let of = id.to_owned();
+                let button = icon_button((what, at), picture, t(cx, words), cx);
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(chat) = this.chats.open.get_mut(&of) else { return };
+                    let text = chat.queue.remove(at).unwrap_or_default();
+                    chat.held &= !chat.queue.is_empty();
+                    if back {
+                        let before = chat.field.read(cx).text().to_owned();
+                        let both = [text, before].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+                        chat.field.update(cx, |field, cx| field.set(&both, cx));
+                    }
+                    cx.notify();
+                }))
+            };
+            let (words, pictures) = self.given.pictures_in(text);
+            let first = words.lines().next().unwrap_or_default().to_owned();
+            let first = if first.is_empty() { t(cx, "picture.one") } else { first.into() };
+            let sign = (!pictures.is_empty()).then(|| small(cx).flex_none().child(format!("+{}", pictures.len())));
+            let (edit, out) =
+                (act("queue-edit", "back", "chat.queue_edit", true, cx), act("queue-out", "close", "chat.queue_out", false, cx));
+            let row = div().debug_selector(|| format!("queued {at}")).w_full().min_w_0().flex().items_center().gap(u(6.));
+            row.child(cut(first).flex_1()).children(sign).child(edit).child(out)
+        });
+        let rows: Vec<_> = rows.collect();
+        let title = t(cx, if chat.held { "chat.queue_held" } else { "chat.queue" });
+        let card = div().mb(u(8.)).px(u(10.)).py(u(7.)).rounded(u(6.)).bg(c(theme(cx).raised));
+        Some(card.child(small(cx).child(wrap(title))).children(rows))
     }
 
     /// The page of the settings.
@@ -524,7 +636,7 @@ fn key_of(what: &str, id: &str) -> SharedString {
     format!("{what} {id}").into()
 }
 
-fn draw_block(place: (u64, usize), block: Block, cx: &gpui::App) -> Stateful<Div> {
+pub fn draw_block(place: (u64, usize), block: Block, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
     let id = |what: &'static str| -> ElementId { (SharedString::from(format!("{what} {}", place.0)), place.1).into() };
     match block {
