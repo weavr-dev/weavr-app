@@ -14,7 +14,12 @@ pub fn iso8601_utc(ms: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", day_secs / 3600, day_secs % 3600 / 60, day_secs % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        day_secs / 3600,
+        day_secs % 3600 / 60,
+        day_secs % 60
+    )
 }
 
 /// What [`iso8601_utc`] writes, back as milliseconds; also with a fraction of a second, which is
@@ -28,7 +33,11 @@ pub fn ms_of_iso8601(text: &str) -> Option<i64> {
     let [year, month, day] = three(date, '-')?;
     let time = time.split_once('.').map_or(time, |(whole, _)| whole);
     let [hours, minutes, seconds] = three(time, ':')?;
-    let real = (1..=12).contains(&month) && (1..=31).contains(&day) && hours < 24 && minutes < 60 && seconds <= 60;
+    let real = (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && hours < 24
+        && minutes < 60
+        && seconds <= 60;
     if !real {
         return None;
     }
@@ -64,9 +73,14 @@ mod tests {
         }
         let leap = ms_of_iso8601("2000-02-29T00:00:00.987654Z");
         assert_eq!(leap, Some(951_782_400_000));
-        for bad in
-            ["", "2026-12-23", "2026-13-01T00:00:00Z", "2026-12-23T00:00Z", "2026-12-23T24:00:00Z", "2026-12-23T00:00:00+03:00"]
-        {
+        for bad in [
+            "",
+            "2026-12-23",
+            "2026-13-01T00:00:00Z",
+            "2026-12-23T00:00Z",
+            "2026-12-23T24:00:00Z",
+            "2026-12-23T00:00:00+03:00",
+        ] {
             assert_eq!(ms_of_iso8601(bad), None, "{bad}");
         }
     }

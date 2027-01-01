@@ -29,15 +29,25 @@ pub fn program_icon(tool: Provider, pixels: u32, most: usize) -> Option<Vec<u8>>
 /// icon is somebody else's, as that of the runtime it is made with.
 fn of(program: &mut (impl Read + Seek), name: &str, pixels: u32, most: usize) -> Option<Vec<u8>> {
     let (data, starts) = resources(program)?;
-    let r = Resources { data: &data, starts };
+    let r = Resources {
+        data: &data,
+        starts,
+    };
     let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    if wide.is_empty() || !r.find(VERSION, None)?.windows(wide.len()).any(|w| w == wide) {
+    if wide.is_empty()
+        || !r
+            .find(VERSION, None)?
+            .windows(wide.len())
+            .any(|w| w == wide)
+    {
         return None;
     }
     let group = r.find(GROUP, None)?;
     let count = usize::from(short(group, 4)?);
     let size = |e: &&[u8]| if e[0] == 0 { 256 } else { u32::from(e[0]) };
-    let entries: Vec<&[u8]> = (0..count).filter_map(|i| group.get(6 + i * 14..20 + i * 14)).collect();
+    let entries: Vec<&[u8]> = (0..count)
+        .filter_map(|i| group.get(6 + i * 14..20 + i * 14))
+        .collect();
     // The head of the file and its entry take 22 bytes.
     let small = |e: &&[u8]| long(e, 8).is_some_and(|length| u64::from(length) + 22 <= most as u64);
     let entries = || entries.iter().copied().filter(small);
@@ -70,16 +80,30 @@ fn resources(program: &mut (impl Read + Seek)) -> Option<(Vec<u8>, u32)> {
     }
     let (sections, options) = (short(&coff, 6)?, short(&coff, 20)?);
     let optional = read(at + 24, usize::from(options))?;
-    let directory = if short(&optional, 0)? == 0x20B { 112 } else { 96 } + 2 * 8;
+    let directory = if short(&optional, 0)? == 0x20B {
+        112
+    } else {
+        96
+    } + 2 * 8;
     let starts = long(&optional, directory)?;
     let table = read(at + 24 + u64::from(options), usize::from(sections) * 40)?;
-    let section = table.as_chunks::<40>().0.iter().map(<[u8; 40]>::as_slice).find(|s| {
-        let (address, length) = (long(s, 12).unwrap_or(0), long(s, 16).unwrap_or(0));
-        starts > 0 && (address..address.saturating_add(length)).contains(&starts)
-    })?;
+    let section = table
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .map(<[u8; 40]>::as_slice)
+        .find(|s| {
+            let (address, length) = (long(s, 12).unwrap_or(0), long(s, 16).unwrap_or(0));
+            starts > 0 && (address..address.saturating_add(length)).contains(&starts)
+        })?;
     let skipped = starts - long(section, 12)?;
     let length = long(section, 16)? - skipped;
-    let data = (length <= MOST).then(|| read(u64::from(long(section, 20)?) + u64::from(skipped), length as usize))??;
+    let data = (length <= MOST).then(|| {
+        read(
+            u64::from(long(section, 20)?) + u64::from(skipped),
+            length as usize,
+        )
+    })??;
     Some((data, starts))
 }
 
@@ -95,12 +119,14 @@ impl<'a> Resources<'a> {
         let one = self.below(of_kind, number)?;
         let leaf = self.below(one, None)?;
         let from = long(self.data, leaf)?.checked_sub(self.starts)? as usize;
-        self.data.get(from..from.checked_add(long(self.data, leaf + 4)? as usize)?)
+        self.data
+            .get(from..from.checked_add(long(self.data, leaf + 4)? as usize)?)
     }
 
     /// Where an entry of the directory at `at` leads to: the one with this number, or the first.
     fn below(&self, at: usize, number: Option<u32>) -> Option<usize> {
-        let count = usize::from(short(self.data, at + 12)?) + usize::from(short(self.data, at + 14)?);
+        let count =
+            usize::from(short(self.data, at + 12)?) + usize::from(short(self.data, at + 14)?);
         let mut entries = (0..count).map(|i| at + 16 + i * 8);
         let entry = entries.find(|e| number.is_none_or(|n| long(self.data, *e) == Some(n)))?;
         Some((long(self.data, entry + 4)? & 0x7FFF_FFFF) as usize)
@@ -132,15 +158,25 @@ mod tests {
 
     fn with_lengths(about: &str, sizes: &[u8], length: impl Fn(u8) -> usize) -> Vec<u8> {
         const ADDRESS: u32 = 0x1000;
-        let wide = about.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let wide = about
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<u8>>();
         let mut group = vec![0, 0, 1, 0, sizes.len() as u8, 0];
         for (i, size) in sizes.iter().enumerate() {
             group.extend([*size, *size, 0, 0, 1, 0, 32, 0]);
             group.extend((length(*size) as u32).to_le_bytes());
             group.extend([i as u8 + 1, 0]);
         }
-        let icons = sizes.iter().enumerate().map(|(i, size)| (i as u32 + 1, vec![*size; length(*size)]));
-        let kinds: [(u32, Numbered); 3] = [(3, icons.collect()), (14, vec![(1, group)]), (16, vec![(1, wide)])];
+        let icons = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, size)| (i as u32 + 1, vec![*size; length(*size)]));
+        let kinds: [(u32, Numbered); 3] = [
+            (3, icons.collect()),
+            (14, vec![(1, group)]),
+            (16, vec![(1, wide)]),
+        ];
 
         let mut data = Vec::new();
         let directory = |data: &mut Vec<u8>, ids: Vec<u32>| {
@@ -154,14 +190,24 @@ mod tests {
             }
             at
         };
-        let put = |data: &mut Vec<u8>, at: usize, value: u32| data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        let put = |data: &mut Vec<u8>, at: usize, value: u32| {
+            data[at..at + 4].copy_from_slice(&value.to_le_bytes())
+        };
         let root = directory(&mut data, kinds.iter().map(|(kind, _)| *kind).collect());
         for (k, (_, list)) in kinds.iter().enumerate() {
             let of_kind = directory(&mut data, list.iter().map(|(id, _)| *id).collect());
-            put(&mut data, root + 16 + k * 8 + 4, 0x8000_0000 | of_kind as u32);
+            put(
+                &mut data,
+                root + 16 + k * 8 + 4,
+                0x8000_0000 | of_kind as u32,
+            );
             for (n, (_, bytes)) in list.iter().enumerate() {
                 let languages = directory(&mut data, vec![0x409]);
-                put(&mut data, of_kind + 16 + n * 8 + 4, 0x8000_0000 | languages as u32);
+                put(
+                    &mut data,
+                    of_kind + 16 + n * 8 + 4,
+                    0x8000_0000 | languages as u32,
+                );
                 let leaf = data.len();
                 put(&mut data, languages + 16 + 4, leaf as u32);
                 data.extend((ADDRESS + leaf as u32 + 16).to_le_bytes());

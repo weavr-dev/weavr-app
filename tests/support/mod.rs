@@ -146,6 +146,7 @@ pub fn said(revision: u64, pieces: &[weavr_types::ChatPiece]) -> weavr_client::C
         name: "Claude Code".into(),
         state: weavr_types::ChatState::Idle,
         mode: weavr_types::ChatMode::Ask,
+        modes: Vec::new(),
         question: None,
         items: (0..).zip(pieces).map(item).collect(),
         first: 0,
@@ -620,7 +621,8 @@ impl Fake {
         talk.revision += 1;
         let m = &mut talk.messages.as_mut().unwrap()[n];
         (m.mine, m.sign) = (true, sign);
-        m.tries_until_ms = (sign == Some(TalkSign::Late)).then_some(1_799_841_600_000);
+        // In a year that is not the one of today: then the year is said.
+        m.tries_until_ms = (sign == Some(TalkSign::Late)).then_some(4_071_988_800_000);
     }
 
     /// A service that encrypts messages between computers: what it says about them.

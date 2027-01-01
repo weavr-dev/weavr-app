@@ -33,8 +33,13 @@ impl std::error::Error for IdError {}
 impl SessionId {
     pub fn parse(text: &str) -> Result<SessionId, IdError> {
         let hex = text.strip_prefix(PREFIX).ok_or(IdError::Malformed)?;
-        let valid = hex.len() == HEX_LEN && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if valid { Ok(SessionId(text.to_owned())) } else { Err(IdError::Malformed) }
+        let valid =
+            hex.len() == HEX_LEN && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if valid {
+            Ok(SessionId(text.to_owned()))
+        } else {
+            Err(IdError::Malformed)
+        }
     }
 
     pub fn as_str(&self) -> &str {

@@ -36,7 +36,12 @@ enum Skills {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [Provider::ClaudeCode, Provider::Antigravity, Provider::OpenCode, Provider::Codex];
+    pub const ALL: [Provider; 4] = [
+        Provider::ClaudeCode,
+        Provider::Antigravity,
+        Provider::OpenCode,
+        Provider::Codex,
+    ];
 
     /// All there is to say about a tool in one place. What its adapter does is in
     /// `weavr-adapter`, one file for each tool.
@@ -49,9 +54,13 @@ impl Provider {
                 folders: &[".claude/local"],
                 skills: Skills::Own(crate::claude_dir),
             },
-            Provider::Antigravity => {
-                Facts { id: "antigravity", name: "Antigravity", program: "agy", folders: &[], skills: Skills::Shared }
-            }
+            Provider::Antigravity => Facts {
+                id: "antigravity",
+                name: "Antigravity",
+                program: "agy",
+                folders: &[],
+                skills: Skills::Shared,
+            },
             Provider::OpenCode => Facts {
                 id: "opencode",
                 name: "OpenCode",
@@ -59,7 +68,13 @@ impl Provider {
                 folders: &[".opencode/bin"],
                 skills: Skills::Shared,
             },
-            Provider::Codex => Facts { id: "codex", name: "Codex", program: "codex", folders: &[], skills: Skills::Shared },
+            Provider::Codex => Facts {
+                id: "codex",
+                name: "Codex",
+                program: "codex",
+                folders: &[],
+                skills: Skills::Shared,
+            },
         }
     }
 
@@ -106,9 +121,15 @@ mod tests {
 
     #[test]
     fn providers_are_recognised_by_program_name() {
-        assert_eq!(Provider::from_program("claude.exe"), Some(Provider::ClaudeCode));
+        assert_eq!(
+            Provider::from_program("claude.exe"),
+            Some(Provider::ClaudeCode)
+        );
         assert_eq!(Provider::from_program("CLAUDE"), Some(Provider::ClaudeCode));
-        assert_eq!(Provider::from_program("agy.exe"), Some(Provider::Antigravity));
+        assert_eq!(
+            Provider::from_program("agy.exe"),
+            Some(Provider::Antigravity)
+        );
         assert_eq!(Provider::from_program("opencode"), Some(Provider::OpenCode));
         assert_eq!(Provider::from_program("codex.exe"), Some(Provider::Codex));
         assert_eq!(Provider::from_program("cmd.exe"), None);

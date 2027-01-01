@@ -55,6 +55,15 @@ fn click(fake: &mut Fake, what: &str, cx: &mut VisualTestContext) {
     settle(fake, cx);
 }
 
+/// One of the two words in the head of a terminal: CLI at the left, GUI at the right.
+fn turn(fake: &mut Fake, id: &str, gui: bool, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let switch = cx.debug_bounds(format!("head-view {id}").leak()).unwrap();
+    let side = if gui { switch.right() - px(10.) } else { switch.left() + px(10.) };
+    cx.simulate_click(gpui::point(side, switch.center().y), Modifiers::default());
+    settle(fake, cx);
+}
+
 /// The breath between two looks at an agent that writes passes.
 fn settle(fake: &mut Fake, cx: &mut VisualTestContext) {
     for _ in 0..3 {
@@ -117,7 +126,9 @@ fn the_menu_of_an_agent_that_can_be_both_has_the_switch(cx: &mut TestAppContext)
     // The one that is chosen changes nothing.
     click(&mut fake, "choice CLI", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 0);
-    assert!(!menu(&shell, &id(2), cx), "only a terminal");
+    assert!(menu(&shell, &id(2), cx), "every tool that Weavr starts by itself");
+    shell.update(cx, |s, _| s.look.contract = 28);
+    assert!(!menu(&shell, &id(2), cx) && menu(&shell, &id(1), cx), "then only Claude Code could");
     shell.update(cx, |s, _| s.look.contract = 27);
     assert!(!menu(&shell, &id(1), cx), "the service is from before it");
 }
@@ -146,13 +157,14 @@ fn it_goes_to_the_chat_and_back_in_its_place(cx: &mut TestAppContext) {
     assert_eq!(told, Some((now.clone(), "mavi".into())));
     assert_eq!(fake.typed(1), "");
     fake.show(cx);
-    click(&mut fake, "choice CLI", cx);
+    turn(&mut fake, &now, false, cx);
     assert!(!shell.read_with(cx, |s, _| s.is_chat(&s.current().unwrap())));
     assert!(fake.attached.last().unwrap().id != now);
     // And there again from the head of the terminal, without the menu.
     fake.show(cx);
     fake.chats.insert("next".into(), said(5, &[answer("yine")]));
-    click(&mut fake, "choice GUI", cx);
+    let back = shell.read_with(cx, |s, _| s.current().unwrap());
+    turn(&mut fake, &back, true, cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatOpen { .. })), 2);
     assert!(shell.read_with(cx, |s, _| s.is_chat(&s.current().unwrap())));
 }
@@ -161,14 +173,28 @@ fn it_goes_to_the_chat_and_back_in_its_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_head_of_the_terminal_has_the_switch_too(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with(on(), cx);
-    assert!(has(cx, "choice CLI") && has(cx, "choice GUI"));
-    let header = cx.debug_bounds(format!("header {}", id(1)).leak()).unwrap();
-    let gui = cx.debug_bounds("choice GUI").unwrap();
-    assert!(header.contains(&gui.center()), "in the head of the terminal");
+    for n in [1, 2] {
+        let header = cx.debug_bounds(format!("header {}", id(n)).leak()).unwrap();
+        let switch = cx.debug_bounds(format!("head-view {}", id(n)).leak()).unwrap();
+        assert!(header.contains(&switch.center()), "in the head of its own terminal");
+    }
     shell.update(cx, |s, _| s.look.contract = 27);
     fake.show(cx);
     shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.chat_view = false));
     assert!(!has(cx, "choice GUI"), "turned off");
+}
+
+/// `adapter-17`, AC-6: what the tool has not is not offered.
+#[gpui::test]
+fn only_the_modes_of_the_tool_are_there(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    assert!(has(cx, "choice Ask first") && has(cx, "choice Accept edits") && has(cx, "choice Plan only"));
+    news(&mut fake, &now, |view| view.modes = vec![ChatMode::Ask, ChatMode::Plan], cx);
+    assert!(has(cx, "choice Ask first") && !has(cx, "choice Accept edits") && has(cx, "choice Plan only"));
+    news(&mut fake, &now, |view| view.name = "Antigravity".into(), cx);
+    let hint = shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).hint.clone());
+    assert_eq!(hint, "Write to Antigravity");
 }
 
 /// C-3.

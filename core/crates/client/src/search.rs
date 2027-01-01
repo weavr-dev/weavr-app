@@ -58,7 +58,10 @@ mod windows {
             let path: OsString = key.get_value("Path").ok()?;
             Some(filled(&path, |name| std::env::var_os(name)))
         };
-        let all = [read(HKEY_LOCAL_MACHINE, system), read(HKEY_CURRENT_USER, "Environment")];
+        let all = [
+            read(HKEY_LOCAL_MACHINE, system),
+            read(HKEY_CURRENT_USER, "Environment"),
+        ];
         all.into_iter().flatten().collect()
     }
 
@@ -87,10 +90,18 @@ mod windows {
 
 /// The files that `tool` may start from, the one a shell would take first.
 fn files(path: &OsStr, tool: Provider) -> impl Iterator<Item = PathBuf> {
-    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
-    let folders: Vec<PathBuf> = std::env::split_paths(path).filter(|f| f.is_absolute()).collect();
+    let endings: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    let folders: Vec<PathBuf> = std::env::split_paths(path)
+        .filter(|f| f.is_absolute())
+        .collect();
     let name = tool.program();
-    let files = folders.into_iter().flat_map(move |f| endings.iter().map(move |e| f.join(format!("{name}{e}"))));
+    let files = folders
+        .into_iter()
+        .flat_map(move |f| endings.iter().map(move |e| f.join(format!("{name}{e}"))));
     files.filter(|file| file.is_file())
 }
 
@@ -146,7 +157,8 @@ mod unix {
 
     pub fn with_more(own: OsString, home: Option<&Path>) -> OsString {
         // Whoever types a command has the `PATH` of their shell, and the service has got it.
-        let has_it = std::io::stdin().is_terminal() || std::env::var_os(SERVICE_MARKER_ENV).is_some();
+        let has_it =
+            std::io::stdin().is_terminal() || std::env::var_os(SERVICE_MARKER_ENV).is_some();
         let shell = (!has_it).then(|| ask(&shell(), WAIT)).flatten();
         let more = home.map(usual).unwrap_or_default();
         joined([own].into_iter().chain(shell).chain(more))
@@ -154,22 +166,40 @@ mod unix {
 
     fn shell() -> PathBuf {
         let named = std::env::var_os("SHELL").filter(|s| !s.is_empty());
-        let usual = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
+        let usual = if cfg!(target_os = "macos") {
+            "/bin/zsh"
+        } else {
+            "/bin/sh"
+        };
         named.map_or_else(|| usual.into(), PathBuf::from)
     }
 
     /// Where the tools put themselves when nobody says otherwise, as far as it exists.
     pub fn usual(home: &Path) -> Vec<OsString> {
-        let own = [".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin", ".cargo/bin"].map(|f| home.join(f));
-        let tools = Provider::ALL.into_iter().flat_map(|tool| tool.folders_in(home));
+        let own = [
+            ".local/bin",
+            ".npm-global/bin",
+            ".bun/bin",
+            ".volta/bin",
+            ".cargo/bin",
+        ]
+        .map(|f| home.join(f));
+        let tools = Provider::ALL
+            .into_iter()
+            .flat_map(|tool| tool.folders_in(home));
         let system = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
         let all = own.into_iter().chain(tools).chain(system);
-        all.filter(|f| f.is_dir()).map(PathBuf::into_os_string).collect()
+        all.filter(|f| f.is_dir())
+            .map(PathBuf::into_os_string)
+            .collect()
     }
 
     /// The `PATH` in a new terminal of this person: as there, the shell reads all of its files.
     pub fn ask(shell: &Path, wait: Duration) -> Option<OsString> {
-        let line = format!("printf '\\n%s%s\\n' '{}' \"$PATH\"", String::from_utf8_lossy(MARK));
+        let line = format!(
+            "printf '\\n%s%s\\n' '{}' \"$PATH\"",
+            String::from_utf8_lossy(MARK)
+        );
         let mut child = Command::new(shell)
             .args(["-l", "-i", "-c", &line])
             .stdin(Stdio::null())
@@ -195,7 +225,10 @@ mod unix {
     }
 
     fn answer(said: &[u8]) -> Option<OsString> {
-        let line = said.split(|b| *b == b'\n').rev().find_map(|line| line.strip_prefix(MARK))?;
+        let line = said
+            .split(|b| *b == b'\n')
+            .rev()
+            .find_map(|line| line.strip_prefix(MARK))?;
         (!line.is_empty()).then(|| OsString::from_vec(line.to_vec()))
     }
 }
@@ -222,7 +255,11 @@ mod tests {
         let found = |folders: &[&Path]| find_on(&path(folders), Provider::ClaudeCode);
         assert_eq!(found(&[&odd, &good]), Some(good.join(&name)));
         assert_eq!(found(&[&odd]), None);
-        assert_eq!(files(&path(&[&odd]), Provider::ClaudeCode).count(), 1, "it is installed");
+        assert_eq!(
+            files(&path(&[&odd]), Provider::ClaudeCode).count(),
+            1,
+            "it is installed"
+        );
         assert_eq!(find_on(&path(&[&good]), Provider::Codex), None);
         assert_eq!(find_on(OsStr::new("relative"), Provider::ClaudeCode), None);
     }
@@ -245,7 +282,8 @@ mod tests {
         std::fs::create_dir(&new).unwrap();
         let tool = new.join(format!("{}{end}", Provider::Codex.program()));
         std::fs::write(&tool, "").unwrap();
-        let look = |added: Vec<OsString>| find_on(&with_added(&path(&[&own]), added), Provider::Codex);
+        let look =
+            |added: Vec<OsString>| find_on(&with_added(&path(&[&own]), added), Provider::Codex);
         assert_eq!(look(Vec::new()), None);
         assert_eq!(look(vec![path(&[&own, &new])]), Some(tool));
         let all = with_added(&path(&[&own]), vec![path(&[&new, &own])]);
@@ -258,10 +296,18 @@ mod tests {
 
         #[test]
         fn names_between_percent_signs_are_filled_in() {
-            let known = |name: &str| (name == "USERPROFILE").then(|| OsString::from(r"C:\Users\elif"));
-            let full = |text: &str| windows::filled(OsStr::new(text), known).into_string().unwrap();
+            let known =
+                |name: &str| (name == "USERPROFILE").then(|| OsString::from(r"C:\Users\elif"));
+            let full = |text: &str| {
+                windows::filled(OsStr::new(text), known)
+                    .into_string()
+                    .unwrap()
+            };
             assert_eq!(full(r"%USERPROFILE%\bin;C:\x"), r"C:\Users\elif\bin;C:\x");
-            assert_eq!(full(r"%NOBODY%\bin;%USERPROFILE%"), r"%NOBODY%\bin;C:\Users\elif");
+            assert_eq!(
+                full(r"%NOBODY%\bin;%USERPROFILE%"),
+                r"%NOBODY%\bin;C:\Users\elif"
+            );
             assert_eq!(full(r"C:\100%;D:\%"), r"C:\100%;D:\%");
         }
 
@@ -269,9 +315,13 @@ mod tests {
         #[test]
         fn every_folder_that_windows_has_now_is_looked_in() {
             let ask = "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
-            let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", ask]).output().unwrap();
+            let said = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", ask])
+                .output()
+                .unwrap();
             let said = String::from_utf8_lossy(&said.stdout).trim().to_owned();
-            let looked: Vec<PathBuf> = std::env::split_paths(&with_added(OsStr::new(""), windows::added())).collect();
+            let looked: Vec<PathBuf> =
+                std::env::split_paths(&with_added(OsStr::new(""), windows::added())).collect();
             let mut some = 0;
             // The console may write a letter that is not ASCII otherwise.
             for folder in said.split(';').filter(|f| !f.is_empty() && f.is_ascii()) {
@@ -293,7 +343,11 @@ mod tests {
             // Another program writes it. A test beside this one that starts a program would take the
             // open file along for a moment, and Linux starts nothing that is open for writing.
             let written = std::process::Command::new("/bin/sh")
-                .args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+                .args([
+                    "-c",
+                    "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                    "sh",
+                ])
                 .arg(format!("#!/bin/sh\n{script}\n"))
                 .arg(&file)
                 .status();
@@ -314,8 +368,14 @@ mod tests {
         #[test]
         fn that_says_nothing_or_never_ends_is_given_up() {
             let dir = tempfile::tempdir().unwrap();
-            assert_eq!(unix::ask(&shell(dir.path(), "exit 1"), Duration::from_secs(20)), None);
-            assert_eq!(unix::ask(Path::new("/no/such/shell"), Duration::from_secs(20)), None);
+            assert_eq!(
+                unix::ask(&shell(dir.path(), "exit 1"), Duration::from_secs(20)),
+                None
+            );
+            assert_eq!(
+                unix::ask(Path::new("/no/such/shell"), Duration::from_secs(20)),
+                None
+            );
             let begun = Instant::now();
             let hangs = shell(dir.path(), "exec sleep 60");
             assert_eq!(unix::ask(&hangs, Duration::from_millis(200)), None);

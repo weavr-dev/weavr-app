@@ -206,10 +206,16 @@ mod tests {
         let kind: Kind = serde_json::from_value(read("robot")).unwrap();
         assert_eq!(kind, Kind::Task);
         for way in [QuestionWay::Live, QuestionWay::None, QuestionWay::Yourself] {
-            assert_eq!(serde_json::from_value::<QuestionWay>(json!(way)).unwrap(), way);
+            assert_eq!(
+                serde_json::from_value::<QuestionWay>(json!(way)).unwrap(),
+                way
+            );
         }
         for stage in [Stage::Working, Stage::Idle, Stage::Tool] {
-            assert_eq!(serde_json::from_value::<Stage>(json!(stage)).unwrap(), stage);
+            assert_eq!(
+                serde_json::from_value::<Stage>(json!(stage)).unwrap(),
+                stage
+            );
         }
     }
 

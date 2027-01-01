@@ -45,9 +45,17 @@ impl Panes {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneNode {
     /// `session: None` is an empty pane (for example after a restart, D-5).
-    Leaf { pane: PaneId, session: Option<SessionId> },
+    Leaf {
+        pane: PaneId,
+        session: Option<SessionId>,
+    },
     /// `ratio_permille` is the first child's share, kept within 100–900.
-    Split { dir: SplitDir, ratio_permille: u16, first: Box<PaneNode>, second: Box<PaneNode> },
+    Split {
+        dir: SplitDir,
+        ratio_permille: u16,
+        first: Box<PaneNode>,
+        second: Box<PaneNode>,
+    },
 }
 
 impl PaneNode {
@@ -136,7 +144,9 @@ fn first_leaf(node: &PaneNode) -> PaneId {
 fn contains(node: &PaneNode, target: PaneId) -> bool {
     match node {
         PaneNode::Leaf { pane, .. } => *pane == target,
-        PaneNode::Split { first, second, .. } => contains(first, target) || contains(second, target),
+        PaneNode::Split { first, second, .. } => {
+            contains(first, target) || contains(second, target)
+        }
     }
 }
 
@@ -151,15 +161,27 @@ fn for_each_leaf(node: &mut PaneNode, f: &mut impl FnMut(PaneId, &mut Option<Ses
 }
 
 /// Replaces the leaf `target` by `make(leaf)`; returns whether it was found.
-fn replace_leaf(node: &mut PaneNode, target: PaneId, make: &mut impl FnMut(PaneNode) -> PaneNode) -> bool {
+fn replace_leaf(
+    node: &mut PaneNode,
+    target: PaneId,
+    make: &mut impl FnMut(PaneNode) -> PaneNode,
+) -> bool {
     match node {
         PaneNode::Leaf { pane, .. } if *pane == target => {
-            let leaf = std::mem::replace(node, PaneNode::Leaf { pane: target, session: None });
+            let leaf = std::mem::replace(
+                node,
+                PaneNode::Leaf {
+                    pane: target,
+                    session: None,
+                },
+            );
             *node = make(leaf);
             true
         }
         PaneNode::Leaf { .. } => false,
-        PaneNode::Split { first, second, .. } => replace_leaf(first, target, make) || replace_leaf(second, target, make),
+        PaneNode::Split { first, second, .. } => {
+            replace_leaf(first, target, make) || replace_leaf(second, target, make)
+        }
     }
 }
 
@@ -169,9 +191,21 @@ fn remove_leaf(node: &mut PaneNode, target: PaneId) -> bool {
         return false;
     };
     let survivor = if matches!(**first, PaneNode::Leaf { pane, .. } if pane == target) {
-        Some(std::mem::replace(&mut **second, PaneNode::Leaf { pane: target, session: None }))
+        Some(std::mem::replace(
+            &mut **second,
+            PaneNode::Leaf {
+                pane: target,
+                session: None,
+            },
+        ))
     } else if matches!(**second, PaneNode::Leaf { pane, .. } if pane == target) {
-        Some(std::mem::replace(&mut **first, PaneNode::Leaf { pane: target, session: None }))
+        Some(std::mem::replace(
+            &mut **first,
+            PaneNode::Leaf {
+                pane: target,
+                session: None,
+            },
+        ))
     } else {
         None
     };
@@ -192,7 +226,12 @@ fn halves(there: PaneNode, side: Direction, new: PaneNode) -> PaneNode {
         Direction::Up => (SplitDir::Stacked, new, there),
         Direction::Down => (SplitDir::Stacked, there, new),
     };
-    PaneNode::Split { dir, ratio_permille: 500, first: Box::new(first), second: Box::new(second) }
+    PaneNode::Split {
+        dir,
+        ratio_permille: 500,
+        first: Box::new(first),
+        second: Box::new(second),
+    }
 }
 
 /// How panes stand to each other, without their sizes.
@@ -206,7 +245,9 @@ enum Standing {
 fn standing(node: &PaneNode) -> Standing {
     match node {
         PaneNode::Leaf { pane, .. } => Standing::Pane(*pane),
-        PaneNode::Split { dir, first, second, .. } => {
+        PaneNode::Split {
+            dir, first, second, ..
+        } => {
             let mut line = Vec::new();
             for half in [first, second] {
                 match standing(half) {
@@ -238,7 +279,12 @@ fn resize_in(node: &mut PaneNode, target: PaneId, delta: i32) -> Resized {
                 Resized::NotFound
             }
         }
-        PaneNode::Split { ratio_permille, first, second, .. } => match resize_in(first, target, delta) {
+        PaneNode::Split {
+            ratio_permille,
+            first,
+            second,
+            ..
+        } => match resize_in(first, target, delta) {
             Resized::Applied => Resized::Applied,
             Resized::FoundLeaf => {
                 *ratio_permille = clamp_ratio(i32::from(*ratio_permille) + delta);
@@ -263,7 +309,12 @@ fn share(total: u16, ratio_permille: u16) -> u16 {
 fn collect_rects(node: &PaneNode, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
     match node {
         PaneNode::Leaf { pane, .. } => out.push((*pane, area)),
-        PaneNode::Split { dir, ratio_permille, first, second } => {
+        PaneNode::Split {
+            dir,
+            ratio_permille,
+            first,
+            second,
+        } => {
             let (a, b) = child_areas(*dir, *ratio_permille, area);
             collect_rects(first, a, out);
             collect_rects(second, b, out);
@@ -319,7 +370,10 @@ impl Layout {
             dir,
             ratio_permille: 500,
             first: Box::new(leaf),
-            second: Box::new(PaneNode::Leaf { pane: fresh, session: None }),
+            second: Box::new(PaneNode::Leaf {
+                pane: fresh,
+                session: None,
+            }),
         });
         tab.focus = fresh;
         Some(fresh)
@@ -382,7 +436,11 @@ impl Layout {
         match (rests.next(), rests.next()) {
             (None, _) => {
                 let (at, border) = (index.min(self.tabs.len()), self.border());
-                let at = if tab.pinned { at.min(border) } else { at.max(border) };
+                let at = if tab.pinned {
+                    at.min(border)
+                } else {
+                    at.max(border)
+                };
                 self.tabs.insert(at, tab);
                 self.active_tab = at;
             }
@@ -401,14 +459,20 @@ impl Layout {
                 let missing = |(pane, session): (PaneId, Option<&SessionId>)| {
                     self.tab_of(pane).is_none() && session.is_some_and(|s| !shown.contains(s))
                 };
-                let (back, stays): (Vec<_>, Vec<_>) = closed.leaves().into_iter().partition(|leaf| missing(*leaf));
+                let (back, stays): (Vec<_>, Vec<_>) =
+                    closed.leaves().into_iter().partition(|leaf| missing(*leaf));
                 if back.is_empty() {
                     return;
                 }
                 for (pane, _) in stays {
                     tab.lose(pane);
                 }
-                self.tabs.push(Tab { name: (self.tabs.len() + 1).to_string(), title: None, pinned: false, ..tab });
+                self.tabs.push(Tab {
+                    name: (self.tabs.len() + 1).to_string(),
+                    title: None,
+                    pinned: false,
+                    ..tab
+                });
                 self.active_tab = self.tabs.len() - 1;
             }
         }
@@ -431,7 +495,14 @@ impl Layout {
                 return None;
             }
             layout.tabs[from].pinned = pinned;
-            layout.place_tab(from, if pinned { border } else { border.saturating_sub(1) });
+            layout.place_tab(
+                from,
+                if pinned {
+                    border
+                } else {
+                    border.saturating_sub(1)
+                },
+            );
             Some(())
         })
     }
@@ -439,7 +510,8 @@ impl Layout {
     /// Whether closing `what` leaves it as it is, because it is all of a pinned tab. A surface
     /// asks this before it ends the programs in it.
     pub fn keeps(&self, what: Panes) -> bool {
-        self.tab_of(what.pane()).is_some_and(|at| self.tabs[at].pinned && self.is_whole_tab(what, at))
+        self.tab_of(what.pane())
+            .is_some_and(|at| self.tabs[at].pinned && self.is_whole_tab(what, at))
     }
 
     /// For tabs from a program that knows no pins: one that holds a pane of a tab pinned in
@@ -467,7 +539,11 @@ impl Layout {
             return;
         }
         let border = self.border();
-        let to = if from < border { to.min(border - 1) } else { to.max(border) };
+        let to = if from < border {
+            to.min(border - 1)
+        } else {
+            to.max(border)
+        };
         self.place_tab(from, to);
     }
 
@@ -507,7 +583,9 @@ impl Layout {
             tab.focus = moved.focus;
             match of {
                 Panes::One(pane) => {
-                    replace_leaf(&mut tab.root, pane, &mut |leaf| halves(leaf, side, moved.root.clone()));
+                    replace_leaf(&mut tab.root, pane, &mut |leaf| {
+                        halves(leaf, side, moved.root.clone())
+                    });
                 }
                 Panes::Tab(_) => tab.root = halves(tab.root.clone(), side, moved.root),
             }
@@ -604,7 +682,12 @@ impl Layout {
         };
         let mut node = &mut tab.root;
         for &second in &handle.path {
-            let PaneNode::Split { first, second: other, .. } = node else {
+            let PaneNode::Split {
+                first,
+                second: other,
+                ..
+            } = node
+            else {
                 return;
             };
             node = if second { other } else { first };
@@ -621,7 +704,8 @@ impl Layout {
         }
         let wanted = u32::from(at.saturating_sub(start)) + 1;
         let total = u32::from(total);
-        *ratio_permille = clamp_ratio(i32::try_from((wanted * 1000).div_ceil(total)).unwrap_or(i32::MAX));
+        *ratio_permille =
+            clamp_ratio(i32::try_from((wanted * 1000).div_ceil(total)).unwrap_or(i32::MAX));
     }
 
     /// Opens a new tab with one empty pane and makes it active.
@@ -630,7 +714,10 @@ impl Layout {
         self.tabs.push(Tab {
             name: name.to_owned(),
             title: None,
-            root: PaneNode::Leaf { pane, session: None },
+            root: PaneNode::Leaf {
+                pane,
+                session: None,
+            },
             focus: pane,
             pinned: false,
         });
@@ -640,7 +727,11 @@ impl Layout {
 
     /// Whether a pane shows the session, or its pane was closed while it went on.
     pub fn has(&self, session: &SessionId) -> bool {
-        self.is_background(session) || self.tabs.iter().any(|tab| tab.root.pane_of(session).is_some())
+        self.is_background(session)
+            || self
+                .tabs
+                .iter()
+                .any(|tab| tab.root.pane_of(session).is_some())
     }
 
     /// Whether `session` runs on without a pane because its pane was closed.
@@ -702,18 +793,22 @@ impl Layout {
             .filter(|(id, _)| *id != tab.focus)
             .filter_map(|(id, r)| {
                 let (distance, shared) = match direction {
-                    Direction::Right if r.x >= cur.x + cur.width => {
-                        (r.x - (cur.x + cur.width), overlap(cur.y, cur.height, r.y, r.height))
-                    }
-                    Direction::Left if r.x + r.width <= cur.x => {
-                        (cur.x - (r.x + r.width), overlap(cur.y, cur.height, r.y, r.height))
-                    }
-                    Direction::Down if r.y >= cur.y + cur.height => {
-                        (r.y - (cur.y + cur.height), overlap(cur.x, cur.width, r.x, r.width))
-                    }
-                    Direction::Up if r.y + r.height <= cur.y => {
-                        (cur.y - (r.y + r.height), overlap(cur.x, cur.width, r.x, r.width))
-                    }
+                    Direction::Right if r.x >= cur.x + cur.width => (
+                        r.x - (cur.x + cur.width),
+                        overlap(cur.y, cur.height, r.y, r.height),
+                    ),
+                    Direction::Left if r.x + r.width <= cur.x => (
+                        cur.x - (r.x + r.width),
+                        overlap(cur.y, cur.height, r.y, r.height),
+                    ),
+                    Direction::Down if r.y >= cur.y + cur.height => (
+                        r.y - (cur.y + cur.height),
+                        overlap(cur.x, cur.width, r.x, r.width),
+                    ),
+                    Direction::Up if r.y + r.height <= cur.y => (
+                        cur.y - (r.y + r.height),
+                        overlap(cur.x, cur.width, r.x, r.width),
+                    ),
                     _ => return None,
                 };
                 (shared > 0).then_some((distance, std::cmp::Reverse(shared), *id))
@@ -752,17 +847,43 @@ fn child_areas(dir: SplitDir, ratio_permille: u16, area: Rect) -> (Rect, Rect) {
     match dir {
         SplitDir::SideBySide => {
             let w = share(area.width, ratio_permille);
-            (Rect { width: w, ..area }, Rect { x: area.x + w, width: area.width - w, ..area })
+            (
+                Rect { width: w, ..area },
+                Rect {
+                    x: area.x + w,
+                    width: area.width - w,
+                    ..area
+                },
+            )
         }
         SplitDir::Stacked => {
             let h = share(area.height, ratio_permille);
-            (Rect { height: h, ..area }, Rect { y: area.y + h, height: area.height - h, ..area })
+            (
+                Rect { height: h, ..area },
+                Rect {
+                    y: area.y + h,
+                    height: area.height - h,
+                    ..area
+                },
+            )
         }
     }
 }
 
-fn find_border(node: &PaneNode, area: Rect, col: u16, row: u16, path: &mut Vec<bool>) -> Option<SplitHandle> {
-    let PaneNode::Split { dir, ratio_permille, first, second } = node else {
+fn find_border(
+    node: &PaneNode,
+    area: Rect,
+    col: u16,
+    row: u16,
+    path: &mut Vec<bool>,
+) -> Option<SplitHandle> {
+    let PaneNode::Split {
+        dir,
+        ratio_permille,
+        first,
+        second,
+    } = node
+    else {
         return None;
     };
     let (a, b) = child_areas(*dir, *ratio_permille, area);
@@ -773,7 +894,8 @@ fn find_border(node: &PaneNode, area: Rect, col: u16, row: u16, path: &mut Vec<b
         }
         path.pop();
     }
-    let inside = col >= area.x && col < area.x + area.width && row >= area.y && row < area.y + area.height;
+    let inside =
+        col >= area.x && col < area.x + area.width && row >= area.y && row < area.y + area.height;
     // Each pane draws its own border, so the line between two panes is two cells wide.
     let on_border = match dir {
         SplitDir::SideBySide => col + 1 == b.x || col == b.x,
@@ -783,7 +905,12 @@ fn find_border(node: &PaneNode, area: Rect, col: u16, row: u16, path: &mut Vec<b
         SplitDir::SideBySide => b.x.saturating_sub(1),
         SplitDir::Stacked => b.y.saturating_sub(1),
     };
-    (inside && on_border).then(|| SplitHandle { path: path.clone(), dir: *dir, area, first_end })
+    (inside && on_border).then(|| SplitHandle {
+        path: path.clone(),
+        dir: *dir,
+        area,
+        first_end,
+    })
 }
 
 /// The split whose border lies under (`col`, `row`) when `tab` fills `area`; the deepest wins.
@@ -805,7 +932,11 @@ pub fn workspace_key(path: &Path) -> String {
     let text = absolute.to_string_lossy().replace('\\', "/");
     let trimmed = text.trim_end_matches('/');
     let key = if trimmed.is_empty() { "/" } else { trimmed };
-    if cfg!(windows) { key.to_lowercase() } else { key.to_owned() }
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -813,7 +944,12 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
-    const AREA: Rect = Rect { x: 0, y: 0, width: 100, height: 40 };
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+    };
 
     fn sid(c: char) -> SessionId {
         SessionId::parse(&format!("ses_{:032x}", u32::from(c))).unwrap()
@@ -834,10 +970,17 @@ mod tests {
         let tab = layout.active().unwrap();
         assert_eq!(tab.focus, new);
         match &tab.root {
-            PaneNode::Split { dir, ratio_permille, .. } => assert_eq!((*dir, *ratio_permille), (SplitDir::SideBySide, 500)),
+            PaneNode::Split {
+                dir,
+                ratio_permille,
+                ..
+            } => assert_eq!((*dir, *ratio_permille), (SplitDir::SideBySide, 500)),
             other => panic!("{other:?}"),
         }
-        assert_eq!(leaves(&tab.root), vec![(first, Some(sid('a'))), (new, None)]);
+        assert_eq!(
+            leaves(&tab.root),
+            vec![(first, Some(sid('a'))), (new, None)]
+        );
     }
 
     #[test]
@@ -864,7 +1007,13 @@ mod tests {
         let second = layout.split(first, SplitDir::SideBySide).unwrap();
         layout.close(second);
         let tab = layout.active().unwrap();
-        assert_eq!(tab.root, PaneNode::Leaf { pane: first, session: Some(sid('a')) });
+        assert_eq!(
+            tab.root,
+            PaneNode::Leaf {
+                pane: first,
+                session: Some(sid('a'))
+            }
+        );
         assert_eq!(tab.focus, first);
     }
 
@@ -898,7 +1047,10 @@ mod tests {
         // A layout stored by an earlier version has no such list.
         let old = serde_json::to_string(&Layout::new(None)).unwrap();
         assert!(!old.contains("background"));
-        assert_eq!(serde_json::from_str::<Layout>(&old).unwrap(), Layout::new(None));
+        assert_eq!(
+            serde_json::from_str::<Layout>(&old).unwrap(),
+            Layout::new(None)
+        );
     }
 
     #[test]
@@ -908,7 +1060,10 @@ mod tests {
         let second = layout.split(first, SplitDir::Stacked).unwrap();
         layout.assign(second, sid('b'));
         layout.clear_sessions_not_in(&[sid('b')]);
-        assert_eq!(leaves(&layout.active().unwrap().root), vec![(first, None), (second, Some(sid('b')))]);
+        assert_eq!(
+            leaves(&layout.active().unwrap().root),
+            vec![(first, None), (second, Some(sid('b')))]
+        );
     }
 
     #[test]
@@ -916,7 +1071,11 @@ mod tests {
         let old = r#"{"tabs":[{"name":"1","root":{"Leaf":{"pane":0,"session":null}},"focus":0}],"active_tab":0,"next_pane":1}"#;
         let layout: Layout = serde_json::from_str(old).unwrap();
         assert_eq!(layout, Layout::new(None));
-        assert_eq!(serde_json::to_string(&layout).unwrap(), old, "and an older service can read what is written without a title");
+        assert_eq!(
+            serde_json::to_string(&layout).unwrap(),
+            old,
+            "and an older service can read what is written without a title"
+        );
     }
 
     #[test]
@@ -929,7 +1088,9 @@ mod tests {
                         layout.new_tab(name);
                     }
                     layout.active_tab = front;
-                    let names = |l: &Layout| -> Vec<String> { l.tabs.iter().map(|t| t.name.clone()).collect() };
+                    let names = |l: &Layout| -> Vec<String> {
+                        l.tabs.iter().map(|t| t.name.clone()).collect()
+                    };
                     let (before, shown) = (names(&layout), layout.tabs[front].name.clone());
                     layout.move_tab(from, to);
                     let mut wanted = before.clone();
@@ -972,7 +1133,14 @@ mod tests {
         let mut back = back;
         let p = back.active().unwrap().focus;
         let fresh = back.split(p, SplitDir::SideBySide).unwrap();
-        assert!(back.tabs.iter().flat_map(|t| leaves(&t.root)).filter(|(id, _)| *id == fresh).count() == 1);
+        assert!(
+            back.tabs
+                .iter()
+                .flat_map(|t| leaves(&t.root))
+                .filter(|(id, _)| *id == fresh)
+                .count()
+                == 1
+        );
     }
 
     #[test]
@@ -985,9 +1153,33 @@ mod tests {
         assert_eq!(
             rects,
             vec![
-                (first, Rect { x: 0, y: 0, width: 50, height: 40 }),
-                (right, Rect { x: 50, y: 0, width: 50, height: 20 }),
-                (bottom_right, Rect { x: 50, y: 20, width: 50, height: 20 }),
+                (
+                    first,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: 50,
+                        height: 40
+                    }
+                ),
+                (
+                    right,
+                    Rect {
+                        x: 50,
+                        y: 0,
+                        width: 50,
+                        height: 20
+                    }
+                ),
+                (
+                    bottom_right,
+                    Rect {
+                        x: 50,
+                        y: 20,
+                        width: 50,
+                        height: 20
+                    }
+                ),
             ]
         );
     }
@@ -1011,8 +1203,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn wr_ac8_turkish_and_differently_cased_paths_map_to_same_workspace() {
-        assert_eq!(workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")), workspace_key(Path::new(r"c:\projeler\ön-yüz\")));
-        assert_eq!(workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")), "c:/projeler/ön-yüz");
+        assert_eq!(
+            workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")),
+            workspace_key(Path::new(r"c:\projeler\ön-yüz\"))
+        );
+        assert_eq!(
+            workspace_key(Path::new(r"C:\Projeler\Ön-Yüz")),
+            "c:/projeler/ön-yüz"
+        );
     }
 
     #[test]
@@ -1034,9 +1232,15 @@ mod tests {
             assert_eq!(handle.dir(), SplitDir::SideBySide, "col {col}");
         }
         // The stacked border inside the right half: rows 19 and 20.
-        assert_eq!(split_border_at(tab, AREA, 70, 20).unwrap().dir(), SplitDir::Stacked);
+        assert_eq!(
+            split_border_at(tab, AREA, 70, 20).unwrap().dir(),
+            SplitDir::Stacked
+        );
         assert!(split_border_at(tab, AREA, 20, 10).is_none());
-        assert!(split_border_at(tab, AREA, 20, 20).is_none(), "the left pane has no stacked border");
+        assert!(
+            split_border_at(tab, AREA, 20, 20).is_none(),
+            "the left pane has no stacked border"
+        );
     }
 
     #[test]
@@ -1047,8 +1251,22 @@ mod tests {
         let handle = split_border_at(layout.active().unwrap(), AREA, 49, 5).unwrap();
         layout.drag_split(&handle, 69, 5);
         let rects = pane_rects(layout.active().unwrap(), AREA);
-        assert_eq!(rects[0].1.width, 70, "the left pane now ends at the dragged column");
-        assert_eq!(rects[1], (right, Rect { x: 70, y: 0, width: 30, height: 40 }));
+        assert_eq!(
+            rects[0].1.width, 70,
+            "the left pane now ends at the dragged column"
+        );
+        assert_eq!(
+            rects[1],
+            (
+                right,
+                Rect {
+                    x: 70,
+                    y: 0,
+                    width: 30,
+                    height: 40
+                }
+            )
+        );
         layout.drag_split(&handle, 0, 5);
         assert_eq!(ratio(&layout), MIN_RATIO);
         layout.drag_split(&handle, 99, 5);
@@ -1106,7 +1324,10 @@ mod tests {
                 if c.is_ascii_uppercase() {
                     *chosen = pane(id);
                 }
-                return PaneNode::Leaf { pane: pane(id), session: Some(sid(id)) };
+                return PaneNode::Leaf {
+                    pane: pane(id),
+                    session: Some(sid(id)),
+                };
             }
             let first = Box::new(node(rest, chosen));
             let dir = match rest.next().unwrap() {
@@ -1117,7 +1338,12 @@ mod tests {
             let tenths = tenths.and_then(|c| c.to_digit(10)).unwrap_or(5);
             let second = Box::new(node(rest, chosen));
             assert_eq!(rest.next(), Some(')'));
-            PaneNode::Split { dir, ratio_permille: u16::try_from(tenths * 100).unwrap(), first, second }
+            PaneNode::Split {
+                dir,
+                ratio_permille: u16::try_from(tenths * 100).unwrap(),
+                first,
+                second,
+            }
         }
         let mut layout = Layout::new(None);
         layout.next_pane = 26;
@@ -1129,7 +1355,13 @@ mod tests {
             let mut focus = PaneId(u32::MAX);
             let mut rest = tab.trim_start_matches(['*', '!']).chars().peekable();
             let root = node(&mut rest, &mut focus);
-            layout.tabs.push(Tab { name: (at + 1).to_string(), title: None, root, focus, pinned: tab.contains('!') });
+            layout.tabs.push(Tab {
+                name: (at + 1).to_string(),
+                title: None,
+                root,
+                focus,
+                pinned: tab.contains('!'),
+            });
         }
         layout
     }
@@ -1140,10 +1372,19 @@ mod tests {
                 PaneNode::Leaf { pane: id, session } => {
                     let c = char::from(b'a' + u8::try_from(id.0).unwrap());
                     assert_eq!(*session, Some(sid(c)), "it keeps its pane");
-                    let shown = if *id == chosen { c.to_ascii_uppercase() } else { c };
+                    let shown = if *id == chosen {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    };
                     shown.to_string()
                 }
-                PaneNode::Split { dir, ratio_permille, first, second } => {
+                PaneNode::Split {
+                    dir,
+                    ratio_permille,
+                    first,
+                    second,
+                } => {
                     let line = match dir {
                         SplitDir::SideBySide => '|',
                         SplitDir::Stacked => '/',
@@ -1165,7 +1406,12 @@ mod tests {
         tabs.collect::<Vec<_>>().join(" ")
     }
 
-    const SIDES: [Direction; 4] = [Direction::Left, Direction::Right, Direction::Up, Direction::Down];
+    const SIDES: [Direction; 4] = [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ];
 
     fn one(c: char) -> Panes {
         Panes::One(pane(c))
@@ -1178,7 +1424,10 @@ mod tests {
     /// Moves in the layout of `before` and says that something changed.
     fn beside(before: &str, what: Panes, side: Direction, of: Panes) -> String {
         let mut layout = drawn(before);
-        assert!(layout.move_beside(what, side, of), "{before}: {what:?} {side:?} {of:?}");
+        assert!(
+            layout.move_beside(what, side, of),
+            "{before}: {what:?} {side:?} {of:?}"
+        );
         picture(&layout)
     }
 
@@ -1186,10 +1435,46 @@ mod tests {
     fn ac_1_a_pane_and_a_tab_go_to_each_side_of_a_pane_and_of_all_panes() {
         let before = "*(A|7b) (c/3D)";
         let cases = [
-            (one('b'), one('c'), ["A *((B|c)/3d)", "A *((c|B)/3d)", "A *((B/c)/3d)", "A *((c/B)/3d)"]),
-            (one('b'), tab('c'), ["A *(B|(c/3d))", "A *((c/3d)|B)", "A *(B/(c/3d))", "A *((c/3d)/B)"]),
-            (tab('b'), one('c'), ["*(((A|7b)|c)/3d)", "*((c|(A|7b))/3d)", "*(((A|7b)/c)/3d)", "*((c/(A|7b))/3d)"]),
-            (tab('b'), tab('c'), ["*((A|7b)|(c/3d))", "*((c/3d)|(A|7b))", "*((A|7b)/(c/3d))", "*((c/3d)/(A|7b))"]),
+            (
+                one('b'),
+                one('c'),
+                [
+                    "A *((B|c)/3d)",
+                    "A *((c|B)/3d)",
+                    "A *((B/c)/3d)",
+                    "A *((c/B)/3d)",
+                ],
+            ),
+            (
+                one('b'),
+                tab('c'),
+                [
+                    "A *(B|(c/3d))",
+                    "A *((c/3d)|B)",
+                    "A *(B/(c/3d))",
+                    "A *((c/3d)/B)",
+                ],
+            ),
+            (
+                tab('b'),
+                one('c'),
+                [
+                    "*(((A|7b)|c)/3d)",
+                    "*((c|(A|7b))/3d)",
+                    "*(((A|7b)/c)/3d)",
+                    "*((c/(A|7b))/3d)",
+                ],
+            ),
+            (
+                tab('b'),
+                tab('c'),
+                [
+                    "*((A|7b)|(c/3d))",
+                    "*((c/3d)|(A|7b))",
+                    "*((A|7b)/(c/3d))",
+                    "*((c/3d)/(A|7b))",
+                ],
+            ),
         ];
         for (what, of, after) in cases {
             for (side, after) in SIDES.into_iter().zip(after) {
@@ -1206,16 +1491,29 @@ mod tests {
         assert_eq!(three, "*((d|(a|(B/3c)))|e)");
         // The last pane of a tab, before and behind the other tab.
         assert_eq!(beside("*A (b|C)", one('a'), Down, one('b')), "*((b/A)|c)");
-        assert_eq!(beside("(b|C) *A D", one('a'), Down, one('b')), "*((b/A)|c) D");
+        assert_eq!(
+            beside("(b|C) *A D", one('a'), Down, one('b')),
+            "*((b/A)|c) D"
+        );
         // Inside one tab, beside all panes and beside one.
-        assert_eq!(beside("*(a|7(B/c))", one('c'), Left, tab('c')), "*(C|(a|7b))");
-        assert_eq!(beside("*(a|7(B/3c))", one('a'), Down, one('b')), "*((b/A)/3c)");
+        assert_eq!(
+            beside("*(a|7(B/c))", one('c'), Left, tab('c')),
+            "*(C|(a|7b))"
+        );
+        assert_eq!(
+            beside("*(a|7(B/3c))", one('a'), Down, one('b')),
+            "*((b/A)/3c)"
+        );
     }
 
     #[test]
     fn ac_1_what_was_moved_is_in_front_wherever_that_was() {
         for front in 0..3 {
-            for (what, of, after) in [('a', 'c', "B *(c|A)"), ('c', 'a', "*(a|C) B"), ('b', 'c', "A *(c|B)")] {
+            for (what, of, after) in [
+                ('a', 'c', "B *(c|A)"),
+                ('c', 'a', "*(a|C) B"),
+                ('b', 'c', "A *(c|B)"),
+            ] {
                 for what in [one(what), tab(what)] {
                     let mut layout = drawn("A B C");
                     layout.active_tab = front;
@@ -1239,7 +1537,10 @@ mod tests {
             }
             layout
         };
-        for (gap, after) in ["*B A C D", "A *B C D", "A C *B D", "A C D *B"].into_iter().enumerate() {
+        for (gap, after) in ["*B A C D", "A *B C D", "A C *B D", "A C D *B"]
+            .into_iter()
+            .enumerate()
+        {
             let mut layout = named("(a|B) *C D");
             assert!(layout.move_to_row(one('b'), gap));
             assert_eq!(picture(&layout), after);
@@ -1315,8 +1616,14 @@ mod tests {
             assert_eq!(serde_json::to_string(&after).unwrap(), bytes);
         }
         // Not the same: there it would stand above one of the two only.
-        assert_eq!(beside(before, one('e'), Up, one('f')), "(a|7(b|3C)) D *((E/f)|g)");
-        assert_eq!(beside(before, one('b'), Down, one('a')), "*((a/B)|7c) D (e/2(F|g))");
+        assert_eq!(
+            beside(before, one('e'), Up, one('f')),
+            "(a|7(b|3C)) D *((E/f)|g)"
+        );
+        assert_eq!(
+            beside(before, one('b'), Down, one('a')),
+            "*((a/B)|7c) D (e/2(F|g))"
+        );
     }
 
     #[test]
@@ -1463,7 +1770,14 @@ mod tests {
             assert_eq!(picture(&layout), wanted, "{what:?} {gap}");
         }
         // Where it stands already. A tab beside the border is not pinned by staying there.
-        for (what, gap) in [(tab('a'), 0), (tab('a'), 1), (tab('b'), 1), (tab('b'), 2), (tab('d'), 2), (tab('d'), 3)] {
+        for (what, gap) in [
+            (tab('a'), 0),
+            (tab('a'), 1),
+            (tab('b'), 1),
+            (tab('b'), 2),
+            (tab('d'), 2),
+            (tab('d'), 3),
+        ] {
             let mut layout = drawn(before);
             assert!(!layout.move_to_row(what, gap), "{what:?} {gap}");
             assert_eq!(layout, drawn(before));
@@ -1599,19 +1913,36 @@ mod tests {
     fn valid_sizes(node: &PaneNode) -> bool {
         match node {
             PaneNode::Leaf { .. } => true,
-            PaneNode::Split { ratio_permille, first, second, .. } => {
-                (MIN_RATIO..=MAX_RATIO).contains(ratio_permille) && valid_sizes(first) && valid_sizes(second)
+            PaneNode::Split {
+                ratio_permille,
+                first,
+                second,
+                ..
+            } => {
+                (MIN_RATIO..=MAX_RATIO).contains(ratio_permille)
+                    && valid_sizes(first)
+                    && valid_sizes(second)
             }
         }
     }
 
     /// The smallest rectangle around these panes of the tab in front.
     fn room(layout: &Layout, panes: &[PaneId]) -> (u16, u16, u16, u16) {
-        let area = Rect { x: 0, y: 0, width: 60_000, height: 60_000 };
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 60_000,
+            height: 60_000,
+        };
         let rects = pane_rects(layout.active().unwrap(), area);
         let mine = rects.iter().filter(|(id, _)| panes.contains(id));
         mine.fold((u16::MAX, u16::MAX, 0, 0), |(l, t, r, b), (_, rect)| {
-            (l.min(rect.x), t.min(rect.y), r.max(rect.x + rect.width), b.max(rect.y + rect.height))
+            (
+                l.min(rect.x),
+                t.min(rect.y),
+                r.max(rect.x + rect.width),
+                b.max(rect.y + rect.height),
+            )
         })
     }
 
@@ -1703,20 +2034,29 @@ mod tests {
                         let of = kind(by.below(3) == 0, b);
                         let side = SIDES[by.below(4)];
                         let changed = layout.move_beside(what, side, of);
-                        assert_eq!(changed, layout != before, "{case}: {what:?} {side:?} {of:?}");
+                        assert_eq!(
+                            changed,
+                            layout != before,
+                            "{case}: {what:?} {side:?} {of:?}"
+                        );
                         assert_eq!(layout.next_pane, before.next_pane, "{case}");
                         assert_eq!(layout.background, before.background, "{case}");
                         if changed {
                             moved += 1;
                             let came = match what {
                                 Panes::One(id) => vec![id],
-                                Panes::Tab(id) => ids(&before.tabs[before.tab_of(id).unwrap()].root),
+                                Panes::Tab(id) => {
+                                    ids(&before.tabs[before.tab_of(id).unwrap()].root)
+                                }
                             };
                             let front = layout.active().unwrap();
                             assert!(came.contains(&front.focus), "{case}");
                             let beside = match of {
                                 Panes::One(id) => vec![id],
-                                Panes::Tab(_) => ids(&front.root).into_iter().filter(|id| !came.contains(id)).collect(),
+                                Panes::Tab(_) => ids(&front.root)
+                                    .into_iter()
+                                    .filter(|id| !came.contains(id))
+                                    .collect(),
                             };
                             // Edge to edge at that side, in two halves.
                             let (new, old) = (room(&layout, &came), room(&layout, &beside));
@@ -1725,12 +2065,14 @@ mod tests {
                                 Direction::Right | Direction::Down => (old, new),
                             };
                             let (along, across) = match side {
-                                Direction::Left | Direction::Right => {
-                                    ([first.0, first.2, second.0, second.2], [first.1, first.3, second.1, second.3])
-                                }
-                                Direction::Up | Direction::Down => {
-                                    ([first.1, first.3, second.1, second.3], [first.0, first.2, second.0, second.2])
-                                }
+                                Direction::Left | Direction::Right => (
+                                    [first.0, first.2, second.0, second.2],
+                                    [first.1, first.3, second.1, second.3],
+                                ),
+                                Direction::Up | Direction::Down => (
+                                    [first.1, first.3, second.1, second.3],
+                                    [first.0, first.2, second.0, second.2],
+                                ),
                             };
                             assert_eq!(along[1], along[2], "{case}");
                             assert!((along[1] - along[0]).abs_diff(along[3] - along[2]) <= 1);
@@ -1747,7 +2089,10 @@ mod tests {
                 found.sort_by_key(|(id, _)| id.0);
                 wanted.sort_by_key(|(id, _)| id.0);
                 assert_eq!(found, wanted, "{case}");
-                assert!(layout.tabs.is_empty() || layout.active().is_some(), "{case}");
+                assert!(
+                    layout.tabs.is_empty() || layout.active().is_some(),
+                    "{case}"
+                );
                 let first = |tab: &Tab| !tab.pinned;
                 assert!(layout.tabs.iter().is_sorted_by_key(first), "{case}");
                 for tab in &layout.tabs {
@@ -1757,6 +2102,9 @@ mod tests {
             }
         }
         // It looked at enough of each.
-        assert!(moved > 3000 && stayed > 1000 && back > 500 && pins > 1000, "{moved} {stayed} {back} {pins}");
+        assert!(
+            moved > 3000 && stayed > 1000 && back > 500 && pins > 1000,
+            "{moved} {stayed} {back} {pins}"
+        );
     }
 }

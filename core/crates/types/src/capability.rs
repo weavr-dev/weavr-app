@@ -20,8 +20,14 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Capability; 6] =
-        [Capability::Discover, Capability::Status, Capability::Ask, Capability::Task, Capability::View, Capability::Control];
+    pub const ALL: [Capability; 6] = [
+        Capability::Discover,
+        Capability::Status,
+        Capability::Ask,
+        Capability::Task,
+        Capability::View,
+        Capability::Control,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -73,7 +79,10 @@ impl Capability {
     /// Whether a grant for it may have no end (P-2): never what changes files or shows a
     /// terminal live.
     pub fn may_be_unlimited(self) -> bool {
-        matches!(self, Capability::Discover | Capability::Status | Capability::Ask)
+        matches!(
+            self,
+            Capability::Discover | Capability::Status | Capability::Ask
+        )
     }
 }
 
@@ -146,7 +155,10 @@ pub struct Preview {
 
 pub fn preview(capabilities: &[Capability]) -> Preview {
     let can = normalize(capabilities);
-    let cannot = Capability::ALL.into_iter().filter(|c| !can.contains(c)).collect();
+    let cannot = Capability::ALL
+        .into_iter()
+        .filter(|c| !can.contains(c))
+        .collect();
     Preview { can, cannot }
 }
 

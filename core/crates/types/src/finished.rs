@@ -75,7 +75,12 @@ mod tests {
 
     /// "lead" runs and started it; its program ended without an error.
     fn helper(id: &str) -> Finished {
-        Finished { id: id.into(), starter: Some("lead".into()), code: Some(0), ..Finished::default() }
+        Finished {
+            id: id.into(),
+            starter: Some("lead".into()),
+            code: Some(0),
+            ..Finished::default()
+        }
     }
 
     #[test]
@@ -83,13 +88,22 @@ mod tests {
         // Itself is in the list too.
         let may = |one: &Finished| one.may_leave(["lead"]);
         assert!(may(&helper("a")));
-        let by_hand = Finished { starter: None, ..helper("a") };
+        let by_hand = Finished {
+            starter: None,
+            ..helper("a")
+        };
         assert!(!may(&by_hand), "a person started it");
         for code in [Some(3), Some(-1), None] {
-            let failed = Finished { code, ..helper("a") };
+            let failed = Finished {
+                code,
+                ..helper("a")
+            };
             assert!(!may(&failed), "{code:?}: it failed, or nobody knows");
         }
-        let left = Finished { left: true, ..helper("a") };
+        let left = Finished {
+            left: true,
+            ..helper("a")
+        };
         assert!(!may(&left), "it stopped with the service");
     }
 
@@ -117,7 +131,10 @@ mod tests {
     #[test]
     fn the_time_runs_from_the_end_that_the_service_wrote_down() {
         let (mut leaving, now) = (Leaving::default(), Instant::now());
-        let ended = |id: &str, ended_ms| Finished { ended_ms: Some(ended_ms), ..helper(id) };
+        let ended = |id: &str, ended_ms| Finished {
+            ended_ms: Some(ended_ms),
+            ..helper(id)
+        };
         let all = [ended("new", 90_000), ended("old", 1_000)];
         leaving.see(now, 100_000, &all);
         assert_eq!(leaving.at("new"), Some(now + HELPER_STAYS - 10 * SECOND));
@@ -127,7 +144,10 @@ mod tests {
     #[test]
     fn a_clock_that_jumps_does_no_harm() {
         let (mut leaving, begin) = (Leaving::default(), Instant::now());
-        let all = [Finished { ended_ms: Some(100_000), ..helper("a") }];
+        let all = [Finished {
+            ended_ms: Some(100_000),
+            ..helper("a")
+        }];
         leaving.see(begin, 100_000, &all);
         for clock in [9_000_000_000, 0] {
             leaving.see(begin + SECOND, clock, &all);
@@ -143,7 +163,13 @@ mod tests {
     #[test]
     fn while_a_person_keeps_it_no_time_runs() {
         let (mut leaving, begin) = (Leaving::default(), Instant::now());
-        let kept = |kept| [Finished { kept, ended_ms: Some(0), ..helper("a") }];
+        let kept = |kept| {
+            [Finished {
+                kept,
+                ended_ms: Some(0),
+                ..helper("a")
+            }]
+        };
         leaving.see(begin, 0, &kept(false));
         leaving.see(begin + 29 * SECOND, 29_000, &kept(true));
         assert_eq!(leaving.at("a"), None);

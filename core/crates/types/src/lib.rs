@@ -43,7 +43,9 @@ mod usage;
 pub use agent::{AgentState, AnswerSource, Child, Kind, Said, Stage, Work};
 pub use alias::{Alias, AliasError, default_name, is_shown, shown_text};
 pub use base64::base64;
-pub use capability::{ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview};
+pub use capability::{
+    ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
+};
 pub use chat::{ChatField, ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
@@ -51,8 +53,8 @@ pub use feature::{Feature, Support};
 pub use finished::{Finished, HELPER_STAYS, Leaving};
 pub use id::{IdError, SessionId};
 pub use layout::{
-    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Panes, Rect, SplitDir, SplitHandle, Tab, pane_rects,
-    split_border_at, workspace_key,
+    Direction, Layout, MAX_RATIO, MIN_RATIO, PaneId, PaneNode, Panes, Rect, SplitDir, SplitHandle,
+    Tab, pane_rects, split_border_at, workspace_key,
 };
 pub use provider::{ADD_MCP_TOOLS, Provider};
 pub use started::{Continues, below_a_shell, claude_dir_of, tool_in};

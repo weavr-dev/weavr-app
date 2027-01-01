@@ -92,7 +92,13 @@ pub struct Child {
 
 impl Child {
     pub fn new(kind: Kind, name: Option<String>) -> Child {
-        Child { kind, name, id: None, waits_for: None, doing: None }
+        Child {
+            kind,
+            name,
+            id: None,
+            waits_for: None,
+            doing: None,
+        }
     }
 }
 
@@ -157,7 +163,10 @@ mod tests {
         child.waits_for = Some("ses_1".into());
         let mut with = serde_json::json!(child);
         assert_eq!(with["waits_for"], "ses_1");
-        assert_eq!(serde_json::from_value::<Child>(with.clone()).unwrap(), child);
+        assert_eq!(
+            serde_json::from_value::<Child>(with.clone()).unwrap(),
+            child
+        );
         with["said_later"] = true.into();
         assert_eq!(serde_json::from_value::<Child>(with).unwrap(), child);
     }
@@ -177,7 +186,12 @@ mod tests {
     /// `adapter-9` AC-3.
     #[test]
     fn a_tools_own_word_raises_what_its_screen_shows_and_never_lowers_it() {
-        let screens = [None, Some(Stage::Idle), Some(Stage::Tool), Some(Stage::Waiting)];
+        let screens = [
+            None,
+            Some(Stage::Idle),
+            Some(Stage::Tool),
+            Some(Stage::Waiting),
+        ];
         for seen in screens {
             assert_eq!(Said::Blocked.with(seen), Some(Stage::Waiting));
             assert_eq!(Said::Idle.with(seen), seen);

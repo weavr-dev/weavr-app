@@ -20,7 +20,10 @@ const RETRY_EVERY: Duration = Duration::from_millis(50);
 /// Connects to the local service; if none runs, starts one in the background, without a window,
 /// and connects. `program` is the path of the running program: `weavr-core` is looked for next
 /// to it, then where the environment variable `WEAVR_CORE` says.
-pub async fn connect_or_start(paths: &StatePaths, program: &Path) -> Result<Connection, ConnectError> {
+pub async fn connect_or_start(
+    paths: &StatePaths,
+    program: &Path,
+) -> Result<Connection, ConnectError> {
     match connect(paths).await {
         Err(ConnectError::NotRunning) => {}
         other => return other,
@@ -38,7 +41,9 @@ pub async fn connect_or_start(paths: &StatePaths, program: &Path) -> Result<Conn
     loop {
         match connect(paths).await {
             // One that left because another won the start ends well; one that failed does not.
-            Err(ConnectError::NotRunning) if started.elapsed() < START_TIMEOUT && !has_failed(&mut service) => {
+            Err(ConnectError::NotRunning)
+                if started.elapsed() < START_TIMEOUT && !has_failed(&mut service) =>
+            {
                 tokio::time::sleep(RETRY_EVERY).await
             }
             other => return other,
@@ -69,20 +74,30 @@ pub const STATUS_LINE: &str = "--status-line";
 /// is then not the last one this computer gets. `None`: the program cannot do it.
 pub fn update_alone(paths: &StatePaths, program: &Path) -> Option<UpdateView> {
     let core = service_program(program, std::env::var_os(CORE_ENV)).ok()?;
-    let asked = Command::new(core).arg(UPDATE_ALONE).env("WEAVR_HOME", &paths.root).stdin(Stdio::null()).output();
+    let asked = Command::new(core)
+        .arg(UPDATE_ALONE)
+        .env("WEAVR_HOME", &paths.root)
+        .stdin(Stdio::null())
+        .output();
     serde_json::from_slice(&asked.ok()?.stdout).ok()
 }
 
 /// The program that holds the service: next to the running program, also when that was started
 /// through a link, and otherwise where `WEAVR_CORE` says.
 fn service_program(program: &Path, named: Option<OsString>) -> Result<PathBuf, ConnectError> {
-    let beside = |program: PathBuf| program.with_file_name(format!("{CORE}{}", std::env::consts::EXE_SUFFIX));
+    let beside = |program: PathBuf| {
+        program.with_file_name(format!("{CORE}{}", std::env::consts::EXE_SUFFIX))
+    };
     let linked = std::fs::canonicalize(program).ok().map(beside);
-    [Some(beside(program.to_path_buf())), linked, named.map(PathBuf::from)]
-        .into_iter()
-        .flatten()
-        .find(|p| p.is_file())
-        .ok_or(ConnectError::ServiceMissing)
+    [
+        Some(beside(program.to_path_buf())),
+        linked,
+        named.map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.is_file())
+    .ok_or(ConnectError::ServiceMissing)
 }
 
 /// The build of the service that [`connect_or_start`] would start: the one on disk, which after
@@ -90,7 +105,10 @@ fn service_program(program: &Path, named: Option<OsString>) -> Result<PathBuf, C
 /// the program for a moment, so it is asked only when it matters.
 pub fn installed_service(program: &Path) -> Option<String> {
     let core = service_program(program, std::env::var_os(CORE_ENV)).ok()?;
-    let asked = Command::new(core).arg("--version").stdin(Stdio::null()).output();
+    let asked = Command::new(core)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output();
     let said = String::from_utf8(asked.ok()?.stdout).ok()?;
     let build = said.trim().strip_prefix(CORE)?.trim();
     (!build.is_empty()).then(|| build.to_owned())
@@ -152,7 +170,10 @@ fn spawn_daemon(program: &Path, paths: &StatePaths) -> std::io::Result<Child> {
     crate::platform::stop_std_handle_inheritance();
     // Leaving the terminal's job keeps sessions alive when the terminal window closes;
     // some jobs forbid it, so try again without.
-    match daemon_command(program, paths).creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+    match daemon_command(program, paths)
+        .creation_flags(base | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+    {
         Ok(service) => Ok(service),
         Err(_) => daemon_command(program, paths).creation_flags(base).spawn(),
     }

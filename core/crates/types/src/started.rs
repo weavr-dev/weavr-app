@@ -28,7 +28,12 @@ fn script(tool: Provider) -> String {
 /// is started from where it was `found`: by its name alone, a file of that name in the project
 /// would run instead. `shell` is the person's own elsewhere. Arguments added at the end are the
 /// tool's.
-pub fn below_a_shell(tool: Provider, windows: bool, found: &Path, shell: Option<&str>) -> (String, Vec<String>) {
+pub fn below_a_shell(
+    tool: Provider,
+    windows: bool,
+    found: &Path,
+    shell: Option<&str>,
+) -> (String, Vec<String>) {
     if windows {
         // Behind `call` the shell leaves the quotes of a path with spaces alone.
         let found = found.display().to_string();
@@ -68,11 +73,14 @@ fn behind_env(program: &str, args: &[String]) -> Option<usize> {
 /// Where a Claude Code that is started so keeps its files: what the line itself says with `env`,
 /// otherwise as [`claude_dir`].
 pub fn claude_dir_of(home: &Path, program: Option<&str>, args: &[String]) -> PathBuf {
-    let set = program.and_then(|program| behind_env(program, args)).and_then(|at| {
-        let mut words = args[..at].iter().rev();
-        words.find_map(|word| word.strip_prefix("CLAUDE_CONFIG_DIR="))
-    });
-    set.filter(|folder| !folder.is_empty()).map_or_else(|| claude_dir(home), PathBuf::from)
+    let set = program
+        .and_then(|program| behind_env(program, args))
+        .and_then(|at| {
+            let mut words = args[..at].iter().rev();
+            words.find_map(|word| word.strip_prefix("CLAUDE_CONFIG_DIR="))
+        });
+    set.filter(|folder| !folder.is_empty())
+        .map_or_else(|| claude_dir(home), PathBuf::from)
 }
 
 /// The tool that such a program and its arguments run, and where its own arguments begin: one
@@ -87,7 +95,9 @@ pub fn tool_in(program: Option<&str>, args: &[String]) -> Option<(Provider, usiz
         return Some((tool_at(&args[at])?, at + 1));
     }
     if tool_at(program.trim_end_matches(".exe")).is_none()
-        && let Some(tool) = args.first().and_then(|script| tool_of_script(program, script))
+        && let Some(tool) = args
+            .first()
+            .and_then(|script| tool_of_script(program, script))
     {
         return Some((tool, 1));
     }
@@ -112,7 +122,8 @@ mod tests {
         for tool in Provider::ALL {
             for (windows, found) in [(true, "C:\\Tools of mine\\x.cmd"), (false, "")] {
                 let found = found.replace('x', tool.program());
-                let (program, mut args) = below_a_shell(tool, windows, Path::new(&found), Some("/bin/zsh"));
+                let (program, mut args) =
+                    below_a_shell(tool, windows, Path::new(&found), Some("/bin/zsh"));
                 let at = args.len();
                 assert_eq!(tool_in(Some(&program), &args), Some((tool, at)));
                 args.push("--model".into());
@@ -155,6 +166,9 @@ mod tests {
     #[test]
     fn whether_it_continues_has_stable_names() {
         let names = [Continues::Yes, Continues::Choose, Continues::No];
-        assert_eq!(serde_json::to_string(&names).unwrap(), r#"["yes","choose","no"]"#);
+        assert_eq!(
+            serde_json::to_string(&names).unwrap(),
+            r#"["yes","choose","no"]"#
+        );
     }
 }

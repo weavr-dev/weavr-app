@@ -27,16 +27,26 @@ impl TryFrom<u8> for FrameKind {
             1 => Ok(FrameKind::Output),
             2 => Ok(FrameKind::Input),
             3 => Ok(FrameKind::Snapshot),
-            other => Err(io::Error::new(io::ErrorKind::InvalidData, format!("unknown frame kind {other}"))),
+            other => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unknown frame kind {other}"),
+            )),
         }
     }
 }
 
 fn too_large(len: usize) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("frame of {len} bytes exceeds {MAX_PAYLOAD}"))
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("frame of {len} bytes exceeds {MAX_PAYLOAD}"),
+    )
 }
 
-pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, kind: FrameKind, payload: &[u8]) -> io::Result<()> {
+pub async fn write_frame<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    kind: FrameKind,
+    payload: &[u8],
+) -> io::Result<()> {
     if payload.len() > MAX_PAYLOAD {
         return Err(too_large(payload.len()));
     }
@@ -52,7 +62,10 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, kind: FrameKind, payl
 pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<(FrameKind, Vec<u8>)> {
     let mut header = [0u8; 5];
     r.read_exact(&mut header).await?;
-    let len = usize::try_from(u32::from_be_bytes([header[0], header[1], header[2], header[3]])).unwrap_or(usize::MAX);
+    let len = usize::try_from(u32::from_be_bytes([
+        header[0], header[1], header[2], header[3],
+    ]))
+    .unwrap_or(usize::MAX);
     if len > MAX_PAYLOAD {
         return Err(too_large(len));
     }
@@ -89,7 +102,9 @@ mod tests {
         a.write_all(&[0]).await.unwrap();
         let err = read_frame(&mut b).await.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        let err = write_frame(&mut a, FrameKind::Output, &vec![0; MAX_PAYLOAD + 1]).await.unwrap_err();
+        let err = write_frame(&mut a, FrameKind::Output, &vec![0; MAX_PAYLOAD + 1])
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
@@ -98,6 +113,9 @@ mod tests {
         let (mut a, mut b) = tokio::io::duplex(64);
         a.write_all(&0u32.to_be_bytes()).await.unwrap();
         a.write_all(&[9]).await.unwrap();
-        assert_eq!(read_frame(&mut b).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            read_frame(&mut b).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 }
