@@ -1513,6 +1513,7 @@
   "chat.nothing_said": "Burada henüz bir şey konuşulmadı. Ajana terminalinde bir kez yaz.",
   "chat.open_elsewhere": "Bu konuşma başka bir programda da açık. Önce orada kapat.",
   "chat.line_unknown": "Bu ajan, Weavr'ın GUI'ye taşıyamadığı bir seçenekle başlatılmış. “+” ile yeni bir ajan aç ve konuşmayı orada sürdür.",
+  "chat.version_untried": "Weavr ajanın bu sürümünü tanımıyor, önce soracağından emin olamaz. Ajan terminalinde kalıyor.",
   "chat.conversation_unclear": "Weavr burada hangi konuşmanın açık olduğundan emin olamadı. Son cevabın sonunu görünür yap ve yeniden dene.",
   "chat.did_not_stop": "Ajan kapanmadı, bu yüzden hiçbir şey değişmedi.",
   "chat.gave_up": "Sohbet başlamadı. Ajan terminalinde sürüyor.",

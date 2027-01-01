@@ -1513,6 +1513,7 @@
   "chat.nothing_said": "Nothing was said here yet. Write to the agent once in its terminal.",
   "chat.open_elsewhere": "This conversation is open in another program, too. Close it there first.",
   "chat.line_unknown": "This agent was started with an option that Weavr cannot take along to GUI. Start it with “+” and open the conversation there.",
+  "chat.version_untried": "Weavr does not know this version of the agent, so it cannot be sure that it would ask first. It stays in its terminal.",
   "chat.conversation_unclear": "Weavr cannot tell for certain which conversation is open here. Bring the end of the last answer into sight and try again.",
   "chat.did_not_stop": "The agent did not end, so nothing was changed.",
   "chat.gave_up": "The chat did not begin. The agent goes on in its terminal.",
