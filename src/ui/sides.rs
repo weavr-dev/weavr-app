@@ -215,7 +215,7 @@ impl Shell {
                     }
                 }
             } else {
-                // Where there is nothing wide enough at the right, the terminals give it room.
+                // Where nothing open stands at the right, the terminals give it room.
                 let head = room.head;
                 room = rooms(&all, width - LIST, height, top);
                 room.head = head;

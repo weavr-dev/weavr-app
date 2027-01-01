@@ -314,8 +314,9 @@ impl Shell {
             .justify_center()
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
+            .when(self.changes.is_some(), |d| d.bg(c(t_.select)))
             .tooltip(tip(t(cx, "changes.title")))
-            .child(icon("branch", 15., c(t_.muted)))
+            .child(icon("branch", 15., if self.changes.is_some() { c(t_.accent) } else { c(t_.muted) }))
             .on_click(cx.listener(|this, _, window, cx| this.run(Command::Changes, window, cx)))
     }
 

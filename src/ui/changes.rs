@@ -30,8 +30,6 @@ pub const AGAIN: Duration = Duration::from_secs(3);
 const FOLLOWS: Duration = Duration::from_millis(500);
 /// The list at the right, where nothing stands there that it can lie over.
 pub const LIST: f32 = 300.;
-/// Parts at the right that are narrower than this are not wide enough for it.
-const LEAST_LIST: f32 = 240.;
 /// Narrower than this the two sides are not put beside each other.
 const BESIDE: f32 = 700.;
 /// Room for a line number.
@@ -157,18 +155,17 @@ impl Changes {
     }
 }
 
-/// What the parts at the right take together, if the list fits over that.
+/// What the parts at the right take together: the list stands there instead of them.
 pub fn column_at_right(parts: &[Part], rooms: &Rooms) -> Option<Room> {
     let open = parts.iter().zip(&rooms.parts).filter_map(|(part, stand)| match stand {
         Stand::Open(room) if part.side == Side::Right => Some(*room),
         _ => None,
     });
-    let all = open.reduce(|a, b| {
+    open.reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         let width = (a.x + a.width).max(b.x + b.width) - x;
         Room { x, y, width, height: (a.y + a.height).max(b.y + b.height) - y }
-    });
-    all.filter(|room| room.width >= LEAST_LIST)
+    })
 }
 
 /// Whether `inner` is `outer` or lies below it.
@@ -237,9 +234,9 @@ impl Shell {
     }
 
     pub fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let read = self.reads_changes(window);
+        let ours = self.in_changes(window);
         self.changes = None;
-        if read {
+        if ours {
             self.focus_terminal(window, cx);
         }
         cx.notify();
@@ -254,9 +251,26 @@ impl Shell {
         self.focus_terminal(window, cx);
     }
 
+    /// Back to the list: the file closes, the list stays with the keyboard.
+    fn back_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(changes) = &mut self.changes {
+            changes.reading = false;
+            changes.picked = None;
+        }
+        if let Some(changes) = &self.changes {
+            window.focus(&changes.focus, cx);
+        }
+        cx.notify();
+    }
+
     /// Whether the keyboard is with the chosen file.
     pub fn reads_changes(&self, window: &Window) -> bool {
-        self.overlay.is_none() && self.changes.as_ref().is_some_and(|c| c.reading && c.focus.is_focused(window))
+        self.in_changes(window) && self.changes.as_ref().is_some_and(|c| c.reading)
+    }
+
+    /// Whether the keyboard is with the list or with the chosen file.
+    pub fn in_changes(&self, window: &Window) -> bool {
+        self.overlay.is_none() && self.changes.as_ref().is_some_and(|c| c.focus.is_focused(window))
     }
 
     /// A terminal took the keyboard: it is seen. Nobody types into one that is covered.
@@ -397,7 +411,8 @@ impl Shell {
     pub fn changes_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(changes) = &self.changes else { return false };
         match key {
-            "escape" => self.leave_changed_file(window, cx),
+            "escape" if changes.reading => self.back_to_list(window, cx),
+            "escape" => self.close_changes(window, cx),
             "up" | "down" => {
                 let all: Vec<_> =
                     changes.all().map(|(at, file)| Chosen { folder: at.folder.clone(), path: file.path.clone() }).collect();
@@ -478,7 +493,15 @@ impl Shell {
         let changes = self.changes.as_deref()?;
         let room = self.sides(window).changes?;
         let list = self.draw_changed_list(changes, cx).size_full();
-        Some(placed(room).id("changes-list").debug_selector(|| "changes list".into()).occlude().bg(c(theme(cx).base)).child(list))
+        Some(
+            placed(room)
+                .id("changes-list")
+                .debug_selector(|| "changes list".into())
+                .track_focus(&changes.focus)
+                .occlude()
+                .bg(c(theme(cx).base))
+                .child(list),
+        )
     }
 
     /// The chosen file, over the terminals.
