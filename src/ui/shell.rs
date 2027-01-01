@@ -830,7 +830,7 @@ impl Shell {
                 mark: self.watch.mark(&s.id),
                 since: self.watch.since(&s.id),
                 children: self.watch.children(&s.id).to_vec(),
-                shared: !self.shares.of(&s.id, &workspace_key(&s.workspace)).is_empty(),
+                shared: self.shares.reach(s),
                 tab: layout.and_then(|l| panes::tab_of(l, &s.id)).map(|(tab, _)| tab),
                 place: place(s).map(|(tab, _)| tab),
                 pinned_from: None,

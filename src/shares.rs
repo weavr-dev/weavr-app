@@ -25,6 +25,12 @@ impl Shares {
         self.held.iter().filter(|g| g.reaches(id, project)).collect()
     }
 
+    /// Whether any reaches it. What shows a server is reached by none of its workspace (`session-21`).
+    pub fn reach(&self, one: &weavr_client::SessionView) -> bool {
+        let key = weavr_types::workspace_key(&one.workspace);
+        self.held.iter().any(|g| g.reaches_view(one, &key))
+    }
+
     /// Those of this very terminal, not of its workspace or the whole computer.
     pub fn own<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Held> {
         let own = Scope::Session(id.to_owned());
