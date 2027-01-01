@@ -2,14 +2,20 @@
   "format": 1,
   "id": "paper",
   "name": {"en": "Paper", "tr": "Kâğıt"},
-  "about": {"en": "Warm and light, for a bright room.", "tr": "Aydınlık bir oda için sıcak ve açık."},
-  "version": "1.0.0",
+  "about": {
+    "en": "Warm paper colours for the whole window: light for a bright room, dark for the evening.",
+    "tr": "Bütün pencere için sıcak kâğıt renkleri: aydınlık oda için açık, akşam için koyu."
+  },
+  "version": "1.1.0",
   "author": "Weavr",
-  "look": "light",
   "colours": {
     "light": {
       "screen": "#fbf7ee", "base": "#f1ebdd", "raised": "#fffdf7", "select": "#e6ddc9", "chosen": "#e3d9c3", "tab": "#ebe3d2",
       "line": "#ddd3bf", "border": "#85775c", "text": "#2b2519", "muted": "#61563f", "accent": "#7a3f0c", "on-fill": "#ffffff"
+    },
+    "dark": {
+      "screen": "#1c1813", "base": "#231e17", "raised": "#2c261d", "select": "#3b3326", "chosen": "#453b2b", "tab": "#2c261d",
+      "line": "#3a3225", "border": "#8f8067", "text": "#efe6d3", "muted": "#c2b59b", "accent": "#e8a866", "on-fill": "#1f1408"
     }
   }
 }
