@@ -730,6 +730,7 @@ impl Shell {
                 .push(alone.on_click(cx.listener(|this, _, window, cx| this.run(Command::Alone, window, cx))).into_any_element());
         }
         tools.extend(self.draw_no_history(id, cx).map(IntoElement::into_any_element));
+        tools.extend(self.draw_picture_sign(id, cx).map(IntoElement::into_any_element));
         // C-2: at the same place in both, so the way back is where the way there was.
         tools.extend(self.offers_view(id).then(|| self.draw_view_switch("head-view", id, cx).into_any_element()));
         // Always on the screen while teammates may reach it.
@@ -1044,6 +1045,8 @@ impl Shell {
                 let (title, runs, first) = lines.words(cx);
                 (title, format!("{runs} {}", first.join(" ")).into())
             }
+            Overlay::Keys(keys) => keys.words(cx),
+            Overlay::Pictures(_) => title("picture.title"),
             Overlay::Forget { name, .. } => (tf(cx, "project.forget_title", &[("name", name)]), t(cx, "project.forget_what")),
             Overlay::ToChat { id, drops } => self.to_chat_words(id, *drops, cx),
             Overlay::LogOut => (t(cx, "team.log_out_title"), self.log_out_words(cx)),
@@ -1157,6 +1160,8 @@ impl Shell {
             Overlay::Restart(lines) => high(40., named(over(self.draw_restart(lines, cx), cx))),
             Overlay::Close(leaving) => high(40., named(over(self.draw_close(leaving, cx), cx))),
             Overlay::Paste(lines) => high(40., named(over(self.draw_paste(lines, cx), cx))),
+            Overlay::Keys(keys) => high(40., named(over(self.draw_keys(keys, cx), cx))),
+            Overlay::Pictures(all) => high(24., named(over(self.draw_pictures(all, cx), cx)).track_focus(&self.panel)),
             Overlay::Forget { path, name } => high(40., named(over(self.draw_forget(path, name, cx), cx))),
             Overlay::ToChat { id, drops } => high(40., named(over(self.draw_to_chat(id, *drops, cx), cx))),
             Overlay::LogOut => high(40., named(over(self.draw_log_out(cx), cx))),

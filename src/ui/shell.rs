@@ -101,6 +101,9 @@ pub struct Shell {
     pub link: Link,
     pub settings: Settings,
     pub settings_file: PathBuf,
+    /// Where pictures and keys go that are pasted for an agent, and which pictures each got.
+    pub given: crate::given::Given,
+    pub pictures: HashMap<String, Vec<PathBuf>>,
     pub service: Service,
     pub look: Look,
     pub watch: Watch,
@@ -411,6 +414,9 @@ impl Shell {
     ) -> Shell {
         cx.set_global(super::stops::Stops::default());
         let unsent_file = super::unsent::file_beside(&settings_file);
+        let given = crate::given::Given::beside(&settings_file);
+        let old = given.clone();
+        cx.background_executor().spawn(async move { old.sweep(std::time::SystemTime::now()) }).detach();
         let talks = super::talk::Talks::new(&settings_file, cx);
         let unsent = Unsent::read(&std::fs::read_to_string(&unsent_file).unwrap_or_default());
         cx.spawn_in(window, async move |this, cx| {
@@ -478,6 +484,8 @@ impl Shell {
             unsent,
             unsent_file,
             unsent_soon: None,
+            given,
+            pictures: HashMap::new(),
             settings_file,
             service: Service::Starting,
             look: Look::default(),

@@ -14,8 +14,9 @@ use weavr_app_model::watch::Mark;
 use weavr_client::{ChatView, Request, Response};
 use weavr_types::{ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionState, StepState};
 
+use super::clips::To;
 use super::dialogs::segments;
-use super::field::Field;
+use super::field::{Field, FieldEvent};
 use super::overlay::Overlay;
 use super::parts::{Kind, button, cut, icon, read, small, telling, wrap};
 use super::settings_view::note;
@@ -200,7 +201,14 @@ impl Shell {
             let agent = self.terminal(id).and_then(|terminal| terminal.agent.clone());
             let name = agent.unwrap_or_default();
             let hint = tf(cx, "chat.write", &[("name", &name)]);
-            let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx));
+            let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx).hands_on());
+            let of = id.to_owned();
+            let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| {
+                if let FieldEvent::Clip(clip) = event {
+                    this.on_clip(To::Chat(of.clone()), clip, window, cx);
+                }
+            });
+            hears.detach();
             let chat = Chat {
                 name,
                 state: ChatState::Idle,
@@ -326,14 +334,17 @@ impl Shell {
         let Some(chat) = self.chats.open.get_mut(id) else { return };
         let text = chat.field.read(cx).text().trim().to_owned();
         // What is written stays until the agent can be told it.
-        if text.is_empty() || chat.state != ChatState::Idle || !chat.came {
+        let pictures = self.pictures.get(id).is_some_and(|all| !all.is_empty());
+        if text.is_empty() && !pictures || chat.state != ChatState::Idle || !chat.came {
             return;
         }
         chat.state = ChatState::Working;
         chat.field.update(cx, |field, cx| field.set("", cx));
         chat.scroll.scroll_to_bottom();
         let (target, id) = (id.to_owned(), id.to_owned());
-        self.try_ask(Request::ChatSay { target, text: text.clone() }, window, cx, move |this, reply, _, cx| {
+        let waited = self.pictures.get(&id).cloned().unwrap_or_default();
+        let whole = self.with_pictures(&id, &text);
+        self.try_ask(Request::ChatSay { target, text: whole }, window, cx, move |this, reply, _, cx| {
             let Err(code) = reply else { return };
             if let Some(chat) = this.chats.open.get_mut(&id) {
                 // The service says how it is with the next answer; until then nothing is certain.
@@ -341,6 +352,7 @@ impl Shell {
                 if chat.field.read(cx).text().is_empty() {
                     chat.field.update(cx, |field, cx| field.set(&text, cx));
                 }
+                this.pictures.entry(id.clone()).or_insert(waited);
             }
             this.say_refusal(&code, cx);
         });
@@ -433,9 +445,11 @@ impl Shell {
         let t_ = theme(cx);
         match piece {
             ChatPiece::Said { text } => {
-                let words = read(wrap(text.clone()), text.clone().into()).line_height(u(20.));
+                let (text, pictures) = self.given.pictures_in(text);
+                let words = read(wrap(text.clone()), text.into()).line_height(u(20.));
+                let pictures = self.draw_said_pictures(number, &pictures, cx);
                 let bubble = div().max_w(gpui::relative(0.85)).min_w_0().px(u(14.)).py(u(9.)).rounded(u(9.)).bg(c(t_.select));
-                div().w_full().flex().justify_end().child(bubble.child(words))
+                div().w_full().flex().justify_end().child(bubble.child(words).children(pictures))
             }
             ChatPiece::Answer { text, .. } => {
                 let parts = blocks(text).into_iter().enumerate().map(|(at, block)| draw_block((number, at), block, cx));
@@ -521,6 +535,7 @@ impl Shell {
             .border_color(c(t_.border))
             .rounded(u(8.))
             .bg(c(t_.base))
+            .children(self.draw_waiting_pictures(id, cx))
             .child(div().flex().child(chat.field.clone()))
             .child(below)
     }

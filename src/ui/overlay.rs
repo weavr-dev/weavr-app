@@ -239,6 +239,10 @@ pub enum Overlay {
     Restart(Vec<SharedString>),
     /// Lines for a program that would run each of them at once.
     Paste(super::pasting::Lines),
+    /// A key that was pasted for an agent or for people.
+    Keys(super::clips::Keys),
+    /// Pictures that an agent got.
+    Pictures(Vec<PathBuf>),
     /// A project to be taken off the list.
     Forget {
         path: PathBuf,
