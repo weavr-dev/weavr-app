@@ -975,13 +975,15 @@ impl Shell {
             },
         ));
         // Said for itself: a click beside it takes nothing back.
-        let has_button =
-            |offer: &mut Offer| matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..) | Offer::Terminals);
+        let has_button = |offer: &mut Offer| {
+            matches!(offer, Offer::TakeBack(_) | Offer::Unpin(_) | Offer::TakeOut(..) | Offer::Terminals | Offer::Artifacts)
+        };
         let undo = offer.take_if(has_button).map(|offer| {
             let words = match offer {
                 Offer::Unpin(_) => "button.unpin",
                 Offer::TakeOut(..) => "team.change_again",
                 Offer::Terminals => "cmd.settings",
+                Offer::Artifacts => "artifacts.show",
                 _ => "button.undo",
             };
             button(("undo", id as usize), t(cx, words), Kind::Plain, cx).h(u(24.)).px(u(10.)).on_click(cx.listener(

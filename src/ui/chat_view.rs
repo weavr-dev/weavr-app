@@ -636,7 +636,7 @@ fn key_of(what: &str, id: &str) -> SharedString {
     format!("{what} {id}").into()
 }
 
-fn draw_block(place: (u64, usize), block: Block, cx: &gpui::App) -> Stateful<Div> {
+pub fn draw_block(place: (u64, usize), block: Block, cx: &gpui::App) -> Stateful<Div> {
     let t_ = theme(cx);
     let id = |what: &'static str| -> ElementId { (SharedString::from(format!("{what} {}", place.0)), place.1).into() };
     match block {
