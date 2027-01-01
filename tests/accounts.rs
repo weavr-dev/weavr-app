@@ -34,7 +34,7 @@ fn two_accounts(cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTes
 }
 
 fn is_live(fake: &mut Fake, cx: &mut VisualTestContext) {
-    let browser = RemoteConnected { browser_id: "b1".into(), label: "Firefox".into(), since_ms: 1 };
+    let browser = RemoteConnected { browser_id: "b1".into(), label: "Firefox".into(), since_ms: 1, near: false };
     fake.look.remote = Some(RemoteStatus { on: true, connected: vec![browser], ..RemoteStatus::default() });
     fake.show(cx);
 }

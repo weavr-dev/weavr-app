@@ -654,7 +654,7 @@ fn a_title_goes_by_as_soon_as_it_is_cut(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sign_of_a_browser_is_short(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = four_tabs(cx);
-    let one = |n: u8, label: &str| RemoteConnected { browser_id: format!("b{n}"), label: label.into(), since_ms: 1 };
+    let one = |n: u8, label: &str| RemoteConnected { browser_id: format!("b{n}"), label: label.into(), since_ms: 1, near: false };
     let status = |connected| Some(RemoteStatus { on: true, connected, ..RemoteStatus::default() });
     fake.look.remote = status(vec![one(1, "Chrome · Windows")]);
     fake.show(cx);

@@ -491,6 +491,11 @@ impl Fake {
                 self.look.remote.as_mut().unwrap().notices = Some(*on);
                 Response::Saved
             }
+            Request::RemoteNear { on } => {
+                let at = on.then(|| "192.168.1.7:50123".to_owned());
+                self.look.remote.as_mut().unwrap().near = Some(weavr_client::RemoteNear { on: *on, at });
+                Response::Saved
+            }
             Request::RemoteRename { .. } => Response::Saved,
             Request::RemoteMessages { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::RemoteMessages { on, browser } => {
