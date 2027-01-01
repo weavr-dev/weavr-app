@@ -108,6 +108,8 @@ pub struct Fake {
     /// The switch that keeps the computer awake: on, now, possible.
     pub awake: Option<(bool, bool, bool)>,
     pub refuse_awake: Option<&'static str>,
+    /// The servers, as the service saw them last.
+    pub servers: Vec<weavr_client::ServerView>,
     /// The work that starts at a set time.
     pub jobs: Vec<weavr_client::JobView>,
     /// What agents published, and what was decided about it.
@@ -375,6 +377,16 @@ impl Fake {
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::Servers | Request::ServerSet { .. } => {
+                if let Request::ServerSet { name, on } = request {
+                    let known = self.servers.iter().any(|one| one.name == *name);
+                    self.servers.retain(|one| *on || one.name != *name);
+                    if *on && !known {
+                        self.servers.push(weavr_client::ServerView { name: name.clone(), ..Default::default() });
+                    }
+                }
+                Response::Servers { servers: self.servers.clone() }
+            }
             Request::Jobs | Request::JobSet { .. } | Request::JobDelete { .. } | Request::JobRun { .. } => {
                 match request {
                     Request::JobSet { job } => match self.jobs.iter_mut().find(|one| one.id == job.id) {
@@ -945,6 +957,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_history: None,
         awake: None,
         refuse_awake: None,
+        servers: Vec::new(),
         jobs: Vec::new(),
         artifacts: Default::default(),
         usage: Vec::new(),

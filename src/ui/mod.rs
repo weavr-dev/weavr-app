@@ -64,6 +64,7 @@ pub mod readme_view;
 pub mod restarting;
 pub mod rows;
 pub mod sealed_view;
+pub mod servers_view;
 pub mod settings_view;
 pub mod share_view;
 pub mod shell;
