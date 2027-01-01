@@ -108,6 +108,8 @@ pub struct Fake {
     /// The switch that keeps the computer awake: on, now, possible.
     pub awake: Option<(bool, bool, bool)>,
     pub refuse_awake: Option<&'static str>,
+    /// What agents published, and what was decided about it.
+    pub artifacts: (weavr_client::ArtifactSettings, Vec<weavr_client::ArtifactView>),
     /// The chats, by the id of their session, whole.
     pub chats: HashMap<String, weavr_client::ChatView>,
     /// Whoever waits for news of a chat.
@@ -371,6 +373,23 @@ impl Fake {
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::Artifacts | Request::ArtifactsSet { .. } | Request::ArtifactPin { .. } | Request::ArtifactDelete { .. } => {
+                let (kept, items) = &mut self.artifacts;
+                match request {
+                    Request::ArtifactsSet { settings } => *kept = settings.clone(),
+                    Request::ArtifactPin { id, on } => {
+                        items.iter_mut().filter(|i| i.id == *id).for_each(|i| i.pinned = *on);
+                    }
+                    Request::ArtifactDelete { id } => items.retain(|i| id.as_ref().is_some_and(|id| i.id != *id)),
+                    _ => {}
+                }
+                Response::Artifacts {
+                    settings: kept.clone(),
+                    items: items.clone(),
+                    gone: 3,
+                    tools: vec![("claude-code".into(), "Claude Code".into())],
+                }
+            }
             Request::AwakeSet { .. } if self.refuse_awake.is_some() => {
                 Response::Error { code: self.refuse_awake.unwrap().into() }
             }
@@ -913,6 +932,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_history: None,
         awake: None,
         refuse_awake: None,
+        artifacts: Default::default(),
         usage: Vec::new(),
         versions: Vec::new(),
         chats: HashMap::new(),

@@ -188,7 +188,7 @@ fn ac_4_pastes_are_open_until_somebody_turns_that_off() {
 fn what_is_kept_about_the_history_bar() {
     let before = Settings::read("{}");
     assert!(before.history_label && !before.history_told);
-    let kept = Settings { history_label: false, history_told: true, ..Settings::default() };
+    let kept = Settings { history_label: false, history_told: true, artifacts_told: true, ..Settings::default() };
     assert_eq!(Settings::read(&kept.write()), kept);
 }
 

@@ -41,6 +41,7 @@ pub enum Page {
     Look,
     Terminals,
     Usage,
+    Artifacts,
     Mods,
     Alerts,
     Keyboard,
@@ -729,6 +730,7 @@ impl Shell {
                 self.load_history(window, cx);
             }
             Page::Usage => self.load_usage(window, cx),
+            Page::Artifacts => self.load_artifacts(window, cx),
             Page::Remote => self.forget_phone_question(),
             _ => {}
         }

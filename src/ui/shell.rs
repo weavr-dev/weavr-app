@@ -238,6 +238,7 @@ pub struct Shell {
     pub awake: Option<super::awake_view::Awake>,
     pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
+    pub artifacts: super::artifacts_view::Artifacts,
     pub chats: super::chat_view::Chats,
     /// "Tell that I read". `None`: the service did not say it, or does not know it.
     pub tells_read: Option<bool>,
@@ -336,6 +337,8 @@ const REFUSALS: &[(&str, &str)] = &[
     ("question_gone", "chat.question_gone"),
     ("invalid_text", "chat.too_long"),
     ("awake_not_saved", "refused.history_not_saved"),
+    ("artifacts_not_saved", "refused.history_not_saved"),
+    ("artifact_not_found", "artifacts.lost"),
     ("read_notes_not_saved", "refused.history_not_saved"),
     ("invalid_request", "refused.older"),
     ("unsupported_request", "refused.older"),
@@ -581,6 +584,7 @@ impl Shell {
             awake: None,
             awake_moves: false,
             usage: Default::default(),
+            artifacts: Default::default(),
             chats: Default::default(),
             tells_read: None,
             tells_read_moves: false,
@@ -754,6 +758,7 @@ impl Shell {
         self.note_the_day(window);
         self.tell_of_history(window, cx);
         self.look_at_usage(window, cx);
+        self.look_at_artifacts(window, cx);
         self.look_at_chats(window, cx);
         // Views of ended terminals stay only while they are on the screen.
         let shown = self.shown_terminals();

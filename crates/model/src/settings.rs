@@ -94,6 +94,8 @@ pub struct Settings {
     pub history_label: bool,
     /// It was said once that Claude Code opens with the history bar.
     pub history_told: bool,
+    /// It was said that an agent published something.
+    pub artifacts_told: bool,
     /// How much of the accounts is used stands below the list of terminals, and is asked for by itself.
     pub usage_bars: bool,
     pub usage_asks: bool,
@@ -158,6 +160,7 @@ impl Default for Settings {
             open_pastes: true,
             history_label: true,
             history_told: false,
+            artifacts_told: false,
             usage_bars: true,
             usage_asks: true,
             chat_view: false,
@@ -229,6 +232,7 @@ impl Settings {
         take(&mut from, "open_pastes", &mut s.open_pastes);
         take(&mut from, "history_label", &mut s.history_label);
         take(&mut from, "history_told", &mut s.history_told);
+        take(&mut from, "artifacts_told", &mut s.artifacts_told);
         take(&mut from, "usage_bars", &mut s.usage_bars);
         take(&mut from, "usage_asks", &mut s.usage_asks);
         take(&mut from, "chat_view", &mut s.chat_view);

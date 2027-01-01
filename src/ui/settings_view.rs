@@ -23,6 +23,7 @@ pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
     (Page::Usage, "settings.usage"),
+    (Page::Artifacts, "settings.artifacts"),
     (Page::Alerts, "settings.alerts"),
     (Page::Keyboard, "settings.keyboard"),
     (Page::Mods, "settings.mods"),
@@ -97,6 +98,8 @@ impl Shell {
                     .role(Role::Tab)
                     .aria_label(label.clone())
                     .px(u(10.))
+                    // Above the page every line of them takes room from it.
+                    .when(!beside, |d| d.h(u(26.)).px(u(8.)))
                     .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(cut(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_settings_page(this_page, window, cx))),
@@ -106,6 +109,7 @@ impl Shell {
             Page::Look => self.draw_look(cx),
             Page::Terminals => self.draw_terminals(cx),
             Page::Usage => self.draw_usage(cx),
+            Page::Artifacts => self.draw_artifacts(cx),
             Page::Mods => self.draw_mods(cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),

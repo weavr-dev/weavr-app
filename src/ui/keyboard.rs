@@ -69,6 +69,8 @@ pub enum Offer {
     TakeOut(String, String),
     /// The settings of terminals.
     Terminals,
+    /// The page of what was published.
+    Artifacts,
 }
 
 impl Shell {
@@ -252,6 +254,7 @@ impl Shell {
             Offer::Watch(id) => self.watch_theirs(&id, cx),
             Offer::Read(title, lines) => self.open_overlay(Overlay::Read(title, lines), window, cx),
             Offer::Terminals => self.open_settings_page(Page::Terminals, window, cx),
+            Offer::Artifacts => self.open_settings_page(Page::Artifacts, window, cx),
             Offer::TakeOut(device, name) => {
                 self.ask_to_take_out(device, name, Back::Messages, window, cx);
             }
