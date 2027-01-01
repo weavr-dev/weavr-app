@@ -730,6 +730,7 @@ impl Shell {
             }
         }
         self.keep_order();
+        let had_a_tab: Vec<String> = self.terminals.iter().filter(|t| t.tab.is_some()).map(|t| t.id.clone()).collect();
         self.learn(self.look.sessions.clone());
         let samples = self.look.agents.iter().flatten().map(sample).collect();
         let news = self.watch.observe(now_ms(), samples);
@@ -762,6 +763,10 @@ impl Shell {
         self.tell_mods(cx);
         self.place_unseen(window, cx);
         self.place_started_soon(window, cx);
+        // The service drops the pane of one that was ended on purpose, by a script or an agent too.
+        if had_a_tab.iter().any(|id| self.has_ended(id)) {
+            self.look_at_layout(window, cx);
+        }
         self.look_for_skill(cx);
         self.note_the_day(window);
         self.tell_of_history(window, cx);

@@ -346,3 +346,19 @@ fn the_question_also_says_that_a_conversation_is_given_up(cx: &mut TestAppContex
         assert_eq!((leaving.lines.len(), leaving.running.clone()), (2, vec![id(1)]));
     });
 }
+
+/// A script or an agent ends one from outside. The service drops its pane then, and so does the
+/// window, without being left and come back to.
+#[gpui::test]
+fn a_pane_whose_terminal_was_ended_elsewhere_goes_at_once(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = at_work(cx);
+    let has = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.spot_of(&id(2)).is_some());
+    assert!(has(cx));
+    let layout = &mut fake.layouts[0].1;
+    let pane = panes::tab_of(layout, &id(2)).unwrap().1;
+    layout.close(pane);
+    fake.revision += 1;
+    fake.look.sessions[1].state = SessionState::Exited;
+    fake.show(cx);
+    assert!(!has(cx));
+}
