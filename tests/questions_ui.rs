@@ -168,12 +168,13 @@ fn a_no_is_said_as_one(cx: &mut TestAppContext) {
     fake.sent[0]["unread"] = json!(true);
     fake.show(cx);
     assert_eq!(told(&shell, cx), ["@elif said no. Click to see."]);
-    assert!(there(cx, "cut Questions without an answer: 1"));
+    // It is no answer to read, so nothing is counted.
+    assert!(there(cx, "foot questions") && !there(cx, "foot count questions"));
     fake.sent[1]["status"] = json!("answered");
     fake.sent[1]["unread"] = json!(true);
     fake.show(cx);
     assert_eq!(told(&shell, cx)[0], "@elif/orders answered. Click to read.");
-    assert!(there(cx, "cut Answers for you: 1"));
+    assert!(there(cx, "foot count questions"));
 }
 
 /// `1 waiting for you` looks like a button, and is one.

@@ -23,7 +23,7 @@ use weavr_app_model::calls::Start;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::launch::Tool;
 use weavr_app_model::mods::{Side, Source};
-use weavr_app_model::settings::{Look, Settings, Strip};
+use weavr_app_model::settings::{Look, Settings};
 use weavr_app_model::sides;
 use weavr_app_model::theme::DARK;
 use weavr_app_mods::Why;
@@ -3335,11 +3335,11 @@ fn each_one_of_the_gallery_works(cx: &mut TestAppContext) {
     assert!(seen(cx, "Agent board") && seen(cx, "Control room"));
 }
 
-// ---- in the column and its strip (`arrange-1`) ----
+// ---- small ones at their sides (`arrange-1`) ----
 
 /// Two mods with a panel each and one without, in a window with a small column.
-fn three_mods<'a>(home: &Home, strip: Strip, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
-    let (mut fake, shell, cx) = at_work_with(Settings { column: false, strip, ..Settings::default() }, cx, |_| {});
+fn three_mods<'a>(home: &Home, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
+    let (mut fake, shell, cx) = at_work_with(Settings { column: false, ..Settings::default() }, cx, |_| {});
     cx.simulate_resize(size(px(1500.), px(900.)));
     for (id, side) in [("board", "right"), ("to-do", "left")] {
         home.a_mod(id, json!({"panel": {"side": side, "size": 300}}), &format!(r#"weavr.view(() => ui.text("here is {id}"));"#));
@@ -3365,34 +3365,6 @@ fn press_on(cx: &mut VisualTestContext, selector: &str) {
     cx.run_until_parked();
 }
 
-/// AC-8, and AC-2 for this part.
-#[gpui::test]
-fn ac_8_a_panel_is_shown_and_hidden_from_the_strip(cx: &mut TestAppContext) {
-    for strip in [Strip::Icons, Strip::Names] {
-        let mut cx = cx.clone();
-        let home = Home::new(&format!("strip-{strip:?}"));
-        let (mut fake, shell, cx) = three_mods(&home, strip, &mut cx);
-        assert!(place(cx, "mod quiet shown").is_none() && place(cx, "mod quiet hidden").is_none(), "it has no panel");
-        let wide = shell.update_in(cx, |s, window, _| s.panes_area(window).width);
-        press_on(cx, "mod board shown");
-        assert!(place(cx, "panel board").is_none() && place(cx, "panel to-do").is_some());
-        assert_eq!(shell.update_in(cx, |s, window, _| s.panes_area(window).width), wide + 300);
-        // Its row stays where it was, and brings the panel back.
-        press_on(cx, "mod board hidden");
-        fake.run(cx);
-        assert!(place(cx, "panel board").is_some());
-        // As high as in the open column, where that has its side for itself.
-        shell.update_in(cx, |s, _, cx| s.change_kept("to-do", cx, |kept| kept.side = Some(Side::Right)));
-        let rows = |cx: &mut VisualTestContext| {
-            ["mods part", "mod board shown", "mod to-do shown"].map(|row| place(cx, row).map(|b| (b.top(), b.bottom())))
-        };
-        let before = rows(cx);
-        assert!(before.iter().all(Option::is_some));
-        shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
-        assert_eq!(rows(cx), before);
-    }
-}
-
 fn wait(cx: &mut VisualTestContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
@@ -3407,7 +3379,7 @@ fn width_of_terminals(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> i32 
 #[gpui::test]
 fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
     let home = Home::new("small");
-    let (mut fake, shell, cx) = three_mods(&home, Strip::Icons, cx);
+    let (mut fake, shell, cx) = three_mods(&home, cx);
     for (id, at_right) in [("board", true), ("to-do", false)] {
         let (panel, letters) = (format!("panel {id}"), format!("small {id}"));
         let wide = width_of_terminals(&shell, cx);
@@ -3416,13 +3388,11 @@ fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
         assert!(place(cx, &panel).is_none(), "{id}: it is still there");
         let strip = place(cx, &letters).unwrap();
         assert!(strip.bottom() <= before.bottom(), "{id}: {strip:?} is cut by the window: {before:?}");
-        // `arrange-4` 3.1: the strip is at the edge of the window, and the same as that of the list,
-        // which comes first in it.
-        let list = place(cx, "strip").unwrap();
-        let edge =
-            if at_right { strip.right() == before.right() } else { strip.left() == list.left() && strip.top() > list.bottom() };
+        // `arrange-4` 3.1: the strip is at the edge of the window, or beside the bar of shortcuts.
+        let list = place(cx, "shortcuts").unwrap();
+        let edge = if at_right { strip.right() == before.right() } else { strip.left() == list.right() };
         assert!(edge, "{id}: {strip:?} is not at the edge beside {before:?} and {list:?}");
-        let more = if at_right { 300 - 46 } else { 300 };
+        let more = 300 - 46;
         assert_eq!(width_of_terminals(&shell, cx), wide + more);
         // The pointer that made it small opens nothing; one that comes and rests does.
         cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
@@ -3434,9 +3404,6 @@ fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
         wait(cx, 20);
         assert_eq!(place(cx, &panel).unwrap().size.width, px(300.));
         assert!(!place(cx, &panel).unwrap().intersects(&strip), "{id}: it covers its letters");
-        if !at_right {
-            assert_eq!(place(cx, &panel).unwrap().left(), list.right(), "{id}: it covers the signs of the list");
-        }
         assert_eq!(width_of_terminals(&shell, cx), wide + more, "{id}: a look moved the terminals");
         cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
         wait(cx, 300);
@@ -3454,7 +3421,7 @@ fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_empty_end_of_a_strip_opens_nothing(cx: &mut TestAppContext) {
     let home = Home::new("small-empty");
-    let (_, _, cx) = three_mods(&home, Strip::Icons, cx);
+    let (_, _, cx) = three_mods(&home, cx);
     press_on(cx, "shrink board");
     let letters = place(cx, "small board").unwrap();
     let empty = point(letters.center().x, letters.bottom() + px(200.));
@@ -3475,12 +3442,12 @@ fn the_empty_end_of_a_strip_opens_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ac_8_a_small_panel_is_kept_and_hidden(cx: &mut TestAppContext) {
     let home = Home::new("small-kept");
-    let (mut fake, shell, cx) = three_mods(&home, Strip::Icons, cx);
+    let (mut fake, shell, cx) = three_mods(&home, cx);
     press_on(cx, "shrink board");
     assert!(std::fs::read_to_string(home.0.join("mods.json")).unwrap().contains("\"small\": true"));
-    press_on(cx, "mod board shown");
-    assert!(place(cx, "small board").is_none() && place(cx, "mod board hidden").is_some());
-    press_on(cx, "mod board hidden");
+    shell.update_in(cx, |s, window, cx| s.show_panel("board", false, window, cx));
+    assert!(place(cx, "small board").is_none());
+    shell.update_in(cx, |s, window, cx| s.show_panel("board", true, window, cx));
     assert!(place(cx, "small board").is_some() && place(cx, "panel board").is_none());
     cx.simulate_resize(size(px(500.), px(500.)));
     fake.run(cx);
@@ -3607,7 +3574,7 @@ fn at_sides<'a>(
     cx: &'a mut TestAppContext,
 ) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work_with(settings, cx, |_| {});
-    cx.simulate_resize(size(px(1500.), px(900.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(900.)));
     for (id, side, size) in panels {
         let panel = json!({"panel": {"side": side, "size": size}});
         home.a_mod(id, panel, &format!(r#"weavr.view(() => ui.text("here is {id}"));"#));
@@ -3622,9 +3589,12 @@ fn at_sides<'a>(
 
 type Four = (f32, f32, f32, f32);
 
+/// The bar of shortcuts (`arrange-9`): everything is beside it, and counted from there here.
+const BAR: f32 = weavr_app_model::places::SHORTCUTS;
+
 /// Left, top, width and height.
 fn four(place: gpui::Bounds<gpui::Pixels>) -> Four {
-    (place.left().into(), place.top().into(), place.size.width.into(), place.size.height.into())
+    (f32::from(place.left()) - BAR, place.top().into(), place.size.width.into(), place.size.height.into())
 }
 
 /// Where the terminals are, by what the panes are put into and by their headers.
@@ -3645,7 +3615,7 @@ fn place_of_header(n: u8, cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixe
 #[gpui::test]
 fn ac_12_panels_stand_where_they_stood(cx: &mut TestAppContext) {
     let open = Settings::default;
-    let hidden = || Settings { column: false, strip: Strip::Hidden, ..Settings::default() };
+    let hidden = || Settings { column: false, ..Settings::default() };
     type Case<'a> = (Settings, &'a [(&'a str, &'a str, u16)], (f32, f32), &'a [Four], Four);
     let table: [Case; 9] = [
         (open(), &[("first", "right", 320)], (1500., 900.), &[(1180., 44., 320., 856.)], (268., 44., 912., 856.)),
@@ -3669,7 +3639,7 @@ fn ac_12_panels_stand_where_they_stood(cx: &mut TestAppContext) {
         let mut cx = cx.clone();
         let home = Home::new(&format!("stood-{n}"));
         let (_fake, shell, cx) = at_sides(&home, settings, panels, &mut cx);
-        cx.simulate_resize(size(px(width), px(height)));
+        cx.simulate_resize(size(px(width + BAR), px(height)));
         for ((id, ..), room) in panels.iter().zip(expected) {
             assert_eq!(four(place(cx, &format!("panel {id}")).unwrap()), *room, "{panels:?} in {width} by {height}");
         }
@@ -3726,22 +3696,20 @@ fn ac_2_a_panel_without_room_has_its_letters_in_a_strip(cx: &mut TestAppContext)
         (872., "column", "panel first"),
         (871., "column", "small first"),
         (738., "column", "small first"),
-        (737., "strip", "small first"),
-        (560., "strip", "small first"),
+        (691., "nothing", "small first"),
+        (560., "nothing", "small first"),
     ];
     for (width, list, panel) in table.into_iter().chain(table.into_iter().rev()) {
-        cx.simulate_resize(size(px(width), px(700.)));
+        cx.simulate_resize(size(px(width + BAR), px(700.)));
         let seen = |cx: &mut VisualTestContext, names: [&'static str; 2]| names.map(|name| place(cx, name).is_some());
-        assert_eq!(seen(cx, ["column", "strip"]), [list == "column", list == "strip"], "{width}");
+        assert_eq!(place(cx, "column").is_some(), list == "column", "{width}");
         assert_eq!(seen(cx, ["panel first", "small first"]), [panel == "panel first", panel == "small first"], "{width}");
-        // Its row says that it is not there; a press brings it over the terminals.
-        assert_eq!(place(cx, "mod first shown").is_some(), panel == "panel first", "{width}");
     }
-    cx.simulate_resize(size(px(800.), px(700.)));
+    cx.simulate_resize(size(px(800. + BAR), px(700.)));
     fake.run(cx);
     let sizes = [1, 2].map(|n| fake.sizes_of(n));
     let letters = place(cx, "small first").unwrap();
-    assert_eq!((letters.right(), letters.top()), (px(800.), px(44.)));
+    assert_eq!((letters.right(), letters.top()), (px(800. + BAR), px(44.)));
     cx.simulate_mouse_move(letters.center(), None, Modifiers::default());
     wait(cx, 200);
     assert_eq!(place(cx, "panel first").unwrap().size.width, px(320.));
@@ -3751,7 +3719,7 @@ fn ac_2_a_panel_without_room_has_its_letters_in_a_strip(cx: &mut TestAppContext)
     cx.simulate_mouse_move(point(px(400.), px(400.)), None, Modifiers::default());
     wait(cx, 300);
     assert!(place(cx, "panel first").is_none());
-    press_on(cx, "mod first hidden");
+    shell.update_in(cx, |s, window, cx| s.show_panel("first", true, window, cx));
     assert!(shell.read_with(cx, |s, _| matches!(&s.overlay, Some(Overlay::Mod(id)) if id == "first")));
     fake.run(cx);
     assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes, "a look gave a terminal another size");
@@ -3761,17 +3729,17 @@ fn ac_2_a_panel_without_room_has_its_letters_in_a_strip(cx: &mut TestAppContext)
 fn ac_2_a_low_window_has_the_letters_below_the_terminals(cx: &mut TestAppContext) {
     let home = Home::new("low");
     let (_fake, shell, cx) = at_sides(&home, Settings::default(), &[("first", "bottom", 160), ("second", "right", 320)], cx);
-    cx.simulate_resize(size(px(1500.), px(332.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(332.)));
     assert_eq!(four(place(cx, "panel first").unwrap()), (268., 284., 912., 48.));
-    cx.simulate_resize(size(px(1500.), px(331.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(331.)));
     assert!(place(cx, "panel first").is_none());
     let letters = place(cx, "small first").unwrap();
-    assert_eq!((letters.left(), letters.bottom()), (px(268.), px(331.)));
+    assert_eq!((letters.left(), letters.bottom()), (px(268. + BAR), px(331.)));
     assert_eq!(terminals(&shell, cx), (268., 44., 912., 249.));
     cx.simulate_mouse_move(letters.center(), None, Modifiers::default());
     wait(cx, 200);
     let panel = place(cx, "panel first").unwrap();
-    assert_eq!((panel.left(), panel.size.width), (px(268.), px(912.)));
+    assert_eq!((panel.left(), panel.size.width), (px(268. + BAR), px(912.)));
     assert!((panel.bottom() - px(331. - 38.)).abs() < px(1.), "it lies above its letters: {panel:?}");
     // Its button says why it does not stay, and does nothing.
     assert!(place(cx, "pin first").is_none());
@@ -3781,14 +3749,14 @@ fn ac_2_a_low_window_has_the_letters_below_the_terminals(cx: &mut TestAppContext
     cx.simulate_mouse_move(panel.center(), None, Modifiers::default());
     wait(cx, 1_000);
     assert!(place(cx, "panel first").is_some());
-    cx.simulate_resize(size(px(1500.), px(332.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(332.)));
     assert_eq!(four(place(cx, "panel first").unwrap()), (268., 284., 912., 48.), "as before");
     assert!(place(cx, "small first").is_none());
     // Made small by its owner it stays so, and a narrow window has no strip at all.
     shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
-    cx.simulate_resize(size(px(1500.), px(900.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(900.)));
     assert!(place(cx, "small first").is_some());
-    cx.simulate_resize(size(px(559.), px(900.)));
+    cx.simulate_resize(size(px(559. + BAR), px(900.)));
     assert!(place(cx, "small first").is_none() && place(cx, "panel first").is_none());
 }
 
@@ -3801,7 +3769,7 @@ fn letters_at_the_left_stand_beside_the_open_list(cx: &mut TestAppContext) {
     press_on(cx, "shrink first");
     assert_eq!(four(place(cx, "column").unwrap()), (46., 0., 268., 900.));
     let letters = place(cx, "small first").unwrap();
-    assert_eq!((letters.left(), letters.top()), (px(0.), px(44.)), "beside the title bar the window is moved");
+    assert_eq!((letters.left(), letters.top()), (px(0. + BAR), px(44.)), "beside the title bar the window is moved");
     assert_eq!(terminals(&shell, cx).0, 314.);
     let edge = place(cx, "column edge").unwrap().center();
     cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
@@ -3823,7 +3791,7 @@ fn letters_at_the_left_stand_beside_the_open_list(cx: &mut TestAppContext) {
 fn ac_6_a_small_panel_at_the_bottom_opens_above_its_strip(cx: &mut TestAppContext) {
     // Below the open list, a small one, and one at the right.
     let lists =
-        [(true, sides::Side::Left, 268., 1232.), (false, sides::Side::Left, 46., 1454.), (true, sides::Side::Right, 0., 1232.)];
+        [(true, sides::Side::Left, 268., 1232.), (false, sides::Side::Left, 0., 1500.), (true, sides::Side::Right, 0., 1232.)];
     for (n, (column, list_side, x, width)) in lists.into_iter().enumerate() {
         let mut cx = cx.clone();
         let home = Home::new(&format!("look-bottom-{n}"));
@@ -3837,7 +3805,7 @@ fn ac_6_a_small_panel_at_the_bottom_opens_above_its_strip(cx: &mut TestAppContex
         fake.run(cx);
         assert!(place(cx, "panel first").is_none());
         let letters = place(cx, "small first").unwrap();
-        assert_eq!((letters.left(), letters.bottom()), (px(x), px(900.)));
+        assert_eq!((letters.left(), letters.bottom()), (px(x + BAR), px(900.)));
         assert_eq!(terminals(&shell, cx), (x, 44., width, 818.), "the strip is 38 high");
         let sizes = [1, 2].map(|n| fake.sizes_of(n));
         assert!(sizes.iter().zip(before).all(|(now, before)| now.len() <= before + 1), "{before:?} {sizes:?}");
@@ -3911,7 +3879,7 @@ fn ac_3_a_panel_is_put_at_the_bottom_and_back(cx: &mut TestAppContext) {
     press_on(cx, "small first");
     press_on(cx, "menu of first");
     press_on(cx, "cut Put it at the right");
-    assert_eq!(place(cx, "small first").unwrap().right(), px(1500.), "it stays small");
+    assert_eq!(place(cx, "small first").unwrap().right(), px(1500. + BAR), "it stays small");
     shell.update_in(cx, |s, window, cx| s.run(Command::Commands, window, cx));
     cx.simulate_input("keep the first open");
     press(cx, "enter");
@@ -4125,7 +4093,7 @@ fn ac_14_what_must_be_seen_is_seen_over_a_panel_at_the_bottom(cx: &mut TestAppCo
         for sign in ["guests sign", "button Later"] {
             let sign = place(cx, sign).unwrap_or_else(|| panic!("{how}: no {sign}"));
             let covered = how != "open" && sign.top() < px(44.) && panel.is_some_and(|panel| panel.intersects(&sign));
-            assert!(!covered && sign.bottom() <= px(900.) && sign.right() <= px(1500.), "{how}: {sign:?}");
+            assert!(!covered && sign.bottom() <= px(900. + BAR) && sign.right() <= px(1500.), "{how}: {sign:?}");
         }
         press_on(cx, "button Later");
         assert!(place(cx, "button Later").is_none(), "{how}: something lies over it");
@@ -4147,7 +4115,7 @@ fn ac_15_each_strip_has_a_name(cx: &mut TestAppContext) {
     let tree: Value = serde_json::from_str(&cx.update(|window, _| window.debug_a11y_tree_json()).unwrap()).unwrap();
     let nodes: Vec<_> = tree["nodes"].as_object().unwrap().values().map(|node| &node["aria"]).collect();
     let is_there = |role: &str, name: &str| nodes.iter().any(|aria| aria["role"] == role && aria["label"] == name);
-    for strip in ["List of terminals", "Small panels at the left", "Small panels at the right", "Small panels at the bottom"] {
+    for strip in ["Shortcuts", "Small panels at the left", "Small panels at the right", "Small panels at the bottom"] {
         assert!(is_there("Group", strip), "{strip}");
     }
     assert!(["The first", "The second", "The third"].iter().all(|name| is_there("Button", name)));
@@ -4182,7 +4150,7 @@ fn ac_3_a_panel_is_put_at_each_side_from_its_menu(cx: &mut TestAppContext) {
     assert_eq!(at_left, (0., 540., 268., 360.));
     shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "The first was moved: Left side of the window."));
     let (_other, again, other) = at_work_with(Settings::default(), &mut first, |_| {});
-    other.simulate_resize(size(px(1500.), px(900.)));
+    other.simulate_resize(size(px(1500. + BAR), px(900.)));
     open(&again, &home.0, other);
     assert_eq!(room(other), at_left, "after a restart");
 
@@ -4190,18 +4158,18 @@ fn ac_3_a_panel_is_put_at_each_side_from_its_menu(cx: &mut TestAppContext) {
     press_on(cx, "menu of first");
     press_on(cx, "cut Make it small");
     let letters = place(cx, "small first").unwrap();
-    assert_eq!(letters.left(), px(0.));
+    assert_eq!(letters.left(), px(0. + BAR));
     right_click(cx, letters.center());
     assert!(is_offered(cx, "Keep it open") && !is_offered(cx, "Make it small"));
     press_on(cx, "cut Put it at the right");
     let letters = place(cx, "small first").unwrap();
-    assert_eq!(letters.right(), px(1500.), "it stays small");
+    assert_eq!(letters.right(), px(1500. + BAR), "it stays small");
     right_click(cx, letters.center());
     press_on(cx, "cut Keep it open");
     assert_eq!(room(cx), before);
     right_click(cx, point(px(1300.), px(44. + 14.)));
     press_on(cx, "cut Hide it");
-    assert!(place(cx, "panel first").is_none() && place(cx, "mod first hidden").is_some());
+    assert!(place(cx, "panel first").is_none());
     fake.run(cx);
 }
 
@@ -4230,14 +4198,14 @@ fn ac_3_a_panel_is_put_at_a_side_from_the_command_list(cx: &mut TestAppContext) 
         cx.simulate_input(typed);
         press(cx, "enter");
         let now = place(cx, &format!("panel {id}")).unwrap();
-        assert_eq!((now.left(), now.size.width), (px(x), px(320.)), "{typed}");
+        assert_eq!((now.left(), now.size.width), (px(x + BAR), px(320.)), "{typed}");
     }
     // Hidden it is only shown again, where it was.
     shell.update_in(cx, |s, window, cx| s.show_panel("first", false, window, cx));
     assert!(!labels("put it at the", cx).iter().any(|label| label.contains("first")));
 }
 
-/// AC-6: the letters at the right stand below the signs of a small list there, and beside an open one.
+/// AC-6: the letters at the right stand at the edge of the window, beside an open list there.
 /// Each is looked at from its place, and the terminals stay as they are.
 #[gpui::test]
 fn ac_6_a_small_panel_is_looked_at_beside_a_list_at_the_right(cx: &mut TestAppContext) {
@@ -4247,15 +4215,10 @@ fn ac_6_a_small_panel_is_looked_at_beside_a_list_at_the_right(cx: &mut TestAppCo
         let settings = Settings { column, list_side: sides::Side::Right, ..Settings::default() };
         let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", "right", 300)], &mut cx);
         press_on(cx, "shrink first");
-        let list = place(cx, if column { "column" } else { "strip" }).unwrap();
         let letters = place(cx, "small first").unwrap();
-        assert_eq!(letters.right(), px(1500.));
-        if column {
-            assert_eq!(four(list), (1500. - 46. - 268., 44., 268., 856.));
-        } else {
-            assert_eq!((list.right(), list.top()), (px(1500.), px(44.)));
-            assert!(letters.top() >= list.bottom() && letters.bottom() <= px(900.));
-        }
+        assert_eq!(letters.right(), px(1500. + BAR));
+        let list = place(cx, "column").map(four);
+        assert_eq!(list, column.then_some((1500. - 46. - 268., 44., 268., 856.)));
         let left = terminals(&shell, cx);
         assert_eq!(left, (0., 44., if column { 1186. } else { 1454. }, 856.));
         fake.run(cx);
@@ -4282,7 +4245,7 @@ fn ac_16_both_keep_the_size_of_their_edge_when_they_part(cx: &mut TestAppContext
     let home = Home::new("part");
     let mut again = cx.clone();
     let settings = Settings { list_side: sides::Side::Right, ..Settings::default() };
-    let (mut fake, _, cx) = at_sides(&home, settings, &[("first", "right", 320)], cx);
+    let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", "right", 320)], cx);
     let edge = place(cx, "edge of first").unwrap().center();
     cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(edge - point(px(80.), px(0.)), MouseButton::Left, Modifiers::default());
@@ -4301,7 +4264,7 @@ fn ac_16_both_keep_the_size_of_their_edge_when_they_part(cx: &mut TestAppContext
     press_on(cx, "cut Put it at the left");
     press_on(cx, "hide first");
     assert_eq!(wide(cx, "column"), size);
-    press_on(cx, "mod first hidden");
+    shell.update_in(cx, |s, window, cx| s.show_panel("first", true, window, cx));
     press_on(cx, "shrink first");
     press_on(cx, "small first");
     press_on(cx, "pin first");
@@ -4375,7 +4338,7 @@ fn a_change_at_a_side_gives_each_terminal_one_size(cx: &mut TestAppContext) {
         let shell = shell.clone();
         move |cx: &mut VisualTestContext| shell.update_in(cx, |s, _, cx| s.change_kept(id, cx, change))
     };
-    let wide = |width: f32| move |cx: &mut VisualTestContext| cx.simulate_resize(size(px(width), px(900.)));
+    let wide = |width: f32| move |cx: &mut VisualTestContext| cx.simulate_resize(size(px(width + BAR), px(900.)));
     type Change = Box<dyn Fn(&mut VisualTestContext)>;
     let put = |id: &'static str, side: Side| {
         let shell = shell.clone();
@@ -4410,19 +4373,18 @@ fn a_change_at_a_side_gives_each_terminal_one_size(cx: &mut TestAppContext) {
 /// where the line in the row is. At 1006 the terminals have no more than they need beside a small list.
 #[gpui::test]
 fn ac_5_a_landing_is_where_it_is_painted_beside_each_side(cx: &mut TestAppContext) {
-    let small = |strip| Settings { column: false, strip, ..Settings::default() };
+    let small = Settings { column: false, ..Settings::default() };
     let right = Settings { list_side: sides::Side::Right, ..Settings::default() };
-    let lists =
-        [Settings::default(), small(Strip::Icons), small(Strip::Hidden), right.clone(), Settings { column: false, ..right }];
+    let lists = [Settings::default(), small, right.clone(), Settings { column: false, ..right }];
     let widths = [1500., 1160., 1052., 1006.];
     for (n, (list, width)) in lists.iter().flat_map(|list| widths.map(|width| (list, width))).enumerate() {
         let mut cx = cx.clone();
         let home = Home::new(&format!("landing-{n}"));
         let panels = [("first", "left", 320), ("second", "right", 200), ("third", "top", 80)];
         let (mut fake, shell, cx) = at_sides(&home, list.clone(), &panels, &mut cx);
-        cx.simulate_resize(size(px(width), px(900.)));
+        cx.simulate_resize(size(px(width + BAR), px(900.)));
         fake.run(cx);
-        let place_in = format!("{} {:?} {:?} {width}", list.column, list.strip, list.list_side);
+        let place_in = format!("{} {:?} {width}", list.column, list.list_side);
         // An open list at the right needs more than the panel that shares its side.
         let gives_way = list.column && list.list_side == sides::Side::Right && width < 1052.;
         assert!(place(cx, "panel first").is_some() && place(cx, "panel second").is_some() != gives_way, "{place_in}");
@@ -4453,7 +4415,7 @@ fn ac_5_a_landing_is_where_it_is_painted_beside_each_side(cx: &mut TestAppContex
         let to = tab.center() - point(tab.size.width / 4., px(0.));
         carry(to, &mut fake, cx);
         let mark = place(cx, "drop mark").unwrap();
-        assert!((mark.center().x - tab.left()).abs() <= px(6.), "{place_in}: {mark:?} before {tab:?}");
+        assert!((mark.center().x - tab.left()).abs() <= px(6. + BAR), "{place_in}: {mark:?} before {tab:?}");
         assert!(place(cx, "landing").is_none());
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         fake.run(cx);
@@ -4477,12 +4439,11 @@ fn a_low_list_above_a_panel_has_nothing_over_another(cx: &mut TestAppContext) {
     fake.show(cx);
     until(&mut fake, &shell, cx, "what is shared", |cx| place(cx, "cut Team shares").is_some());
     for height in (420..=900).step_by(20) {
-        cx.simulate_resize(size(px(1000.), px(height as f32)));
-        let list = place(cx, "column").unwrap();
-        let foot = ["cut Questions", "cut Settings"].map(|name| place(cx, name).unwrap());
-        assert!(foot[1].bottom() <= list.bottom(), "{height}: {foot:?} in {list:?}");
+        cx.simulate_resize(size(px(1000. + BAR), px(height as f32)));
+        let (list, panel) = (place(cx, "column").unwrap(), place(cx, "panel first").unwrap());
+        assert!(list.bottom() <= panel.top(), "{height}: {list:?} {panel:?}");
         let heading = place(cx, "cut Team shares");
-        assert!(heading.is_none_or(|heading| heading.bottom() <= foot[0].top()), "{height}: {heading:?} {foot:?}");
+        assert!(heading.is_none_or(|heading| heading.bottom() <= list.bottom()), "{height}: {heading:?} {list:?}");
         assert!(heading.is_some() || height < 520, "{height}: there is room for it");
     }
 }
@@ -4532,10 +4493,10 @@ fn ac_4_no_size_is_sent_while_a_part_is_carried(cx: &mut TestAppContext) {
         }
         assert_eq!(fake.typed(1), "yyyyy", "the keyboard stays where it was");
         // Not when the window gets another size either.
-        cx.simulate_resize(size(px(1460.), px(880.)));
+        cx.simulate_resize(size(px(1460. + BAR), px(880.)));
         fake.run(cx);
         assert_eq!(sizes(&fake), before.0);
-        cx.simulate_resize(size(px(1500.), px(900.)));
+        cx.simulate_resize(size(px(1500. + BAR), px(900.)));
         let painted = place(cx, "landing").map(four);
         let_go(to, &mut fake, cx);
         let there = place(cx, if part == "first" { "panel first" } else { "column" }).map(four);
@@ -4578,14 +4539,10 @@ fn ac_3_a_part_is_put_at_each_side_with_the_mouse(cx: &mut TestAppContext) {
     let (left, right, low) = (point(px(30.), px(500.)), point(px(1470.), px(500.)), point(px(700.), px(880.)));
     let panel = [(right, "Right side of the window"), (low, "Bottom of the window"), (left, "Left side of the window")];
     let list = [(right, "Right side of the window"), (left, "Left side of the window")];
-    for (part, small) in [("first", false), ("first", true), ("the list", false), ("the list", true)] {
-        // On a Mac the window's buttons stand where a small list at the left has its sign.
-        if cfg!(target_os = "macos") && (part, small) == ("the list", true) {
-            continue;
-        }
+    for (part, small) in [("first", false), ("first", true), ("the list", false)] {
         let (mut cx, mut later) = (cx.clone(), cx.clone());
         let home = Home::new(&format!("mouse-{}-{small}", part.len()));
-        let settings = Settings { column: !(small && part == "the list"), ..Settings::default() };
+        let settings = Settings::default();
         let panels = [("first", "left", 260), ("second", "right", 300)];
         let (mut fake, shell, cx) = at_sides(&home, settings, &panels, &mut cx);
         if small && part == "first" {
@@ -4594,8 +4551,7 @@ fn ac_3_a_part_is_put_at_each_side_with_the_mouse(cx: &mut TestAppContext) {
         let name = match (part, small) {
             ("first", false) => "panel first",
             ("first", true) => "small first",
-            (_, false) => "column",
-            (_, true) => "strip",
+            _ => "column",
         };
         let (hold, said) = if part == "first" { ("small first", "The first") } else { ("hold of the list", "List of terminals") };
         for (to, words) in if part == "first" { &panel[..] } else { &list[..] } {
@@ -4718,8 +4674,6 @@ fn a_press_without_moving_does_what_it_did(cx: &mut TestAppContext) {
     });
     press_on(cx, "small second");
     assert!(place(cx, "panel second").is_some());
-    press_on(cx, "hold of the list");
-    assert!(place(cx, "column").is_some() && place(cx, "panel second").is_none());
 }
 
 fn held_by_keys(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
@@ -4818,7 +4772,7 @@ fn ac_3_a_part_is_moved_with_the_arrows(cx: &mut TestAppContext) {
         assert_eq!(shell.read_with(cx, |s, _| s.settings.list_side), side);
     }
     // Too narrow for any part: that is not offered, and is said to who asks for it.
-    cx.simulate_resize(size(px(559.), px(700.)));
+    cx.simulate_resize(size(px(559. + BAR), px(700.)));
     shell.update_in(cx, |s, window, cx| s.open_part_menu(&Peeked::Column, point(px(20.), px(20.)), window, cx));
     assert!(is_offered(cx, "Put it at the left") && !is_offered(cx, "Move…"));
     press(cx, "escape");
@@ -4847,22 +4801,21 @@ fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
         s.shrink_panel("first", true, window, cx);
     });
     fake.run(cx);
-    for (part, sign) in [("first", "small first"), ("the list", "strip")] {
-        let sizes = [1, 2].map(|n| fake.sizes_of(n).len());
-        let look = if part == "first" { Peeked::Panel("first".into()) } else { Peeked::Column };
-        shell.update(cx, |s, cx| s.open_peek(look, cx));
-        cx.run_until_parked();
-        let to = if part == "first" { left } else { right };
-        let from = hold_of(part, cx);
-        take_at(from, cx);
-        pull_to(to, cx);
-        let painted = place(cx, "landing").unwrap();
-        assert_eq!([1, 2].map(|n| fake.sizes_of(n).len()), sizes, "{part}");
-        let_go(to, &mut fake, cx);
-        let now = place(cx, sign).unwrap();
-        assert!(is_same(now, painted), "{part}: painted {painted:?}, is {now:?}");
-        assert!([1, 2].iter().zip(sizes).all(|(n, had)| fake.sizes_of(*n).len() <= had + 1), "{part}");
-    }
+    let sizes = [1, 2].map(|n| fake.sizes_of(n).len());
+    let (part, sign) = ("first", "small first");
+    let look = Peeked::Panel("first".into());
+    shell.update(cx, |s, cx| s.open_peek(look, cx));
+    cx.run_until_parked();
+    let to = left;
+    let from = hold_of(part, cx);
+    take_at(from, cx);
+    pull_to(to, cx);
+    let painted = place(cx, "landing").unwrap();
+    assert_eq!([1, 2].map(|n| fake.sizes_of(n).len()), sizes, "{part}");
+    let_go(to, &mut fake, cx);
+    let now = place(cx, sign).unwrap();
+    assert!(is_same(now, painted), "{part}: painted {painted:?}, is {now:?}");
+    assert!([1, 2].iter().zip(sizes).all(|(n, had)| fake.sizes_of(*n).len() <= had + 1), "{part}");
 
     shell.update_in(cx, |s, window, cx| s.carry_part(&Peeked::Panel("second".into()), window, cx));
     assert!(held_by_keys(&shell, cx));
@@ -4877,7 +4830,7 @@ fn a_part_is_carried_from_wherever_it_is(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_move_is_undone_while_something_is_looked_at(cx: &mut TestAppContext) {
     let sides = [sides::Side::Left, sides::Side::Right, sides::Side::Bottom];
-    for (part, side) in [("list", 0), ("list", 1), ("first", 0), ("first", 1), ("first", 2)] {
+    for (part, side) in [("list", 0), ("first", 0), ("first", 1), ("first", 2)] {
         let mut cx = cx.clone();
         let home = Home::new(&format!("undo-{part}-{side}"));
         let (from, to) = (sides[(side + 1) % 2], sides[side]);
@@ -4886,7 +4839,7 @@ fn a_move_is_undone_while_something_is_looked_at(cx: &mut TestAppContext) {
         let (mut fake, shell, cx) = at_sides(&home, settings, &[("first", wide, 260)], &mut cx);
         shell.update_in(cx, |s, window, cx| s.shrink_panel("first", true, window, cx));
         let (what, sign) = match part {
-            "list" => (Peeked::Column, "strip"),
+            "list" => (Peeked::Column, "foot workspaces"),
             _ => (Peeked::Panel("first".into()), "small first"),
         };
         shell.update_in(cx, |s, window, cx| s.do_with_part(&what, Deed::Put(to), window, cx));
@@ -4909,7 +4862,7 @@ fn a_move_is_undone_while_something_is_looked_at(cx: &mut TestAppContext) {
 fn ac_4_the_keyboard_stays_where_it_was(cx: &mut TestAppContext) {
     let home = Home::new("keyboard");
     let (mut fake, shell, cx) = at_work(cx);
-    cx.simulate_resize(size(px(1500.), px(900.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(900.)));
     let list = r#"weavr.view(() => ui.column(ui.text("here"), ui.field("new", {label: "New", enter: () => {}})));"#;
     home.a_mod("first", json!({"panel": {"side": "right", "size": 300}}), list);
     open(&shell, &home.0, cx);
@@ -5013,7 +4966,7 @@ fn dusk(home: &Home) {
 /// A window of its own on the files that another one left.
 fn again<'a>(home: &Home, settings: Settings, cx: &'a mut TestAppContext) -> (Fake, Entity<Shell>, &'a mut VisualTestContext) {
     let (fake, shell, cx) = at_work_with(settings, cx, |_| {});
-    cx.simulate_resize(size(px(1500.), px(900.)));
+    cx.simulate_resize(size(px(1500. + BAR), px(900.)));
     open(&shell, &home.0, cx);
     (fake, shell, cx)
 }

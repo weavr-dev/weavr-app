@@ -91,7 +91,7 @@ impl Shell {
         if self.drag.is_some() || !self.is_there(part) {
             return;
         }
-        if Self::width(window) < NARROW {
+        if Self::width_of_parts(window) < NARROW {
             return self.say(t(cx, "move.no_room"), None, false, cx);
         }
         self.put_back = SharedString::default();
@@ -142,7 +142,7 @@ impl Shell {
         match side {
             None => Aim::Nowhere,
             Some(side) if self.side_of_part(part) == Some(side) => Aim::Here,
-            Some(_) if Self::width(window) < NARROW => Aim::NoRoom,
+            Some(_) if Self::width_of_parts(window) < NARROW => Aim::NoRoom,
             Some(side) => Aim::There(side),
         }
     }

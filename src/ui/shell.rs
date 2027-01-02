@@ -195,7 +195,6 @@ pub struct Shell {
     pub order: Option<Order>,
     pub tree_scroll: ScrollHandle,
     pub team_scroll: ScrollHandle,
-    pub mods_scroll: ScrollHandle,
     /// The tab the pointer is on.
     pub tab_under: Option<usize>,
     /// Many tabs are scrolled; the one in front is brought into sight once.
@@ -238,6 +237,7 @@ pub struct Shell {
     pub awake: Option<super::awake_view::Awake>,
     pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
+    pub tokens: super::tokens_view::TokensPart,
     pub agents: super::agents_page::AgentsPage,
     pub artifacts: super::artifacts_view::Artifacts,
     pub jobs: super::jobs_view::Jobs,
@@ -324,6 +324,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("history_bar_not_saved", "refused.history_not_saved"),
     ("agent_works", "chat.waits_work"),
     ("no_such_model", "chat.model_gone"),
+    ("no_such_effort", "chat.effort_gone"),
     ("agent_asks", "chat.waits_ask"),
     ("agent_left_work", "chat.waits_left"),
     ("agent_unclear", "chat.unclear"),
@@ -587,7 +588,6 @@ impl Shell {
             order: None,
             tree_scroll: ScrollHandle::new(),
             team_scroll: ScrollHandle::new(),
-            mods_scroll: ScrollHandle::new(),
             tab_under: None,
             tabs: ScrollHandle::new(),
             tab_in_sight: Cell::new(None),
@@ -614,6 +614,7 @@ impl Shell {
             awake: None,
             awake_moves: false,
             usage: Default::default(),
+            tokens: Default::default(),
             agents: Default::default(),
             artifacts: Default::default(),
             jobs: Default::default(),
@@ -1884,7 +1885,7 @@ impl Shell {
 
     /// Where the lists of the column end, from the top of the column.
     fn list_bottom(&self, window: &Window) -> f32 {
-        self.column_room(window).height - self.foot_height() - self.usage_height(window) - 1. - self.mods_height(window)
+        self.column_room(window).height
     }
 
     /// The same from the top of the window.

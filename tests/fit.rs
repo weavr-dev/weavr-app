@@ -39,7 +39,7 @@ use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
 use weavr_app_model::parts::{Part as Shown, Row};
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::sides;
 use weavr_app_model::star::{DAYS, Star};
@@ -49,12 +49,13 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
-    AccountView, CONTRACT, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching,
-    Request, SessionView, TalkSign, ToolUsage, UpdateView, WentOn,
+    AccountView, CONTRACT, CountView, DayTokens, EntryTokens, ModelTokens, PairCode, Reading, RemoteBrowser, RemoteConnected,
+    RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, TalkSign, TokenCounts, ToolUsage, UpdateView, WentOn,
+    Worked,
 };
 use weavr_types::{
-    ChatField, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, StepState,
-    UsageLimit, Work,
+    ChatContext, ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId,
+    SessionState, Stage, StepState, Tokens, UsageLimit, Work,
 };
 
 /// The size of small words beside that of the others.
@@ -79,6 +80,29 @@ const PAGES: [Page; 12] = [
 
 /// What three tools say about their limits: one that cannot be asked, one in trouble, and one with
 /// limits of every length.
+/// Much was used, each day, by agents with long names; one is not counted and one has no numbers.
+fn counted() -> TokenCounts {
+    let tokens = Tokens { input: 999_000_000, output: 123_000_000, cache_read: 88_000_000_000, cache_written: 9 };
+    let models = || ["a-model-with-a-long-name-5-6", "sonnet"].map(|m| ModelTokens { model: m.into(), tokens });
+    let days = |on: bool| (20_814..=20_820).filter(|_| on).map(|day| DayTokens { day, models: models().into() }).collect();
+    let one = |id: &str, name: &str, tells, on| EntryTokens {
+        id: id.into(),
+        tool: "claude-code".into(),
+        name: name.into(),
+        tells,
+        on,
+        days: days(on),
+    };
+    let entries = vec![
+        one("claude-code", "Claude Code", true, true),
+        one("own", "Claude for the shop of Işık", true, true),
+        one("codex", "Codex", true, false),
+        one("other", "Another tool", false, false),
+    ];
+    let worked = Some(Worked { since_ms: 1, started: 1234, ms: 999_999_999 });
+    TokenCounts { today: 20_820, entries, reading: Some(Reading { done: 1234, of: 5678 }), worked }
+}
+
 fn used(trouble: &str) -> Vec<ToolUsage> {
     let limit = |window_mins, minutes: i64| UsageLimit {
         window_mins,
@@ -436,7 +460,9 @@ fn look_at_chat(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestA
         ChatPiece::Step { name: "WebFetch".into(), about: STRANGE_WORDS.into(), state: StepState::Failed },
         ChatPiece::Trouble { text: STRANGE_WORDS.into() },
     ];
-    fake.chats.insert("next".into(), said(3, &pieces));
+    let mut full = said(3, &pieces);
+    (full.mode, full.context) = (ChatMode::All, Some(ChatContext { used: 190_000, of: 200_000 }));
+    fake.chats.insert("next".into(), full);
     shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
     fake.run(cx);
     room.look("a chat", cx);
@@ -561,8 +587,6 @@ fn the_narrowest_column_has_room_for_its_words() {
         fake.wrote(&[("elif", true, "Good morning"); 12]);
         fake.says(json!([{"case": "key_lost", "at_ms": 1}]));
         fake.show(cx);
-        let words = Texts::new(room.lang).with("talk.unread", &[("n", "12")]);
-        room.whole("a sign for the team", format!("cut {words}"), &words, cx);
         if cx.debug_bounds("asks in the team").is_none() {
             room.tell("a sign for the team", "there is none");
         }
@@ -699,18 +723,18 @@ fn ac_15_the_messages_have_room_at_each_side() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
-/// AC-10 of `arrange-1`: what is left of the words while the column is small has the room it needs.
+/// AC-1 of `arrange-9`: the bar has its signs in every size, and the card beside it has room for its words.
 #[test]
-fn a_strip_has_room_for_its_words() {
+fn the_bar_of_shortcuts_has_room_for_its_signs() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        for (scale, strip) in [1., 1.25, 1.5].into_iter().flat_map(|scale| [(scale, Strip::Icons), (scale, Strip::Names)]) {
+        for (scale, high) in [1., 1.25, 1.5].into_iter().flat_map(|scale| [(scale, 900.), (scale, 560.)]) {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
-            let settings = Settings { language: Some(lang), column: false, strip, pinned: vec![id(2)], ..Settings::default() };
+            let settings = Settings { language: Some(lang), column: false, pinned: vec![id(2)], ..Settings::default() };
             let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
-            cx.simulate_resize(size(px(1400.), px(900.)));
+            cx.simulate_resize(size(px(1400.), px(high)));
             cx.simulate_accessibility_activation();
             shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
             room.look("without an account", cx);
@@ -721,13 +745,22 @@ fn a_strip_has_room_for_its_words() {
             fake.stage(&[(1, "waiting"), (3, "working")]);
             fake.show(cx);
             room.look("logged in", cx);
-            let inside = cx.debug_bounds("strip").expect("no strip");
-            let names = ["cut cart", "cut orders"].into_iter().filter(|_| strip == Strip::Names);
-            for part in ["waiting 1", "workspace shop-api"].into_iter().chain(names) {
+            shell.update(cx, |s, cx| {
+                (s.usage.tools, s.usage.pointed) = (used("timed_out"), true);
+                cx.notify();
+            });
+            room.look("what is used", cx);
+            let inside = cx.debug_bounds("shortcuts").expect("no bar");
+            let parts = ["waiting 1", "foot find", "foot workspaces", "foot questions", "foot team", "foot settings"];
+            for part in parts {
                 match cx.debug_bounds(part) {
-                    Some(b) if b.left() >= inside.left() && b.right() <= inside.right() => {}
-                    found => room.tell("in the strip", &format!("{part}: {found:?} in {inside:?}")),
+                    Some(b) if b.left() >= inside.left() && b.right() <= inside.right() && b.bottom() <= inside.bottom() => {}
+                    found => room.tell("in the bar", &format!("{part}: {found:?} in {inside:?}")),
                 }
+            }
+            match cx.debug_bounds("card of rings") {
+                Some(b) if b.top() >= px(0.) && b.left() >= inside.right() => {}
+                found => room.tell("beside the bar", &format!("the card: {found:?}")),
             }
             problems.append(&mut room.problems);
             cx.quit();
@@ -1230,6 +1263,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
         if page == Page::Usage {
+            fake.tokens = counted();
+            shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+            fake.run(cx);
+            room.look("what was used", cx);
+            fake.tokens = Default::default();
+            shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+            fake.run(cx);
             // Every reason, every length, and a bar for each below the list.
             for trouble in ["not_installed", "too_old", "timed_out", "refused", "unreadable", "not_yet"] {
                 fake.usage = used(trouble);

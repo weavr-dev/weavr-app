@@ -11,6 +11,7 @@ use serde_json::Value;
 use weavr_app_model::design::{Room, dock};
 use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::mods::Side;
+use weavr_app_model::names::two_letters;
 use weavr_app_model::parts::{Align, Colour, Group, Part, Row, Spread, Text};
 use weavr_app_model::places::LEAST_BESIDE;
 use weavr_app_model::sides::{self, Signs};
@@ -20,7 +21,6 @@ use weavr_app_mods::Why;
 
 use super::mac;
 use super::mods::Mod;
-use super::mods_list::sign_of;
 use super::mods_order::has_order;
 use super::mods_pictures::{draw_bars, draw_ring};
 use super::overlay::Overlay;
@@ -106,6 +106,17 @@ impl Drawing<'_> {
         self.count.set(self.count.get() + 1);
         format!("mod {} {}", self.of.id(), self.count.get()).into()
     }
+}
+
+/// For what has a name and no picture.
+fn letters(name: &str) -> Div {
+    div().flex_none().text_size(u(10.)).line_height(u(14.)).font_weight(FontWeight::SEMIBOLD).child(two_letters(name))
+}
+
+/// What stands for a mod: it has no picture of its own.
+fn sign_of(name: &str, cx: &gpui::App) -> Div {
+    let sign = div().size(u(18.)).flex_none().flex().items_center().justify_center().rounded(u(4.)).border_1();
+    sign.border_color(c(theme(cx).border)).child(letters(name))
 }
 
 impl Shell {

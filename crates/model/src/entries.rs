@@ -60,6 +60,16 @@ pub fn second_folder(home: &str, tool: &str, name: &str) -> String {
     format!("{}{sign}.{own}", home.trim_end_matches(['\\', '/']))
 }
 
+/// The name of the entry with an account of its own that a session with these `args` was started by.
+pub fn account_in<'a>(told: &'a AgentEntries, args: &[String]) -> Option<&'a str> {
+    let own = told.entries.iter().filter(|view| view.own);
+    let mut own = own.filter(|view| {
+        let folder = view.home_variable.as_ref().and_then(|name| Some((name, view.entry.variables.get(name)?)));
+        folder.is_some_and(|(name, folder)| !folder.is_empty() && args.contains(&format!("{name}={folder}")))
+    });
+    own.next().map(|view| view.entry.name.as_str())
+}
+
 /// Whether anything was set for it, so that the service has to start it by its entry.
 pub fn is_set(view: &EntryView, all: Option<ChatMode>) -> bool {
     let one = &view.entry;

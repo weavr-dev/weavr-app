@@ -41,17 +41,6 @@ pub enum Begins {
     All,
 }
 
-/// What is left of the list of terminals while it is small.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Strip {
-    #[default]
-    Icons,
-    Names,
-    /// Nothing.
-    Hidden,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Settings {
     pub look: Look,
@@ -60,8 +49,6 @@ pub struct Settings {
     pub text_size: u8,
     /// Whether the list of terminals is open, with room of its own.
     pub column: bool,
-    /// What it is otherwise.
-    pub strip: Strip,
     /// Only terminals with an agent are in it, and those that nothing else leads to.
     pub only_agents: bool,
     /// Its terminals have no second line.
@@ -149,7 +136,6 @@ impl Default for Settings {
             language: None,
             text_size: 13,
             column: true,
-            strip: Strip::Icons,
             only_agents: true,
             only_titles: false,
             group_work: Some(USUAL_WORK),
@@ -211,11 +197,6 @@ impl Settings {
         take(&mut from, "language", &mut s.language);
         take(&mut from, "text_size", &mut s.text_size);
         take(&mut from, "column", &mut s.column);
-        // Before there were strips a column that was not open was hidden.
-        if !s.column && !from.contains_key("strip") {
-            s.strip = Strip::Hidden;
-        }
-        take(&mut from, "strip", &mut s.strip);
         take(&mut from, "only_agents", &mut s.only_agents);
         take(&mut from, "only_titles", &mut s.only_titles);
         take(&mut from, "group_work", &mut s.group_work);

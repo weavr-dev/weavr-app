@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use gpui::{ClickEvent, Context, Role, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::asked::Asked;
-use weavr_app_model::settings::Strip;
 use weavr_app_model::team::{Theirs, called, theirs};
 use weavr_app_model::text::printable;
 use weavr_client::{Request, Response};
@@ -13,7 +12,6 @@ use super::column::tree_row;
 use super::keyboard::Offer;
 use super::parts::{cut, icon, icon_button, small, tip};
 use super::shell::{FAILURE_SHOWN, Shell, in_front};
-use super::strip::{CORNER, Little, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 
 /// How often it is asked while the window can be seen; hidden, a sixth as often.
@@ -176,14 +174,7 @@ impl Shell {
         self.say(tf(cx, why, &[("target", &whose)]), None, false, cx);
     }
 
-    pub fn draw_team_group(
-        &self,
-        count: usize,
-        folded: bool,
-        chosen: bool,
-        strip: Option<Strip>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
+    pub fn draw_team_group(&self, count: usize, folded: bool, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let t_ = theme(cx);
         let name = t(cx, "team.shared_with_you");
         let said = format!("{name}, {count}");
@@ -204,24 +195,14 @@ impl Shell {
             .border_color(if chosen { c(t_.accent) } else { gpui::transparent_black() })
             .cursor_pointer()
             .hover(|d| d.bg(c(t_.select)))
-            // In the strip a press on it opens the column.
-            .when(strip.is_none(), |d| d.on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx))));
-        if let Some(strip) = strip {
-            return little_heading(row, strip, icon("people", 14., c(t_.muted)).into_any_element(), name, said);
-        }
+            .on_click(cx.listener(|this, _, window, cx| this.fold(GROUP, window, cx)));
         row.child(icon(if folded { "right" } else { "down" }, 12., c(t_.muted)))
             .child(cut(name).flex_1().font_weight(gpui::FontWeight::SEMIBOLD))
             .child(small(cx).flex_none().child(count.to_string()))
     }
 
     /// Somebody else's terminal always says whose it is and where (WR-UI-02).
-    pub fn draw_team_share(
-        &self,
-        share: &Theirs,
-        chosen: bool,
-        strip: Option<Strip>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
+    pub fn draw_team_share(&self, share: &Theirs, chosen: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let t_ = theme(cx);
         let whose = self.target(share);
         let (state, device) = (t(cx, share.state), &share.device);
@@ -241,22 +222,6 @@ impl Shell {
                     this.choose_team_share(&id, window, cx);
                 }
             }));
-        if let Some(strip) = strip {
-            // Never the eye of what is shared: this one belongs to somebody else.
-            let people = |size: f32| {
-                let people = icon("people", size, c(t_.muted));
-                people.debug_selector(|| format!("not own {}", share.id)).into_any_element()
-            };
-            let (state, other) = if strip == Strip::Names { (Some(people(CORNER)), None) } else { (None, Some(people(CORNER))) };
-            let picture = icon("terminal", 15., c(t_.muted)).into_any_element();
-            let (name, back) = (share.name.clone().into(), c(t_.base));
-            return little_row(
-                row,
-                strip,
-                Little { picture, state, other, name, said, depth: 0, waits: false, low: false, back },
-                cx,
-            );
-        }
         let watch = share.live.is_some().then(|| self.watch_button(share, cx));
         row.child(icon("people", 14., c(t_.muted)))
             .child(div().flex_1().min_w_0().child(cut(whose).line_height(u(18.))).child(small(cx).child(cut(state))))

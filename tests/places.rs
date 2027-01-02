@@ -14,7 +14,7 @@ use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mac::MAC;
-use weavr_app_model::settings::Strip;
+use weavr_app_model::places::SHORTCUTS;
 use weavr_app_model::team::theirs;
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
@@ -325,18 +325,18 @@ fn the_column_is_made_wider_at_its_edge(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     let edge = bounds(cx, "column edge").center();
-    assert!((edge.x - px(268.)).abs() <= px(4.));
+    assert!((edge.x - px(SHORTCUTS + 268.)).abs() <= px(4.));
     press_at(cx, edge);
-    pull_to(cx, point(px(350.), px(300.)));
-    let_go(&mut fake, cx, point(px(350.), px(300.)));
+    pull_to(cx, point(px(SHORTCUTS + 350.), px(300.)));
+    let_go(&mut fake, cx, point(px(SHORTCUTS + 350.), px(300.)));
     assert_eq!(fake.kept().column_width, Some(350));
-    shell.update_in(cx, |s, window, _| assert_eq!(s.main_width(window), 1050.));
+    shell.update_in(cx, |s, window, _| assert_eq!(s.main_width(window), 1050. - SHORTCUTS));
     // Escape gives back what it was.
     let edge = bounds(cx, "column edge").center();
     press_at(cx, edge);
-    pull_to(cx, point(px(250.), px(300.)));
+    pull_to(cx, point(px(SHORTCUTS + 250.), px(300.)));
     press(cx, "escape");
-    let_go(&mut fake, cx, point(px(250.), px(300.)));
+    let_go(&mut fake, cx, point(px(SHORTCUTS + 250.), px(300.)));
     shell.read_with(cx, |s, _| assert_eq!(s.settings.column_width, Some(350)));
     // Twice on the edge: as at first.
     let position = bounds(cx, "column edge").center();
@@ -347,7 +347,7 @@ fn the_column_is_made_wider_at_its_edge(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     assert_eq!(fake.kept().column_width, None);
-    assert!((bounds(cx, "column edge").center().x - px(268.)).abs() <= px(4.));
+    assert!((bounds(cx, "column edge").center().x - px(SHORTCUTS + 268.)).abs() <= px(4.));
 }
 
 #[gpui::test]
@@ -506,7 +506,6 @@ fn the_button_for_a_new_terminal_is_right_of_the_tabs(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
     // Without the column the bars of the weave are before the tabs, too.
-    shell.update(cx, |s, _| s.settings.strip = Strip::Hidden);
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
     assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
     for _ in 0..12 {

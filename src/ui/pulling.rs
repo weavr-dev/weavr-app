@@ -145,7 +145,8 @@ impl Shell {
         let whole = |length: f32| length.round().clamp(1., 60_000.) as u16;
         // How wide it is with its edge there. The other one stays.
         let to_edge = |x: f32| if self.list_at_right() { list.x + list.width - x } else { x - list.x };
-        let pulled = |to: Point<Pixels>| column_width(Some(whole(to_edge(f32::from(to.x) / scale))), Self::width(window), over);
+        let pulled =
+            |to: Point<Pixels>| column_width(Some(whole(to_edge(f32::from(to.x) / scale))), Self::width_of_parts(window), over);
         let after = to.map_or(list.width, pulled);
         let one = 1. / scale;
         let x = if self.list_at_right() { list.x + list.width - after } else { list.x + after - one };

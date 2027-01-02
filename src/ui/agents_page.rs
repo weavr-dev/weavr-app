@@ -462,11 +462,15 @@ impl Shell {
 
     fn badge_of(&self, view: &EntryView, cx: &gpui::App) -> Div {
         let tool = self.agents.told.as_ref().map(|told| name_of_tool(told, &view.entry.tool)).unwrap_or_default();
-        let badge = badge_alone(&format!("entry {}", view.entry.id), Some(tool), cx);
+        self.badge_with(&view.entry.id, tool, view.own.then_some(view.entry.name.as_str()), cx)
+    }
+
+    /// Two of one tool look the same: one that was added has letters of its `own` name, too.
+    pub fn badge_with(&self, id: &str, tool: &str, own: Option<&str>, cx: &gpui::App) -> Div {
+        let badge = badge_alone(&format!("entry {id}"), Some(tool), cx);
         let t_ = theme(cx);
-        // Two of one tool look the same: one that was added has letters of its own name, too.
-        let letter = view.own.then(|| {
-            let letters: String = two_letters(&view.entry.name).chars().take(2).collect();
+        let letter = own.map(|name| {
+            let letters: String = two_letters(name).chars().take(2).collect();
             let sign = div().absolute().right(u(-7.)).bottom(u(-5.)).px(u(2.)).rounded(u(2.)).bg(c(t_.accent));
             sign.text_color(c(t_.on_fill)).text_size(u(9.)).line_height(u(11.)).font_weight(FontWeight::BOLD).child(letters)
         });

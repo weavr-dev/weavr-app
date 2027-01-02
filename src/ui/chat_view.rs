@@ -12,7 +12,7 @@ use weavr_app_model::chat::{Block, Span, blocks};
 use weavr_app_model::panes;
 use weavr_app_model::watch::Mark;
 use weavr_client::{ChatView, Request, Response};
-use weavr_types::{ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionState, StepState};
+use weavr_types::{ChatContext, ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionState, StepState};
 
 use super::chat_offers::{OFFERS, Slash};
 use super::clips::To;
@@ -51,7 +51,8 @@ pub struct Chats {
 pub struct Chat {
     name: String,
     pub state: ChatState,
-    mode: ChatMode,
+    pub mode: ChatMode,
+    pub context: Option<ChatContext>,
     /// Those to choose from; none: all.
     pub modes: Vec<ChatMode>,
     /// Its person stopped it, and it has not ended yet.
@@ -100,6 +101,7 @@ impl Chat {
         self.came |= !view.more;
         self.modes = if view.all_modes.is_empty() { view.modes } else { view.all_modes };
         self.stops = view.stops;
+        self.context = view.context;
         (self.name, self.state, self.mode, self.question) = (view.name, view.state, view.mode, view.question);
         if self.answered.is_some() && self.answered != self.question.as_ref().map(|q| q.id.clone()) {
             self.answered = None;
@@ -223,7 +225,7 @@ impl Shell {
         if !self.chats.open.contains_key(id) {
             let agent = self.terminal(id).and_then(|terminal| terminal.agent.clone());
             let name = agent.unwrap_or_default();
-            let hint = tf(cx, "chat.write", &[("name", &name)]);
+            let hint = tf(cx, "chat.write_hint", &[("name", &name)]);
             let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx).hands_on());
             let of = id.to_owned();
             let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| match event {
@@ -235,6 +237,7 @@ impl Shell {
                 name,
                 state: ChatState::Idle,
                 mode: ChatMode::Ask,
+                context: None,
                 modes: Vec::new(),
                 stops: false,
                 slash: Slash::default(),
@@ -255,6 +258,11 @@ impl Shell {
             self.chats.open.insert(id.to_owned(), chat);
         }
         self.read_chat(id, window, cx);
+        self.ask_offers(id, window, cx);
+        // Whose account it is stands below the field.
+        if self.agents.told.is_none() {
+            self.ask_entries(Request::AgentEntries, window, cx);
+        }
     }
 
     fn read_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,7 +283,7 @@ impl Shell {
                     // Whoever has gone up in it reads there.
                     let at_end = chat.scroll.offset().y <= px(2.) - chat.scroll.max_offset().y;
                     let news = view.revision != chat.revision;
-                    let hint = tf(cx, "chat.write", &[("name", &view.name)]);
+                    let hint = tf(cx, "chat.write_hint", &[("name", &view.name)]);
                     chat.take(view);
                     chat.field.update(cx, |field, _| field.hint = hint);
                     if at_end && news {
@@ -371,7 +379,7 @@ impl Shell {
     }
 
     /// Enter and the button. While the agent works the message waits for its turn.
-    fn send_to_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_to_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.open.get_mut(id) else { return };
         let text = chat.field.read(cx).text().trim().to_owned();
         let pictures = self.pictures.get(id).is_some_and(|all| !all.is_empty());
@@ -462,7 +470,7 @@ impl Shell {
     // ---- drawing ----
 
     /// What stands in the pane of a chat, and of an agent that is about to be one or a terminal again.
-    pub fn draw_chat(&self, id: &str, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn draw_chat(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let alone = |key| {
             let words = small(cx).child(wrap(t(cx, key)));
             div().size_full().flex().items_center().justify_center().p(u(16.)).child(words)
@@ -510,7 +518,7 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&chat.scroll)
             .child(middle(said));
-        let below = self.draw_chat_field(id, chat, cx);
+        let below = self.draw_chat_field(id, chat, window, cx);
         Some(div().size_full().flex().flex_col().child(list).child(middle(below).flex_none().pb(u(14.))))
     }
 
@@ -584,44 +592,8 @@ impl Shell {
             .child(div().mt(u(12.)).flex().flex_wrap().gap(u(8.)).children(yes).child(no))
     }
 
-    fn draw_chat_field(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Div {
-        let t_ = theme(cx);
-        let modes = Self::chat_modes(chat).into_iter();
-        let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).collect();
-        let modes = segments("chat-mode", modes, cx, |this, (target, mode): (String, ChatMode), window, cx| {
-            this.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {});
-        });
-        let of = id.to_owned();
-        let send = if self.can_stop(id, cx) {
-            let words = t(cx, if chat.stops { "chat.stopping" } else { "chat.stop" });
-            let stop = button(key_of("chat-stop", id), words, Kind::Plain, cx);
-            stop.on_click(cx.listener(move |this, _, window, cx| {
-                this.stop_chat(&of, window, cx);
-            }))
-        } else {
-            let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx);
-            send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)))
-        };
-        let below = div().mt(u(8.)).flex().flex_wrap().items_center().justify_between().gap(u(8.));
-        let below = below.child(modes.text_size(u(12.)).line_height(u(14.))).child(send);
-        div()
-            .debug_selector(|| format!("chat field {id}"))
-            .relative()
-            .children(self.draw_slash(id, cx))
-            .px(u(12.))
-            .py(u(10.))
-            .border_1()
-            .border_color(c(t_.border))
-            .rounded(u(8.))
-            .bg(c(t_.base))
-            .children(self.draw_queue(id, chat, cx))
-            .children(self.draw_waiting_pictures(id, cx))
-            .child(div().flex().child(chat.field.clone()))
-            .child(below)
-    }
-
     /// What waits, each with a way out and a way back into the field.
-    fn draw_queue(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn draw_queue(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Option<Div> {
         if chat.queue.is_empty() {
             return None;
         }

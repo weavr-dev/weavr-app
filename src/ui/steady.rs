@@ -100,7 +100,7 @@ impl Shell {
                 now.insert("agents", format!("{window} {}", self.agents.state()));
             }
             Some(Overlay::Settings(Page::Usage)) => {
-                now.insert("usage", format!("{window} {}", self.usage.state()));
+                now.insert("usage", format!("{window} {} {}", self.usage.state(), self.tokens.state()));
             }
             // One more is there as soon as an agent published it.
             Some(Overlay::Settings(Page::Artifacts)) => {

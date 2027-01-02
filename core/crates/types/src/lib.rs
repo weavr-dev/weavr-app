@@ -47,8 +47,8 @@ pub use capability::{
     ApprovalMode, Capability, LONGEST_SECS, Preview, Scope, bundle, normalize, preview,
 };
 pub use chat::{
-    ChatCommand, ChatField, ChatItem, ChatMode, ChatModel, ChatPiece, ChatQuestion, ChatState,
-    StepState,
+    ChatCommand, ChatContext, ChatField, ChatItem, ChatMode, ChatModel, ChatPiece, ChatQuestion,
+    ChatState, StepState,
 };
 pub use description::{DESCRIPTION_MAX_CHARS, Description, DescriptionError};
 pub use env::{ANSWERING_ENV, SERVICE_MARKER_ENV, SESSION_MARKER_ENV, claude_dir};
@@ -63,4 +63,4 @@ pub use provider::{ADD_MCP_TOOLS, Provider};
 pub use started::{Continues, behind_env, below_a_shell, claude_dir_of, tool_in};
 pub use state::{SessionState, TermSize};
 pub use time::{iso8601_utc, ms_of_iso8601};
-pub use usage::UsageLimit;
+pub use usage::{Tokens, UsageLimit};

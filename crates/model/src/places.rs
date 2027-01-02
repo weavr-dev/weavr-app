@@ -1,7 +1,6 @@
 //! How wide and how high the parts of the window are, and where a thing that is carried lands.
 //! Lengths are as drawn, before the text size of Windows.
 use crate::keymap::Side;
-use crate::settings::Strip;
 
 /// No tab is wider or, while there is room, narrower.
 pub const TAB: f32 = 176.;
@@ -19,6 +18,17 @@ pub const LEAST_BETWEEN: f32 = 104.;
 /// Less than this is no part of a tab: lengths are rounded to whole pixels.
 const ROUNDED: f32 = 1.;
 
+/// The bar of shortcuts at the left edge of the window (`arrange-9`). All else is beside it.
+pub const SHORTCUTS: f32 = 40.;
+/// Each of its buttons.
+pub const SHORTCUT: f32 = 36.;
+
+/// How many of `count` shortcuts have a place between what is above them and what is below; the
+/// first `least` always.
+pub fn shortcuts_shown(count: usize, least: usize, room: f32) -> usize {
+    ((room / SHORTCUT).floor().max(0.) as usize).clamp(least, count)
+}
+
 pub const LEAST_COLUMN: f32 = 212.;
 /// In a window that is not wide.
 pub const USUAL_COLUMN: f32 = 232.;
@@ -32,12 +42,6 @@ pub const LEAST_BESIDE: f32 = 80.;
 pub const LEAST_SHARES: f32 = shares_full(1);
 pub const LEAST_TREE: f32 = 110.;
 
-/// The heading of the part with the mods, and each of its rows.
-pub const MODS_HEAD: f32 = 24.;
-pub const MODS_ROW: f32 = 28.;
-/// More than these are scrolled.
-const MOST_MODS: usize = 5;
-
 /// What the parts of the column would take if nothing of them were scrolled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Needs {
@@ -45,8 +49,6 @@ pub struct Needs {
     pub tree: f32,
     /// What teammates share, with its heading; 0 if there is nothing.
     pub team: f32,
-    /// How many mods there are.
-    pub mods: usize,
 }
 
 impl Needs {
@@ -54,20 +56,6 @@ impl Needs {
     fn least_tree(&self) -> f32 {
         self.tree.min(LEAST_TREE)
     }
-}
-
-/// How many mods are seen at once in a column that has `room` for them and its lists. In a low
-/// window there are none: the terminals and what teammates share come first. What these leave
-/// blank is theirs.
-pub fn mods_rows(needs: &Needs, room: f32) -> usize {
-    let beside = |taken: f32| (((room - taken - mods_height(1)) / MODS_ROW).floor() + 1.).max(0.) as usize;
-    let usual = beside(needs.least_tree() + needs.team.min(LEAST_SHARES)).min(MOST_MODS);
-    needs.mods.min(usual.max(beside(needs.tree + needs.team)))
-}
-
-/// Of their part, with the line above it and what is around the rows.
-pub fn mods_height(rows: usize) -> f32 {
-    if rows == 0 { 0. } else { 1. + 4. + MODS_HEAD + rows as f32 * MODS_ROW + 6. }
 }
 
 /// What the pinned ones of `count` tabs take.
@@ -185,15 +173,6 @@ pub fn column_width(kept: Option<u16>, window: f32, over: bool) -> f32 {
     let rest = if over { LEAST_BESIDE } else { LEAST_MAIN };
     let most = (window - rest).clamp(LEAST_COLUMN, MOST_COLUMN);
     kept.map_or(usual, |kept| f32::from(kept).clamp(LEAST_COLUMN, most))
-}
-
-/// What the column takes from the window while it is small.
-pub fn strip_width(strip: Strip) -> f32 {
-    match strip {
-        Strip::Icons => 46.,
-        Strip::Names => 112.,
-        Strip::Hidden => 0.,
-    }
 }
 
 /// The team's part with all of its rows: the line above it, its heading and what is around them.

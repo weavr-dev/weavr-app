@@ -8,7 +8,7 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::live_code::LiveCode;
-use weavr_app_model::mac::{MAC, bar_left, beside_strip};
+use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::names::short_browser;
 use weavr_app_model::panes;
 use weavr_app_model::pinned;
@@ -41,16 +41,15 @@ pub const QUESTIONS: f32 = 420.;
 /// The widest message.
 const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
+/// With less room than this nothing is said behind the name and the state.
+const NAMED: f32 = 56.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
 /// All of them. macOS draws its own.
 const CONTROLS: f32 = if MAC { 0. } else { 3. * CONTROL };
 const DRAG: f32 = 24.;
-/// Before the first button of the title bar.
-const LEFT: f32 = 12.;
-/// The button for a new terminal, and the one that shows the column.
+/// The button for a new terminal.
 const NEW: f32 = 38.;
-const SHOW: f32 = 46.;
 /// Tabs in less than this say nothing.
 const LEAST_ROOM: f32 = 60.;
 /// The sign of a connected browser: its icon, what is between its parts, the inside of its button
@@ -82,9 +81,7 @@ impl Render for Shell {
         let list = self.column_room(window);
         let column = self.column_beside(window).then(|| placed(list).child(self.draw_column(window, cx)));
         let (peeks, covers) = (self.peeks_at(&Peeked::Column), self.column_covers(window));
-        // While the column lies there it covers its strip, which has nothing to show then.
-        let strip = self.strip(window).filter(|_| !covers);
-        let strip = strip.map(|strip| placed(list).child(self.draw_strip(strip, window, cx)));
+        let shortcuts = self.draw_shortcuts(window, cx);
         let over = covers.then(|| {
             let column = self.draw_column(window, cx);
             let away = cx.listener(|this: &mut Shell, _: &MouseDownEvent, _, cx| {
@@ -161,7 +158,6 @@ impl Render for Shell {
             )
             .child(self.follow_pointer(cx))
             .children(column)
-            .children(strip)
             .child(head)
             .child(main)
             .children(talk)
@@ -169,6 +165,8 @@ impl Render for Shell {
             .children(between)
             .children(self.draw_changes_file(window, cx))
             .children(self.draw_changes_list(window, cx))
+            // For the keyboard it comes after what it stands beside.
+            .child(shortcuts)
             .children(over)
             .children(messages)
             .children(below)
@@ -219,17 +217,6 @@ impl Shell {
         let Bar { bars, tabs } = self.bar_parts(signs.unwrap_or(0.), window);
         // The glance at everything goes on without the column.
         let nothing = !self.list_is_seen(window);
-        let show = nothing.then(|| {
-            let show = mac::keeps_press(icon_button("show-column", "column", t(cx, "cmd.toggle_column"), cx))
-                .debug_selector(|| "show column".into())
-                .on_click(cx.listener(|this, _, window, cx| this.run(Command::ToggleColumn, window, cx)));
-            mac::moves_window(div())
-                .flex_none()
-                .pl(u(bar_left(MAC, window.is_fullscreen(), LEFT)))
-                .flex()
-                .items_center()
-                .child(show)
-        });
         let weave = nothing.then(|| {
             let left = mac::moves_window(div()).flex_none().px(u(4.)).flex().items_center();
             left.when(bars > 0, |d| d.child(self.draw_weave(bars, cx)))
@@ -281,7 +268,6 @@ impl Shell {
                     .items_stretch()
                     .overflow_hidden()
                     .pl(u(self.beside_strip(window)))
-                    .children(show)
                     .children(weave)
                     .children(back)
                     .children((tabs >= LEAST_ROOM && !settings).then(|| self.draw_tabs(tabs, window, cx)).flatten())
@@ -338,7 +324,8 @@ impl Shell {
     fn bar_room(&self, window: &Window) -> f32 {
         let new = if self.open.is_some() { NEW } else { 0. };
         let show = match self.list_is_seen(window) {
-            false => SHOW - LEFT + bar_left(MAC, window.is_fullscreen(), LEFT),
+            // The room around the weave.
+            false => 8. + self.beside_strip(window),
             true => self.beside_strip(window),
         };
         let changes = if self.has_changes_button(window) { NEW } else { 0. };
@@ -348,10 +335,7 @@ impl Shell {
     /// On a Mac the window's own buttons are wider than a strip, and all of them are in the title
     /// bar where the list is at the right.
     fn beside_strip(&self, window: &Window) -> f32 {
-        match self.list_is_seen(window) {
-            false => 0.,
-            true => beside_strip(MAC, window.is_fullscreen(), self.side_width(window)),
-        }
+        beside_strip(MAC, window.is_fullscreen(), self.side_width(window))
     }
 
     fn room_for_tabs(&self) -> f32 {
@@ -603,7 +587,7 @@ impl Shell {
             .rounded(u(cx.global::<Style>().radius))
             .bg(c(t_.screen))
             .when(self.is_carried_pane(pane), |d| d.opacity(0.4));
-        if let Some(inside) = id.as_ref().and_then(|id| self.draw_chat(id, cx)) {
+        if let Some(inside) = id.as_ref().and_then(|id| self.draw_chat(id, window, cx)) {
             let id = id.unwrap_or_default();
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
             let inside = div().flex_1().min_h_0().relative().on_mouse_down(MouseButton::Left, press).child(inside);
@@ -800,9 +784,13 @@ impl Shell {
                     .items_center()
                     .gap(u(8.))
                     .child(sign(mark, 14., cx))
-                    .child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
-                    .children(stage)
-                    .child(cut(rest).flex_1().text_color(c(t_.muted))),
+                    // What has too little room left beside the name goes below it, where nobody sees it:
+                    // the sign says it, too.
+                    .child({
+                        let words = div().flex_1().min_w_0().h(u(18.)).flex().flex_wrap().gap_x(u(8.)).overflow_hidden();
+                        let words = words.child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD));
+                        words.children(stage).child(cut(rest).flex_1().flex_basis(u(NAMED)).text_color(c(t_.muted)))
+                    }),
             )
             .child(
                 // Two clicks on a button are not two on the header.

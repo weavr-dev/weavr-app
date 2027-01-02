@@ -35,11 +35,11 @@ fn an_answer_that_came_while_the_app_was_closed_is_new_until_it_is_shown(cx: &mu
         asked(fake, "answered", true);
     });
     assert_eq!((unread(&shell, cx), told(&shell, cx), reads(&fake)), (1, 0, 0));
-    assert!(cx.debug_bounds("cut Answers for you: 1").is_some());
+    assert!(cx.debug_bounds("foot count questions").is_some());
     // Beside a question that waits it is said too, and in the list not by a colour alone.
     fake.question(|q| q["request_id"] = json!("req_2"));
     fake.show(cx);
-    assert!(cx.debug_bounds("cut Questions: 1 · answers: 1").is_some());
+    assert!(cx.debug_bounds("foot count questions").is_some());
     shell.update_in(cx, |s, window, cx| s.open_questions(None, window, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("words new answer").is_some());

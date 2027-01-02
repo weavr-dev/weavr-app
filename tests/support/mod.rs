@@ -110,6 +110,7 @@ pub struct Fake {
     pub refuse_awake: Option<&'static str>,
     /// How each agent is started; `None`: as from a service with none (`adapter-20`).
     pub entries: Option<weavr_client::AgentEntries>,
+    pub tokens: weavr_client::TokenCounts,
     /// What the shell says of a command, by its name.
     pub commands: Vec<(String, weavr_client::ReadCommand)>,
     /// The servers, as the service saw them last.
@@ -157,6 +158,7 @@ impl Held {
 pub fn said(revision: u64, pieces: &[weavr_types::ChatPiece]) -> weavr_client::ChatView {
     let item = |(number, piece): (u64, &weavr_types::ChatPiece)| weavr_types::ChatItem { number, piece: piece.clone() };
     weavr_client::ChatView {
+        context: None,
         session_id: String::new(),
         name: "Claude Code".into(),
         state: weavr_types::ChatState::Idle,
@@ -389,21 +391,37 @@ impl Fake {
             | Request::ChatAnswer { .. }
             | Request::ChatMode { .. }
             | Request::ChatStop { .. }
-            | Request::ChatModel { .. } => Response::Json { value: serde_json::Value::Null },
+            | Request::ChatModel { .. }
+            | Request::ChatEffort { .. } => Response::Json { value: serde_json::Value::Null },
             Request::ChatOffers { .. } => {
                 let command = |name: &str, about: &str| weavr_types::ChatCommand {
                     name: name.into(),
                     about: about.into(),
                     hint: String::new(),
                 };
-                let model = |id: &str, name: &str| weavr_types::ChatModel { id: id.into(), name: name.into() };
+                let model = |id: &str, name: &str| weavr_types::ChatModel {
+                    id: id.into(),
+                    name: name.into(),
+                    efforts: if id == "opus" { vec!["low".into(), "high".into()] } else { Vec::new() },
+                };
                 Response::ChatOffers(Box::new(weavr_client::ChatOffers {
                     commands: vec![command("compact", "Shorten"), command("özet", "Sum up")],
                     models: vec![model("opus", "Opus"), model("haiku", "Haiku")],
                     model: None,
+                    efforts: vec!["low".into(), "high".into()],
+                    effort: Some("low".into()),
                 }))
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
+            Request::TokenCounts { .. } => Response::TokenCounts { all: Box::new(self.tokens.clone()) },
+            Request::CountTokens { entry, on } => {
+                let one = self.tokens.entries.iter_mut().find(|one| one.id == *entry).unwrap();
+                one.on = *on;
+                if !on {
+                    one.days.clear();
+                }
+                Response::TokenCounts { all: Box::new(self.tokens.clone()) }
+            }
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
             Request::AgentEntries
             | Request::AgentEntrySet { .. }
@@ -1019,6 +1037,7 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         jobs: Vec::new(),
         artifacts: Default::default(),
         usage: Vec::new(),
+        tokens: Default::default(),
         versions: Vec::new(),
         chats: HashMap::new(),
         waits: Vec::new(),

@@ -32,6 +32,22 @@ impl Given {
         self.write("picture", end, bytes)
     }
 
+    /// A copy of a picture that somebody chose, for the next message. `None`: it is none that agents
+    /// read. Otherwise the key of why there is no copy.
+    pub fn copy_of(&self, file: &Path) -> Option<Result<PathBuf, &'static str>> {
+        let end = file.extension()?.to_str()?.to_lowercase();
+        let end = if end == "jpeg" { "jpg" } else { &end };
+        if !ENDS.contains(&end) {
+            return None;
+        }
+        let long = std::fs::metadata(file).map_or(0, |m| m.len());
+        if long > LARGEST as u64 {
+            return Some(Err("picture.too_large"));
+        }
+        let copy = std::fs::read(file).and_then(|bytes| self.picture(end, &bytes));
+        Some(copy.map_err(|_| "picture.not_kept"))
+    }
+
     fn write(&self, kind: &str, end: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         std::fs::create_dir_all(&self.0)?;

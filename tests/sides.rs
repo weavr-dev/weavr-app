@@ -10,7 +10,7 @@ use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext
 use support::*;
 use weavr_app::ui::shell::{Shell, TITLE_HEIGHT};
 use weavr_app_model::keymap::Command;
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::sides::Side;
 use weavr_client::Request;
 
@@ -45,17 +45,20 @@ fn run(shell: &Entity<Shell>, command: Command, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn list(column: bool, strip: Strip, column_width: Option<u16>) -> Settings {
-    Settings { column, strip, column_width, ..Settings::default() }
+/// The bar of shortcuts: all else begins beside it (`arrange-9`).
+const BAR: f32 = weavr_app_model::places::SHORTCUTS;
+
+fn list(column: bool, column_width: Option<u16>) -> Settings {
+    Settings { column, column_width, ..Settings::default() }
 }
 
 /// What is seen of the list, how wide, and how far from its side the terminals begin.
 fn stands(shell: &Entity<Shell>, width: f32, cx: &mut VisualTestContext) -> (&'static str, f32, f32) {
-    let seen = ["column", "strip"].into_iter().find_map(|name| Some((name, place(cx, name)?)));
+    let seen = place(cx, "column").map(|place| ("column", place));
     let at_right = shell.read_with(cx, |s, _| s.settings.list_side == Side::Right);
     let (name, wide) = seen.map_or(("nothing", 0.), |(name, place)| {
         // At the right it stands below the window's own buttons.
-        let (at, from) = if at_right { (place.right(), px(width)) } else { (place.left(), px(0.)) };
+        let (at, from) = if at_right { (place.right(), px(width)) } else { (place.left(), px(BAR)) };
         assert_eq!((at, place.top()), (from, px(if at_right { TITLE_HEIGHT } else { 0. })), "{name}");
         (name, f32::from(place.size.width))
     });
@@ -69,59 +72,49 @@ fn stands(shell: &Entity<Shell>, width: f32, cx: &mut VisualTestContext) -> (&'s
     let corner = shell.update_in(cx, |s, window, _| s.panes_corner(window));
     assert_eq!(corner.y, px(TITLE_HEIGHT));
     assert!((corner.x - from).abs() < px(2.), "{corner:?} and {from:?}");
-    (name, wide, if at_right { wide } else { f32::from(corner.x) })
+    (name, wide, if at_right { wide } else { f32::from(corner.x) - BAR })
 }
 
 /// AC-12: what was chosen before opens as it was, in windows of each width.
 #[gpui::test]
 fn ac_12_everything_stands_where_it_stood(cx: &mut TestAppContext) {
     let table = [
-        (list(true, Strip::Icons, None), [("column", 232.), ("column", 232.), ("column", 268.), ("column", 268.)]),
-        (list(true, Strip::Hidden, Some(420)), [("column", 380.), ("column", 420.), ("column", 420.), ("column", 420.)]),
-        (list(false, Strip::Icons, None), [("strip", 46.); 4]),
-        (list(false, Strip::Names, Some(420)), [("strip", 112.); 4]),
-        (list(false, Strip::Hidden, None), [("nothing", 0.); 4]),
+        (list(true, None), [("column", 232.), ("column", 232.), ("column", 268.), ("column", 268.)]),
+        (list(true, Some(420)), [("column", 380.), ("column", 420.), ("column", 420.), ("column", 420.)]),
+        (list(false, None), [("nothing", 0.); 4]),
     ];
     for (settings, expected) in table {
         let mut cx = cx.clone();
         // As the release before wrote it, and read again.
         let (_fake, shell, cx) = at_work_with(Settings::read(&settings.write()), &mut cx, |_| {});
-        for (width, (name, wide)) in [860., 1099., 1100., 1500.].into_iter().zip(expected) {
+        for (width, (name, wide)) in [860., 1099., 1100., 1500.].map(|width| width + BAR).into_iter().zip(expected) {
             cx.simulate_resize(size(px(width), px(800.)));
             assert_eq!(stands(&shell, width, cx), (name, wide, wide), "{settings:?} in {width}");
         }
     }
 }
 
-/// AC-2 and AC-12: the list stays open until the terminals would have less than 480, its strip stays
-/// after that, and when the window has grown again all is as its owner left it.
+/// AC-2 and AC-12: the list stays open until the terminals would have less than 480, and when the window has grown again all is as its owner left it.
 #[gpui::test]
-fn ac_2_the_strip_stays_where_the_open_list_has_no_room(cx: &mut TestAppContext) {
-    let open = |wide: f32| ("column", wide);
+fn ac_2_the_list_is_there_as_long_as_it_has_room(cx: &mut TestAppContext) {
+    let (open, none) = (|wide: f32| ("column", wide), ("nothing", 0.));
     let table = [
-        (list(true, Strip::Icons, None), [("nothing", 0.), ("strip", 46.), ("strip", 46.), open(212.), open(213.), open(232.)]),
-        (list(true, Strip::Names, None), [("nothing", 0.), ("strip", 112.), ("strip", 112.), open(212.), open(213.), open(232.)]),
-        (list(true, Strip::Hidden, Some(300)), [("nothing", 0.); 6].map(|it| it)),
-        (
-            list(false, Strip::Icons, None),
-            [("nothing", 0.), ("strip", 46.), ("strip", 46.), ("strip", 46.), ("strip", 46.), ("strip", 46.)],
-        ),
+        (list(true, None), [none, none, none, open(212.), open(213.), open(232.)]),
+        (list(true, Some(300)), [none, none, none, open(212.), open(213.), open(300.)]),
+        (list(false, None), [none; 6]),
     ];
     let at_both = |(settings, expected): (Settings, [(&'static str, f32); 6])| {
         [Side::Left, Side::Right].map(|list_side| (Settings { list_side, ..settings.clone() }, expected))
     };
-    for (settings, mut expected) in table.into_iter().flat_map(at_both) {
-        if settings.strip == Strip::Hidden {
-            expected[3..].copy_from_slice(&[open(212.), open(213.), open(300.)]);
-        }
+    for (settings, expected) in table.into_iter().flat_map(at_both) {
         let mut cx = cx.clone();
         let (_fake, shell, cx) = at_work_with(settings.clone(), &mut cx, |_| {});
-        let widths = [559., 560., 691., 692., 693., 859.];
+        let widths = [559., 560., 691., 692., 693., 859.].map(|width| width + BAR);
         for (at, width) in (0..6).chain((0..6).rev()).map(|at| (at, widths[at])) {
             cx.simulate_resize(size(px(width), px(700.)));
             let (name, wide) = expected[at];
             assert_eq!(stands(&shell, width, cx), (name, wide, wide), "{settings:?} in {width}");
-            assert_eq!(there(cx, "show column"), name == "nothing");
+            assert!(there(cx, "shortcuts"));
         }
         // A window without room is not something that its owner chose.
         shell.read_with(cx, |s, _| assert_eq!(s.settings.column, settings.column));
@@ -132,12 +125,12 @@ fn ac_2_the_strip_stays_where_the_open_list_has_no_room(cx: &mut TestAppContext)
 #[gpui::test]
 fn ac_2_larger_text_leaves_less_room(cx: &mut TestAppContext) {
     let (_fake, shell, cx) = at_work(cx);
-    cx.simulate_resize(size(px(864.), px(800.)));
+    cx.simulate_resize(size(px(912.), px(800.)));
     assert!(there(cx, "column"));
     shell.update_in(cx, |s, window, cx| s.follow_text_scale(1.25, window, cx));
-    assert!(there(cx, "strip") && !there(cx, "column"), "691.2 is too little");
-    cx.simulate_resize(size(px(866.), px(800.)));
-    assert!(there(cx, "column") && !there(cx, "strip"));
+    assert!(!there(cx, "column"), "729.6 is too little");
+    cx.simulate_resize(size(px(916.), px(800.)));
+    assert!(there(cx, "column"));
 }
 
 /// 3.2: small by itself it is looked at and opened as before, over the terminals. Nothing that is
@@ -146,11 +139,11 @@ fn ac_2_larger_text_leaves_less_room(cx: &mut TestAppContext) {
 fn ac_2_without_room_the_list_opens_over_the_terminals(cx: &mut TestAppContext) {
     for column in [true, false] {
         let mut cx = cx.clone();
-        let (mut fake, shell, cx) = at_work_with(list(column, Strip::Icons, None), &mut cx, |_| {});
-        cx.simulate_resize(size(px(680.), px(600.)));
+        let (mut fake, shell, cx) = at_work_with(list(column, None), &mut cx, |_| {});
+        cx.simulate_resize(size(px(680. + BAR), px(600.)));
         fake.run(cx);
         let sizes = [1, 2].map(|n| fake.sizes_of(n));
-        point_at(cx, point(px(20.), px(400.)));
+        point_at(cx, point(px(20.), px(100.)));
         wait(cx, 200);
         assert_eq!(place(cx, "column").unwrap().size.width, px(232.));
         assert!(there(cx, "no room column") && !there(cx, "pin column"));
@@ -158,20 +151,20 @@ fn ac_2_without_room_the_list_opens_over_the_terminals(cx: &mut TestAppContext) 
         assert!(there(cx, "column"), "it says something and does nothing");
         point_at(cx, point(px(500.), px(400.)));
         wait(cx, 300);
-        assert!(there(cx, "strip") && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         // The command opens it until something else is pressed, and closes it again.
         run(&shell, Command::ToggleColumn, cx);
         wait(cx, 1_000);
-        assert!(there(cx, "column") && there(cx, "hide column") && !there(cx, "strip"));
+        assert!(there(cx, "column") && there(cx, "hide column"));
         run(&shell, Command::ToggleColumn, cx);
-        assert!(there(cx, "strip") && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         run(&shell, Command::ToggleColumn, cx);
         press_on(cx, "hide column");
-        assert!(there(cx, "strip") && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         run(&shell, Command::ToggleColumn, cx);
         cx.simulate_mouse_down(point(px(600.), px(400.)), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(point(px(600.), px(400.)), MouseButton::Left, Modifiers::default());
-        assert!(there(cx, "strip") && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         shell.read_with(cx, |s, _| assert_eq!(s.settings.column, column));
         fake.run(cx);
         assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes, "a look gave a terminal another size");
@@ -181,7 +174,7 @@ fn ac_2_without_room_the_list_opens_over_the_terminals(cx: &mut TestAppContext) 
 /// AC-5: from 692 on both stand beside each other, and the line between two panes is where it is drawn.
 #[gpui::test]
 fn ac_5_lines_are_where_they_are_drawn_in_each_width(cx: &mut TestAppContext) {
-    for width in [680., 700., 860., 1400.] {
+    for width in [680., 740., 906., 1400.] {
         let mut cx = cx.clone();
         let (mut fake, _, cx) = at_work(&mut cx);
         cx.simulate_resize(size(px(width), px(700.)));
@@ -217,7 +210,7 @@ fn a_change_gives_each_terminal_one_size(cx: &mut TestAppContext) {
         assert_eq!(now, before.map(|n| n + 1), "{what}");
         before = now;
     };
-    for (width, what) in [(700., "still open"), (680., "the strip"), (559., "nothing"), (700., "open again")] {
+    for (width, what) in [(740., "still open"), (720., "no room for it"), (740., "open again")] {
         cx.simulate_resize(size(px(width), px(800.)));
         once(&mut fake, cx, what);
     }
@@ -252,7 +245,7 @@ fn ac_5_the_terminals_begin_below_the_line_over_them(cx: &mut TestAppContext) {
     }
     let mut heights = Vec::new();
     for width in [1400., 860., 859., 692., 691., 600.] {
-        cx.simulate_resize(size(px(width), px(700.)));
+        cx.simulate_resize(size(px(width + BAR), px(700.)));
         fake.show(cx);
         let line = place(cx, "band").unwrap();
         let pane = place(cx, &format!("header {}", id(1))).unwrap();
@@ -296,13 +289,12 @@ fn ac_3_the_list_is_put_at_the_right_from_its_menu(cx: &mut TestAppContext) {
     assert_eq!((list.left(), list.right()), (px(1132.), px(1400.)));
     assert_eq!((list.top(), list.bottom()), (px(TITLE_HEIGHT), px(800.)));
     let (from, to) = panes(cx);
-    assert!(from <= 2. && (to - 1132.).abs() <= 2., "{from} to {to}");
+    assert!((from - BAR).abs() <= 2. && (to - 1132.).abs() <= 2., "{from} to {to}");
     // The title bar goes on over it, with the window's own buttons, and nothing offers what is there.
     // On a Mac the system draws these buttons, at the left.
     if !cfg!(target_os = "macos") {
         assert_eq!(place(cx, "control close-window").unwrap().right(), px(1400.));
     }
-    assert!(!there(cx, "show column"));
 
     let kept = shell.read_with(cx, |s, _| Settings::read(&s.settings.write()));
     let mut again = first.clone();
@@ -312,12 +304,12 @@ fn ac_3_the_list_is_put_at_the_right_from_its_menu(cx: &mut TestAppContext) {
 
     put_list(cx, "Put it at the left");
     let list = place(cx, "column").unwrap();
-    assert_eq!((list.left(), list.top(), list.right()), (px(0.), px(0.), px(268.)));
+    assert_eq!((list.left(), list.top(), list.right()), (px(BAR), px(0.), px(BAR + 268.)));
 }
 
 /// The list at the right in a window of 1400 by 800, open or small.
 fn at_right(column: bool, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
-    let settings = Settings { list_side: Side::Right, ..list(column, Strip::Icons, None) };
+    let settings = Settings { list_side: Side::Right, ..list(column, None) };
     let (mut fake, shell, cx) = at_work_with(settings, cx, |_| {});
     cx.simulate_resize(size(px(1400.), px(800.)));
     fake.run(cx);
@@ -345,7 +337,7 @@ fn the_menu_of_the_list_has_what_can_be_done(cx: &mut TestAppContext) {
     let (_fake, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     let rows = |cx: &mut VisualTestContext| {
-        ["Put it at the left", "Put it at the right", "Put it at the bottom", "Make it small", "Keep it open", "Hide it"]
+        ["Put it at the left", "Put it at the right", "Put it at the bottom", "Hide it", "Keep it open", "Make it small"]
             .map(|words| there(cx, &format!("cut {words}")))
     };
     press_on(cx, "menu of the list");
@@ -353,22 +345,22 @@ fn the_menu_of_the_list_has_what_can_be_done(cx: &mut TestAppContext) {
     // The one that is so changes nothing and says nothing.
     choose(cx, "Put it at the left");
     shell.read_with(cx, |s, _| assert!(s.settings.list_side == Side::Left && s.messages.is_empty() && s.overlay.is_none()));
-    put_list(cx, "Make it small");
-    assert!(there(cx, "strip") && !there(cx, "column"));
-    // The other button of the mouse on its sign in the strip.
-    let sign = place(cx, "strip").unwrap().origin + point(px(23.), px(20.));
+    put_list(cx, "Hide it");
+    assert!(!there(cx, "column"));
+    // The other button of the mouse on its button in the bar.
+    let sign = place(cx, "foot workspaces").unwrap().center();
     cx.simulate_mouse_down(sign, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(sign, MouseButton::Right, Modifiers::default());
     assert_eq!(rows(cx), [true, true, false, false, true, false]);
     choose(cx, "Put it at the right");
-    assert_eq!(place(cx, "strip").unwrap().right(), px(1400.), "it stays small");
+    assert!(!there(cx, "column"), "it stays closed");
     shell.read_with(cx, |s, _| assert_eq!(s.messages[0].text, "List of terminals was moved: Right side of the window."));
-    let sign = place(cx, "strip").unwrap().origin + point(px(23.), px(20.));
+    let sign = place(cx, "foot workspaces").unwrap().center();
     cx.simulate_mouse_down(sign, MouseButton::Right, Modifiers::default());
     choose(cx, "Keep it open");
     assert!(there(cx, "column"));
-    cx.simulate_resize(size(px(680.), px(600.)));
-    let sign = place(cx, "strip").unwrap().origin + point(px(23.), px(20.));
+    cx.simulate_resize(size(px(680. + BAR), px(600.)));
+    let sign = place(cx, "foot workspaces").unwrap().center();
     cx.simulate_mouse_down(sign, MouseButton::Right, Modifiers::default());
     assert_eq!(rows(cx), [true, true, false, false, false, false]);
 }
@@ -390,53 +382,6 @@ fn ac_3_the_list_is_put_elsewhere_from_the_command_list(cx: &mut TestAppContext)
     }
 }
 
-/// AC-6: a look at the right, in time, without the keyboard and without a new size. It widens towards
-/// the terminals.
-#[gpui::test]
-fn ac_6_the_small_list_is_looked_at_at_the_right(cx: &mut TestAppContext) {
-    let (mut fake, _, cx) = at_right(false, cx);
-    let (sizes, before) = ([1, 2].map(|n| fake.sizes_of(n)), panes(cx));
-    let (strip, far) = (point(px(1380.), px(400.)), point(px(600.), px(400.)));
-    point_at(cx, strip);
-    wait(cx, 160);
-    assert!(there(cx, "strip") && !there(cx, "column"), "too early");
-    wait(cx, 20);
-    let list = place(cx, "column").unwrap();
-    assert_eq!((list.left(), list.right(), list.top()), (px(1132.), px(1400.), px(TITLE_HEIGHT)));
-    assert!(!there(cx, "strip"));
-    // Its whole edge belongs to it, also what reaches beyond.
-    point_at(cx, point(px(1129.), px(400.)));
-    wait(cx, 1_000);
-    assert!(there(cx, "column"));
-    // The keyboard and the places of the terminals are as they were, also while its edge is pulled.
-    fake.typed(1);
-    cx.simulate_input("ls");
-    let edge = place(cx, "column edge").unwrap().center();
-    assert!((edge.x - px(1132.)).abs() <= px(4.), "{edge:?}");
-    let to = point(px(1080.), px(400.));
-    hold(cx, edge, to);
-    assert!((place(cx, "held line").unwrap().center().x - to.x).abs() < px(3.));
-    let_go(cx, to);
-    let list = place(cx, "column").unwrap();
-    assert_eq!((list.left(), list.right()), (px(1080.), px(1400.)));
-    point_at(cx, far);
-    wait(cx, 270);
-    assert!(there(cx, "column"));
-    wait(cx, 20);
-    assert!(there(cx, "strip") && !there(cx, "column"));
-    // Passing over it opens nothing, nor does the left edge where nothing is.
-    for at in [strip, point(px(10.), px(400.))] {
-        point_at(cx, at);
-        wait(cx, if at == strip { 100 } else { 1_000 });
-        point_at(cx, far);
-        wait(cx, 1_000);
-        assert!(!there(cx, "column"));
-    }
-    fake.run(cx);
-    assert_eq!(fake.typed(1), "ls");
-    assert_eq!(([1, 2].map(|n| fake.sizes_of(n)), panes(cx)), (sizes, before));
-}
-
 /// AC-5: the edge of the list, its rows that are carried, the part of the team and its menus are where
 /// they are drawn, open and small.
 #[gpui::test]
@@ -451,27 +396,21 @@ fn ac_5_the_list_is_taken_where_it_is_drawn_at_the_right(cx: &mut TestAppContext
     fake.run(cx);
     assert_eq!((place(cx, "column").unwrap().left(), fake.kept().column_width), (px(1050.), Some(350)));
 
-    for small in [false, true] {
-        if small {
-            run(&shell, Command::ToggleColumn, cx);
-        }
-        let list = place(cx, if small { "strip" } else { "column" }).unwrap();
-        let (from, to) = (place(cx, "workspace shop-web").unwrap().center(), place(cx, "workspace shop-api").unwrap().center());
-        assert!(list.contains(&from));
-        let to = to - point(px(0.), px(8.));
-        hold(cx, from, to);
-        let mark = place(cx, "drop mark").unwrap();
-        assert!(mark.left() >= list.left() && mark.right() <= list.right() && mark.size.width > px(20.), "{mark:?} in {list:?}");
-        // A little beside it is still at it, far away and at the other edge it is not.
-        for (x, is_at) in [(list.left() - px(30.), true), (list.left() - px(50.), false), (px(5.), false)] {
-            cx.simulate_mouse_move(point(x, to.y), MouseButton::Left, Modifiers::default());
-            assert_eq!(there(cx, "drop mark"), is_at, "{x:?} beside {list:?}");
-        }
-        press(cx, "escape");
-        let_go(cx, to);
+    let list = place(cx, "column").unwrap();
+    let (from, to) = (place(cx, "workspace shop-web").unwrap().center(), place(cx, "workspace shop-api").unwrap().center());
+    assert!(list.contains(&from));
+    let to = to - point(px(0.), px(8.));
+    hold(cx, from, to);
+    let mark = place(cx, "drop mark").unwrap();
+    assert!(mark.left() >= list.left() && mark.right() <= list.right() && mark.size.width > px(20.), "{mark:?} in {list:?}");
+    // A little beside it is still at it, far away and at the other edge it is not.
+    for (x, is_at) in [(list.left() - px(30.), true), (list.left() - px(50.), false), (px(5.), false)] {
+        cx.simulate_mouse_move(point(x, to.y), MouseButton::Left, Modifiers::default());
+        assert_eq!(there(cx, "drop mark"), is_at, "{x:?} beside {list:?}");
     }
+    press(cx, "escape");
+    let_go(cx, to);
     // The menu of a row that the keys chose opens over the list, not at the other side.
-    run(&shell, Command::ToggleColumn, cx);
     let list = place(cx, "column").unwrap();
     for key in ["menu", "shift-f10"] {
         run(&shell, Command::FocusTree, cx);
@@ -486,28 +425,20 @@ fn ac_5_the_list_is_taken_where_it_is_drawn_at_the_right(cx: &mut TestAppContext
 /// one while it is looked at.
 #[gpui::test]
 fn ac_5_the_edge_at_the_right_is_where_it_is_drawn_with_larger_text(cx: &mut TestAppContext) {
-    for (scale, open) in [(1.25, true), (1.25, false), (1.5, true), (1.5, false)] {
+    for scale in [1.25, 1.5] {
         let mut cx = cx.clone();
-        let (mut fake, shell, cx) = at_right(open, &mut cx);
+        let (mut fake, shell, cx) = at_right(true, &mut cx);
         shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
         cx.run_until_parked();
-        if !open {
-            let strip = place(cx, "strip").unwrap().center();
-            point_at(cx, strip);
-            wait(cx, 1_000);
-        }
         let edge = place(cx, "column edge").unwrap().center();
-        assert!((place(cx, "column").unwrap().left() - edge.x).abs() < px(3.), "{scale} {open}");
+        assert!((place(cx, "column").unwrap().left() - edge.x).abs() < px(3.), "{scale}");
         let to = edge - point(px(60.), px(0.));
         hold(cx, edge, to);
-        assert!((place(cx, "held line").unwrap().center().x - to.x).abs() < px(3.), "{scale} {open}");
+        assert!((place(cx, "held line").unwrap().center().x - to.x).abs() < px(3.), "{scale}");
         let_go(cx, to);
         fake.run(cx);
         let list = place(cx, "column").unwrap();
-        assert!(
-            (list.left() - to.x).abs() < px(3.) && (px(1400.) - list.right()).abs() < px(1.),
-            "{scale} {open}: {list:?} and {to:?}"
-        );
+        assert!((list.left() - to.x).abs() < px(3.) && (px(1400.) - list.right()).abs() < px(1.), "{scale}: {list:?} and {to:?}");
     }
 }
 
@@ -539,11 +470,11 @@ fn ac_5_the_part_of_the_team_does_not_jump_at_the_right(cx: &mut TestAppContext)
 #[gpui::test]
 fn ac_2_without_room_the_list_opens_over_the_terminals_from_the_right(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = at_right(true, cx);
-    for (width, small) in [(680., "strip"), (520., "show column")] {
+    for width in [720., 520.] {
         cx.simulate_resize(size(px(width), px(600.)));
         fake.run(cx);
         let sizes = [1, 2].map(|n| fake.sizes_of(n));
-        assert!(there(cx, small) && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         run(&shell, Command::ToggleColumn, cx);
         let list = place(cx, "column").unwrap();
         assert_eq!((list.right(), list.top(), list.bottom()), (px(width), px(TITLE_HEIGHT), px(600.)), "{width}");
@@ -554,7 +485,7 @@ fn ac_2_without_room_the_list_opens_over_the_terminals_from_the_right(cx: &mut T
         press(cx, "escape");
         let_go(cx, to);
         run(&shell, Command::ToggleColumn, cx);
-        assert!(there(cx, small) && !there(cx, "column"));
+        assert!(!there(cx, "column"));
         fake.run(cx);
         assert_eq!([1, 2].map(|n| fake.sizes_of(n)), sizes);
     }
@@ -572,23 +503,13 @@ fn ac_14_what_comes_from_the_right_stands_beside_a_list_there(cx: &mut TestAppCo
         fake.show(cx);
         for width in [1400., 1000., 760., 600.] {
             cx.simulate_resize(size(px(width), px(700.)));
-            let list = place(cx, "column").or(place(cx, "strip")).unwrap();
+            let list = place(cx, "column").map_or(px(width), |list| list.left());
             let card = place(cx, "over").unwrap();
-            assert!(card.left() >= px(0.) && card.right() <= list.left(), "{width}: {card:?} {list:?}");
+            assert!(card.left() >= px(0.) && card.right() <= list, "{width}: {card:?} {list:?}");
             run(&shell, Command::Questions, cx);
             let panel = place(cx, "over").unwrap();
-            assert!(panel.left() >= px(0.) && panel.right() == list.left(), "{width}: {panel:?} {list:?}");
+            assert!(panel.left() >= px(0.) && panel.right() == list, "{width}: {panel:?} {list:?}");
             press(cx, "escape");
-        }
-        if !column {
-            cx.simulate_resize(size(px(1000.), px(700.)));
-            run(&shell, Command::Questions, cx);
-            point_at(cx, point(px(990.), px(400.)));
-            wait(cx, 200);
-            assert!(there(cx, "column"));
-            // It lies over them: a press there is the list's.
-            press_on(cx, "pin column");
-            shell.read_with(cx, |s, _| assert!(s.settings.column));
         }
     }
 }
@@ -597,23 +518,21 @@ fn ac_14_what_comes_from_the_right_stands_beside_a_list_there(cx: &mut TestAppCo
 /// without motion, and what is drawn first afterwards is final.
 #[gpui::test]
 fn ac_17_the_terminals_stand_still_while_the_list_is_looked_at(cx: &mut TestAppContext) {
-    for (list_side, still) in [(Side::Left, false), (Side::Left, true), (Side::Right, false), (Side::Right, true)] {
+    for still in [false, true] {
         let mut cx = cx.clone();
-        let settings = Settings { list_side, ..list(false, Strip::Icons, None) };
-        let (_fake, _, cx) = at_work_with(settings, &mut cx, |_| {});
+        let (_fake, _, cx) = at_work_with(list(false, None), &mut cx, |_| {});
         cx.update(|_, cx| cx.set_reduce_motion(still));
         cx.simulate_resize(size(px(1400.), px(800.)));
         let before = panes(cx);
-        let x = if list_side == Side::Left { 20. } else { 1380. };
-        for (at, steps) in [(x, 30), (700., 40)] {
-            point_at(cx, point(px(at), px(400.)));
+        for (at, steps) in [(20., 30), (700., 40)] {
+            point_at(cx, point(px(at), px(100.)));
             for step in 0..steps {
-                assert_eq!(panes(cx), before, "{list_side:?} {still} {step}");
+                assert_eq!(panes(cx), before, "{still} {step}");
                 let seen = place(cx, "column").map(|list| list.size.width);
                 assert!(seen.is_none_or(|wide| wide == px(268.)), "it slides: {seen:?}");
                 wait(cx, 10);
             }
-            assert_eq!(there(cx, "column"), at == x);
+            assert_eq!(there(cx, "column"), at == 20.);
         }
     }
 }
@@ -645,7 +564,6 @@ fn ac_11_as_usual_without_a_design_and_back(cx: &mut TestAppContext) {
         let chosen = Settings {
             list_side: Side::Right,
             column,
-            strip: Strip::Names,
             column_width: Some(311),
             shares_height: Some(130),
             text_size: 15,
@@ -662,7 +580,7 @@ fn ac_11_as_usual_without_a_design_and_back(cx: &mut TestAppContext) {
         }
         let usual = Settings { list_side: Side::Left, column: true, column_width: None, ..before.clone() };
         assert_eq!(settings(&shell, cx), usual, "{way}");
-        assert_eq!(place(cx, "column").map(|list| (list.left(), list.size.width)), Some((px(0.), px(268.))));
+        assert_eq!(place(cx, "column").map(|list| (list.left(), list.size.width)), Some((px(BAR), px(268.))));
         assert_eq!(told(&shell, cx), [USUAL]);
         press_on(cx, "button Undo");
         assert_eq!(settings(&shell, cx), before, "{way}");

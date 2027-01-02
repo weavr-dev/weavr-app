@@ -165,6 +165,9 @@ icons!(
     "bell",
     "bin",
     "grip",
+    "artifact",
+    "mods",
+    "agents",
 );
 
 pub fn has_icon(name: &str) -> bool {

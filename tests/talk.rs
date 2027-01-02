@@ -75,8 +75,8 @@ fn the_column_leads_to_the_people_and_what_they_wrote(cx: &mut TestAppContext) {
         fake.wrote(&[("elif", false, "Lunch at one?"), ("deniz", true, "The release is out.")]);
     });
     assert!(told(&shell, cx).is_empty(), "what was there before the window is only marked");
-    assert!(seen(cx, "cut Team, new messages: 2"));
-    let row = cx.debug_bounds("cut Team, new messages: 2").unwrap();
+    assert!(seen(cx, "foot count team"));
+    let row = cx.debug_bounds("foot team").unwrap();
     cx.simulate_click(row.center(), Modifiers::default());
     fake.run(cx);
     // The first room with something new is open, and that is read now.

@@ -46,7 +46,7 @@ fn with(history: Option<(bool, bool)>, told: bool, cx: &mut TestAppContext) -> (
             fake.look.contract = 23;
         }
     });
-    cx.simulate_resize(size(px(1400.), px(800.)));
+    cx.simulate_resize(size(px(1500.), px(800.)));
     piece(&fake, 1, FULL);
     agent(&mut fake, "Claude Code", cx);
     (fake, shell, cx)

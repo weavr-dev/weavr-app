@@ -1,17 +1,19 @@
 //! What an agent offers in its chat (`session-22`): the commands that come up after a `/`, its models,
 //! what it may do unasked from the beginning, and the way to stop it.
 use gpui::{AnyElement, Context, Div, FontWeight, Role, ScrollHandle, SharedString, Window, div, prelude::*};
+use weavr_app_model::mentions::{begun, find, named};
 use weavr_app_model::settings::Begins;
-use weavr_client::{ChatBegins, ChatOffers, Request, Response};
+use weavr_client::{ChatBegins, ChatOffers, Request};
 use weavr_types::{ChatMode, ChatState};
 
+use super::chat_field::Menu;
 use super::chat_view::Chat;
 use super::dialogs::segments;
 use super::palette::{hints, row};
-use super::parts::{cut, said_chosen, small};
+use super::parts::{cut, icon, said_chosen, small};
 use super::settings_view::setting;
 use super::shell::Shell;
-use super::style::{t, u};
+use super::style::{c, t, theme, u};
 use super::writing::sheet;
 
 /// The contract of a service that tells all of this and can stop an agent.
@@ -27,29 +29,69 @@ const NAMES: f32 = 150.;
 #[derive(Default)]
 pub struct Slash {
     /// `None` until the service told.
-    told: Option<ChatOffers>,
-    at: usize,
+    pub told: Option<ChatOffers>,
+    pub at: usize,
     scroll: ScrollHandle,
     /// The text for which somebody closed the list. It stays closed until they write on.
     closed: Option<String>,
+    /// What a control below the text opened.
+    pub menu: Option<Menu>,
+    /// The files that can be named, and when they were looked for.
+    pub files: Vec<String>,
+    pub files_at: Option<i64>,
 }
 
 /// A row: a command, or a model.
 #[derive(Clone)]
 pub struct Offer {
-    name: SharedString,
-    about: SharedString,
-    does: Does,
+    pub name: SharedString,
+    pub about: SharedString,
+    pub does: Does,
+    /// It is so now.
+    pub on: bool,
+    /// Its name has the colour of a warning.
+    pub warns: bool,
+}
+
+impl Offer {
+    pub fn new(name: impl Into<SharedString>, about: SharedString, does: Does) -> Offer {
+        Offer { name: name.into(), about, does, on: false, warns: false }
+    }
 }
 
 #[derive(Clone)]
-enum Does {
+pub enum Does {
     /// This stands in the field then.
     Write(String),
     Model(String),
+    Effort(String),
+    May(ChatMode),
+    /// This is written where the cursor is.
+    Put(&'static str),
+    /// The file stands for what was written from here on.
+    Name(usize, String),
+    /// Files are chosen in the window of the system.
+    Files,
 }
 
 impl Slash {
+    pub fn go_to(&mut self, at: usize) {
+        self.at = at;
+        self.scroll.scroll_to_item(at);
+    }
+
+    /// The files for the word with an `@` before the cursor.
+    fn files(&self, text: &str, cursor: usize) -> Vec<Offer> {
+        let Some((at, typed)) = begun(text, cursor).filter(|_| self.closed.as_deref() != Some(text)) else {
+            return Vec::new();
+        };
+        let row = |path: &str| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            Offer::new(name.to_owned(), folder.to_owned().into(), Does::Name(at, path.to_owned()))
+        };
+        find(&self.files, typed).into_iter().map(row).collect()
+    }
+
     fn rows(&self, text: &str, model_words: &SharedString) -> Vec<Offer> {
         let Some(told) = &self.told else { return Vec::new() };
         if self.closed.as_deref() == Some(text) || text.contains('\n') {
@@ -59,20 +101,18 @@ impl Slash {
         let has_models = !told.models.is_empty();
         let of_model = typed.split_once(' ').filter(|(name, _)| *name == MODEL && has_models);
         if let Some((_, typed)) = of_model {
-            let all = told.models.iter().map(|model| Offer {
-                name: model.name.clone().into(),
-                about: if model.name == model.id { SharedString::default() } else { model.id.clone().into() },
-                does: Does::Model(model.id.clone()),
+            let all = told.models.iter().map(|model| {
+                let about = if model.name == model.id { SharedString::default() } else { model.id.clone().into() };
+                Offer::new(model.name.clone(), about, Does::Model(model.id.clone()))
             });
             return fits(all.collect(), typed.trim());
         }
         if typed.contains(char::is_whitespace) {
             return Vec::new();
         }
-        let command = |name: &str, hint: &str, about: SharedString| Offer {
-            name: [&format!("/{name}"), hint].join(" ").trim_end().to_owned().into(),
-            about,
-            does: Does::Write(format!("/{name} ")),
+        let command = |name: &str, hint: &str, about: SharedString| {
+            let words = [&format!("/{name}"), hint].join(" ").trim_end().to_owned();
+            Offer::new(words, about, Does::Write(format!("/{name} ")))
         };
         let named = told.commands.iter().filter(|one| !has_models || one.name != MODEL);
         let mut all: Vec<_> = named.map(|one| command(&one.name, &one.hint, one.about.clone().into())).collect();
@@ -100,26 +140,26 @@ impl Shell {
         if field.is_marked() {
             return Vec::new();
         }
-        chat.slash.rows(field.text(), &t(cx, "chat.model_about"))
+        if let Some(menu) = chat.slash.menu {
+            return self.menu_rows(chat, menu, cx);
+        }
+        let rows = chat.slash.rows(field.text(), &t(cx, "chat.model_about"));
+        if rows.is_empty() { chat.slash.files(field.text(), field.cursor()) } else { rows }
     }
 
     /// With every change in the field of a chat.
     pub fn on_chat_written(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let Some(chat) = self.chats.of_mut(id) else { return };
-        chat.slash.at = 0;
-        chat.slash.scroll.scroll_to_item(0);
-        // Each time anew: what a tool knows changes with its skills.
-        if chat.field.read(cx).text() != "/" || self.look.contract < OFFERS {
-            return;
+        chat.slash.menu = None;
+        chat.slash.go_to(0);
+        let field = chat.field.read(cx);
+        let names_a_file = begun(field.text(), field.cursor()).is_some();
+        if field.text() == "/" {
+            self.ask_offers(id, window, cx);
+        } else if names_a_file {
+            self.look_for_files(id, window, cx);
         }
-        let id = id.to_owned();
-        self.try_ask(Request::ChatOffers { target: id.clone() }, window, cx, move |this, reply, _, cx| {
-            if let (Ok(Response::ChatOffers(offers)), Some(chat)) = (reply, this.chats.of_mut(&id)) {
-                chat.slash.told = Some(*offers);
-                cx.notify();
-            }
-        });
     }
 
     /// The keys of the list; whether it was open and took this one.
@@ -133,7 +173,9 @@ impl Shell {
             "down" if at == last => 0,
             "down" => at + 1,
             "escape" => {
-                chat.slash.closed = Some(chat.field.read(cx).text().to_owned());
+                if chat.slash.menu.take().is_none() {
+                    chat.slash.closed = Some(chat.field.read(cx).text().to_owned());
+                }
                 cx.notify();
                 return true;
             }
@@ -158,14 +200,45 @@ impl Shell {
     fn take_slash(&mut self, id: &str, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.chat_field(id) else { return };
         window.focus(&field.read(cx).focus.clone(), cx);
+        let by_menu = self.chats.of_mut(id).is_some_and(|chat| chat.slash.menu.take().is_some());
+        let target = id.to_owned();
         match offer.does {
             Does::Write(words) => field.update(cx, |field, cx| field.set(&words, cx)),
             Does::Model(model) => {
-                field.update(cx, |field, cx| field.set("", cx));
+                // By the button what was written stays.
+                if !by_menu {
+                    field.update(cx, |field, cx| field.set("", cx));
+                }
                 let words = super::style::tf(cx, "chat.model_now", &[("model", &offer.name)]);
-                let request = Request::ChatModel { target: id.to_owned(), model };
-                self.ask(request, window, cx, move |this, _, _, cx| this.say(words, None, false, cx));
+                let request = Request::ChatModel { target: target.clone(), model };
+                self.ask(request, window, cx, move |this, _, window, cx| {
+                    this.say(words, None, false, cx);
+                    this.ask_offers(&target, window, cx);
+                });
             }
+            Does::Effort(effort) => {
+                let words = super::style::tf(cx, "chat.model_now", &[("model", &offer.name)]);
+                let request = Request::ChatEffort { target: target.clone(), effort };
+                self.ask(request, window, cx, move |this, _, window, cx| {
+                    this.say(words, None, false, cx);
+                    this.ask_offers(&target, window, cx);
+                });
+            }
+            Does::May(mode) => self.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {}),
+            Does::Put(sign) => field.update(cx, |field, cx| {
+                // A command stands at the beginning, and a name begins a word.
+                let apart = sign == "@" && !field.text()[..field.cursor()].chars().next_back().is_none_or(char::is_whitespace);
+                match sign {
+                    "/" => field.set(&format!("/{}", field.text().trim_start_matches('/')), cx),
+                    _ if apart => field.insert(&format!(" {sign}"), cx),
+                    _ => field.insert(sign, cx),
+                }
+            }),
+            Does::Name(at, path) => field.update(cx, |field, cx| {
+                let now = named(field.text(), at, field.cursor(), &path);
+                field.write(now, cx);
+            }),
+            Does::Files => self.choose_files(id, window, cx),
         }
         cx.notify();
     }
@@ -180,17 +253,19 @@ impl Shell {
         let mut list = div()
             .id("slash-list")
             .role(Role::ListBox)
-            .aria_label(t(cx, "chat.commands"))
+            .aria_label(t(cx, if slash.menu.is_some() { "chat.choices" } else { "chat.commands" }))
             .max_h(u(232.))
             .overflow_y_scroll()
             .track_scroll(&slash.scroll);
         for (n, offer) in rows.into_iter().enumerate() {
             let words = offer.name.clone();
             let name = cut(words.clone()).flex_none().min_w(u(NAMES)).max_w_1_2().font_weight(FontWeight::SEMIBOLD);
+            let name = name.when(offer.warns, |d| d.text_color(c(theme(cx).warning)));
+            let on = offer.on.then(|| icon("check", 14., c(theme(cx).accent)));
             let about = small(cx).flex_1().min_w_0().child(cut(offer.about.clone()));
             let of = id.to_owned();
             let press = cx.listener(move |this, _, window, cx| this.take_slash(&of, offer.clone(), window, cx));
-            let part = row(("slash", n), n == at, cx).child(name).child(about);
+            let part = row(("slash", n), n == at, cx).child(name).child(about).children(on);
             list = list.child(part.debug_selector(|| format!("slash {words}")).aria_label(words.clone()).on_click(press));
         }
         let keys = hints(&["hint.move", "hint.pick", "hint.close"], cx);
@@ -304,12 +379,14 @@ mod tests {
 
     fn slash() -> Slash {
         let command = |name: &str, about: &str| ChatCommand { name: name.into(), about: about.into(), hint: String::new() };
-        let model = |id: &str, name: &str| ChatModel { id: id.into(), name: name.into() };
+        let model = |id: &str, name: &str| ChatModel { id: id.into(), name: name.into(), efforts: Vec::new() };
         Slash {
             told: Some(ChatOffers {
                 commands: vec![command("İncele", "Kodu okur"), command("compact", "Özetler"), command("model", "its own")],
                 models: vec![model("opus", "Opus 5.6"), model("haiku", "Haiku 5.5")],
                 model: None,
+                efforts: Vec::new(),
+                effort: None,
             }),
             ..Slash::default()
         }

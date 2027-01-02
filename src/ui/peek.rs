@@ -8,6 +8,7 @@ use gpui::{
     Bounds, Canvas, Context, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, Task, Window, canvas,
     prelude::*,
 };
+use weavr_app_model::design::Room;
 use weavr_app_model::sides::Side;
 
 use super::overlay::Overlay;
@@ -130,13 +131,18 @@ impl Shell {
         let (x, y) = (f32::from(at.x) / Self::scale(window), f32::from(at.y) / Self::scale(window));
         let peeks = self.peeks_at(&Peeked::Column);
         // While it lies there because it was asked for, there is nothing to look at.
-        if peeks || self.strip(window).is_some() && !self.column_covers(window) {
-            let list = self.column_room(window);
-            let edge = if peeks { EDGE } else { 0. };
+        if peeks {
+            let (list, edge) = (self.column_room(window), EDGE);
             let (before, after) = if self.list_at_right() { (edge, 0.) } else { (0., edge) };
             if (list.x - before..list.x + list.width + after).contains(&x) && (list.y..list.y + list.height).contains(&y) {
                 return Some(Peeked::Column);
             }
+        }
+        // Its button stands for the small list. From there the pointer reaches it only at the left.
+        let small = !self.column_beside(window) && !self.column_covers(window) && !self.list_at_right();
+        let within = |room: Room| (room.x..room.x + room.width).contains(&x) && (room.y..room.y + room.height).contains(&y);
+        if (peeks || small) && within(Self::workspaces_button()) {
+            return Some(Peeked::Column);
         }
         self.small_part_at(x, y, window)
     }

@@ -11,7 +11,7 @@ use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app::ui::stops::Stops;
 use weavr_app_model::keymap::Command;
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::sides::Side;
 use weavr_app_model::text::Lang;
 use weavr_client::{PairState, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching, Request, Response};
@@ -215,24 +215,23 @@ fn ac_6_nothing_covers_the_sign(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ac_14_the_signs_are_seen_wherever_the_list_stands(cx: &mut TestAppContext) {
     let sides = [Side::Left, Side::Right];
-    let forms = [(true, Strip::Icons), (false, Strip::Icons), (false, Strip::Hidden)];
-    for (list_side, (column, strip)) in sides.into_iter().flat_map(|side| forms.map(|form| (side, form))) {
+    for (list_side, column) in sides.into_iter().flat_map(|side| [true, false].map(|column| (side, column))) {
         let mut cx = cx.clone();
-        let settings = Settings { list_side, column, strip, ..Settings::default() };
+        let settings = Settings { list_side, column, ..Settings::default() };
         let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
         told(&mut fake, RemoteStatus::default(), cx);
         let watched = there(vec![deniz(true)]);
         for (status, sign) in [(watched, "guests sign"), (with_own(RemoteStatus::default()), "browser marker")] {
             told(&mut fake, status, cx);
             for width in [1400., 1000., 700., 640., 520.] {
-                let what = format!("{sign}: {list_side:?} {column} {strip:?} in {width}");
+                let what = format!("{sign}: {list_side:?} {column} in {width}");
                 cx.simulate_resize(size(px(width), px(700.)));
                 let end = at(cx, "control minimise").map_or(px(width), |button| button.left());
                 // Also while the list lies over the terminals.
                 for _ in 0..2 {
                     let seen = at(cx, sign).unwrap_or_else(|| panic!("no {what}"));
                     assert!(seen.left() >= px(0.) && seen.right() <= end && seen.size.width > px(40.), "{what}: {seen:?}");
-                    let list = at(cx, "column").or(at(cx, "strip"));
+                    let list = at(cx, "column");
                     // One that is opened at the left in a small window lies over the title bar, until
                     // something else is pressed; the sign goes on beside it.
                     let covered = |list: gpui::Bounds<gpui::Pixels>| {

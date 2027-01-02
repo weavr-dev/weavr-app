@@ -157,6 +157,49 @@ fn at_once<T: Send, R: Send>(of: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R>
     out
 }
 
+/// So many files are offered of one folder, and so deep is looked where no git knows them.
+const MOST_NAMED: usize = 20_000;
+const DEEP: usize = 6;
+/// What is made or fetched there is nobody's to name.
+const MADE: [&str; 5] = ["node_modules", "target", "dist", "build", "vendor"];
+
+/// The files in a folder and below it, as paths from there with `/` (`session-23`, F-2): in a
+/// repository without those that it ignores. No link is followed, so none is outside.
+pub fn files_in(folder: &Path) -> Vec<String> {
+    let known = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+    let known = if is_in_one(folder) { said(folder, &known) } else { None };
+    let mut all: Vec<String> = match known {
+        Some(said) => {
+            let paths = said.split('\0').filter(|path| !path.is_empty() && !path.ends_with('/'));
+            paths.map(str::to_owned).collect()
+        }
+        None => {
+            let mut all = Vec::new();
+            walk(folder, "", DEEP, &mut all);
+            all
+        }
+    };
+    all.sort();
+    all.dedup();
+    all.truncate(MOST_NAMED);
+    all
+}
+
+fn walk(folder: &Path, before: &str, deep: usize, all: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let (name, Ok(kind)) = (entry.file_name(), entry.file_type()) else { continue };
+        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else { continue };
+        if all.len() >= MOST_NAMED {
+            return;
+        }
+        if kind.is_file() {
+            all.push(format!("{before}{name}"));
+        } else if kind.is_dir() && deep > 0 && !MADE.contains(&name) {
+            walk(&entry.path(), &format!("{before}{name}/"), deep - 1, all);
+        }
+    }
+}
+
 /// Whether there is a `git` to ask.
 pub fn is_there() -> bool {
     said(Path::new("."), &["--version"]).is_some()
@@ -254,5 +297,29 @@ pub fn diff(folder: &Path, base: &str, file: &File) -> Diff {
         Some((_, _, true)) => Diff::TooLarge,
         Some((Some(0), out, false)) => Diff::Rows(rows(&String::from_utf8_lossy(&out))),
         _ => Diff::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// `session-23`, AC-4.
+    #[test]
+    fn the_files_of_a_folder_are_named_and_none_outside() {
+        let dir = std::env::temp_dir().join(format!("weavr-files-{}", std::process::id()));
+        for file in ["iş/src/şube.rs", "iş/a b.txt", "iş/.env", "iş/node_modules/x/y.js", "outside.txt"] {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let files = files_in(&dir.join("iş"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files, ["a b.txt", "src/şube.rs"]);
+        // This repository: git says them, as they are written on every system.
+        let own = files_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        assert!(own.iter().any(|path| path == "ui/chat_field.rs"), "{} files", own.len());
+        assert!(own.iter().all(|path| !path.starts_with("..")));
     }
 }
