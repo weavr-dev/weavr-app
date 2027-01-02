@@ -8,7 +8,7 @@ use std::process::Command as Program;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 use support::*;
 use weavr_app::git::{self, Diff};
-use weavr_app::ui::changes::AGAIN;
+use weavr_app::ui::changes::{AGAIN, Chosen};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
@@ -148,6 +148,26 @@ fn a_picture_is_shown_for_a_file_that_is_not_text(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!(there(cx, "changes picture"), "the picture is shown");
     assert_eq!(chosen(&shell, cx).0, "logo.png");
+    // Another file and back before that one was read: the picture is there again.
+    shell.update_in(cx, |s, window, cx| {
+        let picture = s.changes.as_ref().and_then(|changes| changes.diff()).expect("none").0.clone();
+        let other = Chosen { path: "heap.bin".into(), ..picture.clone() };
+        s.choose_change(other, window, cx);
+        s.choose_change(picture, window, cx);
+    });
+    fake.run(cx);
+    assert!(there(cx, "changes picture"), "the picture is back");
+
+    // What git says of the file stays the same, but the file does not: it is looked at anew.
+    std::fs::write(folder.join("logo.png"), [0, 159, 146, 150]).unwrap();
+    cx.executor().advance_clock(FOLLOWS);
+    fake.run(cx);
+    assert!(!there(cx, "changes picture"), "it is no picture any more");
+    std::fs::write(folder.join("logo.png"), PICTURE).unwrap();
+    cx.executor().advance_clock(FOLLOWS);
+    fake.run(cx);
+    assert!(there(cx, "changes picture"), "it is one again");
+
     click_on(cx, "changed heap.bin");
     fake.run(cx);
     assert!(!there(cx, "changes picture"), "of a file that is no picture");
