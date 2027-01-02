@@ -3388,6 +3388,27 @@ fn ac_8_a_panel_can_be_small_and_is_peeked_at(cx: &mut TestAppContext) {
     }
 }
 
+/// Below the last letters of a strip nothing is meant: only what lies there already stays.
+#[gpui::test]
+fn the_empty_end_of_a_strip_opens_nothing(cx: &mut TestAppContext) {
+    let home = Home::new("small-empty");
+    let (_, _, cx) = three_mods(&home, Strip::Icons, cx);
+    press_on(cx, "shrink board");
+    let letters = place(cx, "small board").unwrap();
+    let empty = point(letters.center().x, letters.bottom() + px(200.));
+    cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
+    wait(cx, 600);
+    cx.simulate_mouse_move(empty, None, Modifiers::default());
+    wait(cx, 600);
+    assert!(place(cx, "panel board").is_none(), "it opened beside its letters");
+    cx.simulate_mouse_move(letters.center(), None, Modifiers::default());
+    wait(cx, 200);
+    assert!(place(cx, "panel board").is_some());
+    cx.simulate_mouse_move(empty, None, Modifiers::default());
+    wait(cx, 600);
+    assert!(place(cx, "panel board").is_some(), "it closed on the way to it");
+}
+
 /// AC-8: what is small stays so, can be hidden, and gives way in a small window.
 #[gpui::test]
 fn ac_8_a_small_panel_is_kept_and_hidden(cx: &mut TestAppContext) {
