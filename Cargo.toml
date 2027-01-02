@@ -40,6 +40,8 @@ default-run = "weavr-app"
 gpui = "=0.3.0"
 # Without `font-kit` a Mac draws no text at all; it changes nothing elsewhere.
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+# Only to know how large a picture is before it is unpacked; gpui builds the same version already.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"

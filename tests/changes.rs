@@ -175,6 +175,17 @@ fn a_picture_is_shown_for_a_file_that_is_not_text(cx: &mut TestAppContext) {
         let changes = s.changes.as_ref().expect("closed");
         assert!(matches!(changes.diff().map(|(_, diff)| diff), Some(Diff::NotText)));
     });
+    assert!(there(cx, "says changes.not_text"));
+
+    // A small file that says it holds 64 million pixels.
+    let mut large = b"BM".to_vec();
+    for part in [54, 0, 54, 40, 8_000, 8_000, 1 | 24 << 16, 0, 0, 0, 0, 0, 0u32] {
+        large.extend(part.to_le_bytes());
+    }
+    std::fs::write(folder.join("heap.bin"), large).unwrap();
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert!(there(cx, "says changes.too_large") && !there(cx, "changes picture"));
 }
 
 /// The list stands beside the terminals, which go on. A file lies over them until one of them takes
