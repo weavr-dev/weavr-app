@@ -15,6 +15,7 @@ pub mod links;
 pub mod marked;
 pub mod mods;
 pub mod numbers;
+pub mod pictures;
 pub mod program;
 pub mod shares;
 pub mod skill;

@@ -2,16 +2,14 @@
 //! terminals, and the file that is chosen over them until a terminal takes the keyboard again. Git is
 //! only read, again and again while the list is open.
 use std::collections::HashSet;
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, HighlightStyle, Image, ImageFormat, KeyDownEvent,
-    ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, RenderImage, Role, ScrollHandle,
-    SharedString, Stateful, StyledText, Window, div, img, list, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Role, ScrollHandle, SharedString, Stateful, StyledText,
+    Window, div, img, list, prelude::*, px,
 };
 use weavr_app_model::design::Room;
 use weavr_app_model::diff::{Kind, Line, Shown, split, unified};
@@ -25,6 +23,7 @@ use super::shell::{Shell, folder_name};
 use super::sides::placed;
 use super::style::{c, mono_font, t, tf, theme, u};
 use crate::git::{self, Diff, File, Repo};
+use crate::pictures::{self, Seen};
 
 /// How often git is asked while the list is open.
 pub const AGAIN: Duration = Duration::from_secs(3);
@@ -36,16 +35,21 @@ pub const LIST: f32 = 300.;
 const BESIDE: f32 = 700.;
 /// Room for a line number.
 const NUMBER: f32 = 44.;
-/// Larger pictures are not read.
-const MOST_PICTURE: u64 = 8 << 20;
 
 /// What tells that a file is another one than before: its length and when it was written.
 type Stamp = (u64, SystemTime);
 
-/// A file that may be a picture, as it was when it was last read. `image` is `None` where it is none.
+/// A file that may be a picture, as it was when it was last read.
 struct Picture {
     stamp: Stamp,
-    image: Option<Arc<RenderImage>>,
+    seen: Seen,
+}
+
+/// The window keeps what it drew of a picture until it is told that nobody needs it any more.
+fn let_go(picture: Option<Picture>, cx: &mut App) {
+    if let Some(Picture { seen: Seen::Picture(image), .. }) = picture {
+        cx.drop_image(image, None);
+    }
 }
 
 /// A file of a checkout.
@@ -244,6 +248,7 @@ impl Shell {
         if let Some(changes) = self.changes_of(number) {
             (changes.repos, changes.chosen, changes.diff, changes.lacks) = (None, None, None, None);
             changes.reading = false;
+            let_go(changes.picture.take(), cx);
             changes.lay_out(changes.beside);
             cx.notify();
         }
@@ -251,7 +256,7 @@ impl Shell {
 
     pub fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ours = self.in_changes(window);
-        self.changes = None;
+        let_go(self.changes.take().and_then(|changes| changes.picture), cx);
         if ours {
             self.focus_terminal(window, cx);
         }
@@ -363,7 +368,7 @@ impl Shell {
         // A file that is read and has no change any more is not swapped for another one.
         if !still && changes.reading && changes.chosen.is_some() {
             changes.diff = changes.chosen.clone().map(|chosen| (chosen, Diff::Rows(Vec::new())));
-            changes.picture = None;
+            let_go(changes.picture.take(), cx);
             changes.lay_out(changes.beside);
         } else if !still {
             let first = changes.all().next();
@@ -383,7 +388,6 @@ impl Shell {
         let Some(chosen) = changes.chosen.clone() else { return };
         let Some((checkout, file)) = changes.find(&chosen) else { return };
         let (folder, base, file) = (checkout.folder.clone(), checkout.base.clone(), file.clone());
-        let svg = cx.svg_renderer();
         let seen = changes.picture.as_ref().map(|picture| picture.stamp);
         let read = cx.background_executor().spawn(async move {
             let diff = git::diff(&folder, &base, &file);
@@ -394,13 +398,7 @@ impl Shell {
                 _ => None,
             };
             // It is read only when it is another one than what is held. `None`: that one stays.
-            let picture = (stamp != seen).then(|| {
-                stamp.map(|stamp| {
-                    let image =
-                        picture_of(&path).and_then(|(kind, bytes)| Image::from_bytes(kind, bytes).to_image_data(svg).ok());
-                    Picture { stamp, image }
-                })
-            });
+            let picture = (stamp != seen).then(|| stamp.map(|stamp| Picture { stamp, seen: pictures::look(&path) }));
             (diff, picture)
         });
         cx.spawn(async move |this, cx| {
@@ -410,9 +408,7 @@ impl Shell {
                 let new = Some((chosen, diff));
                 // What git says of a picture stays the same when it is written anew.
                 if let Some(picture) = picture {
-                    if let Some(old) = std::mem::replace(&mut changes.picture, picture).and_then(|old| old.image) {
-                        cx.drop_image(old, None);
-                    }
+                    let_go(std::mem::replace(&mut changes.picture, picture), cx);
                     cx.notify();
                 }
                 if changes.diff != new {
@@ -438,7 +434,7 @@ impl Shell {
             changes.reading = true;
             if fresh {
                 // The picture of another file is not held over this one while it is read.
-                changes.picture = None;
+                let_go(changes.picture.take(), cx);
             }
             window.focus(&changes.focus, cx);
         }
@@ -727,17 +723,18 @@ impl Shell {
                     .debug_selector(|| "back to terminals".into())
                     .on_click(cx.listener(|this, _, window, cx| this.leave_changed_file(window, cx))),
             );
+        let seen = changes.picture.as_ref().map(|picture| &picture.seen);
         let words = match &changes.diff {
+            Some(_) if matches!(seen, Some(Seen::TooLarge)) => Some("changes.too_large"),
             Some((_, Diff::NotText)) => Some("changes.not_text"),
             Some((_, Diff::TooLarge)) => Some("changes.too_large"),
             Some((_, Diff::Failed)) => Some("changes.failed"),
             Some((_, Diff::Rows(rows))) if rows.is_empty() => Some("changes.empty"),
             _ => None,
         };
-        let picture = changes.picture.as_ref().and_then(|picture| picture.image.as_ref());
-        let body = match (picture, words) {
+        let body = match (seen, words) {
             // A file that is not text can still be seen: a picture is shown as it is now.
-            (Some(picture), _) => div().flex_1().min_h_0().p(u(16.)).flex().items_center().justify_center().child(
+            (Some(Seen::Picture(picture)), _) => div().flex_1().min_h_0().p(u(16.)).flex().items_center().justify_center().child(
                 div()
                     .debug_selector(|| "changes picture".into())
                     .size_full()
@@ -747,7 +744,9 @@ impl Shell {
                     .overflow_hidden()
                     .child(img(picture.clone()).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown)),
             ),
-            (_, Some(key)) => div().flex_1().p(u(16.)).child(small(cx).child(wrap(t(cx, key)))),
+            (_, Some(key)) => {
+                div().debug_selector(|| format!("says {key}")).flex_1().p(u(16.)).child(small(cx).child(wrap(t(cx, key))))
+            }
             (_, None) => {
                 let rows = changes.rows.clone();
                 let draw = cx.processor(move |this: &mut Shell, at: usize, _, cx| this.draw_diff_row(at, beside, cx));
@@ -857,29 +856,9 @@ fn draw_side(line: Option<&Line>, numbers: &[Option<u32>], picked: bool, cx: &gp
         .child(div().flex_1().min_w_0().pr(u(8.)).children(text))
 }
 
-/// The stamp of a file that may be read as a picture. `None`: it is not a file, or too large.
+/// The stamp of a file that may be a picture. `None`: it is no file.
 fn stamp_of(file: &Path) -> Option<Stamp> {
     // A link is not followed: it may lead anywhere.
-    let meta = std::fs::symlink_metadata(file).ok()?;
-    if !meta.is_file() || meta.len() > MOST_PICTURE {
-        return None;
-    }
+    let meta = std::fs::symlink_metadata(file).ok().filter(|meta| meta.is_file())?;
     Some((meta.len(), meta.modified().ok()?))
-}
-
-/// The bytes of a file that is one of the pictures this window can show, and the kind of picture
-/// it is; `stamp_of` says before whether it is read at all. `None`: it is none of them, or it could
-/// not be read. What a picture begins with says what it is: no name has to be trusted.
-fn picture_of(file: &Path) -> Option<(ImageFormat, Vec<u8>)> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(file).ok()?.read_to_end(&mut bytes).ok()?;
-    let kind = match bytes.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
-        [0xFF, 0xD8, 0xFF, ..] => ImageFormat::Jpeg,
-        [b'G', b'I', b'F', ..] => ImageFormat::Gif,
-        [b'B', b'M', ..] => ImageFormat::Bmp,
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ImageFormat::Webp,
-        _ => return None,
-    };
-    Some((kind, bytes))
 }

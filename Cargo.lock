@@ -5509,6 +5509,7 @@ version = "1.0.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "image",
  "serde",
  "serde_json",
  "sys-locale",
