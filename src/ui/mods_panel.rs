@@ -170,7 +170,7 @@ impl Shell {
     }
 
     /// The small panel that is meant at this place in the window: the one that lies there, or the one
-    /// whose letters are nearest. Beside all of them nothing else is meant than what is open.
+    /// whose letters do. Where a strip has no letters nothing else is meant than what is open.
     pub fn small_panel_at(&self, x: f32, y: f32, window: &Window) -> Option<Peeked> {
         let within = |room: &Room| (room.x..room.x + room.width).contains(&x) && (room.y..room.y + room.height).contains(&y);
         if let Some(id) = self.peeked_panel()
@@ -183,7 +183,7 @@ impl Shell {
         let at = (along / LETTERS) as usize;
         let is_here = |part: &&Peeked| self.sides(window).strip_of(part).is_some_and(|signs| signs.side == small.side);
         let stays = self.looked_at_now().filter(|_| at >= small.ids.len()).filter(is_here).cloned();
-        stays.or_else(|| small.ids.get(at).or(small.ids.last()).cloned().map(Peeked::Panel))
+        stays.or_else(|| small.ids.get(at).cloned().map(Peeked::Panel))
     }
 
     fn draw_small_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
