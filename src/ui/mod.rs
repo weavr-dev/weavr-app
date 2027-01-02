@@ -5,6 +5,7 @@ pub mod asked_view;
 pub mod awake_view;
 pub mod carried_part;
 pub mod changes;
+pub mod chat_offers;
 pub mod chat_view;
 pub mod clips;
 pub mod closing;

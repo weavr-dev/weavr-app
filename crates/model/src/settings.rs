@@ -27,6 +27,20 @@ pub enum Look {
     Light,
 }
 
+/// What an agent may do unasked when it becomes a chat (`session-22`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Begins {
+    /// What it may do in its terminal.
+    #[default]
+    AsThere,
+    Ask,
+    Edits,
+    Plan,
+    /// Everything.
+    All,
+}
+
 /// What is left of the list of terminals while it is small.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,6 +115,7 @@ pub struct Settings {
     pub usage_asks: bool,
     /// Agents can be shown as a chat (`session-16`). Not finished yet, so off at first.
     pub chat_view: bool,
+    pub chat_begins: Begins,
     /// What `New terminal` started last.
     pub last_start: Option<String>,
     /// How often a person started each entry of that window, by its id. It is what orders the list.
@@ -164,6 +179,7 @@ impl Default for Settings {
             usage_bars: true,
             usage_asks: true,
             chat_view: false,
+            chat_begins: Begins::AsThere,
             last_start: None,
             started: BTreeMap::new(),
             project: None,
@@ -236,6 +252,7 @@ impl Settings {
         take(&mut from, "usage_bars", &mut s.usage_bars);
         take(&mut from, "usage_asks", &mut s.usage_asks);
         take(&mut from, "chat_view", &mut s.chat_view);
+        take(&mut from, "chat_begins", &mut s.chat_begins);
         take(&mut from, "last_start", &mut s.last_start);
         take(&mut from, "started", &mut s.started);
         take(&mut from, "project", &mut s.project);
