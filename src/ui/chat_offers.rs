@@ -304,12 +304,14 @@ mod tests {
 
     fn slash() -> Slash {
         let command = |name: &str, about: &str| ChatCommand { name: name.into(), about: about.into(), hint: String::new() };
-        let model = |id: &str, name: &str| ChatModel { id: id.into(), name: name.into() };
+        let model = |id: &str, name: &str| ChatModel { id: id.into(), name: name.into(), efforts: Vec::new() };
         Slash {
             told: Some(ChatOffers {
                 commands: vec![command("İncele", "Kodu okur"), command("compact", "Özetler"), command("model", "its own")],
                 models: vec![model("opus", "Opus 5.6"), model("haiku", "Haiku 5.5")],
                 model: None,
+                efforts: Vec::new(),
+                effort: None,
             }),
             ..Slash::default()
         }

@@ -9,8 +9,8 @@ use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
-use weavr_client::{Request, ToolUsage, UsageLook};
-use weavr_types::UsageLimit;
+use weavr_client::{DayTokens, EntryTokens, ModelTokens, Reading, Request, TokenCounts, ToolUsage, UsageLook, Worked};
+use weavr_types::{Tokens, UsageLimit};
 
 const MINUTE: i64 = 60_000;
 
@@ -271,4 +271,113 @@ fn the_versions_stand_below_and_an_update_runs_in_a_terminal(cx: &mut TestAppCon
     });
     let started: Vec<_> = started.collect();
     assert_eq!(started, [(Some("C:\\bin\\codex.exe".into()), vec!["update".into()], Some("update-codex".into()))]);
+}
+
+fn used(day: i64, model: &str, output: u64) -> DayTokens {
+    let tokens = Tokens { input: 1_000, output, cache_read: 400_000_000, cache_written: 0 };
+    DayTokens { day, models: vec![ModelTokens { model: model.into(), tokens }] }
+}
+
+/// A day in January 2027.
+const TODAY: i64 = 20_820;
+
+fn counted() -> TokenCounts {
+    let one = |id: &str, tool: &str, name: &str, on: bool, days: Vec<DayTokens>| EntryTokens {
+        id: id.into(),
+        tool: tool.into(),
+        name: name.into(),
+        tells: id != "silent",
+        on,
+        days,
+    };
+    let days = (0..7).map(|ago| used(TODAY - ago, "opus-5", 1_200_000 - 150_000 * ago as u64)).collect();
+    let entries = vec![
+        one("claude-code", "claude-code", "Claude Code", true, days),
+        one("own-1", "claude-code", "Işık demo", true, vec![used(TODAY, "sonnet", 20_000)]),
+        one("codex", "codex", "Codex", false, Vec::new()),
+        one("silent", "silent", "Sessiz", false, Vec::new()),
+    ];
+    let worked = Some(Worked { since_ms: TODAY * 86_400_000, started: 14, ms: 12_000_000 });
+    TokenCounts { today: TODAY, entries, reading: None, worked }
+}
+
+fn counting(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
+    let (mut fake, shell, cx) = with(settings, vec![codex()], cx);
+    fake.tokens = counted();
+    cx.simulate_resize(size(px(1500.), px(1800.)));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Usage, window, cx));
+    fake.run(cx);
+    read_it(cx);
+    (fake, shell, cx)
+}
+
+fn press(what: &str, fake: &mut Fake, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(what.to_owned().leak()).unwrap_or_else(|| panic!("no {what}")).center();
+    cx.simulate_click(at, Modifiers::default());
+    fake.run(cx);
+    read_it(cx);
+}
+
+fn counts(fake: &Fake) -> Vec<(String, bool)> {
+    let all = fake.asked.iter().filter_map(|r| match r {
+        Request::CountTokens { entry, on } => Some((entry.clone(), *on)),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// `adapter-21`, T-1, T-2, T-4, T-6, T-8, T-9.
+#[gpui::test]
+fn what_was_used_stands_by_day_and_agent_and_is_counted_only_when_wanted(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = counting(Settings::default(), cx);
+    for words in [
+        "words 5.3 M written and answered, and 3.2 B from the cache",
+        "words opus-5",
+        "words The records of this tool have no numbers.",
+        "words Since 2 January: agents started in Weavr: 14. Together they worked 3 h 20 min.",
+        "tokens day 6 1222000",
+    ] {
+        assert!(sees(cx, words), "{words}");
+    }
+    assert!(sees(cx, "tokens of own-1") && !sees(cx, "count silent"));
+    let (first, last) = (cx.debug_bounds("tokens day 0 301000").unwrap(), cx.debug_bounds("tokens day 6 1222000").unwrap());
+    assert!(first.right() < last.left());
+
+    press("count codex", &mut fake, cx);
+    assert_eq!(counts(&fake), [("codex".to_owned(), true)]);
+    press("switch Count tokens of Claude Code", &mut fake, cx);
+    assert_eq!(counts(&fake).len(), 1, "it is asked about first");
+    press("button Cancel", &mut fake, cx);
+    press("switch Count tokens of Claude Code", &mut fake, cx);
+    press("button Stop and delete", &mut fake, cx);
+    assert_eq!(counts(&fake)[1], ("claude-code".to_owned(), false));
+
+    press("choice 30 days", &mut fake, cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::TokenCounts { days: 30 })));
+    assert!(sees(cx, "tokens day 29 21000"));
+}
+
+/// AC-6, T-7: nothing is on, it reads, and a service from before.
+#[gpui::test]
+fn the_part_while_it_reads_and_before_it_was_turned_on(cx: &mut TestAppContext) {
+    let settings = Settings { language: Some(Lang::Tr), ..Settings::default() };
+    let (mut fake, shell, cx) = counting(settings, cx);
+    assert!(sees(cx, "words 5,3 M girdi ve çıktı, ayrıca 3,2 Mr önbellek"));
+    fake.tokens.reading = Some(Reading { done: 12, of: 843 });
+    shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+    fake.run(cx);
+    assert!(sees(cx, "words Kayıtlar okunuyor: 12 / 843. Şimdiye kadar sayılanlar burada."));
+    fake.tokens.entries.iter_mut().for_each(|one| (one.on, one.days) = (false, Vec::new()));
+    (fake.tokens.reading, fake.tokens.worked) = (None, None);
+    shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+    fake.run(cx);
+    assert!(!sees(cx, "tokens chart") && sees(cx, "count claude-code"));
+
+    fake.look.contract = 37;
+    let before = fake.count(|r| matches!(r, Request::TokenCounts { .. }));
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+    fake.run(cx);
+    assert!(!sees(cx, "count claude-code"));
+    assert_eq!(fake.count(|r| matches!(r, Request::TokenCounts { .. })), before);
 }

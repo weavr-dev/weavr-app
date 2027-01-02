@@ -49,12 +49,13 @@ use weavr_app_model::text::{Lang, Texts};
 use weavr_app_model::tree::Background;
 use weavr_app_model::unseen::{Deed, Kind as Did};
 use weavr_client::{
-    AccountView, CONTRACT, CountView, PairCode, RemoteBrowser, RemoteConnected, RemoteShared, RemoteStatus, RemoteWatching,
-    Request, SessionView, TalkSign, ToolUsage, UpdateView, WentOn,
+    AccountView, CONTRACT, CountView, DayTokens, EntryTokens, ModelTokens, PairCode, Reading, RemoteBrowser, RemoteConnected,
+    RemoteShared, RemoteStatus, RemoteWatching, Request, SessionView, TalkSign, TokenCounts, ToolUsage, UpdateView, WentOn,
+    Worked,
 };
 use weavr_types::{
     ChatField, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, StepState,
-    UsageLimit, Work,
+    Tokens, UsageLimit, Work,
 };
 
 /// The size of small words beside that of the others.
@@ -79,6 +80,29 @@ const PAGES: [Page; 12] = [
 
 /// What three tools say about their limits: one that cannot be asked, one in trouble, and one with
 /// limits of every length.
+/// Much was used, each day, by agents with long names; one is not counted and one has no numbers.
+fn counted() -> TokenCounts {
+    let tokens = Tokens { input: 999_000_000, output: 123_000_000, cache_read: 88_000_000_000, cache_written: 9 };
+    let models = || ["a-model-with-a-long-name-5-6", "sonnet"].map(|m| ModelTokens { model: m.into(), tokens });
+    let days = |on: bool| (20_814..=20_820).filter(|_| on).map(|day| DayTokens { day, models: models().into() }).collect();
+    let one = |id: &str, name: &str, tells, on| EntryTokens {
+        id: id.into(),
+        tool: "claude-code".into(),
+        name: name.into(),
+        tells,
+        on,
+        days: days(on),
+    };
+    let entries = vec![
+        one("claude-code", "Claude Code", true, true),
+        one("own", "Claude for the shop of Işık", true, true),
+        one("codex", "Codex", true, false),
+        one("other", "Another tool", false, false),
+    ];
+    let worked = Some(Worked { since_ms: 1, started: 1234, ms: 999_999_999 });
+    TokenCounts { today: 20_820, entries, reading: Some(Reading { done: 1234, of: 5678 }), worked }
+}
+
 fn used(trouble: &str) -> Vec<ToolUsage> {
     let limit = |window_mins, minutes: i64| UsageLimit {
         window_mins,
@@ -1230,6 +1254,13 @@ fn look_at_all(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestAp
         fake.run(cx);
         room.look(&format!("{page:?}"), cx);
         if page == Page::Usage {
+            fake.tokens = counted();
+            shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+            fake.run(cx);
+            room.look("what was used", cx);
+            fake.tokens = Default::default();
+            shell.update_in(cx, |s, window, cx| s.load_tokens(window, cx));
+            fake.run(cx);
             // Every reason, every length, and a bar for each below the list.
             for trouble in ["not_installed", "too_old", "timed_out", "refused", "unreadable", "not_yet"] {
                 fake.usage = used(trouble);

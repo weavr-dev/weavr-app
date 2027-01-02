@@ -138,6 +138,7 @@ impl Shell {
             self.ask_usage(UsageLook::Installed, window, cx);
         }
         self.load_versions(window, cx);
+        self.load_tokens(window, cx);
     }
 
     pub fn load_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +200,11 @@ impl Shell {
 
     /// With every look at the service.
     pub fn look_at_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.settings.usage_bars || matches!(self.overlay, Some(Overlay::Settings(Page::Usage)));
+        let open = matches!(self.overlay, Some(Overlay::Settings(Page::Usage)));
+        if open && in_front(window) {
+            self.look_at_tokens(window, cx);
+        }
+        let shown = self.settings.usage_bars || open;
         let here = self.agents_here();
         if !shown || !self.knows_usage() || self.usage.asking > 0 || !in_front(window) || here.is_empty() {
             return;
@@ -295,6 +300,7 @@ impl Shell {
             .children(nothing)
             .child(div().mt(u(6.)).flex().flex_wrap().gap(u(14.)).children(cards))
             .child(div().mt(u(14.)).mb(u(10.)).flex().child(again))
+            .children(self.draw_tokens(cx))
             .child(self.usage_flag("usage-bars", "usage.bars", "usage.bars_hint", s.usage_bars, |s| &mut s.usage_bars, cx));
         if s.usage_bars {
             page = page.child(self.usage_flag(
@@ -331,7 +337,10 @@ impl Shell {
     fn draw_card_of(&self, tool: &ToolUsage, cx: &mut Context<Self>) -> Stateful<Div> {
         let (t_, now) = (theme(cx), now_ms());
         let name = div().flex().items_center().gap(u(8.));
-        let name = name.child(badge_alone(&format!("usage {}", tool.tool), Some(&tool.name), cx));
+        let name = name.child(match self.tool_of_account(&tool.tool) {
+            Some(of) => self.badge_of_account(&tool.tool, of, &tool.name, cx),
+            None => div().child(badge_alone(&format!("usage {}", tool.tool), Some(&tool.name), cx)),
+        });
         let name = name.child(cut(tool.name.clone()).font_weight(FontWeight::SEMIBOLD));
         // The names of the reasons are the service's; a later one may know more of them.
         let trouble = tool.trouble.as_deref().map(|why| match why {

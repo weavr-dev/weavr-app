@@ -89,6 +89,7 @@ pub mod teaching;
 pub mod team_shares;
 pub mod team_view;
 pub mod terminal;
+pub mod tokens_view;
 pub mod unsent;
 pub mod updates_view;
 pub mod usage_view;

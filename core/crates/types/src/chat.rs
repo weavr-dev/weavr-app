@@ -34,6 +34,16 @@ pub struct ChatCommand {
 pub struct ChatModel {
     pub id: String,
     pub name: String,
+    /// How hard it can think, in the tool's own words; empty where that cannot be chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+}
+
+/// How full the conversation is, in tokens (`session-23`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatContext {
+    pub used: u64,
+    pub of: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

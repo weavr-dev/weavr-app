@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, ChatCommand, ChatItem, ChatMode, ChatModel,
-    ChatQuestion, ChatState, Child, Continues, Feature, Layout, Provider, SessionState, Support,
-    UsageLimit,
+    AgentState, AnswerSource, ApprovalMode, Capability, ChatCommand, ChatContext, ChatItem,
+    ChatMode, ChatModel, ChatQuestion, ChatState, Child, Continues, Feature, Layout, Provider,
+    SessionState, Support, UsageLimit,
 };
 
 use crate::account::Account;
@@ -109,7 +109,12 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 37: [`Request::AgentEntries`], [`Request::AgentEntrySet`], [`Request::AgentEntryRemove`],
 /// [`Request::AgentEntriesAll`], [`Request::StartEntry`], [`Request::ShellCommandRead`].
-pub const CONTRACT: u32 = 37;
+///
+/// 38: [`Request::TokenCounts`], [`Request::CountTokens`].
+///
+/// 39: [`Request::ChatEffort`]; `efforts` and `effort` in [`ChatOffers`]; `context` in a
+/// [`ChatView`].
+pub const CONTRACT: u32 = 39;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -565,6 +570,17 @@ pub enum Request {
     ShellCommandRead {
         name: String,
     },
+    /// What the agents used on the last `days` days (`adapter-21`), 30 at most;
+    /// [`Response::TokenCounts`]. A person's only, like the one below.
+    TokenCounts {
+        days: u16,
+    },
+    /// Whether the records of this entry are read. Turned off, what was counted is deleted.
+    /// [`Response::TokenCounts`] of 30 days.
+    CountTokens {
+        entry: String,
+        on: bool,
+    },
     /// Starts an agent as its entry says, full access included: a person pressed it.
     /// [`Response::Session`].
     StartEntry {
@@ -677,6 +693,11 @@ pub enum Request {
     ChatModel {
         target: String,
         model: String,
+    },
+    /// It thinks so hard from now on: one of `efforts` in [`ChatOffers`].
+    ChatEffort {
+        target: String,
+        effort: String,
     },
     /// What a tool in a session said by itself about the limits of its account; [`Response::Json`]
     /// with nothing in it. Only from inside a session.
@@ -1021,6 +1042,12 @@ pub struct ChatOffers {
     /// The id of the one that was chosen; `None` where nobody here chose one.
     #[serde(default)]
     pub model: Option<String>,
+    /// How hard that model can think; empty where it cannot be chosen.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// How hard it thinks now, where that is known.
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// A chat, or what changed in it.
@@ -1040,6 +1067,9 @@ pub struct ChatView {
     /// Its person stopped it, and it has not ended yet.
     #[serde(default)]
     pub stops: bool,
+    /// How full the conversation is, for a tool that tells it.
+    #[serde(default)]
+    pub context: Option<ChatContext>,
     /// The question that waits longest.
     #[serde(default)]
     pub question: Option<ChatQuestion>,
@@ -1466,6 +1496,9 @@ pub enum Response {
     },
     ShellCommand {
         command: Box<crate::ReadCommand>,
+    },
+    TokenCounts {
+        all: Box<crate::TokenCounts>,
     },
     Artifacts {
         settings: crate::ArtifactSettings,
