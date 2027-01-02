@@ -160,11 +160,11 @@ fn a_picture_is_shown_for_a_file_that_is_not_text(cx: &mut TestAppContext) {
 
     // What git says of the file stays the same, but the file does not: it is looked at anew.
     std::fs::write(folder.join("logo.png"), [0, 159, 146, 150]).unwrap();
-    cx.executor().advance_clock(FOLLOWS);
+    cx.executor().advance_clock(AGAIN);
     fake.run(cx);
     assert!(!there(cx, "changes picture"), "it is no picture any more");
     std::fs::write(folder.join("logo.png"), PICTURE).unwrap();
-    cx.executor().advance_clock(FOLLOWS);
+    cx.executor().advance_clock(AGAIN);
     fake.run(cx);
     assert!(there(cx, "changes picture"), "it is one again");
 
