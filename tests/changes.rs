@@ -8,7 +8,7 @@ use std::process::Command as Program;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 use support::*;
 use weavr_app::git::{self, Diff};
-use weavr_app::ui::changes::AGAIN;
+use weavr_app::ui::changes::{AGAIN, Chosen};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::settings::Settings;
@@ -113,6 +113,68 @@ fn click_on(cx: &mut VisualTestContext, selector: &str) {
     let place = cx.debug_bounds(selector.to_owned().leak()).unwrap_or_else(|| panic!("no {selector}"));
     cx.simulate_click(place.center(), Modifiers::default());
     cx.run_until_parked();
+}
+
+/// The smallest of pictures, one red dot, as a PNG file holds it.
+const PICTURE: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0,
+    0, 13, 73, 68, 65, 84, 120, 218, 99, 56, 97, 99, 243, 31, 0, 5, 80, 2, 64, 11, 123, 81, 78, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+    66, 96, 130,
+];
+
+/// A file that is not text, when it is a picture, is shown as one; what is neither text nor a
+/// picture still says so.
+#[gpui::test]
+fn a_picture_is_shown_for_a_file_that_is_not_text(cx: &mut TestAppContext) {
+    let shop = Repository::new("picture");
+    let folder = shop.0.clone();
+    std::fs::write(folder.join("logo.png"), PICTURE).unwrap();
+    std::fs::write(folder.join("heap.bin"), [0, 159, 146, 150, 0, 0, 0, 0, 1]).unwrap();
+    let (mut fake, shell, cx) = at_work_after(cx, |fake| {
+        let mut one = fake.look.workspaces[0].clone();
+        (one.path, one.updated_at_ms) = (folder.clone(), 0);
+        fake.look.workspaces.push(one);
+    });
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    shell.update_in(cx, |s, window, cx| s.choose(&id(1), window, cx));
+    fake.run(cx);
+    click_on(cx, "changes button");
+    fake.run(cx);
+    click_on(cx, "changes-all");
+    cx.executor().advance_clock(FOLLOWS);
+    fake.run(cx);
+    assert!(there(cx, "changed logo.png") && there(cx, "changed heap.bin"));
+    click_on(cx, "changed logo.png");
+    fake.run(cx);
+    assert!(there(cx, "changes picture"), "the picture is shown");
+    assert_eq!(chosen(&shell, cx).0, "logo.png");
+    // Another file and back before that one was read: the picture is there again.
+    shell.update_in(cx, |s, window, cx| {
+        let picture = s.changes.as_ref().and_then(|changes| changes.diff()).expect("none").0.clone();
+        let other = Chosen { path: "heap.bin".into(), ..picture.clone() };
+        s.choose_change(other, window, cx);
+        s.choose_change(picture, window, cx);
+    });
+    fake.run(cx);
+    assert!(there(cx, "changes picture"), "the picture is back");
+
+    // What git says of the file stays the same, but the file does not: it is looked at anew.
+    std::fs::write(folder.join("logo.png"), [0, 159, 146, 150]).unwrap();
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert!(!there(cx, "changes picture"), "it is no picture any more");
+    std::fs::write(folder.join("logo.png"), PICTURE).unwrap();
+    cx.executor().advance_clock(AGAIN);
+    fake.run(cx);
+    assert!(there(cx, "changes picture"), "it is one again");
+
+    click_on(cx, "changed heap.bin");
+    fake.run(cx);
+    assert!(!there(cx, "changes picture"), "of a file that is no picture");
+    shell.read_with(cx, |s, _| {
+        let changes = s.changes.as_ref().expect("closed");
+        assert!(matches!(changes.diff().map(|(_, diff)| diff), Some(Diff::NotText)));
+    });
 }
 
 /// The list stands beside the terminals, which go on. A file lies over them until one of them takes
