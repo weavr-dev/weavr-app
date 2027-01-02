@@ -41,7 +41,7 @@ pub const QUESTIONS: f32 = 420.;
 /// The widest message.
 const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
-/// So much of a long name is always in it.
+/// With less room than this nothing is said behind the name and the state.
 const NAMED: f32 = 56.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
@@ -706,9 +706,7 @@ impl Shell {
             _ => t_.line,
         };
         let stage = mark.map(|mark| {
-            // Its sign says it, too: in a narrow pane the name needs the room more.
-            let word = div().min_w_0().overflow_hidden().text_color(c(if waiting { t_.warning } else { t_.muted }));
-            word.child(div().whitespace_nowrap().child(wrap(t(cx, mark.text()))))
+            div().flex_none().text_color(c(if waiting { t_.warning } else { t_.muted })).child(wrap(t(cx, mark.text())))
         });
         let mut tools: Vec<AnyElement> = Vec::new();
         if self.alone.is_some() {
@@ -786,12 +784,13 @@ impl Shell {
                     .items_center()
                     .gap(u(8.))
                     .child(sign(mark, 14., cx))
+                    // What has too little room left beside the name goes below it, where nobody sees it:
+                    // the sign says it, too.
                     .child({
-                        let least = if name.chars().count() > 8 { NAMED } else { 0. };
-                        cut(name).min_w(u(least)).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .children(stage)
-                    .child(cut(rest).flex_1().text_color(c(t_.muted))),
+                        let words = div().flex_1().min_w_0().h(u(18.)).flex().flex_wrap().gap_x(u(8.)).overflow_hidden();
+                        let words = words.child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD));
+                        words.children(stage).child(cut(rest).flex_1().flex_basis(u(NAMED)).text_color(c(t_.muted)))
+                    }),
             )
             .child(
                 // Two clicks on a button are not two on the header.
