@@ -101,6 +101,29 @@ fn typing_is_never_held_up(cx: &mut TestAppContext) {
     }
 }
 
+/// A window that is not in front is drawn seldom, and whatever came while it was not is drawn at
+/// once when it is.
+#[gpui::test]
+fn a_window_that_is_not_in_front_is_drawn_seldom(cx: &mut TestAppContext) {
+    let (fake, shell, cx) = at_work(cx);
+    let one = drawn(1, &shell, cx);
+    piece(&fake, 1, "the first one sets the clock");
+    cx.run_until_parked();
+    cx.deactivate_window();
+    cx.run_until_parked();
+    let before = one.get();
+    for _ in 0..330 {
+        piece(&fake, 1, "more\r\n");
+        cx.executor().advance_clock(PIECE);
+        cx.run_until_parked();
+    }
+    assert_eq!(one.get(), before, "nobody has the window in front of them");
+    cx.update(|window, _| window.activate_window());
+    cx.executor().advance_clock(DRAW_IN_USE);
+    cx.run_until_parked();
+    assert!(one.get() > before, "what came is drawn at once");
+}
+
 /// Nobody sees a minimised window: nothing is drawn, the service is asked less often, and all of
 /// it is there when the window comes back.
 #[gpui::test]

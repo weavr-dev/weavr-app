@@ -23,7 +23,7 @@ use super::marks::Marks;
 use super::mouse::{self, Act};
 use super::parts::said;
 use super::pasting::{self, Paste};
-use super::shell::notify_if_seen;
+use super::shell::{in_front, notify_if_seen};
 use super::spoken::{Reading, Told};
 use super::style::{c, mono_font, mono_size, theme};
 use crate::find::{Find, Lit};
@@ -116,6 +116,9 @@ impl Focusable for TerminalView {
 pub const DRAW_EVERY: Duration = Duration::from_millis(100);
 /// So often where somebody types, scrolls or uses the mouse: that has to look smooth.
 pub const DRAW_IN_USE: Duration = Duration::from_millis(33);
+/// So often while nobody has the window in front of them: what they cannot see can be late. It is
+/// drawn at once when they come back to it.
+pub const DRAW_BESIDE: Duration = Duration::from_millis(500);
 /// It counts as in use this long after that.
 const USED_WITHIN: Duration = Duration::from_secs(1);
 /// What comes this soon after a key is the answer to it, and is drawn at once.
@@ -155,13 +158,20 @@ impl TerminalView {
         let Attachment { screen, send, mut dirty } = attachment;
         cx.spawn_in(window, async move |this, cx| {
             while dirty.recv().await.is_some() {
-                let Ok(mut wait) = this.update(cx, |this: &mut TerminalView, cx| this.wait_to_draw(cx)) else { return };
+                let Ok(mut wait) = this.update_in(cx, |this, window, cx| this.wait_to_draw(window, cx)) else { return };
                 while !wait.is_zero() {
                     let step = wait.min(DRAW_IN_USE);
                     cx.background_executor().timer(step).await;
                     wait -= step;
-                    // Who begins to type meanwhile does not wait for the rest.
-                    match this.update(cx, |this, cx| this.is_in_use(cx)) {
+                    // Who begins to type meanwhile does not wait for the rest; nor does a window that
+                    // comes to the front wait longer than what is drawn there anyway.
+                    match this.update_in(cx, |this, window, cx| {
+                        if this.is_in_use(cx) {
+                            return true;
+                        }
+                        wait = if in_front(window) { wait.min(this.wait_to_draw(window, cx)) } else { wait };
+                        false
+                    }) {
                         Ok(true) => break,
                         Ok(false) => {}
                         Err(_) => return,
@@ -292,13 +302,18 @@ impl TerminalView {
     }
 
     /// How long new output waits before it is drawn. All terminals wait for the same moment, for
-    /// each time costs as much as drawing the whole window.
-    fn wait_to_draw(&self, cx: &App) -> Duration {
+    /// each time costs as much as drawing the whole window. Where nobody has the window in front of
+    /// them it waits longer: what they cannot see can be late.
+    fn wait_to_draw(&self, window: &Window, cx: &App) -> Duration {
         let now = cx.background_executor().now();
         if self.answers(now) || self.end().is_some() {
             return Duration::ZERO;
         }
-        let every = if self.is_in_use(cx) { DRAW_IN_USE } else { DRAW_EVERY };
+        let every = match in_front(window) {
+            false => DRAW_BESIDE,
+            true if self.is_in_use(cx) => DRAW_IN_USE,
+            true => DRAW_EVERY,
+        };
         let last = cx.try_global::<LastDrawn>().map(|last| last.0 + every);
         last.map(|next| next.saturating_duration_since(now)).unwrap_or_default()
     }
