@@ -22,6 +22,7 @@ use crate::program::{BUILD, notices_file};
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Look, "settings.look"),
     (Page::Terminals, "settings.terminals"),
+    (Page::Agents, "settings.agents"),
     (Page::Usage, "settings.usage"),
     (Page::Artifacts, "settings.artifacts"),
     (Page::Jobs, "settings.jobs"),
@@ -42,6 +43,8 @@ const APART: [Page; 3] = [Page::Alerts, Page::Team, Page::Updates];
 const BESIDE: f32 = 630.;
 /// Rows of settings that are wider are hard to follow from their words to their switch.
 const WIDEST: f32 = 860.;
+/// Two cards beside each other need more.
+const WIDEST_MODS: f32 = 1080.;
 
 type Flag = fn(&mut Settings) -> &mut bool;
 
@@ -80,7 +83,7 @@ impl Shell {
             .flex_none()
             .flex()
             .map(|d| match beside {
-                true => d.flex_col().w(u(if room < 800. { 190. } else { 230. })).h_full().px(u(12.)).py(u(20.)),
+                true => d.flex_col().w(u(list_width(room))).h_full().px(u(12.)).py(u(20.)),
                 false => d.flex_wrap().w_full().px(u(8.)).py(u(6.)),
             })
             .border_1()
@@ -107,14 +110,18 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| this.open_settings_page(this_page, window, cx))),
             );
         }
+        let side = if beside { 36. } else { 18. };
+        let widest = if page == Page::Mods { WIDEST_MODS } else { WIDEST };
+        let inside = room - 2. * side - if beside { list_width(room) } else { 0. };
         let body = match page {
             Page::Look => self.draw_look(cx),
             Page::Terminals => self.draw_terminals(cx),
+            Page::Agents => self.draw_agents(cx),
             Page::Usage => self.draw_usage(cx),
             Page::Artifacts => self.draw_artifacts(cx),
             Page::Jobs => self.draw_jobs(cx),
             Page::Servers => self.draw_servers(cx),
-            Page::Mods => self.draw_mods(cx),
+            Page::Mods => self.draw_mods(inside.min(widest), cx),
             Page::Alerts => self.draw_alerts(cx),
             Page::Keyboard => self.draw_keyboard(cx),
             Page::Team => self.draw_team(cx),
@@ -123,8 +130,10 @@ impl Shell {
             Page::Experimental => self.draw_experimental(cx),
             Page::About => self.draw_about(cx),
         };
-        let side = if beside { 36. } else { 18. };
-        let head = heading().flex_none().pt(u(if beside { 20. } else { 10. })).pb(u(8.)).px(u(side)).child(cut(title));
+        // In the middle of the room beside the list of pages (`mods-6`, P-1).
+        let middle = |part: Div| div().w_full().flex().justify_center().child(part.w_full().min_w_0().max_w(u(widest)));
+        let head = heading().flex_none().pt(u(if beside { 20. } else { 10. })).pb(u(8.)).px(u(side));
+        let head = head.child(middle(div().debug_selector(|| "page title".into()).child(cut(title))));
         let content = div()
             .id(("page", page as usize))
             .flex_1()
@@ -134,7 +143,7 @@ impl Shell {
             .debug_selector(|| "page".into())
             .px(u(side))
             .pb(u(18.))
-            .child(div().w_full().max_w(u(WIDEST)).child(body));
+            .child(middle(div().debug_selector(|| "page body".into()).child(body)));
         let line = div().flex_none().bg(c(t_.line));
         div()
             .size_full()
@@ -382,6 +391,11 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| this.set(window, cx, |s| *flag(s) = !on)));
         setting(label, hint, switch, cx)
     }
+}
+
+/// Of the list of pages beside the page.
+fn list_width(room: f32) -> f32 {
+    if room < 800. { 190. } else { 230. }
 }
 
 pub fn setting(label: &str, hint: &str, control: impl IntoElement, cx: &gpui::App) -> Div {

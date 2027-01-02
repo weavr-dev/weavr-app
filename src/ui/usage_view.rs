@@ -140,7 +140,7 @@ impl Shell {
         self.load_versions(window, cx);
     }
 
-    fn load_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn load_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.look.contract < KNOWS_VERSIONS || self.usage.versions_asking {
             return;
         }
@@ -155,7 +155,7 @@ impl Shell {
     }
 
     /// V-3: the tool's own command, in a terminal where its person sees it.
-    fn update_tool(&mut self, tool: &ToolVersion, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn update_tool(&mut self, tool: &ToolVersion, window: &mut Window, cx: &mut Context<Self>) {
         let Some((program, args)) = tool.update.split_first() else { return };
         if self.open.is_none() {
             return self.say(t(cx, "versions.no_workspace"), None, true, cx);
@@ -306,7 +306,8 @@ impl Shell {
                 cx,
             ));
         }
-        page.children(self.draw_versions(cx))
+        // A later service has them on the page of the agents (`adapter-20`, E-3).
+        page.children((!self.knows_entries()).then(|| self.draw_versions(cx)).flatten())
     }
 
     /// As the others, but not by a press that was meant for what stood there a moment ago.

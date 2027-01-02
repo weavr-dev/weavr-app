@@ -95,7 +95,7 @@ The app opens no connection by itself. The core it comes with looks for one thin
   - **Notices on your phone:** none before you turn them on in the phone app. Then your computer tells the server that one of its agents has finished or waits for you, not which one. **Settings → Remote access** ends that for a computer.
   - **Messages on your phone:** none before you allow it there for that phone. They come from your own computer, encrypted between the two, while it is on.
 - If you say yes to the daily count, the core tells app.weavr.dev once a day the versions of both, your system and which mods from the public gallery are on, without an identifier. Without a yes nothing is sent. The answer can be changed under **Settings → Updates**, where you also see exactly what goes.
-- The app loads the public list of mods and themes from weavr.dev when you press **Browse**, the README and the pictures of one of them from there too when you open its page, and its files from GitHub when you install it. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
+- The app loads the public list of mods and themes from weavr.dev when you open **Mods and themes** in the settings, the README and the pictures of one of them from there too when you open its page, and its files from GitHub when you install it. A mod reaches only the addresses, and starts only the programs, that you agreed to when you turned it on.
 - The AI tools you run in Weavr make connections of their own; what those send is up to them.
 
 More on this is in [the security document](https://github.com/weavr-dev/weavr/blob/main/docs/kb/60-security.md).

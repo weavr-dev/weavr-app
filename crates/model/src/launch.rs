@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use weavr_client::OtherTool;
+use weavr_client::{EntryView, OtherTool};
 use weavr_types::{Provider, below_a_shell};
 
 use crate::text::printable;
@@ -18,6 +18,10 @@ pub struct Choice {
     pub args: Vec<String>,
     /// The service knows how it is started, and this app only its name (`adapter-15`).
     pub by_service: bool,
+    /// Started as its person set it on the page of the agents (`adapter-20`).
+    pub by_entry: bool,
+    /// The stable name of its tool; empty for the shell.
+    pub tool: String,
     /// What the terminal is called at first.
     pub name: Option<String>,
 }
@@ -35,14 +39,45 @@ fn tool(provider: Provider, found: &Path) -> Choice {
     let (program, args) = below_a_shell(provider, cfg!(windows), found, shell.as_deref());
     let name = provider.program().to_owned();
     let label = Some(provider.name().to_owned());
-    Choice { id: provider.id().to_owned(), label, program: Some(program), args, by_service: false, name: Some(name) }
+    let id = provider.id().to_owned();
+    Choice { tool: id.clone(), id, label, program: Some(program), args, by_service: false, by_entry: false, name: Some(name) }
 }
 
 fn other(tool: &OtherTool) -> Choice {
     // The person's own file may have named it: one row, as it is written.
     let on_one_row = |text: &str| printable(text).split_whitespace().collect::<Vec<_>>().join(" ");
     let (label, name) = (Some(on_one_row(&tool.name)), Some(on_one_row(&tool.program)));
-    Choice { id: tool.id.clone(), label, program: None, args: Vec::new(), by_service: true, name }
+    let id = tool.id.clone();
+    Choice { tool: id.clone(), id, label, program: None, args: Vec::new(), by_service: true, by_entry: false, name }
+}
+
+/// The person's own shell.
+pub fn shell() -> Choice {
+    Choice {
+        id: "shell".into(),
+        label: None,
+        program: None,
+        args: Vec::new(),
+        by_service: false,
+        by_entry: false,
+        tool: String::new(),
+        name: None,
+    }
+}
+
+/// One that is started as its person set it.
+pub fn of_entry(view: &EntryView) -> Choice {
+    let one = &view.entry;
+    Choice {
+        id: one.id.clone(),
+        label: Some(one.name.clone()),
+        program: None,
+        args: Vec::new(),
+        by_service: true,
+        by_entry: true,
+        tool: one.tool.clone(),
+        name: Some(one.name.clone()),
+    }
 }
 
 /// An agent that a mod can start (`mods-3`).
@@ -66,7 +101,7 @@ pub fn tools(find: impl Fn(Provider) -> Option<PathBuf>, starting: &[String]) ->
 /// `others` that the service found. What was started most often stands first; else the order is
 /// always the same.
 pub fn choices(find: impl Fn(Provider) -> Option<PathBuf>, others: &[OtherTool], started: &BTreeMap<String, u32>) -> Vec<Choice> {
-    let shell = Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), by_service: false, name: None };
+    let shell = shell();
     let adapted = Provider::ALL.into_iter().filter_map(|provider| Some(tool(provider, &find(provider)?)));
     let mut all: Vec<_> = std::iter::once(shell).chain(adapted).chain(others.iter().map(other)).collect();
     all.sort_by_key(|choice| Reverse(started.get(&choice.id).copied().unwrap_or(0)));

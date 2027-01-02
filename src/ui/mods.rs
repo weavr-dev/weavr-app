@@ -188,6 +188,18 @@ pub struct Replacing {
     pub why: InTheWay,
 }
 
+/// A public list that is no older is not fetched again.
+const NEW_ENOUGH: Duration = Duration::from_secs(10 * 60);
+
+/// What is open above the list of the mods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// A mod or a theme from a place that its owner writes.
+    Bring,
+    /// How to write one.
+    Write,
+}
+
 #[derive(Default)]
 pub struct Mods {
     pub store: Option<Store>,
@@ -219,8 +231,10 @@ pub struct Mods {
     pub outcome: Option<(SharedString, bool)>,
     /// The mod whose own page is open in the settings.
     pub chosen: Option<super::mods_view::Chosen>,
-    /// The page shows the public list, and not what is here.
-    pub browsing: bool,
+    /// Only what is here is listed, or only what is not.
+    pub here: Option<bool>,
+    /// The field for a place, or the words about writing one, is open.
+    pub way: Option<Way>,
     /// The public list, once it came.
     pub gallery: Option<Vec<gallery::Entry>>,
     pub looking: bool,
@@ -236,8 +250,12 @@ pub struct Mods {
     pub search: Option<Entity<Field>>,
     /// How often its owner asked for more of the list than its first part.
     pub parts: usize,
-    /// Only mods are listed, or only designs.
-    pub only: Option<bool>,
+    /// Only these are listed.
+    pub sort: Option<gallery::Sort>,
+    /// The gallery in the order of the names, and not the newest first.
+    pub by_name: bool,
+    /// When the public list was asked for last.
+    pub asked: Option<Instant>,
     heard: Option<UnboundedSender<Heard>>,
     /// What they said and nobody listens to yet.
     unheard: Option<UnboundedReceiver<Heard>>,
@@ -634,11 +652,20 @@ impl Shell {
 
     // ---- the public list ----
 
-    /// Only when its owner presses: the app asks nobody for it by itself.
+    /// With the page of the mods, which shows it. A list that came a moment ago is new enough.
+    pub fn look_if_due(&mut self, cx: &mut Context<Self>) {
+        let is_new = self.mods.asked.is_some_and(|asked| asked.elapsed() < NEW_ENOUGH);
+        if self.mods.gallery.is_none() || !is_new {
+            self.look_in_gallery(cx);
+        }
+    }
+
+    /// Only for its owner, who opens the page or presses: the app asks nobody for it by itself.
     pub fn look_in_gallery(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.mods.looking, true) {
             return;
         }
+        self.mods.asked = Some(Instant::now());
         cx.notify();
         let ask = Fetch { address: gallery::ADDRESS.into(), method: "GET".into(), headers: Vec::new(), body: None };
         let nearby = self.mods.nearby.clone();

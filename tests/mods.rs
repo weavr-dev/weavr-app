@@ -959,7 +959,7 @@ fn what_is_installed_is_a_list_and_each_has_a_page(cx: &mut TestAppContext) {
     let heights = is_list(cx).expect("the list");
     assert!(heights[0] <= 60. && heights[1] <= 60., "{heights:?}");
     for id in ["notes", "worn"] {
-        assert!(place(cx, &format!("settings {id}")).is_some() && place(cx, &format!("remove {id}")).is_some());
+        assert!(place(cx, &format!("settings {id}")).is_some());
     }
 
     press_on(cx, "settings notes");
@@ -1000,8 +1000,8 @@ fn what_is_installed_is_a_list_and_each_has_a_page(cx: &mut TestAppContext) {
     // One that cannot be read has its page and can go.
     press_on(cx, "settings worn");
     assert!(place(cx, "button Open the folder").is_some() && place(cx, "button Remove").is_some());
-    press(cx, "escape");
-    press_on(cx, "remove worn");
+    read_it(cx);
+    press_on(cx, "button Remove");
     assert!(shell.read_with(cx, |s, _| matches!(&s.overlay, Some(Overlay::RemoveMod(id)) if id == "worn")));
     assert!(click_seen(cx, "Remove"));
     assert!(place(cx, "row worn").is_none() && place(cx, "row notes").is_some());
@@ -1964,7 +1964,6 @@ fn a_mod_for_a_later_app_says_so_and_does_not_start(cx: &mut TestAppContext) {
     open(&shell, &home.0, cx);
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
     fake.run(cx);
-    assert!(click_on(cx, "choice Installed"));
     assert!(seen(cx, "It needs a newer Weavr app, 900.0.1 or later. Update Weavr, then try again."));
     shell.update_in(cx, |s, window, cx| s.turn_mod("later", true, window, cx));
     fake.run(cx);
@@ -2684,7 +2683,9 @@ fn browse(shell: &Entity<Shell>, home: &Home, entries: &[Value], cx: &mut Visual
         s.open_settings_page(Page::Mods, window, cx);
     });
     while click_on(cx, "button Back") {}
-    assert!(click_on(cx, "choice Browse"));
+    // What came before may be new enough for the page.
+    shell.update(cx, |s, cx| s.look_in_gallery(cx));
+    cx.run_until_parked();
 }
 
 /// Presses what has this selector, if it is there.
@@ -2719,14 +2720,14 @@ fn told(cx: &mut VisualTestContext) -> String {
 
 /// B-1, B-2, B-4, B-5 (AC-1, AC-2, AC-3, AC-9).
 #[gpui::test]
-fn the_list_comes_when_its_owner_goes_there(cx: &mut TestAppContext) {
+fn the_list_comes_with_the_page(cx: &mut TestAppContext) {
     let home = Home::new("list");
     let (_, shell, cx) = at_work(cx);
     cx.simulate_resize(size(px(1000.), px(900.)));
     open(&shell, &home.0, cx);
-    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Mods, window, cx));
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Look, window, cx));
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |s, _| s.mods.gallery.is_none() && !s.mods.looking), "nobody asked for it");
+    assert!(shell.read_with(cx, |s, _| s.mods.asked.is_none() && !s.mods.looking), "nobody asked for it");
 
     let list = [
         listed("mod", "elif/notes", "notes", 'a', json!({"about": "Writes down what you sell"})),
@@ -2747,12 +2748,12 @@ fn the_list_comes_when_its_owner_goes_there(cx: &mut TestAppContext) {
 
     assert!(click_on(cx, "choice Themes"));
     assert_eq!(there(cx), [false, false, true]);
-    assert!(click_on(cx, "choice Mods") && click_on(cx, "field search"));
+    assert!(click_on(cx, "choice Every kind") && click_on(cx, "field search"));
     cx.simulate_input("SELL elif");
     assert_eq!(there(cx), [true, false, false]);
     cx.simulate_input(" nothing");
     assert_eq!(there(cx), [false, false, false]);
-    assert!(seen(cx, "Nothing in the gallery fits that."));
+    assert!(seen(cx, "Nothing fits that."));
 
     // It goes on where it was, and does not ask again by itself.
     std::fs::remove_file(home.0.join("github/gallery.json")).unwrap();
@@ -2762,6 +2763,60 @@ fn the_list_comes_when_its_owner_goes_there(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(shows(cx, "field search") && !shows(cx, "button Try again"));
+}
+
+/// mods-6 P-2 to P-4 (AC-2, AC-4): what is here stands above, and nothing stands twice.
+#[gpui::test]
+fn a_mod_is_either_here_or_in_the_gallery(cx: &mut TestAppContext) {
+    let home = Home::new("one-page");
+    let (_, shell, cx) = at_work(cx);
+    cx.simulate_resize(size(px(1400.), px(1000.)));
+    open(&shell, &home.0, cx);
+    home.publish("elif/notes", "notes", json!({"panel": {"side": "left"}}), "1;");
+    let list = [
+        listed("mod", "elif/notes", "notes", 'a', json!({"panel": "left"})),
+        listed("mod", "can/clock", "clock", 'a', json!({"permissions": {"run": ["gh"]}, "updated": "2026-12-28"})),
+        listed("design", "deniz/theme-dusk", "dusk", 'a', json!({"name": "Dusk"})),
+    ];
+    browse(&shell, &home, &list, cx);
+    assert!(shows(cx, "choice All 3") && shows(cx, "choice Installed 0") && shows(cx, "choice Not installed 3"));
+    let [notes, clock] = [card("elif/notes", 'a'), card("can/clock", 'a')];
+    let [first, second] = [&clock, &notes].map(|card| place(cx, card).unwrap());
+    assert!(first.top() == second.top() && first.right() < second.left(), "the newest first, two beside each other");
+    assert!(told(cx).contains("starts programs: gh"));
+
+    assert!(click_on(cx, &notes) && click_seen(cx, "Install") && click_seen(cx, "Turn on") && click_seen(cx, "Back"));
+    assert!(!shows(cx, &notes) && shows(cx, "row notes") && shows(cx, &clock));
+    assert!(shows(cx, "choice All 3") && shows(cx, "choice Installed 1") && shows(cx, "choice Not installed 2"));
+    assert!(seen(cx, "On · at the left") && seen(cx, "Mods: 1 on, 0 off"));
+    assert!(click_on(cx, "switch The notes") && seen(cx, "Installed, off") && seen(cx, "Mods: 0 on, 1 off"));
+
+    assert!(click_on(cx, "choice Installed 1") && shows(cx, "row notes") && !shows(cx, &clock));
+    assert!(click_on(cx, "choice Not installed 2") && !shows(cx, "row notes") && shows(cx, &clock));
+    assert!(click_on(cx, "choice All 3") && click_on(cx, "choice GitHub"));
+    assert!(!shows(cx, "row notes") && shows(cx, &clock) && !shows(cx, &theme("deniz/theme-dusk", 'a')));
+    assert!(click_on(cx, "choice Panels") && shows(cx, "row notes") && !shows(cx, &clock));
+    // A search goes through both.
+    assert!(click_on(cx, "choice Every kind") && click_on(cx, "field search"));
+    cx.simulate_input("elif");
+    assert!(shows(cx, "row notes") && !shows(cx, &clock));
+}
+
+/// mods-6 P-1 (AC-1).
+#[gpui::test]
+fn the_settings_stand_in_the_middle(cx: &mut TestAppContext) {
+    let (_, shell, cx) = at_work(cx);
+    for page in [Page::Alerts, Page::Mods] {
+        for width in [1900., 1000., 700.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            shell.update_in(cx, |s, window, cx| s.open_settings_page(page, window, cx));
+            cx.run_until_parked();
+            let [all, title, body] = ["page", "page title", "page body"].map(|part| place(cx, part).unwrap());
+            let (left, right) = (body.left() - all.left(), all.right() - body.right());
+            assert!((left - right).abs() < px(1.5), "{page:?} in {width}: {left:?} and {right:?}");
+            assert_eq!(title.left(), body.left());
+        }
+    }
 }
 
 /// A long list is slow to draw and to go through with the keyboard: it comes in parts.
@@ -2788,7 +2843,10 @@ fn a_long_list_comes_in_parts(cx: &mut TestAppContext) {
     more(cx);
     assert!(there(cx) == 130 && !shows(cx, "button Show more"));
     // What is looked for is found in all of it.
-    shell.update(cx, |s, cx| s.show_gallery(true, cx));
+    let only_others = (SharedString::from("mods here Not installed 130"), 0usize);
+    cx.update(|window, cx| go_to(only_others.into(), window, cx));
+    cx.run_until_parked();
+    press(cx, "enter");
     cx.run_until_parked();
     assert_eq!(there(cx), 50);
     assert!(click_on(cx, "field search"));
@@ -2805,17 +2863,19 @@ fn without_a_connection_the_page_says_so_and_what_is_here_runs(cx: &mut TestAppC
     home.a_mod("notes", json!({"panel": {"side": "right"}}), "weavr.view(() => ui.text('still here'));");
     std::fs::write(home.0.join("mods.json"), json!({"mods": {"notes": {"on": true, "from": "elif/notes"}}}).to_string()).unwrap();
     open(&shell, &home.0, cx);
-    let entry = listed("mod", "elif/notes", "notes", 'a', json!({}));
+    let entry = listed("mod", "can/clock", "clock", 'a', json!({}));
     browse(&shell, &home, &[entry], cx);
     let (file, away) = (home.0.join("github/gallery.json"), home.0.join("away.json"));
     std::fs::rename(&file, &away).unwrap();
     let gone = "The gallery cannot be reached now. What is installed goes on working.";
     // What came before stays.
-    assert!(click_on(cx, "choice Browse") && seen(cx, gone) && shows(cx, &card("elif/notes", 'a')));
+    shell.update(cx, |s, cx| s.look_in_gallery(cx));
+    cx.run_until_parked();
+    assert!(seen(cx, gone) && shows(cx, "row notes"));
     shell.update(cx, |s, _| s.mods.gallery = None);
-    assert!(click_on(cx, "button Try again") && seen(cx, gone) && !shows(cx, &card("elif/notes", 'a')));
+    assert!(click_on(cx, "button Try again") && seen(cx, gone) && !shows(cx, &card("can/clock", 'a')));
     std::fs::rename(&away, &file).unwrap();
-    assert!(click_on(cx, "button Try again") && !seen(cx, gone) && shows(cx, &card("elif/notes", 'a')));
+    assert!(click_on(cx, "button Try again") && !seen(cx, gone) && shows(cx, &card("can/clock", 'a')));
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
     until(&mut fake, &shell, cx, "the panel", |cx| seen(cx, "still here"));
 }
@@ -2877,7 +2937,7 @@ fn an_entry_has_a_page_with_one_button(cx: &mut TestAppContext) {
     // Another commit is a newer one, whatever its version says.
     home.publish("elif/notes", "notes", may.clone(), "2;");
     browse(&shell, &home, &[listed("mod", "elif/notes", "notes", 'b', may)], cx);
-    assert!(seen(cx, "Newer version") && click_on(cx, "choice Installed") && click_seen(cx, "Newer version"));
+    assert!(shows(cx, "row notes") && !shows(cx, &card("elif/notes", 'b')) && click_seen(cx, "Update to 1.2"));
     assert!(click_seen(cx, "Update") && seen(cx, "Installed") && kept(&shell, cx).on);
     assert_eq!(std::fs::read_to_string(home.0.join("mods/notes/main.js")).unwrap(), "2;");
 }
@@ -3173,9 +3233,12 @@ fn a_copy_from_an_earlier_app_is_offered_the_one_of_its_new_repository(cx: &mut 
     let old = |kind: &str, place: &str| json!({"kind": kind, "name": "Old", "author": "Weavr", "from": place});
     let places = ["weavr-dev/weavr-app/gallery/mods/notes", "weavr-dev/weavr-app/gallery/designs/paper"];
     browse(&shell, &home, &[old("mod", places[0]), old("design", places[1])], cx);
-    assert!(shows(cx, &format!("card {}", places[0])) && shows(cx, &format!("theme {}", places[1])));
-    assert!(!seen(cx, "Newer version") && !told(cx).contains("by Weavr"));
-    assert!(click_on(cx, &format!("card {}", places[0])) && seen(cx, "Installed"));
+    assert!(!shows(cx, &format!("card {}", places[0])) && !shows(cx, &format!("theme {}", places[1])));
+    let newer = |cx: &mut VisualTestContext| {
+        let of = [("notes", false), ("paper", true)];
+        shell.read_with(cx, |s, _| of.map(|(id, is_design)| s.mods.newer(id, is_design).cloned()))
+    };
+    assert!(shows(cx, "row notes") && newer(cx).iter().all(Option::is_none) && !told(cx).contains("by Weavr"));
 
     let new = [
         listed("mod", "weavr-dev/mod-notes", "notes", 'a', json!({})),
@@ -3183,12 +3246,11 @@ fn a_copy_from_an_earlier_app_is_offered_the_one_of_its_new_repository(cx: &mut 
         listed("mod", "elif/notes", "notes", 'a', json!({})),
     ];
     browse(&shell, &home, &new, cx);
-    let paper = theme("weavr-dev/theme-paper", 'a');
-    for (card, button) in [(card("weavr-dev/mod-notes", 'a'), "Update"), (paper, "Update"), (card("elif/notes", 'a'), "Install")]
-    {
-        assert!(click_on(cx, &card) && shows(cx, &format!("button {button}")), "{card}");
-        assert!(click_seen(cx, "Back"));
+    for entry in newer(cx).map(Option::unwrap) {
+        shell.update_in(cx, |s, window, cx| s.open_entry(&entry, window, cx));
+        assert!(shows(cx, "button Update") && click_seen(cx, "Back"), "{entry:?}");
     }
+    assert!(click_on(cx, &card("elif/notes", 'a')) && shows(cx, "button Install"));
 }
 
 /// U-1: a repository can be a theme that brings mods, and a mod itself. What the theme brought is
@@ -3206,7 +3268,7 @@ fn a_mod_that_a_theme_brought_is_no_copy_of_another_one_from_there(cx: &mut Test
     assert!(!seen(cx, "Newer version") && click_on(cx, &card("deniz/dusk", 'a')) && shows(cx, "button Install"));
     // With its own id it is one, and there is a newer one.
     browse(&shell, &home, &[listed("mod", "deniz/dusk", "notes", 'a', json!({}))], cx);
-    assert!(seen(cx, "Newer version") && click_on(cx, &card("deniz/dusk", 'a')) && shows(cx, "button Update"));
+    assert!(!shows(cx, &card("deniz/dusk", 'a')) && click_seen(cx, "Update to 1.2") && shows(cx, "button Update"));
 }
 
 /// U-3, U-6: from the address in the repository of the app to the one of its own, with everything.

@@ -1,9 +1,10 @@
 //! The public list is written by others: what cannot be used is left out, and the rest is shown.
 #![allow(clippy::unwrap_used, clippy::panic)]
 use weavr_app_model::design::Design;
-use weavr_app_model::gallery::{Entry, origin, read, version};
-use weavr_app_model::mods::{Manifest, Permissions, Source, Version};
+use weavr_app_model::gallery::{Entry, Sort, origin, read, version};
+use weavr_app_model::mods::{Manifest, Permissions, Side, Source, Version};
 use weavr_app_model::text::Lang;
+use weavr_app_model::theme::DARK;
 
 #[test]
 fn what_cannot_be_used_is_left_out() {
@@ -177,4 +178,27 @@ fn our_list_agrees_with_what_it_names() {
     }
     let there = ["mods", "designs"].map(|sort| std::fs::read_dir(root.join(sort)).unwrap().count());
     assert_eq!(listed.len(), there.iter().sum::<usize>());
+}
+
+/// mods-6 P-2, P-6 (AC-3, AC-5).
+#[test]
+fn a_card_says_what_matters_most_and_each_kind_has_its_own() {
+    let with = |may: serde_json::Value| entry(serde_json::json!({"panel": "bottom", "permissions": may})).unwrap();
+    let short = |one: &Entry| one.permissions.in_short().into_iter().map(|(key, care, _)| (key, care)).collect::<Vec<_>>();
+    let strong = with(serde_json::json!({"run": ["gh"], "act": true, "send": true, "terminals": true}));
+    assert_eq!(short(&strong), [("mods.does_run", true), ("mods.does_act", true), ("mods.does_send", false)]);
+    assert_eq!(strong.permissions.in_short()[0].2, "gh");
+    let quiet = with(serde_json::json!({"terminals": true, "notify": true}));
+    assert_eq!(short(&quiet), [("mods.does_look", false)]);
+    let sorts =
+        |one: &Entry| Sort::ALL.into_iter().filter(|(sort, _)| one.is_sort(*sort)).map(|(sort, _)| sort).collect::<Vec<_>>();
+    assert_eq!(sorts(&strong), [Sort::Panels, Sort::Agents, Sort::GitHub]);
+    assert_eq!((sorts(&quiet), quiet.panel), (vec![Sort::Panels], Some(Side::Bottom)));
+    let theme =
+        entry(serde_json::json!({"kind": "design", "design": {"colours": {"dark": {"screen": "#0b1622", "accent": "x"}}}}))
+            .unwrap();
+    assert_eq!((sorts(&theme), theme.panel), (vec![Sort::Themes], None));
+    assert_eq!(theme.colours.unwrap().0, DARK, "what cannot be read is as Weavr has it");
+    let named = entry(serde_json::json!({"name": {"en": "Shelf", "tr": "Işıklı İskele"}})).unwrap();
+    assert!(named.fits("isikli", Lang::Tr) && named.fits("İSKELE", Lang::Tr) && !named.fits("liman", Lang::Tr));
 }

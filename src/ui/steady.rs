@@ -96,6 +96,9 @@ impl Shell {
                 now.insert("notices", format!("{:?} {logged_in}", remote.map(|r| (r.on, r.notices))));
             }
             // The answers of the tools move what is below them.
+            Some(Overlay::Settings(Page::Agents)) => {
+                now.insert("agents", format!("{window} {}", self.agents.state()));
+            }
             Some(Overlay::Settings(Page::Usage)) => {
                 now.insert("usage", format!("{window} {}", self.usage.state()));
             }

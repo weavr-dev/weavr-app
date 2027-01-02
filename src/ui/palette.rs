@@ -320,6 +320,7 @@ fn elsewhere(cx: &gpui::App) -> Vec<(SharedString, SharedString, SharedString, A
     let words = |page: Page| match page {
         Page::Look => "words.look",
         Page::Terminals => "words.terminals",
+        Page::Agents => "words.agents",
         Page::Usage => "words.usage",
         Page::Artifacts => "words.artifacts",
         Page::Jobs => "words.jobs",
