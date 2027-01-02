@@ -21,7 +21,7 @@ use super::eye::{Eye, state_of, still as still_eye};
 use super::moving::Thing;
 use super::overlay::{About, MenuItem};
 use super::parts::{cut, icon, icon_button, sign, small, tip};
-use super::shell::Shell;
+use super::shell::{Shell, in_front};
 use super::stops::stop;
 use super::strip::CORNER;
 use super::style::{c, t, tf, theme, u};
@@ -49,9 +49,10 @@ const BESIDE_SIGN: f32 = 4.;
 const BESIDE_LETTERS: f32 = 3.;
 /// So much is there for the letters, between that sign and the ones in the corners.
 const LETTERS: f32 = 18.;
-/// Its pieces take so long until they are where they were, and move so many times a second.
+/// Its pieces take so long until they are where they were, and move so many times a second: half
+/// of what a screen shows is followed as well in so small a strip, and costs the computer half.
 const PASSES: Duration = Duration::from_millis(3600);
-const STEPS: f32 = 30.;
+const STEPS: f32 = 15.;
 
 impl Shell {
     /// Many tabs are scrolled, with the one in front in sight.
@@ -207,7 +208,9 @@ impl Shell {
         let ribbon = ribbon.map(|(what, first, second, apart)| {
             let place = div().debug_selector(|| format!("ribbon {i} {what}")).absolute().top_0().h(u(RIBBON));
             let place = place.left_0().right_0();
-            if what == "works" && !still {
+            // In front the ribbon moves; behind another window the colours still say that work
+            // goes on, without waking the screen half as often as it needs to see nothing.
+            if what == "works" && !still && in_front(window) {
                 let moves = div().debug_selector(|| format!("ribbon {i} moves")).size_full().overflow_hidden();
                 // Without the edges of the tab.
                 let wide = seen * scale - 2.;

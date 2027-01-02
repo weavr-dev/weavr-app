@@ -558,6 +558,23 @@ fn the_ribbon_moves_only_while_an_agent_works(cx: &mut TestAppContext) {
     assert!(moving(cx).is_empty() && there(cx, "ribbon 0 works"));
 }
 
+/// Behind another window the ribbon rests: its colours still say that work goes on, and it moves
+/// again when the person has the window in front of them.
+#[gpui::test]
+fn the_ribbon_rests_while_the_window_is_not_in_front(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = four_tabs(cx);
+    let moving = |cx: &mut VisualTestContext| (0..4).filter(|i| there(cx, &format!("ribbon {i} moves"))).collect::<Vec<_>>();
+    fake.stage(&[(1, "working"), (5, "waiting")]);
+    fake.show(cx);
+    assert_eq!(moving(cx), [0], "it moves in front");
+    cx.deactivate_window();
+    fake.show(cx);
+    assert!(moving(cx).is_empty() && there(cx, "ribbon 0 works"), "it rests, in its colours");
+    cx.update(|window, _| window.activate_window());
+    fake.show(cx);
+    assert_eq!(moving(cx), [0], "it moves again in front");
+}
+
 /// A tab is round at its top: a ribbon with square ends beside that looks like a mistake.
 #[gpui::test]
 fn the_ribbon_goes_from_one_round_corner_of_its_tab_to_the_other(cx: &mut TestAppContext) {
