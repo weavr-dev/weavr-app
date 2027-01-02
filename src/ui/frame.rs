@@ -41,6 +41,8 @@ pub const QUESTIONS: f32 = 420.;
 /// The widest message.
 const MESSAGE: f32 = 460.;
 const HEADER: f32 = 32.;
+/// So much of a long name is always in it.
+const NAMED: f32 = 56.;
 /// The width of one of the window's own buttons, and what is always left to move it by.
 const CONTROL: f32 = 46.;
 /// All of them. macOS draws its own.
@@ -156,7 +158,6 @@ impl Render for Shell {
             )
             .child(self.follow_pointer(cx))
             .children(column)
-            .child(shortcuts)
             .child(head)
             .child(main)
             .children(talk)
@@ -164,6 +165,8 @@ impl Render for Shell {
             .children(between)
             .children(self.draw_changes_file(window, cx))
             .children(self.draw_changes_list(window, cx))
+            // For the keyboard it comes after what it stands beside.
+            .child(shortcuts)
             .children(over)
             .children(messages)
             .children(below)
@@ -703,7 +706,9 @@ impl Shell {
             _ => t_.line,
         };
         let stage = mark.map(|mark| {
-            div().flex_none().text_color(c(if waiting { t_.warning } else { t_.muted })).child(wrap(t(cx, mark.text())))
+            // Its sign says it, too: in a narrow pane the name needs the room more.
+            let word = div().min_w_0().overflow_hidden().text_color(c(if waiting { t_.warning } else { t_.muted }));
+            word.child(div().whitespace_nowrap().child(wrap(t(cx, mark.text()))))
         });
         let mut tools: Vec<AnyElement> = Vec::new();
         if self.alone.is_some() {
@@ -781,7 +786,10 @@ impl Shell {
                     .items_center()
                     .gap(u(8.))
                     .child(sign(mark, 14., cx))
-                    .child(cut(name).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD))
+                    .child({
+                        let least = if name.chars().count() > 8 { NAMED } else { 0. };
+                        cut(name).min_w(u(least)).max_w(u(260.)).font_weight(FontWeight::SEMIBOLD)
+                    })
                     .children(stage)
                     .child(cut(rest).flex_1().text_color(c(t_.muted))),
             )

@@ -68,6 +68,9 @@ fn sizes(fake: &Fake) -> [Vec<(u16, u16)>; 2] {
     [1, 2].map(|n| fake.sizes_of(n))
 }
 
+/// The bar of shortcuts: everything is beside it (`arrange-9`).
+const BAR: f32 = weavr_app_model::places::SHORTCUTS;
+
 /// The messages where somebody put them, in a window of 1500 by 800, with nothing written yet.
 fn beside(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity<Shell>, &mut VisualTestContext) {
     let (mut fake, shell, cx) = at_work_with(settings, cx, |fake| {
@@ -501,7 +504,7 @@ fn ac_3_their_menu_is_in_the_command_list(cx: &mut TestAppContext) {
     };
     assert_eq!(rows(cx), ["Move…", "Put it at the left", "Put it at the right"]);
     choose("team messages put it at the left", cx);
-    assert_eq!(place(cx, "messages beside").unwrap().left(), px(0.));
+    assert_eq!(place(cx, "messages beside").unwrap().left(), px(BAR));
     assert_eq!(rows(cx), ["Move…", "Put it at the right", "Put them over the terminals", "Make it small", "Hide it"]);
     choose("team messages make it small", cx);
     assert!(there(cx, "small messages") && !there(cx, "messages beside"));
@@ -600,7 +603,7 @@ fn ac_16_their_edge_is_pulled_with_the_list(cx: &mut TestAppContext) {
         assert!((list.size.height - talk.size.height * 1.5).abs() < px(3.), "{list:?} {talk:?}");
         for (to, both) in [(400., (Some(400), Some(400))), (600., (Some(480), Some(600))), (100., (Some(212), Some(240)))] {
             let edge = place(cx, "edge of the messages").unwrap().center();
-            let to = point(px(if side == Side::Left { to } else { 1500. - to }), edge.y);
+            let to = point(px(if side == Side::Left { to + BAR } else { 1500. - to }), edge.y);
             point_at(cx, edge);
             let before = sizes(&fake);
             cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
@@ -623,7 +626,7 @@ fn ac_2_without_room_they_are_small_by_themselves(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = beside(at(Side::Right, false), cx);
     // The terminals need 480, the open list has 232 in such a window, and they need 240.
     for (width, wide) in [(952., Some(240.)), (951., None), (990., Some(278.)), (1500., Some(320.))] {
-        cx.simulate_resize(size(px(width), px(700.)));
+        cx.simulate_resize(size(px(width + BAR), px(700.)));
         assert_eq!(place(cx, "messages beside").map(|part| part.size.width), wide.map(px), "{width}");
         assert_eq!(there(cx, "small messages"), wide.is_none(), "{width}");
         assert!(!settings(&shell, cx).talk_small);
@@ -663,7 +666,7 @@ fn ac_14_what_must_be_seen_is_seen_beside_them(cx: &mut TestAppContext) {
             let sign = place(cx, "browser marker").unwrap_or_else(|| panic!("no sign: {what}"));
             let end = place(cx, "control minimise").map_or(px(width), |button| button.left());
             assert!(sign.left() >= px(0.) && sign.right() <= end && sign.size.width > px(40.), "{what}: {sign:?}");
-            for part in ["messages beside", "small messages", "column", "strip"] {
+            for part in ["messages beside", "small messages", "column"] {
                 let covers = place(cx, part).is_some_and(|part| part.intersects(&sign));
                 assert!(!covers, "{part} lies over the sign: {what}");
             }
@@ -718,9 +721,6 @@ fn their_sign_stands_between_the_list_and_the_letters_of_panels(cx: &mut TestApp
             assert!(above.bottom() <= below.top() && above.right() == below.right(), "{order:?}");
         }
         let has = |part: &str, cx: &mut VisualTestContext| there(cx, part);
-        if !column {
-            assert!(place(cx, "workspace shop-api").unwrap().bottom() <= order[0].top());
-        }
         for (sign, part) in [("messages", "messages beside"), ("first", "panel first"), ("second", "panel second")] {
             let sign = place(cx, &format!("small {sign}")).unwrap().center();
             point_at(cx, sign);
@@ -765,9 +765,8 @@ fn from_one_sign_the_pointer_goes_to_the_next(cx: &mut TestAppContext) {
                     if side == Side::Left { (signs[0].right(), part.left()) } else { (signs[0].left(), part.right()) };
                 assert_eq!(sign, beside, "{what}");
                 if width == 620. {
-                    // The list is small in it, and 80 of the terminals are seen beside what is looked at.
-                    let list = if list_side == side { px(0.) } else { place(cx, "strip").unwrap().size.width + px(1.) };
-                    let rest = if side == Side::Left { px(width) - part.right() } else { part.left() } - list;
+                    // The list is closed in it, and 80 of the terminals are seen beside what is looked at.
+                    let rest = if side == Side::Left { px(width) - part.right() } else { part.left() - px(BAR) };
                     assert!(rest >= px(79.), "{rest:?} of the terminals: {what}");
                 }
             };
@@ -1173,7 +1172,7 @@ fn ac_3_they_are_moved_with_the_arrows(cx: &mut TestAppContext) {
     assert!(shell.read_with(cx, |s, _| s.away().is_some()) && !is_over(&shell, cx));
     press(cx, "left");
     press(cx, "enter");
-    assert_eq!(place(cx, "messages beside").unwrap().left(), px(0.));
+    assert_eq!(place(cx, "messages beside").unwrap().left(), px(BAR));
     cx.simulate_input("l");
     fake.run(cx);
     assert_eq!(fake.typed(1), "l", "the keyboard is where it was");

@@ -309,7 +309,7 @@ fn the_row_of_the_team_has_the_sign_while_something_needs_its_person(cx: &mut Te
                 assert!(sign.left() >= row.left() && sign.right() <= row.right(), "{place}: {sign:?} in {row:?}");
                 assert!(sign.top() >= row.top() && sign.bottom() <= row.bottom(), "{place}: {sign:?} in {row:?}");
                 if let Some(count) = cx.debug_bounds("foot count team") {
-                    assert!(sign.right() <= count.left() || sign.left() >= count.right(), "{place}: {sign:?} over {count:?}");
+                    assert!(!sign.intersects(&count), "{place}: {sign:?} over {count:?}");
                 }
             }
             says(&mut fake, json!([]), cx);

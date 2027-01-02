@@ -1207,6 +1207,7 @@ fn ac_12_a_terminal_that_comes_while_a_line_is_held_gets_one_size(cx: &mut TestA
 /// `arrange-4` AC-4, for the edge of the list.
 #[gpui::test]
 fn ac_4_the_edge_of_the_list_sends_new_sizes_once(cx: &mut TestAppContext) {
+    const BAR: f32 = weavr_app_model::places::SHORTCUTS;
     let (mut fake, shell, cx) = side_by_side(cx);
     let before = sent(&fake);
     let edge = cx.debug_bounds("column edge").unwrap().center();
@@ -1220,9 +1221,9 @@ fn ac_4_the_edge_of_the_list_sends_new_sizes_once(cx: &mut TestAppContext) {
     }
     // Nowhere beyond its limits.
     pull_line(&mut fake, cx, point(px(900.), edge.y));
-    assert!((held_line(cx).unwrap().x - px(480.)).abs() < px(2.));
-    pull_line(&mut fake, cx, point(px(420.), edge.y));
-    let_line_go(&mut fake, cx, point(px(420.), edge.y));
+    assert!((held_line(cx).unwrap().x - px(BAR + 480.)).abs() < px(2.));
+    pull_line(&mut fake, cx, point(px(BAR + 420.), edge.y));
+    let_line_go(&mut fake, cx, point(px(BAR + 420.), edge.y));
     let (saved, sizes) = before;
     assert_eq!(sent(&fake), (saved, [sizes[0] + 1, sizes[1] + 1, sizes[2]]));
     assert_eq!((width(cx), fake.kept().column_width), (px(420.), Some(420)));
