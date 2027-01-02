@@ -806,6 +806,10 @@ impl Shell {
             plain && self.messages_key(ev, window, cx)
         } else if !terminal_has_it {
             plain && !self.goes_nowhere(window, cx) && self.empty_key(ev, window, cx)
+        } else if plain && ev.keystroke.key == "escape" && self.changes.is_some() {
+            // The list can be open while the terminal still holds the keyboard; Esc closes it there too.
+            self.close_changes(window, cx);
+            true
         } else {
             false
         };
