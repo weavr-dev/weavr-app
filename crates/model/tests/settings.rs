@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use weavr_app_model::settings::{Look, MOST_WORK, Settings, Strip};
+use weavr_app_model::settings::{Look, MOST_WORK, Settings};
 use weavr_app_model::sides::Side;
 use weavr_app_model::text::Lang;
 
@@ -38,23 +38,12 @@ fn sizes_are_kept_and_go_back_to_what_they_were() {
     assert_eq!(Settings::read(r#"{"column_width": -4}"#).column_width, None);
 }
 
-/// `arrange-1` AC-7. Whoever had hidden the column chose that nothing is seen there.
+/// `arrange-9`, R-7: what was kept for the small list has no effect, and nothing else is lost by it.
 #[test]
-fn ac_7_what_was_chosen_for_the_column_before_stays() {
-    let read = |text: &str| {
-        let s = Settings::read(text);
-        (s.column, s.strip)
-    };
-    assert_eq!(read(r#"{"column": true}"#), (true, Strip::Icons));
-    assert_eq!(read(r#"{"look": "dark"}"#), (true, Strip::Icons));
-    assert_eq!(read(r#"{"column": false}"#), (false, Strip::Hidden));
-    // Chosen since then.
-    assert_eq!(read(r#"{"column": false, "strip": "names"}"#), (false, Strip::Names));
-    assert_eq!(read(r#"{"column": false, "strip": "thin"}"#), (false, Strip::Icons));
-    assert_eq!(read(r#"{"column": 3, "strip": 4}"#), (true, Strip::Icons));
-    for strip in [Strip::Icons, Strip::Names, Strip::Hidden] {
-        let chosen = Settings { column: false, strip, ..Settings::default() };
-        assert_eq!(Settings::read(&chosen.write()), chosen);
+fn a_choice_for_the_small_list_from_before_is_passed_over() {
+    for strip in ["\"names\"", "\"hidden\"", "4"] {
+        let read = Settings::read(&format!(r#"{{"column": false, "strip": {strip}, "text_size": 15}}"#));
+        assert_eq!(read, Settings { column: false, text_size: 15, ..Settings::default() });
     }
 }
 
@@ -68,8 +57,8 @@ fn ac_3_the_side_of_the_list_is_kept() {
     }
     assert_eq!(Settings::read("{}").list_side, Side::Left, "in a file of before");
     for broken in [r#""bottom""#, r#""top""#, r#""Right""#, "7", "null", r#"{"side": "right"}"#] {
-        let read = Settings::read(&format!(r#"{{"list_side": {broken}, "column": false, "strip": "names", "text_size": 15}}"#));
-        assert_eq!(read, Settings { column: false, strip: Strip::Names, text_size: 15, ..Settings::default() }, "{broken}");
+        let read = Settings::read(&format!(r#"{{"list_side": {broken}, "column": false, "text_size": 15}}"#));
+        assert_eq!(read, Settings { column: false, text_size: 15, ..Settings::default() }, "{broken}");
     }
 }
 
@@ -102,8 +91,8 @@ fn ac_12_the_place_of_the_messages_is_kept() {
         assert_eq!(read, Settings { talk_width: Some(377), text_size: 15, ..Settings::default() }, "{broken}");
     }
     for broken in [r#""talk_small": 1"#, r#""talk_hidden": "yes""#, r#""talk_width": -3"#, r#""talk_width": 70000"#] {
-        let read = Settings::read(&format!(r#"{{"talk_side": "right", {broken}, "column": false, "strip": "names"}}"#));
-        let rest = Settings { column: false, strip: Strip::Names, ..Settings::default() };
+        let read = Settings::read(&format!(r#"{{"talk_side": "right", {broken}, "column": false}}"#));
+        let rest = Settings { column: false, ..Settings::default() };
         assert_eq!(read, Settings { talk_side: Some(Side::Right), ..rest }, "{broken}");
     }
 }

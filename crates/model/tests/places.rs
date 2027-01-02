@@ -1,7 +1,6 @@
 //! Sizes a person chose, tabs that share a row, and things that are carried to another place.
 use weavr_app_model::keymap::Side;
 use weavr_app_model::places::*;
-use weavr_app_model::settings::Strip;
 
 #[test]
 fn what_is_let_go_lands_between_the_middles_around_it() {
@@ -207,32 +206,15 @@ fn the_column_keeps_its_width_and_leaves_room_for_the_terminals() {
     assert_eq!(column_width(Some(400), 640., true), 400.);
 }
 
+/// `arrange-9`, R-3.
 #[test]
-fn a_small_column_leaves_more_to_the_terminals_than_an_open_one() {
-    let wide = [Strip::Icons, Strip::Names, Strip::Hidden].map(strip_width);
-    assert_eq!(wide, [46., 112., 0.]);
-    assert!(wide.iter().all(|wide| *wide < LEAST_COLUMN));
-}
-
-#[test]
-fn the_mods_leave_the_lists_what_they_need() {
-    let rows = |mods, room| mods_rows(&Needs { tree: 2000., team: shares_full(9), mods }, room);
-    assert_eq!((rows(0, 600.), mods_height(0)), (0, 0.));
-    assert_eq!((rows(3, 600.), mods_height(3)), (3, 119.));
-    assert_eq!(rows(40, 900.), 5);
-    for high in 0..900 {
-        let rows = rows(4, high as f32);
-        let left = high as f32 - mods_height(rows);
-        assert!(rows == 0 || left >= LEAST_TREE + LEAST_SHARES, "{rows} in {high}");
-    }
-    assert_eq!(rows(4, 200.), 0);
-    // What nobody shares takes nothing from them.
-    assert_eq!(mods_rows(&Needs { tree: 2000., team: 0., mods: 4 }, 200.), 1);
+fn shortcuts_without_room_are_left_out_from_the_last_one_on() {
+    assert_eq!([0., 100., 180., 900.].map(|room| shortcuts_shown(6, 2, room)), [2, 2, 5, 6]);
 }
 
 #[test]
 fn team_shares_never_push_the_terminals_out() {
-    let height = |kept, room| shares_height(kept, &Needs { tree: 2000., team: 2000., mods: 0 }, room);
+    let height = |kept, room| shares_height(kept, &Needs { tree: 2000., team: 2000. }, room);
     assert_eq!(height(None, 600.), 160.);
     // In a low window a smaller part of it.
     assert_eq!(height(None, 300.), 102.);
@@ -248,11 +230,11 @@ fn team_shares_never_push_the_terminals_out() {
 fn team_shares_are_never_higher_than_what_is_in_them() {
     for rows in 1..6 {
         for kept in [None, Some(90), Some(300), Some(900)] {
-            let needs = Needs { tree: 2000., team: shares_full(rows), mods: 0 };
+            let needs = Needs { tree: 2000., team: shares_full(rows) };
             assert!(shares_height(kept, &needs, 700.) <= needs.team, "{rows} rows, {kept:?}");
         }
     }
-    let height = |rows| shares_height(Some(200), &Needs { tree: 2000., team: shares_full(rows), mods: 0 }, 700.);
+    let height = |rows| shares_height(Some(200), &Needs { tree: 2000., team: shares_full(rows) }, 700.);
     // What was chosen holds again with more rows.
     assert_eq!([1, 3, 9].map(height), [83., 167., 200.]);
 }
@@ -262,19 +244,12 @@ fn team_shares_are_never_higher_than_what_is_in_them() {
 fn no_part_has_blank_room_while_another_is_cut() {
     for tree in [62., 150., 400., 900.] {
         for team in [0., 35., shares_full(1), shares_full(4), shares_full(12)] {
-            for mods in [0, 2, 9] {
-                for room in 60..1400 {
-                    let needs = Needs { tree, team, mods };
-                    let seen = mods_rows(&needs, room as f32);
-                    let left = room as f32 - mods_height(seen);
-                    let high = if team > 0. { shares_height(None, &needs, left) } else { 0. };
-                    let blank = left - high - tree;
-                    assert!(high <= team && high <= left, "{needs:?} in {room}: {high}");
-                    // Mods are seen by whole rows, and with their heading.
-                    let less = if seen == 0 { mods_height(1) } else { MODS_ROW };
-                    let cut = team - high > 0.01 || seen < mods && blank >= less;
-                    assert!(blank < 0.01 || !cut, "{needs:?} in {room}: {seen} mods, {high}, {blank} blank");
-                }
+            for room in 60..1400 {
+                let (needs, room) = (Needs { tree, team }, room as f32);
+                let high = if team > 0. { shares_height(None, &needs, room) } else { 0. };
+                let blank = room - high - tree;
+                assert!(high <= team && high <= room, "{needs:?} in {room}: {high}");
+                assert!(blank < 0.01 || team - high <= 0.01, "{needs:?} in {room}: {high}, {blank} blank");
             }
         }
     }
@@ -292,7 +267,7 @@ fn the_title_bar_leaves_room_for_the_tabs_there_are() {
 
 #[test]
 fn the_edge_of_team_shares_follows_the_mouse_and_what_is_in_them() {
-    let needs = |rows| Needs { tree: 2000., team: shares_full(rows), mods: 0 };
+    let needs = |rows| Needs { tree: 2000., team: shares_full(rows) };
     let pull = |before, asked, rows| shares_pulled(before, asked, &needs(rows), 700.);
     assert_eq!(pull(None, 220., 9), Some(220));
     assert_eq!(pull(Some(220), 40., 9), Some(83));

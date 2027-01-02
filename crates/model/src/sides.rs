@@ -2,8 +2,7 @@
 //! (`arrange-4`): the list, the team's messages and the panels of mods. Every length is as drawn,
 //! before the text size of Windows.
 use crate::design::{LEAST_HIGH, PANEL_STRIP, Room};
-use crate::places::{LEAST_MAIN, strip_width};
-use crate::settings::Strip;
+use crate::places::LEAST_MAIN;
 use serde::{Deserialize, Serialize};
 
 /// A window below this width shows one pane, and none of the parts.
@@ -51,8 +50,9 @@ pub fn shares_at(parts: (&Part, &Part), long: f32, first: f32) -> (u16, u16) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
-    /// The list of terminals, and what is seen of it while it is small.
-    List(Strip),
+    /// The list of terminals. Nothing of it is seen while it is small: its button is in the bar of
+    /// shortcuts (`arrange-9`).
+    List,
     /// The team's messages, or a panel.
     Other,
 }
@@ -93,7 +93,7 @@ pub enum Stand {
 pub struct Signs {
     pub side: Side,
     pub room: Room,
-    /// Which parts, in their order. A list that shows nothing while it is small is not among them.
+    /// Which parts, in their order. The list is never among them.
     pub parts: Vec<usize>,
 }
 
@@ -189,12 +189,11 @@ impl Stood<'_> {
     /// How thick the sign of a small part is; nothing where none is seen.
     fn sign(&self, at: usize) -> f32 {
         let sign = match self.parts[at].what {
-            What::List(strip) => strip_width(strip),
+            What::List => 0.,
             What::Other => PANEL_STRIP,
         };
         match self.parts[at].side {
             _ if self.narrow || sign == 0. => 0.,
-            // Signs also where names are chosen: there is no room for those (D-8).
             Side::Bottom => LOW_STRIP,
             _ => sign,
         }

@@ -8,7 +8,7 @@ use support::*;
 use weavr_app::ui::overlay::Page;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::text::Lang;
 use weavr_app_model::tree::Row;
 use weavr_client::SessionView;
@@ -271,21 +271,6 @@ fn ac_6_only_titles_are_one_line_with_the_time_of_what_stopped(cx: &mut TestAppC
     }
 }
 
-/// The row is too low for a sign below the picture.
-#[gpui::test]
-fn ac_6_among_icons_no_sign_covers_the_agent(cx: &mut TestAppContext) {
-    let settings = Settings { only_titles: true, column: false, ..Settings::default() };
-    let (mut fake, _, cx) = between_shells(settings, cx);
-    // Its workspace is not open, so that no tab has the same picture.
-    fake.stage(&[(3, "working")]);
-    fake.show(cx);
-    let [row, picture, state] =
-        [format!("row {}", id(3)), "agent Agent".into(), format!("state {} stage.working", id(3))].map(|one| bounds(cx, &one));
-    assert_eq!(row.size.height, px(28.));
-    assert!(picture.right() <= state.left() && state.right() <= row.right(), "{picture:?}, {state:?} in {row:?}");
-    assert!(picture.left() >= row.left());
-}
-
 // ---- background work in one row ----
 
 fn work(shells: usize, subagents: usize) -> Vec<Child> {
@@ -392,22 +377,4 @@ fn ac_8_the_row_is_opened_and_closed_and_remembered(cx: &mut TestAppContext) {
     press_on(cx, &group());
     fake.run(cx);
     assert!(fake.kept().open_work.is_empty());
-}
-
-/// In the small list it is one sign with the number, as high as in the open one.
-#[gpui::test]
-fn ac_6_the_small_list_has_the_number(cx: &mut TestAppContext) {
-    for strip in [Strip::Icons, Strip::Names] {
-        let (mut fake, shell, cx) = between_shells(Settings { strip, ..Settings::default() }, cx);
-        runs(&mut fake, work(2, 5), cx);
-        let open = bounds(cx, &group());
-        shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
-        assert!(there(cx, "strip") && there(cx, "cut 7"));
-        let small = bounds(cx, &group());
-        assert_eq!((small.top(), small.bottom()), (open.top(), open.bottom()), "{strip:?}");
-        assert!(small.contains(&bounds(cx, "cut 7").center()));
-        press_on(cx, &group());
-        assert!(there(cx, "column"), "a press on it opens the list");
-        assert!(shell.read_with(cx, |s, _| s.settings.open_work.is_empty()));
-    }
 }

@@ -240,10 +240,10 @@ impl Shell {
             let send = button(key("send"), t(cx, "chat.send"), Kind::Main, cx);
             send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)))
         };
-        let right = div().ml_auto().min_w_0().flex().items_center().gap(u(8.));
+        let right = div().ml_auto().min_w_0().max_w_full().flex().flex_wrap().justify_end().items_center().gap(u(8.));
         let right = right.children(self.draw_model(id, chat, Self::opens(id, Menu::Model, cx), cx));
         let right = right.children(self.draw_full(id, chat, Self::opens(id, Menu::Full, cx), cx)).child(send);
-        let left = div().flex().flex_none().items_center().gap(u(8.)).child(more).child(may);
+        let left = div().flex().flex_wrap().items_center().gap(u(8.)).child(more).child(may);
         div().mt(u(8.)).flex().flex_wrap().items_center().gap(u(8.)).child(left).child(right)
     }
 

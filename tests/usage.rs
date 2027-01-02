@@ -62,32 +62,38 @@ fn later(fake: &mut Fake, shell: &Entity<Shell>, minutes: i64, cx: &mut VisualTe
     fake.show(cx);
 }
 
-/// U-6: one bar for each tool, with the limit that is most used.
+/// `arrange-9`, R-8, R-9, AC-5: one sign, a ring for each, and a card that says all of them.
 #[gpui::test]
-fn the_fullest_limit_of_each_tool_is_below_the_list(cx: &mut TestAppContext) {
+fn the_fullest_limits_are_one_sign_in_the_bar(cx: &mut TestAppContext) {
     let silent = ToolUsage { says: false, ..tool("GitHub Copilot", vec![]) };
     let agy = tool("Antigravity", vec![limit(300, 0, 200), limit(10_080, 8, 5000)]);
     let (mut fake, shell, cx) = with(Settings::default(), vec![agy, codex(), silent], cx);
-    assert!(sees(cx, "used Codex 86 warns") && sees(cx, "used Antigravity 8"));
-    assert!(!sees(cx, "used GitHub Copilot 0"));
-    let (bar, foot) = (cx.debug_bounds("used Codex 86 warns").unwrap(), cx.debug_bounds("foot settings").unwrap());
-    assert!(bar.bottom() < foot.top());
-    cx.simulate_click(bar.center(), Modifiers::default());
+    let sign = "rings Antigravity 8 Codex 86 warns";
+    assert!(sees(cx, sign) && !sees(cx, "card of rings"));
+    let (rings, foot) = (cx.debug_bounds(sign).unwrap(), cx.debug_bounds("foot settings").unwrap());
+    assert!(rings.right() <= px(40.) && rings.bottom() <= foot.top());
+    cx.simulate_mouse_move(rings.center(), None, Modifiers::default());
+    assert!(sees(cx, "card of rings") && sees(cx, "ring of Codex") && sees(cx, "ring of Antigravity"));
+    for words in ["words 86%", "words 32%", "words 5 hours", "words full again in 35 min"] {
+        assert!(sees(cx, words), "{words}");
+    }
+    assert!(cx.debug_bounds("card of rings").unwrap().left() > px(40.));
+    cx.simulate_mouse_move(gpui::point(px(900.), px(300.)), None, Modifiers::default());
+    assert!(!sees(cx, "card of rings"));
+    cx.simulate_click(rings.center(), Modifiers::default());
     fake.run(cx);
     assert!(shell.read_with(cx, |s, _| matches!(s.overlay, Some(Overlay::Settings(Page::Usage)))));
+    // It stands in the same place whether the list is open or not.
     shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
-    // The small list has the number, at the same height.
-    let before = cx.debug_bounds("used Codex 86 warns").unwrap().top();
     shell.update_in(cx, |s, window, cx| s.set(window, cx, |s| s.column = false));
-    cx.run_until_parked();
-    let small = cx.debug_bounds("used Codex 86 warns").unwrap();
-    assert!(small.right() < px(80.) && (small.top() - before).abs() < px(1.), "{small:?} {before:?}");
+    assert!(sees(cx, sign));
+    assert_eq!(cx.debug_bounds(sign).unwrap(), rings);
 }
 
 /// U-6: from 80 % on it is a warning, and one that began anew says nothing about now.
 #[gpui::test]
 fn a_limit_that_began_anew_is_no_warning(cx: &mut TestAppContext) {
-    for (used, renews_in, wanted) in [(79, 5, "used Codex 79"), (80, 5, "used Codex 80 warns"), (100, -5, "used Codex 12")] {
+    for (used, renews_in, wanted) in [(79, 5, "rings Codex 79"), (80, 5, "rings Codex 80 warns"), (100, -5, "rings Codex 12")] {
         let mut cx = cx.clone();
         let tools = vec![tool("Codex", vec![limit(300, used, renews_in), limit(10_080, 12, 900)])];
         let (_, _, cx) = with(Settings::default(), tools, &mut cx);
@@ -117,7 +123,7 @@ fn nothing_is_asked_behind_another_window_or_with_the_switch_off(cx: &mut TestAp
         later(&mut fake, &shell, 60, cx);
         assert_eq!(asked(&fake), 3);
     }
-    assert!(!sees(cx, "used Codex 86 warns"), "put away");
+    assert!(!sees(cx, "rings Codex 86 warns"), "put away");
 }
 
 #[gpui::test]
@@ -183,7 +189,7 @@ fn the_switches_are_kept(cx: &mut TestAppContext) {
     };
     press("switch Ask by itself", &mut fake, cx);
     assert!(!fake.kept().usage_asks && fake.kept().usage_bars);
-    press("switch Show below the list", &mut fake, cx);
+    press("switch Show in the bar at the left", &mut fake, cx);
     assert!(!fake.kept().usage_bars);
     assert!(!sees(cx, "switch Ask by itself"));
 }
@@ -226,14 +232,14 @@ fn what_a_tool_told_by_itself_comes_every_minute(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with(settings, vec![not_yet], cx);
     let known = |fake: &Fake| fake.count(|r| matches!(r, Request::Usage { look: UsageLook::Known }));
     let before = known(&fake);
-    assert!(!sees(cx, "used Claude Code 91 warns"));
+    assert!(!sees(cx, "rings Claude Code 91 warns"));
     fake.usage = vec![tool("Claude Code", vec![limit(300, 20, 100), limit(10_080, 91, 3000)])];
     fake.show(cx);
     assert_eq!(known(&fake), before, "not with every look");
     shell.update(cx, |s, _| s.usage.known_ms -= MINUTE);
     fake.show(cx);
     assert_eq!((known(&fake), asked(&fake)), (before + 1, 0));
-    assert!(sees(cx, "used Claude Code 91 warns"));
+    assert!(sees(cx, "rings Claude Code 91 warns"));
     cx.deactivate_window();
     shell.update(cx, |s, _| s.usage.known_ms -= MINUTE);
     fake.show(cx);

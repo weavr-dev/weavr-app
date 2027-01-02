@@ -54,5 +54,6 @@ pub mod tokens;
 pub mod tree;
 pub mod unseen;
 pub mod unsent;
+pub mod used;
 pub mod watch;
 pub mod writing;

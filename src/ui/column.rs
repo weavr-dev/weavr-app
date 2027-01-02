@@ -5,28 +5,22 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Rems, Role, SharedString,
     Stateful, Window, WindowControlArea, div, prelude::*, px,
 };
-use weavr_app_model::asked::{Asked, State};
 use weavr_app_model::keymap::{Command, Side};
-use weavr_app_model::mac::{MAC, beside_strip, name_fits};
+use weavr_app_model::mac::{MAC, beside_strip};
 use weavr_app_model::places::{Needs, USUAL_COLUMN, can_pull_shares, shares_full};
-use weavr_app_model::sealed;
-use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{self, Ended, Group, Row, Terminal, Wanted};
 use weavr_app_model::watch::Mark;
-use weavr_client::LinkState;
 use weavr_types::workspace_key;
 
 use super::agents::badge;
 use super::mac;
 use super::moving::{Grip, Thing};
 use super::overlay::About;
-use super::parts::{bar, cut, icon, icon_button, line, logo, sign, small, tip, wrap};
+use super::parts::{bar, cut, icon, icon_button, sign, small, tip, wrap};
 use super::peek::Peeked;
 use super::pulling::Line;
-use super::sealed_view::asks_sign;
 use super::shell::{Shell, TITLE_HEIGHT, folder_name, now_ms};
 use super::sides::lined;
-use super::strip::{self, CORNER, Little, letters, little_heading, little_row};
 use super::style::{c, t, tf, theme, u};
 use super::team_shares::GROUP;
 
@@ -99,7 +93,7 @@ impl Shell {
             tree += row.height(self.settings.only_titles) + above.max(if before { BELOW_HEADING } else { 0. });
         }
         let tree = tree + ABOVE_HEADING + FOOT_ROW + BELOW_ROWS;
-        Needs { tree, team, mods: self.mods.with_panel().count() }
+        Needs { tree, team }
     }
 
     /// The row the keys are on: rows come and go while they rest there.
@@ -127,8 +121,7 @@ impl Shell {
             (_, false) if self.column_over => ("hide column", "column", "column.hide"),
             (true, false) => ("no room column", "pin", "column.no_room"),
             (true, true) => ("pin column", "pin", "column.pin"),
-            _ if self.settings.strip == Strip::Hidden => ("hide column", "column", "column.hide"),
-            _ => ("hide column", "column", "column.shrink"),
+            _ => ("hide column", "column", "column.hide"),
         };
         let no_use = id == "no room column";
         // On a Mac the window's own buttons are there, wherever it begins.
@@ -164,10 +157,7 @@ impl Shell {
                             .items_center()
                             .gap(u(9.))
                             .cursor_grab()
-                            .child(logo(26., cx))
-                            .when(name_fits(width, left), |d| {
-                                d.child(div().text_size(u(14.)).font_weight(FontWeight::SEMIBOLD).child("Weavr"))
-                            }),
+                            .child(cut(t(cx, "shortcut.workspaces")).text_size(u(14.)).font_weight(FontWeight::SEMIBOLD)),
                     )
                     .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
                     .child(mac::keeps_press(self.part_menu_button(&list, cx)))
@@ -186,18 +176,13 @@ impl Shell {
             .child(self.draw_find(width, cx))
             .child(self.draw_weave(bars, cx).mx(u(SIDE)).mt(u(12.)).mb(u(4.)))
             .child(self.draw_counts(cx))
-            .child(self.draw_lists(None, window, cx))
-            .children(self.draw_mods_part(None, window, cx))
-            .child(line(cx))
-            .children(self.draw_used(None, window, cx))
-            .child(self.draw_foot(None, cx))
+            .child(self.draw_lists(window, cx))
             .children(self.faded(&list, cx))
             .child(self.draw_edge(self.column_beside(window), cx))
     }
 
-    /// The rows. A strip has the same ones at the same heights, and scrolls with them: nothing moves
-    /// up or down when it widens.
-    pub fn draw_lists(&self, strip: Option<Strip>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The rows.
+    pub fn draw_lists(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let rows = self.tree_rows();
         let empty = rows.is_empty();
@@ -211,23 +196,15 @@ impl Shell {
         let own = rows.iter().take_while(|row| !matches!(row, Row::TeamShares { .. })).count();
         let folded = matches!(rows.get(own), Some(Row::TeamShares { folded: true, .. }));
         let mut list: Vec<_> =
-            rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, strip, window, cx)).collect();
+            rows.into_iter().enumerate().map(|(i, row)| self.draw_row(i, row, i == place, window, cx)).collect();
         let mut team = list.split_off(own).into_iter();
         // Above a panel in a low window there can be no room for so much as its heading.
         let has_room = self.shares_height(window) >= TEAM_HEADING;
-        let team = team
-            .next()
-            .filter(|_| has_room)
-            .map(|heading| self.draw_team_part(heading, team.collect(), folded, strip, window, cx));
+        let team =
+            team.next().filter(|_| has_room).map(|heading| self.draw_team_part(heading, team.collect(), folded, window, cx));
         let label = t(cx, "cmd.open_project");
-        let open = match strip {
-            None => self.foot_row("open-project", "plus", label, cx),
-            Some(_) => self.little_button("open-project", "plus", label, "".into(), 0, false, Strip::Icons, cx).h(u(FOOT_ROW)),
-        };
-        // It takes as many lines as it does in the column.
-        let words = self.column_width(window) - 12.;
+        let open = self.foot_row("open-project", "plus", label, cx);
         let nothing = small(cx).px(u(8.)).py(u(4.)).child(wrap(t(cx, "tree.empty")));
-        let nothing = nothing.when(strip.is_some(), |d| d.w(u(words)).opacity(0.));
         div()
             .id("tree")
             .role(Role::Tree)
@@ -246,7 +223,7 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.tree_scroll)
-                    .px(u(if strip.is_some() { strip::SIDE } else { 6. }))
+                    .px(u(6.))
                     .pb(u(BELOW_ROWS))
                     .children(list)
                     .when(empty, |d| d.child(nothing))
@@ -255,7 +232,7 @@ impl Shell {
                             .text_color(c(t_.muted))
                             .on_click(cx.listener(|this, _, window, cx| this.run(Command::OpenProject, window, cx))),
                     )
-                    .children(strip.is_none().then(|| self.draw_server_parts(cx)).into_iter().flatten()),
+                    .children(self.draw_server_parts(cx)),
             )
             .children(team)
     }
@@ -287,7 +264,6 @@ impl Shell {
         heading: AnyElement,
         rows: Vec<AnyElement>,
         folded: bool,
-        strip: Option<Strip>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -326,11 +302,11 @@ impl Shell {
             .track_scroll(&self.team_scroll)
             .children(rows);
         let part = div().relative().flex_none().pt(u(4.)).flex().flex_col().border_t_1().border_color(c(t_.line));
-        part.px(u(if strip.is_some() { strip::SIDE } else { 6. }))
+        part.px(u(6.))
             .when(!folded, |d| d.h(u(self.shares_height(window))))
             .child(heading)
             .when(!folded, |d| d.child(list))
-            .when(!folded && strip.is_none() && can_pull, |d| d.child(edge))
+            .when(!folded && can_pull, |d| d.child(edge))
     }
 
     fn draw_find(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -422,22 +398,14 @@ impl Shell {
             .when(quiet, |d| d.child(wrap(t(cx, "tree.quiet"))))
     }
 
-    fn draw_row(
-        &self,
-        index: usize,
-        row: Row,
-        chosen: bool,
-        strip: Option<Strip>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn draw_row(&self, index: usize, row: Row, chosen: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t_ = theme(cx);
         let chosen = chosen && self.tree_focus.is_focused(window);
         // Not the place in the list: rows come and go.
         let id = SharedString::from(row.id());
         let high = u(row.height(self.settings.only_titles));
         match row {
-            Row::Pinned => self.draw_pins_heading(chosen, strip, cx).h(high).into_any_element(),
+            Row::Pinned => self.draw_pins_heading(chosen, cx).h(high).into_any_element(),
             Row::Project { project, running, folded } => {
                 let (key, path, menu_path) = (project.key.clone(), project.folder.clone(), project.folder.clone());
                 let open = self.open.as_ref().is_some_and(|o| o.key == project.key);
@@ -445,7 +413,7 @@ impl Shell {
                 let clicked = thing.clone();
                 let stored = self.look.workspaces.iter().any(|w| workspace_key(&w.path) == project.key);
                 let is_this = |about: &About| matches!(about, About::RenameProject(path) if workspace_key(path) == project.key);
-                let (in_strip, colour) = (strip.is_some(), c(if open { t_.text } else { t_.muted }));
+                let colour = c(if open { t_.text } else { t_.muted });
                 let said = format!("{}, {}", project.name, tf(cx, "tree.running", &[("n", &running.to_string())]));
                 let row = div()
                     .id(id.clone())
@@ -474,10 +442,6 @@ impl Shell {
                         if this.is_second_click(&clicked, ev) {
                             return this.rename_project_here(path.clone(), window, cx);
                         }
-                        // In the strip a press on it opens the column.
-                        if in_strip {
-                            return;
-                        }
                         this.round.end();
                         this.leave_list(cx);
                         this.open_project(path.clone(), window, cx);
@@ -492,10 +456,6 @@ impl Shell {
                             this.open_menu(this.project_menu(&menu_path), ev.position, window, cx);
                         }),
                     );
-                if let Some(strip) = strip {
-                    let picture = letters(&project.name).into_any_element();
-                    return little_heading(row.text_color(colour), strip, picture, project.name.into(), said).into_any_element();
-                }
                 let name = self.draw_in_place(is_this, cx).unwrap_or_else(|| {
                     let weight = if open { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
                     cut(project.name.clone()).flex_1().text_color(colour).font_weight(weight)
@@ -508,18 +468,16 @@ impl Shell {
                 let running = (running > 0).then(|| small(cx).flex_none().child(running.to_string()));
                 row.child(arrow).child(name).children(running).into_any_element()
             }
-            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, strip, cx).h(high).into_any_element(),
-            Row::Ended(ended) => self.draw_ended_row(ended, chosen, strip, window, cx).h(high).into_any_element(),
-            Row::TeamShares { count, folded } => {
-                self.draw_team_group(count, folded, chosen, strip, cx).h(high).into_any_element()
-            }
-            Row::Theirs(share) => self.draw_team_share(&share, chosen, strip, cx).h(high).into_any_element(),
-            Row::Group(group) => self.draw_all_work(id, group, chosen, strip, cx).h(high).into_any_element(),
-            Row::Child(work) => self.draw_work_row((id, index), work, chosen, strip, cx).h(high).into_any_element(),
+            Row::Terminal(terminal) => self.draw_terminal_row(terminal, chosen, cx).h(high).into_any_element(),
+            Row::Ended(ended) => self.draw_ended_row(ended, chosen, window, cx).h(high).into_any_element(),
+            Row::TeamShares { count, folded } => self.draw_team_group(count, folded, chosen, cx).h(high).into_any_element(),
+            Row::Theirs(share) => self.draw_team_share(&share, chosen, cx).h(high).into_any_element(),
+            Row::Group(group) => self.draw_all_work(id, group, chosen, cx).h(high).into_any_element(),
+            Row::Child(work) => self.draw_work_row((id, index), work, chosen, cx).h(high).into_any_element(),
         }
     }
 
-    fn draw_terminal_row(&self, terminal: Terminal, chosen: bool, strip: Option<Strip>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn draw_terminal_row(&self, terminal: Terminal, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&terminal.id);
         let open = self.open.as_ref().is_some_and(|o| o.key == terminal.project);
@@ -559,22 +517,6 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)));
         let other = eye.map(|eye| self.draw_eye(&terminal.id, &eye, cx).into_any_element());
-        if let Some(strip) = strip {
-            // Among icons a quiet one has nothing in its corner.
-            let state = (strip == Strip::Names || terminal.mark.is_some()).then(|| {
-                let word = terminal.mark.map_or("quiet", Mark::text);
-                sign(terminal.mark, CORNER, cx).debug_selector(|| format!("state {} {word}", terminal.id)).into_any_element()
-            });
-            let picture = badge(&terminal.id, agent.as_deref(), cx).into_any_element();
-            let (depth, waits) = (terminal.depth, terminal.mark == Some(Mark::Waiting));
-            let back = c(if here { t_.chosen } else { t_.base });
-            return little_row(
-                row,
-                strip,
-                Little { picture, state, other, name: name.into(), said, depth, waits, low: titles, back },
-                cx,
-            );
-        }
         let place = if titles { rests.map(|since| ago(since, now_ms(), cx)) } else { place };
         row.pl(below(terminal.depth))
             .when(titles, |d| d.tooltip(tip(said)))
@@ -607,14 +549,7 @@ impl Shell {
     }
 
     /// Its last screen is still in its tab: dimmed, with what became of it in words.
-    fn draw_ended_row(
-        &self,
-        ended: Ended,
-        chosen: bool,
-        strip: Option<Strip>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn draw_ended_row(&self, ended: Ended, chosen: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let here = self.current().as_ref() == Some(&ended.id);
         let failed = ended.code.filter(|code| *code != 0 && !ended.left);
@@ -671,17 +606,6 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _, window, cx| this.choose(&chosen_id, window, cx)));
         let sign = |size: f32| icon(sign, size, c(colour)).debug_selector(|| format!("sign {id} {became}"));
-        if let Some(strip) = strip {
-            let (picture, state) = (badge(&id, agent.as_deref(), cx).into_any_element(), Some(sign(CORNER).into_any_element()));
-            let back = c(if here { t_.chosen } else { t_.base });
-            let (name, depth) = (ended.name.into(), ended.depth);
-            return little_row(
-                row,
-                strip,
-                Little { picture, state, other: None, name, said, depth, waits: false, low: self.settings.only_titles, back },
-                cx,
-            );
-        }
         let titles = self.settings.only_titles;
         let place = if titles { since } else { place };
         row.pl(below(ended.depth))
@@ -737,72 +661,6 @@ impl Shell {
             .hover(|d| d.bg(c(t_.select)))
             .child(div().debug_selector(|| format!("foot picture {id}")).flex_none().child(icon(picture, 16., c(t_.muted))))
             .child(cut(label).flex_1())
-    }
-
-    /// Its rows, and the room around them.
-    pub fn foot_height(&self) -> f32 {
-        let connected = !matches!(self.look.link, None | Some(LinkState::Local));
-        12. + FOOT_ROW * if connected { 3. } else { 2. }
-    }
-
-    pub fn draw_foot(&self, strip: Option<Strip>, cx: &mut Context<Self>) -> Div {
-        let t_ = theme(cx);
-        let waiting = self.questions.iter().filter(|q| q.needs_owner()).count();
-        let connected = !matches!(self.look.link, None | Some(LinkState::Local));
-        let team = match &self.look.link {
-            None | Some(LinkState::Local) => "team.connect",
-            Some(LinkState::Connected { .. }) => "team.online",
-            Some(LinkState::Connecting) => "team.connecting",
-            Some(LinkState::Disconnected { .. }) => "team.offline",
-            Some(LinkState::Removed | LinkState::CredentialMissing) => "team.login_again",
-        };
-        let trouble = connected && !matches!(self.look.link, Some(LinkState::Connected { .. } | LinkState::Connecting));
-        // Something in the messages needs its person: whoever never opens them can notice it here.
-        let asks = sealed::asks(&self.talks.lines);
-        let row = |id, picture, label: SharedString, word: &str, count, cx: &Context<Self>| {
-            let asks = asks && id == "team";
-            let said = if asks { format!("{label}, {}", t(cx, "sealed.asks")).into() } else { label.clone() };
-            match strip {
-                None => {
-                    let row = self.foot_row(id, picture, label, cx).aria_label(said);
-                    row.children(asks.then(|| asks_sign("the team", 12., cx)))
-                }
-                Some(strip) => self.little_button(id, picture, said, t(cx, word), count, asks, strip, cx).h(u(FOOT_ROW)),
-            }
-        };
-        div()
-            .flex_none()
-            .py(u(6.))
-            .px(u(if strip.is_some() { strip::SIDE } else { 6. }))
-            .when(connected, |d| {
-                // A no is not an answer to read.
-                let answered = |a: &&Asked| matches!(a.state, State::Answered { .. }) && self.unread.contains(&a.id);
-                let answers = self.asked.iter().filter(answered).count();
-                let (q, n) = (waiting.to_string(), answers.to_string());
-                let label = match (waiting, answers) {
-                    (0, 0) if self.unread.is_empty() => t(cx, "questions.title"),
-                    (0, 0) => tf(cx, "asked.ended", &[("n", &self.unread.len().to_string())]),
-                    (0, _) => tf(cx, "asked.unread", &[("n", &n)]),
-                    (_, 0) => tf(cx, "questions.count", &[("n", &q)]),
-                    _ => tf(cx, "asked.both", &[("q", &q), ("n", &n)]),
-                };
-                d.child(
-                    row("questions", "question", label, "questions.title", waiting + answers, cx)
-                        .when(waiting == 0 && answers > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
-                        .when(waiting > 0, |d| d.text_color(c(t_.warning)).font_weight(FontWeight::SEMIBOLD))
-                        .on_click(cx.listener(|this, _, window, cx| this.run(Command::Questions, window, cx))),
-                )
-            })
-            .child(
-                row("team", "people", self.team_label(t(cx, team), cx), "settings.team", self.unread_messages(), cx)
-                    .when(self.unread_messages() > 0, |d| d.text_color(c(t_.accent)).font_weight(FontWeight::SEMIBOLD))
-                    .when(trouble, |d| d.text_color(c(t_.warning)))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_team(None, window, cx))),
-            )
-            .child(
-                row("settings", "settings", t(cx, "cmd.settings"), "cmd.settings", 0, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.run(Command::Settings, window, cx))),
-            )
     }
 
     pub fn fold(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {

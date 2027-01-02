@@ -5,8 +5,8 @@ use gpui::{App, Div, div, prelude::*, svg};
 use super::style::{c, theme, u};
 
 /// The widths of a ring and of what is between two, as shares of the whole.
-const WIDE: f32 = 0.115;
-const BETWEEN: f32 = 0.05;
+const WIDE: f32 = 0.1;
+const BETWEEN: f32 = 0.04;
 /// With one alone there is more room.
 const WIDE_ALONE: f32 = 0.15;
 

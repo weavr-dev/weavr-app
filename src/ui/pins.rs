@@ -2,13 +2,11 @@
 //! app's own settings hold them: where a row stands here is nobody else's matter.
 use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*};
 use weavr_app_model::keymap::Side;
-use weavr_app_model::settings::Strip;
 use weavr_app_model::tree::{Ended, Row, Terminal};
 
 use super::column::{ABOVE_HEADING, BELOW_HEADING};
 use super::parts::{cut, icon};
 use super::shell::Shell;
-use super::strip::little_heading;
 use super::style::{c, t, theme, u};
 
 impl Shell {
@@ -68,7 +66,7 @@ impl Shell {
         }
     }
 
-    pub fn draw_pins_heading(&self, chosen: bool, strip: Option<Strip>, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn draw_pins_heading(&self, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t_ = theme(cx);
         let name = t(cx, "tree.pinned");
         let picture = icon("pin", 13., c(t_.muted));
@@ -87,9 +85,6 @@ impl Shell {
             .rounded(u(4.))
             .border_1()
             .border_color(if chosen { c(t_.text) } else { gpui::transparent_black() });
-        match strip {
-            Some(strip) => little_heading(row, strip, picture.into_any_element(), name.clone(), name.to_string()),
-            None => row.child(picture).child(cut(name).flex_1().font_weight(FontWeight::SEMIBOLD)),
-        }
+        row.child(picture).child(cut(name).flex_1().font_weight(FontWeight::SEMIBOLD))
     }
 }

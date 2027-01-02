@@ -561,7 +561,7 @@ fn the_controls_below_the_text(cx: &mut TestAppContext) {
     assert_eq!(fake.count(|r| matches!(r, Request::ChatSay { .. })), 0);
 
     click(&mut fake, "chat more", cx);
-    click(&mut fake, "slash File of the project", cx);
+    click(&mut fake, "slash File of the workspace", cx);
     assert_eq!(text(cx), "yarımx @");
 }
 

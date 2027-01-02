@@ -7,7 +7,6 @@ use gpui::{
 };
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mods;
-use weavr_app_model::settings::Strip;
 use weavr_app_model::sides::{NARROW, Side};
 
 use super::overlay::{MenuItem, Overlay};
@@ -114,7 +113,7 @@ impl Shell {
             deeds.retain(|deed| !matches!(deed, Deed::Small(_)));
         }
         // It could not be let go anywhere.
-        if Self::width(window) < NARROW {
+        if Self::width_of_parts(window) < NARROW {
             deeds.retain(|deed| *deed != Deed::Carry);
         }
         let of_it = deeds.into_iter().map(|deed| MenuItem::OfPart(part.clone(), deed));
@@ -159,8 +158,8 @@ impl Shell {
             Deed::Put(Side::Right) => "part.right",
             Deed::Put(Side::Bottom) => "part.bottom",
             Deed::PutOver => "part.over",
-            // With nothing for its small form that hides it.
-            Deed::Small(true) if *part == Peeked::Column && self.settings.strip == Strip::Hidden => "column.hide",
+            // Nothing of it is seen then.
+            Deed::Small(true) if *part == Peeked::Column => "column.hide",
             Deed::Small(true) => "column.shrink",
             Deed::Small(false) => "column.pin",
             Deed::Buttons(true) => "part.show_buttons",

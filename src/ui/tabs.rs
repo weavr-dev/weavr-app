@@ -22,8 +22,8 @@ use super::moving::Thing;
 use super::overlay::{About, MenuItem};
 use super::parts::{cut, icon, icon_button, sign, small, tip};
 use super::shell::{Shell, in_front};
+use super::shortcuts::CORNER;
 use super::stops::stop;
-use super::strip::CORNER;
 use super::style::{c, t, tf, theme, u};
 
 const BESIDE_TITLE: f32 = 12.;

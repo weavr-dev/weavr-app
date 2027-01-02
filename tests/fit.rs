@@ -39,7 +39,7 @@ use weavr_app_model::launch::Tool;
 use weavr_app_model::live_code::LiveCode;
 use weavr_app_model::mods::Source;
 use weavr_app_model::parts::{Part as Shown, Row};
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::share::{Form, May};
 use weavr_app_model::sides;
 use weavr_app_model::star::{DAYS, Star};
@@ -587,8 +587,6 @@ fn the_narrowest_column_has_room_for_its_words() {
         fake.wrote(&[("elif", true, "Good morning"); 12]);
         fake.says(json!([{"case": "key_lost", "at_ms": 1}]));
         fake.show(cx);
-        let words = Texts::new(room.lang).with("talk.unread", &[("n", "12")]);
-        room.whole("a sign for the team", format!("cut {words}"), &words, cx);
         if cx.debug_bounds("asks in the team").is_none() {
             room.tell("a sign for the team", "there is none");
         }
@@ -725,18 +723,18 @@ fn ac_15_the_messages_have_room_at_each_side() {
     assert!(problems.is_empty(), "{}\n{}", problems.len(), problems.join("\n"));
 }
 
-/// AC-10 of `arrange-1`: what is left of the words while the column is small has the room it needs.
+/// AC-1 of `arrange-9`: the bar has its signs in every size, and the card beside it has room for its words.
 #[test]
-fn a_strip_has_room_for_its_words() {
+fn the_bar_of_shortcuts_has_room_for_its_signs() {
     let fonts = gpui_platform::current_platform(false).text_system();
     let mut problems = Vec::new();
     for lang in [Lang::En, Lang::Tr] {
-        for (scale, strip) in [1., 1.25, 1.5].into_iter().flat_map(|scale| [(scale, Strip::Icons), (scale, Strip::Names)]) {
+        for (scale, high) in [1., 1.25, 1.5].into_iter().flat_map(|scale| [(scale, 900.), (scale, 560.)]) {
             let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
             let mut room = Room { lang, scale, problems: Vec::new(), behind: HashMap::new() };
-            let settings = Settings { language: Some(lang), column: false, strip, pinned: vec![id(2)], ..Settings::default() };
+            let settings = Settings { language: Some(lang), column: false, pinned: vec![id(2)], ..Settings::default() };
             let (mut fake, shell, cx) = at_work_with(settings, &mut cx, |_| {});
-            cx.simulate_resize(size(px(1400.), px(900.)));
+            cx.simulate_resize(size(px(1400.), px(high)));
             cx.simulate_accessibility_activation();
             shell.update_in(cx, |s, window, cx| s.follow_text_scale(scale, window, cx));
             room.look("without an account", cx);
@@ -747,13 +745,22 @@ fn a_strip_has_room_for_its_words() {
             fake.stage(&[(1, "waiting"), (3, "working")]);
             fake.show(cx);
             room.look("logged in", cx);
-            let inside = cx.debug_bounds("strip").expect("no strip");
-            let names = ["cut cart", "cut orders"].into_iter().filter(|_| strip == Strip::Names);
-            for part in ["waiting 1", "workspace shop-api"].into_iter().chain(names) {
+            shell.update(cx, |s, cx| {
+                (s.usage.tools, s.usage.pointed) = (used("timed_out"), true);
+                cx.notify();
+            });
+            room.look("what is used", cx);
+            let inside = cx.debug_bounds("shortcuts").expect("no bar");
+            let parts = ["waiting 1", "foot find", "foot workspaces", "foot questions", "foot team", "foot settings"];
+            for part in parts {
                 match cx.debug_bounds(part) {
-                    Some(b) if b.left() >= inside.left() && b.right() <= inside.right() => {}
-                    found => room.tell("in the strip", &format!("{part}: {found:?} in {inside:?}")),
+                    Some(b) if b.left() >= inside.left() && b.right() <= inside.right() && b.bottom() <= inside.bottom() => {}
+                    found => room.tell("in the bar", &format!("{part}: {found:?} in {inside:?}")),
                 }
+            }
+            match cx.debug_bounds("card of rings") {
+                Some(b) if b.top() >= px(0.) && b.left() >= inside.right() => {}
+                found => room.tell("beside the bar", &format!("the card: {found:?}")),
             }
             problems.append(&mut room.problems);
             cx.quit();

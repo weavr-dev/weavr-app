@@ -12,7 +12,7 @@ use weavr_app::ui::overlay::{Overlay, Page};
 use weavr_app::ui::sealed_view::Back;
 use weavr_app::ui::shell::{Shell, now_ms};
 use weavr_app::ui::stops::{Stops, page};
-use weavr_app_model::settings::{Settings, Strip};
+use weavr_app_model::settings::Settings;
 use weavr_app_model::text::{Lang, Texts};
 use weavr_client::{Request, Response};
 
@@ -282,15 +282,15 @@ fn the_row_of_the_team_has_the_sign_while_something_needs_its_person(cx: &mut Te
         "compared",
         "computer_not_named",
     ];
-    for (column, strip) in [(true, Strip::Icons), (false, Strip::Icons), (false, Strip::Names)] {
+    for column in [true, false] {
         for unread in [false, true] {
             let mut cx = cx.clone();
-            let (mut fake, _, cx) = at_work_with(Settings { column, strip, ..Settings::default() }, &mut cx, |fake| {
+            let (mut fake, _, cx) = at_work_with(Settings { column, ..Settings::default() }, &mut cx, |fake| {
                 fake.log_in();
                 fake.wrote(&[("elif", true, "Good morning"); 12]);
                 fake.look.talk.as_mut().unwrap().messages.as_mut().unwrap().iter_mut().for_each(|m| m.unread = unread);
             });
-            let place = format!("column {column}, {strip:?}, unread {unread}");
+            let place = format!("column {column}, unread {unread}");
             let rows = |cx: &mut VisualTestContext| {
                 cx.run_until_parked();
                 let all = ["foot questions", "foot team", "foot settings", "foot picture team"];

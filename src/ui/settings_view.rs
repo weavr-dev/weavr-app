@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, svg};
 use weavr_app_model::keymap::{Command, Side, TABLE};
 use weavr_app_model::mac::MAC;
-use weavr_app_model::settings::{Look, MOST_WORK, Settings, Strip, USUAL_WORK};
+use weavr_app_model::settings::{Look, MOST_WORK, Settings, USUAL_WORK};
 use weavr_app_model::text::Lang;
 use weavr_client::{LinkState, PairPicture, PairState, RemoteBrowser, Request, Response};
 
@@ -161,10 +161,6 @@ impl Shell {
         let lang = [(None, "look.system"), (Some(Lang::En), "look.english"), (Some(Lang::Tr), "look.turkish")];
         let lang = lang.map(|(v, key)| (t(cx, key), s.language == v, v)).to_vec();
         let sizes = vec![("−".into(), false, -1), (s.text_size.to_string().into(), true, 0), ("+".into(), false, 1)];
-        let strip =
-            [(Strip::Icons, "look.strip_icons"), (Strip::Names, "look.strip_names"), (Strip::Hidden, "look.strip_hidden")];
-        let strip = strip.map(|(v, key)| (t(cx, key), s.strip == v, v)).to_vec();
-        let strip = segments("strip", strip, cx, |this, v, window, cx| this.set(window, cx, |s| s.strip = v));
         let look = segments("look", look, cx, |this, v, window, cx| this.set(window, cx, |s| s.look = v));
         let lang = segments("lang", lang, cx, |this, v, window, cx| this.set(window, cx, |s| s.language = v));
         let sizes = segments("size", sizes, cx, |this, by, window, cx| this.set(window, cx, |s| s.grow_text(by)));
@@ -181,7 +177,6 @@ impl Shell {
             .child(setting("look.language", "", lang, cx))
             .child(setting("look.size", "look.size_hint", sizes, cx))
             .child(self.flag("column", "look.column", "look.column_hint", |s| &mut s.column, cx))
-            .child(setting("look.strip", "look.strip_hint", strip, cx))
             .child(self.flag("only-agents", "look.only_agents", "look.only_agents_hint", |s| &mut s.only_agents, cx))
             .child(self.flag("only-titles", "look.only_titles", "look.only_titles_hint", |s| &mut s.only_titles, cx))
             .child(setting("look.work", "look.work_hint", work, cx))

@@ -14,7 +14,6 @@ use weavr_app::ui::overlay::Overlay;
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::keymap::Command;
 use weavr_app_model::mac::MAC;
-use weavr_app_model::settings::Strip;
 use weavr_app_model::team::theirs;
 use weavr_app_model::tree::Row;
 use weavr_client::{RemoteConnected, RemoteStatus, Request};
@@ -506,7 +505,6 @@ fn the_button_for_a_new_terminal_is_right_of_the_tabs(cx: &mut TestAppContext) {
     fake.run(cx);
     assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
     // Without the column the bars of the weave are before the tabs, too.
-    shell.update(cx, |s, _| s.settings.strip = Strip::Hidden);
     shell.update_in(cx, |s, window, cx| s.run(Command::ToggleColumn, window, cx));
     assert!((px(0.)..px(1.)).contains(&gap(cx, "whole tab 2")), "{:?}", gap(cx, "whole tab 2"));
     for _ in 0..12 {

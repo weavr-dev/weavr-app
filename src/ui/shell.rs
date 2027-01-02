@@ -195,7 +195,6 @@ pub struct Shell {
     pub order: Option<Order>,
     pub tree_scroll: ScrollHandle,
     pub team_scroll: ScrollHandle,
-    pub mods_scroll: ScrollHandle,
     /// The tab the pointer is on.
     pub tab_under: Option<usize>,
     /// Many tabs are scrolled; the one in front is brought into sight once.
@@ -589,7 +588,6 @@ impl Shell {
             order: None,
             tree_scroll: ScrollHandle::new(),
             team_scroll: ScrollHandle::new(),
-            mods_scroll: ScrollHandle::new(),
             tab_under: None,
             tabs: ScrollHandle::new(),
             tab_in_sight: Cell::new(None),
@@ -1887,7 +1885,7 @@ impl Shell {
 
     /// Where the lists of the column end, from the top of the column.
     fn list_bottom(&self, window: &Window) -> f32 {
-        self.column_room(window).height - self.foot_height() - self.usage_height(window) - 1. - self.mods_height(window)
+        self.column_room(window).height
     }
 
     /// The same from the top of the window.
