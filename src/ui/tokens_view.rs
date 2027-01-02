@@ -47,7 +47,7 @@ impl TokensPart {
     }
 }
 
-fn amount(number: u64, cx: &gpui::App) -> SharedString {
+pub fn amount(number: u64, cx: &gpui::App) -> SharedString {
     let (number, word) = short(number);
     tf(cx, word, &[("n", &number.replace('.', &t(cx, "tokens.point")))])
 }

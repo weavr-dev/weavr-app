@@ -54,8 +54,8 @@ use weavr_client::{
     Worked,
 };
 use weavr_types::{
-    ChatField, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId, SessionState, Stage, StepState,
-    Tokens, UsageLimit, Work,
+    ChatContext, ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, Child, Continues, Kind, PaneId, SessionId,
+    SessionState, Stage, StepState, Tokens, UsageLimit, Work,
 };
 
 /// The size of small words beside that of the others.
@@ -460,7 +460,9 @@ fn look_at_chat(room: &mut Room, window_size: gpui::Size<Pixels>, cx: &mut TestA
         ChatPiece::Step { name: "WebFetch".into(), about: STRANGE_WORDS.into(), state: StepState::Failed },
         ChatPiece::Trouble { text: STRANGE_WORDS.into() },
     ];
-    fake.chats.insert("next".into(), said(3, &pieces));
+    let mut full = said(3, &pieces);
+    (full.mode, full.context) = (ChatMode::All, Some(ChatContext { used: 190_000, of: 200_000 }));
+    fake.chats.insert("next".into(), full);
     shell.update_in(cx, |s, window, cx| s.turn_view(&id(1), true, window, cx));
     fake.run(cx);
     room.look("a chat", cx);

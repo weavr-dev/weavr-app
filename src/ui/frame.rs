@@ -603,7 +603,7 @@ impl Shell {
             .rounded(u(cx.global::<Style>().radius))
             .bg(c(t_.screen))
             .when(self.is_carried_pane(pane), |d| d.opacity(0.4));
-        if let Some(inside) = id.as_ref().and_then(|id| self.draw_chat(id, cx)) {
+        if let Some(inside) = id.as_ref().and_then(|id| self.draw_chat(id, window, cx)) {
             let id = id.unwrap_or_default();
             let press = cx.listener(move |this, _: &MouseDownEvent, window, cx| this.focus_pane(pane, window, cx));
             let inside = div().flex_1().min_h_0().relative().on_mouse_down(MouseButton::Left, press).child(inside);

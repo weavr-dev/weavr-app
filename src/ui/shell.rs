@@ -325,6 +325,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("history_bar_not_saved", "refused.history_not_saved"),
     ("agent_works", "chat.waits_work"),
     ("no_such_model", "chat.model_gone"),
+    ("no_such_effort", "chat.effort_gone"),
     ("agent_asks", "chat.waits_ask"),
     ("agent_left_work", "chat.waits_left"),
     ("agent_unclear", "chat.unclear"),

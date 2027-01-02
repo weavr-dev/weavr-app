@@ -11,7 +11,7 @@ use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::settings::Settings;
 use weavr_client::{ChatBegins, ChatView, Request};
-use weavr_types::{ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
+use weavr_types::{ChatContext, ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
 
 fn on() -> Settings {
     Settings { chat_view: true, ..Settings::default() }
@@ -189,9 +189,10 @@ fn the_head_of_the_terminal_has_the_switch_too(cx: &mut TestAppContext) {
 fn only_the_modes_of_the_tool_are_there(cx: &mut TestAppContext) {
     let (mut fake, shell, cx) = with(on(), cx);
     let now = chat(&mut fake, &shell, &[person("go")], cx);
-    assert!(has(cx, "choice Ask first") && has(cx, "choice Accept edits") && has(cx, "choice Plan only"));
+    click(&mut fake, "chat may Ask first", cx);
+    assert!(has(cx, "slash Ask first") && has(cx, "slash Accept edits") && has(cx, "slash Plan only"));
     news(&mut fake, &now, |view| view.modes = vec![ChatMode::Ask, ChatMode::Plan], cx);
-    assert!(has(cx, "choice Ask first") && !has(cx, "choice Accept edits") && has(cx, "choice Plan only"));
+    assert!(has(cx, "slash Ask first") && !has(cx, "slash Accept edits") && has(cx, "slash Plan only"));
     news(&mut fake, &now, |view| view.name = "Antigravity".into(), cx);
     let hint = shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).hint.clone());
     assert_eq!(hint, "Write to Antigravity");
@@ -206,11 +207,12 @@ fn it_begins_with_what_its_person_chose(cx: &mut TestAppContext) {
     };
     let now = chat(&mut fake, &shell, &[person("go")], cx);
     assert_eq!(begins(&fake), Some(ChatBegins::AsThere));
-    assert!(!has(cx, "choice Full access"), "this service has not said that there is more");
+    click(&mut fake, "chat may Ask first", cx);
+    assert!(!has(cx, "slash Full access"), "this service has not said that there is more");
     let all = vec![ChatMode::Ask, ChatMode::Edits, ChatMode::Plan, ChatMode::Auto, ChatMode::All];
     news(&mut fake, &now, |view| view.all_modes = all, cx);
-    assert!(has(cx, "choice Automatic"));
-    click(&mut fake, "choice Full access", cx);
+    assert!(has(cx, "slash Automatic"));
+    click(&mut fake, "slash Full access", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatMode { mode: ChatMode::All, .. })), 1);
 
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Experimental, window, cx));
@@ -409,7 +411,8 @@ fn it_shows_what_goes_on(cx: &mut TestAppContext) {
     news(&mut fake, &now, |v| piece(v, ChatPiece::Trouble { text: "Limit reached".into() }), cx);
     news(&mut fake, &now, |v| v.state = ChatState::Idle, cx);
     assert!(has(cx, "words Limit reached") && !has(cx, "words works…"));
-    click(&mut fake, "choice Accept edits", cx);
+    click(&mut fake, "chat may Ask first", cx);
+    click(&mut fake, "slash Accept edits", cx);
     assert_eq!(fake.count(|r| matches!(r, Request::ChatMode { mode: ChatMode::Edits, .. })), 1);
 }
 
@@ -520,4 +523,121 @@ fn after_an_error_a_message_waits_for_its_person(cx: &mut TestAppContext) {
     press(cx, "enter");
     settle(&mut fake, cx);
     assert_eq!(says(&fake), ["devam"]);
+}
+
+/// `session-23`, F-1, F-3, F-4, F-9: each control does what its command does, and the keys too.
+#[gpui::test]
+fn the_controls_below_the_text(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let text = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).text().to_owned());
+    cx.simulate_input("yarım");
+    click(&mut fake, "chat model", cx);
+    assert!(has(cx, "slash Opus") && has(cx, "slash low") && has(cx, "slash high"));
+    click(&mut fake, "slash high", cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::ChatEffort { effort, .. } if effort == "high")));
+    click(&mut fake, "chat model", cx);
+    click(&mut fake, "slash Haiku", cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::ChatModel { model, .. } if model == "haiku")));
+    assert_eq!(text(cx), "yarım", "what was written stays");
+
+    // The same button closes it, and so do Esc and writing on.
+    for close in 0..3 {
+        click(&mut fake, "chat may Ask first", cx);
+        assert!(has(cx, "slash Plan only"), "{close}");
+        match close {
+            0 => click(&mut fake, "chat may Ask first", cx),
+            1 => press(cx, "escape"),
+            _ => cx.simulate_input("x"),
+        }
+        assert!(!has(cx, "slash"), "{close}");
+    }
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatStop { .. })), 0);
+    click(&mut fake, "chat may Ask first", cx);
+    press(cx, "down");
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::ChatMode { mode: ChatMode::Edits, .. })));
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatSay { .. })), 0);
+
+    click(&mut fake, "chat more", cx);
+    click(&mut fake, "slash File of the project", cx);
+    assert_eq!(text(cx), "yarımx @");
+}
+
+/// AC-2, F-8.
+#[gpui::test]
+fn full_access_is_seen_with_its_word_in_every_width(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let full = Some(ChatContext { used: 190_000, of: 200_000 });
+    news(&mut fake, &now, |view| (view.mode, view.context) = (ChatMode::All, full), cx);
+    for width in [1400., 900., 700., 560., 420.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        settle(&mut fake, cx);
+        let field = cx.debug_bounds(format!("chat field {now}").leak()).unwrap();
+        for part in ["chat may Full access", "words Full access", "chat full 95 warns", "button Send"] {
+            let b = cx.debug_bounds(part).unwrap_or_else(|| panic!("no {part} at {width}"));
+            assert!(b.left() >= field.left() && b.right() <= field.right(), "{part} at {width}: {b:?} in {field:?}");
+        }
+    }
+}
+
+/// F-5: a tool that does not tell has no ring, and a press shortens the conversation by the tool's
+/// own command, which its person still sends.
+#[gpui::test]
+fn the_ring_says_how_full_it_is(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    assert!(!has(cx, "chat full 0"));
+    news(&mut fake, &now, |view| view.context = Some(ChatContext { used: 158_000, of: 200_000 }), cx);
+    click(&mut fake, "chat full 79", cx);
+    assert!(!has(cx, "slash"));
+    news(&mut fake, &now, |view| view.context = Some(ChatContext { used: 160_000, of: 200_000 }), cx);
+    click(&mut fake, "chat full 80 warns", cx);
+    click(&mut fake, "slash /compact", cx);
+    let text = shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).text().to_owned());
+    assert_eq!((text.as_str(), fake.count(|r| matches!(r, Request::ChatSay { .. }))), ("/compact ", 0));
+}
+
+/// F-2, AC-4.
+#[gpui::test]
+fn an_at_sign_lists_the_files_of_the_folder(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let text = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).text().to_owned());
+    cx.simulate_input("bak @");
+    settle(&mut fake, cx);
+    let files = ["src/şube.rs", "README.md"].map(str::to_owned).to_vec();
+    shell.update(cx, |s, cx| s.files_came(&now, files, cx));
+    assert!(has(cx, "slash şube.rs") && has(cx, "slash README.md"));
+    cx.simulate_input("ŞU");
+    assert!(!has(cx, "slash README.md"));
+    press(cx, "enter");
+    assert_eq!(text(cx), "bak @src/şube.rs ");
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatSay { .. })), 0);
+
+    // Chosen ones: a picture goes with the message, of another file its name.
+    let dir = std::env::temp_dir().join(format!("weavr-chosen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (picture, notes) = (dir.join("a.PNG"), dir.join("iki söz.txt"));
+    std::fs::write(&picture, b"x").unwrap();
+    std::fs::write(&notes, b"x").unwrap();
+    shell.update_in(cx, |s, window, cx| s.take_files(&now, vec![picture, notes.clone()], window, cx));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(has(cx, "waits 0") && !has(cx, "waits 1"));
+    assert!(text(cx).ends_with(&format!("\"{}\" ", notes.display())));
+}
+
+/// F-7, AC-5.
+#[gpui::test]
+fn a_line_runs_while_the_agent_works_and_stands_still_for_who_wants_that(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    assert!(!has(cx, "chat works") && !has(cx, "chat works moves"));
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    assert!(has(cx, "chat works moves"));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    news(&mut fake, &now, |_| {}, cx);
+    assert!(has(cx, "chat works") && !has(cx, "chat works moves"));
 }

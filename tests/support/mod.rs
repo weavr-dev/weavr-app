@@ -391,7 +391,8 @@ impl Fake {
             | Request::ChatAnswer { .. }
             | Request::ChatMode { .. }
             | Request::ChatStop { .. }
-            | Request::ChatModel { .. } => Response::Json { value: serde_json::Value::Null },
+            | Request::ChatModel { .. }
+            | Request::ChatEffort { .. } => Response::Json { value: serde_json::Value::Null },
             Request::ChatOffers { .. } => {
                 let command = |name: &str, about: &str| weavr_types::ChatCommand {
                     name: name.into(),

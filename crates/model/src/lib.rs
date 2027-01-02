@@ -20,6 +20,7 @@ pub mod launch;
 pub mod live_code;
 pub mod mac;
 pub mod marks;
+pub mod mentions;
 pub mod mods;
 pub mod moved;
 pub mod names;

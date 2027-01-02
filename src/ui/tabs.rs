@@ -42,7 +42,7 @@ const FADE: f32 = 16.;
 /// A tab is this round at its top.
 const ROUND: f32 = 7.;
 /// The ribbon at the top of a tab: its height, and the gap between its pieces.
-const RIBBON: f32 = 3.;
+pub const RIBBON: f32 = 3.;
 const APART: f32 = 4.;
 /// In a pinned tab: before the sign of its program, and between that and its letters.
 const BESIDE_SIGN: f32 = 4.;
@@ -429,7 +429,7 @@ fn corner(side: Side, window: &Window, cx: &gpui::App) -> Svg {
 /// [`Animation`], for that draws the whole window again at every step, the terminals too: the
 /// window only moves these pictures in what it has drawn. They follow one clock, so nothing begins
 /// again when something else changes.
-fn moving_ribbon(wide: f32, colours: [u32; 2], window: &Window) -> [Svg; 2] {
+pub fn moving_ribbon(wide: f32, colours: [u32; 2], window: &Window) -> [Svg; 2] {
     let (scale, dots) = (Shell::scale(window), window.scale_factor());
     let Ribbon { pieces, period } = ribbon((wide * dots).round(), (APART * scale * dots).round());
     // The place cuts off what is too high.
