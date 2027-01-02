@@ -933,7 +933,7 @@
   "updates.app_ready": "Uygulamanın {build} sürümü kuruldu",
   "updates.app_ready_what": "Pencere onunla yeniden açılır. Terminallerin sürer.",
   "updates.automatic": "Kendiliğinden güncelle",
-  "updates.automatic_hint": "Günde bir kez, yerel servis ve bu uygulama, weavr.dev adresinden; GitHub da aynı dosyayı gösteriyorsa. Denetleme, bulduğunu kurar. Kurulum hiçbir terminali bitirmez. Yeni sürüm, sen Weavr'ı yeniden başlatınca kullanılır.",
+  "updates.automatic_hint": "Saatte bir, yerel servis ve bu uygulama, weavr.dev adresinden; GitHub da aynı dosyayı gösteriyorsa. Denetleme, bulduğunu kurar. Kurulum hiçbir terminali bitirmez. Yeni sürüm, sen Weavr'ı yeniden başlatınca kullanılır.",
   "updates.available": "Daha yeni bir sürüm var: {build}",
   "updates.available_what": "Yerel servis ve bu uygulama yenilenir. Bunun için hiçbir terminal bitmez.",
   "updates.band": "Yeni sürüm kuruldu",
