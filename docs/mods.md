@@ -273,7 +273,7 @@ You need nobody's permission to be in the gallery:
 1. Put the files in a public GitHub repository, with `mod.json` or `design.json` at its root.
 2. Give the repository the topic `weavr-mod`, or `weavr-theme` for a theme: on its page on GitHub, the wheel beside **About**.
 
-After a while it is on [weavr.dev](https://weavr.dev) and in the app, under **Settings → Mods and themes → Browse**. A fork or an archived repository is not listed, and Weavr can take something off the list.
+After a while it is on [weavr.dev](https://weavr.dev) and in the app, under **Settings → Mods and themes**. A fork or an archived repository is not listed, and Weavr can take something off the list.
 
 Shown are the `name` (up to 60 characters), the `about` (up to 400, as plain text) and the `version` from your file, what a mod may do, and from GitHub the name of your account, the repository, its stars, its licence and the day of the last change. The `author` in the file is not shown there: anybody can write any name. From computers whose user said yes to the daily count, Weavr's server learns once a day that a mod of the gallery is on, each mod on its own and without an identifier.
 
@@ -289,7 +289,7 @@ People install one commit, the one in the list. When you push another, they are 
 
 Your `id` belongs to you only in your own repository. Somebody else can use the same one, and then people see both with their owners.
 
-Without the gallery it works too: at the end of **Installed** one writes `account/repository`, or `account/repository/folder` if there are several, and `@` with a tag or a branch for a certain one. A folder on the computer works as well.
+Without the gallery it works too: behind **Add from an address** one writes `account/repository`, or `account/repository/folder` if there are several, and `@` with a tag or a branch for a certain one. A folder on the computer works as well.
 
 ## Limits
 

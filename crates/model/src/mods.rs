@@ -243,6 +243,21 @@ impl Permissions {
         }
     }
 
+    /// What matters most of it, in a word or two for a card: the text, whether it needs care, and
+    /// what it names (`mods-6`, P-6). Never empty.
+    pub fn in_short(&self) -> Vec<(&'static str, bool, String)> {
+        let names = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(", ");
+        let all = [
+            (!self.run.is_empty(), "mods.does_run", true, names(&self.run)),
+            (self.logins, "mods.does_logins", true, String::new()),
+            (self.act, "mods.does_act", true, String::new()),
+            (!self.net.is_empty(), "mods.does_net", false, names(&self.net)),
+            (self.send, "mods.does_send", false, String::new()),
+        ];
+        let does: Vec<_> = all.into_iter().filter(|(on, ..)| *on).map(|(_, text, care, names)| (text, care, names)).collect();
+        if does.is_empty() { vec![("mods.does_look", false, String::new())] } else { does }
+    }
+
     /// Whether each name in it is one, and not a sentence or an address nearby.
     pub(crate) fn check(&self) -> Result<(), Wrong> {
         if let Some(host) = self.net.iter().find(|host| !host_is_good(host)) {

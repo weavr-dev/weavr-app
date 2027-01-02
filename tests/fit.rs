@@ -1942,12 +1942,19 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
     let entries: Vec<Value> = STRANGE.into_iter().enumerate().map(|(n, words)| entry(n, words)).collect();
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(home.join("gallery.json"), json!({"format": 1, "entries": entries}).to_string()).unwrap();
-    let go = |browsing: bool, cx: &mut VisualTestContext| shell.update_in(cx, |s, _, cx| s.show_gallery(browsing, cx));
+    let go = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |s, window, cx| {
+            s.mods.chosen = None;
+            s.look_in_gallery(cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+    };
     shell.update(cx, |s, _| s.mods.nearby = Some(home.join("nowhere")));
-    go(true, cx);
+    go(cx);
     room.look("no gallery", cx);
     shell.update(cx, |s, _| s.mods.nearby = Some(home.to_owned()));
-    go(true, cx);
+    go(cx);
     room.look("the gallery", cx);
     let entries = shell.read_with(cx, |s, _| s.mods.gallery.clone()).unwrap();
     assert_eq!(entries.len(), STRANGE.len());
@@ -1959,7 +1966,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
         Some(b) if b.left() >= over.left() && b.right() <= over.right() && b.right() <= narrow && b.size.width > px(8.) => {}
         found => room.tell(place, &format!("`{selector}`: {found:?} in {over:?}")),
     };
-    let mut below = px(0.);
+    let mut before: Vec<gpui::Bounds<Pixels>> = Vec::new();
     for entry in &entries {
         let sort = if entry.is_design { "theme" } else { "card" };
         let card = format!("{sort} {}", entry.from.words());
@@ -1967,10 +1974,10 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
         inside(room, "a card", format!("cut {}", entry.name.get(room.lang)), cx);
         // Each has its place, and nothing of one reaches into the next.
         let there = cx.debug_bounds(card.leak()).unwrap();
-        if there.top() < below {
-            room.tell("a card", &format!("{:?}: {there:?} after {below:?}", entry.name));
+        if let Some(other) = before.iter().find(|other| other.intersects(&there)) {
+            room.tell("a card", &format!("{:?}: {there:?} over {other:?}", entry.name));
         }
-        below = there.bottom();
+        before.push(there);
     }
     for entry in &entries {
         shell.update_in(cx, |s, window, cx| s.open_entry(entry, window, cx));
@@ -1991,7 +1998,7 @@ fn look_at_the_gallery(room: &mut Room, shell: &Entity<Shell>, home: &std::path:
     shell.update_in(cx, |s, window, cx| s.open_entry(&one, window, cx));
     room.look("a page of today", cx);
     shell.update_in(cx, |s, window, cx| assert!(s.leave_entry(window, cx)));
-    go(false, cx);
+    go(cx);
 }
 
 /// A README that tries to leave its box: nothing of it does, and no part lies on another.

@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::mods::{Permissions, Source, Words, Wrong, id_is_good, read_format};
+use crate::design::colours_of;
+use crate::mods::{Permissions, Side, Source, Words, Wrong, id_is_good, read_format};
 use crate::search;
 use crate::text::Lang;
+use crate::theme::Theme;
 
 pub const ADDRESS: &str = "https://weavr.dev/gallery.json";
 /// So many are shown.
@@ -24,6 +26,10 @@ pub struct Entry {
     /// Always a place on GitHub.
     pub from: Source,
     pub permissions: Permissions,
+    /// Where the panel of a mod will stand.
+    pub panel: Option<Side>,
+    /// A theme in the dark and in the light, as far as the list says its colours.
+    pub colours: Option<(Theme, Theme)>,
     /// Empty if it says none that looks like one. So is the licence.
     pub version: String,
     pub license: String,
@@ -32,6 +38,34 @@ pub struct Entry {
     updated: Option<[String; 3]>,
     /// Somebody of Weavr read this very commit.
     pub checked: bool,
+}
+
+/// What somebody looks for (`mods-6`, P-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Panels,
+    Agents,
+    GitHub,
+    Themes,
+}
+
+impl Sort {
+    pub const ALL: [(Sort, &'static str); 4] = [
+        (Sort::Panels, "mods.sort_panels"),
+        (Sort::Agents, "mods.sort_agents"),
+        (Sort::GitHub, "mods.sort_github"),
+        (Sort::Themes, "mods.themes"),
+    ];
+
+    /// Whether a mod with this is of it.
+    pub fn has(self, panel: bool, may: &Permissions) -> bool {
+        match self {
+            Sort::Panels => panel,
+            Sort::Agents => may.send || may.act,
+            Sort::GitHub => may.logins || may.run.contains("gh"),
+            Sort::Themes => false,
+        }
+    }
 }
 
 /// What an entry cannot do without. The rest is taken as far as it can be read.
@@ -80,6 +114,8 @@ fn one(value: &Value) -> Option<Entry> {
         id,
         name: words("name").trimmed(60).or(last.unwrap_or(repository)),
         about: words("about").trimmed(400),
+        panel: Side::deserialize(&value["panel"]).ok().filter(|_| !is_design),
+        colours: is_design.then(|| colours_of(&value["design"]["colours"])),
         permissions: needed.permissions,
         version: version(text("version")).to_owned(),
         license: license(text("license")).to_owned(),
@@ -132,6 +168,15 @@ impl Entry {
             }
             _ => None,
         }
+    }
+
+    pub fn is_sort(&self, sort: Sort) -> bool {
+        if self.is_design { sort == Sort::Themes } else { sort.has(self.panel.is_some(), &self.permissions) }
+    }
+
+    /// To stand in an order by it; the newest is the greatest.
+    pub fn updated(&self) -> Option<&[String; 3]> {
+        self.updated.as_ref()
     }
 
     pub fn day(&self, lang: Lang) -> Option<String> {

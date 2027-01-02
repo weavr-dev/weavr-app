@@ -170,6 +170,16 @@ fn coloured(base: Theme, named: &serde_json::Map<String, Value>, not_used: &mut 
     Ok(theme)
 }
 
+/// The colours that a public list says of a theme, for a small picture of it. What cannot be read is
+/// as Weavr has it.
+pub fn colours_of(written: &Value) -> (Theme, Theme) {
+    let of = |name: &str, base: Theme| {
+        let named = written[name].as_object().cloned().unwrap_or_default();
+        coloured(base, &named, &mut Vec::new()).unwrap_or(base)
+    };
+    (of("dark", DARK), of("light", LIGHT))
+}
+
 impl Design {
     pub fn read(text: &str) -> Result<Design, Wrong> {
         let w: Written = read_format(text)?;

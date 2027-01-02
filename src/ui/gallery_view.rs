@@ -2,12 +2,14 @@
 //! strangers wrote always stands beside the name of their account.
 use gpui::{Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*};
 use weavr_app_model::design::Design;
-use weavr_app_model::gallery::Entry;
+use weavr_app_model::gallery::{Entry, Sort};
 use weavr_app_model::mods::Source;
+
+use weavr_app_model::search::fold;
 
 use super::dialogs::segments;
 use super::mods::Mods;
-use super::mods_view::{field_box, lang, newer_id};
+use super::mods_view::{in_colours, lang, newer_id, part_heading, with_panel};
 use super::parts::{Kind, button, cut, said, small, wrap};
 use super::shell::Shell;
 use super::stops::{Stops, go_to, stop};
@@ -16,6 +18,8 @@ use crate::mods::bring::Wish;
 
 /// So many entries at once: each card takes time to draw, and is a stop for the keyboard.
 const PART: usize = 50;
+/// From this width on two cards stand beside each other.
+const TWO_BESIDE: f32 = 720.;
 
 /// What can be done with an entry, by what is on this computer. The id is that of the copy.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +32,16 @@ pub enum Next {
 }
 
 impl Mods {
+    /// On, with all that it wants agreed to.
+    pub fn is_on(&self, id: &str) -> bool {
+        self.kept(id).on && self.new_wishes(id).is_empty()
+    }
+
+    /// What the public list has and this computer has not (P-4).
+    pub fn others(&self) -> Vec<&Entry> {
+        self.gallery.iter().flatten().filter(|entry| self.copy_of(entry).is_none()).collect()
+    }
+
     /// The copy of this entry that is here, and where it came from (U-1).
     fn copy_of(&self, entry: &Entry) -> Option<(String, Source)> {
         let mods = self.all.iter().map(|m| &m.found.id).filter(|_| !entry.is_design);
@@ -94,38 +108,42 @@ fn heard(id: &'static str, part: Div, words: impl Into<SharedString>) -> Statefu
 impl Shell {
     // ---- the list ----
 
-    /// Between the list and what is here. Going to the list loads it; what came before stays until
-    /// then.
-    pub fn show_gallery(&mut self, browsing: bool, cx: &mut Context<Self>) {
-        self.mods.browsing = browsing;
-        self.mods.outcome = None;
-        self.mods.parts = 0;
-        cx.global::<Stops>().to_top();
-        if browsing {
-            self.look_in_gallery(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn draw_browse(&self, cx: &mut Context<Self>) -> Div {
-        let only = [(None, "mods.all"), (Some(false), "mods.mods"), (Some(true), "mods.themes")];
-        let only = only.map(|(v, key)| (t(cx, key), self.mods.only == v, v)).to_vec();
-        let only = segments("mods only", only, cx, |this, v, _, cx| {
-            this.mods.only = v;
-            cx.notify();
-        });
-        let field = self.mods.search.as_ref();
-        let search = field.map(|field| field_box(field, cx).flex_1().debug_selector(|| "field search".to_owned()));
-        let head = div().py(u(8.)).flex().flex_wrap().items_center().gap(u(8.)).children(search).child(only);
-        let page = div().child(head).children(self.draw_reach(cx));
-        let Some(entries) = &self.mods.gallery else { return page };
-        let typed = field.map(|field| field.read(cx).text().to_owned()).unwrap_or_default();
+    /// The public list without what is here already (P-4), and whether something of it is shown.
+    pub fn draw_gallery(&self, typed: &str, others: &[&Entry], width: f32, cx: &mut Context<Self>) -> (Option<Div>, bool) {
         let lang = lang(cx);
-        let fits = |e: &&Entry| self.mods.only.is_none_or(|only| only == e.is_design) && e.fits(&typed, lang);
-        let mut fitting = entries.iter().filter(fits);
+        let fits = |e: &&&Entry| self.mods.sort.is_none_or(|sort: Sort| e.is_sort(sort)) && e.fits(typed, lang);
+        let mut fitting: Vec<&Entry> = others.iter().filter(fits).copied().collect();
+        match self.mods.by_name {
+            true => fitting.sort_by_cached_key(|e| fold(e.name.get(lang))),
+            false => fitting.sort_by(|a, b| b.updated().cmp(&a.updated())),
+        }
+        let orders = [(false, "mods.newest"), (true, "mods.by_name")];
+        let orders = orders.map(|(v, key)| (t(cx, key), self.mods.by_name == v, v)).to_vec();
+        let orders = (fitting.len() > 1).then(|| {
+            segments("mods order", orders, cx, |this, v, _, cx| {
+                this.mods.by_name = v;
+                cx.notify();
+            })
+        });
+        let heading = part_heading(t(cx, "mods.gallery"), None, cx).flex_1().min_w(u(100.));
+        let heading = div().flex().flex_wrap().items_end().gap(u(10.)).child(heading);
+        let heading = heading.children(orders.map(|orders| orders.mt(u(14.)).text_size(u(12.))));
+        let what = small(cx).mb(u(6.)).child(wrap(t(cx, "mods.gallery_what")));
+        let heading = div().child(heading).child(what);
+        let reach = self.draw_reach(cx);
+        if fitting.is_empty() {
+            // Nothing there is only worth a heading while it is on its way or did not come.
+            let empty = self.mods.gallery.as_ref().is_some_and(Vec::is_empty).then(|| {
+                let words = t(cx, "mods.gallery_empty");
+                said(div().id("gallery empty"), words.clone()).py(u(8.)).child(wrap(words))
+            });
+            let says = reach.is_some() || empty.is_some();
+            return (says.then(|| div().child(heading).children(reach).children(empty)), says);
+        }
         let shown = (self.mods.parts + 1) * PART;
-        let cards: Vec<_> = fitting.by_ref().take(shown).map(|entry| self.draw_gallery_card(entry, cx)).collect();
-        let more = fitting.next().map(card_id).map(|next| {
+        let next = fitting.get(shown).map(|next| card_id(next));
+        let cards: Vec<_> = fitting.iter().take(shown).map(|entry| self.draw_gallery_card(entry, cx)).collect();
+        let more = next.map(|next| {
             let press = cx.listener(move |this, _, window, cx| {
                 this.mods.parts += 1;
                 go_to(next.clone().into(), window, cx);
@@ -133,11 +151,8 @@ impl Shell {
             });
             div().py(u(8.)).flex().child(button("gallery more", t(cx, "mods.show_more"), Kind::Plain, cx).on_click(press))
         });
-        let none = cards.is_empty().then(|| {
-            let words = t(cx, if entries.is_empty() { "mods.gallery_empty" } else { "mods.none_fits" });
-            said(div().id("none fits"), words.clone()).py(u(8.)).child(wrap(words))
-        });
-        page.children(none).child(list(cards)).children(more)
+        let beside = if width >= TWO_BESIDE { 2 } else { 1 };
+        (Some(div().child(heading).children(reach).child(list(cards, beside)).children(more)), true)
     }
 
     /// Whether the list is on its way, or did not come.
@@ -179,14 +194,33 @@ impl Shell {
         };
         let looked = (!entry.checked).then(|| t(cx, "mods.not_looked_at"));
         let state_words = state.clone().map(|(words, _)| words);
-        let all =
-            [Some(name.clone()), Some(by.clone()), Some(facts.clone().into()), state_words, Some(about.clone()), looked.clone()];
+        let may =
+            Some(SharedString::from(words_of_does(entry, cx).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(", ")));
+        let all = [
+            Some(name.clone()),
+            Some(by.clone()),
+            Some(facts.clone().into()),
+            state_words,
+            Some(about.clone()),
+            may,
+            looked.clone(),
+        ];
         let all: Vec<_> = all.into_iter().flatten().filter(|words| !words.is_empty()).collect();
         let state = state.map(|(words, tint)| small(cx).flex_none().text_color(c(tint)).child(wrap(words)));
         let first = div().flex().items_baseline().gap(u(10.));
         let first = first.child(cut(name).flex_1().font_weight(FontWeight::SEMIBOLD)).children(state);
         let second = small(cx).flex().flex_wrap().gap_x(u(8.)).child(wrap(by)).child(wrap(facts));
         let opened = entry.clone();
+        let picture = match &entry.colours {
+            Some((dark, light)) => in_colours(dark, light, cx),
+            None => with_panel(entry.panel, cx),
+        };
+        let does = draw_does(entry, cx);
+        let words = div().flex_1().min_w_0().flex().flex_col().gap(u(3.)).child(first).child(second);
+        let words = words
+            .when(!about.is_empty(), |d| d.child(cut(about)))
+            .child(does)
+            .children(looked.map(|words| small(cx).child(wrap(words))));
         let card = div()
             .id(id.clone())
             .debug_selector(|| id.to_string())
@@ -196,8 +230,8 @@ impl Shell {
             .px(u(12.))
             .py(u(9.))
             .flex()
-            .flex_col()
-            .gap(u(3.))
+            .items_center()
+            .gap(u(12.))
             .overflow_hidden()
             .rounded(u(5.))
             .border_1()
@@ -205,10 +239,8 @@ impl Shell {
             .hover(|d| d.bg(c(t_.select)))
             .focus_visible(|d| d.border_color(c(t_.text)))
             .cursor_pointer()
-            .child(first)
-            .child(second)
-            .when(!about.is_empty(), |d| d.child(cut(about)))
-            .children(looked.map(|words| small(cx).child(wrap(words))))
+            .child(picture)
+            .child(words)
             .on_click(cx.listener(move |this, _, window, cx| this.open_entry(&opened, window, cx)));
         stop(card, ElementId::from(id), cx)
     }
@@ -227,8 +259,15 @@ impl Shell {
     pub fn leave_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(entry) = self.mods.pages.pop() else { return false };
         self.mods.outcome = None;
-        let copy = self.mods.copy_of(&entry).filter(|_| !self.mods.browsing);
-        let from = copy.map_or_else(|| card_id(&entry), |(id, _)| newer_id(&id, entry.is_design));
+        // One that came from there stands above now.
+        let from = self.mods.copy_of(&entry).map_or_else(
+            || card_id(&entry),
+            |(id, from)| match (entry.is_newer_than(&from), entry.is_design) {
+                (true, _) => newer_id(&id, entry.is_design),
+                (false, true) => format!("use {id}").into(),
+                (false, false) => format!("settings {id}").into(),
+            },
+        );
         go_to(from.into(), window, cx);
         cx.notify();
         true
@@ -355,10 +394,29 @@ impl Shell {
         let wanted = |e: &&Entry| !e.is_design && e.id.as_deref().is_some_and(|id| ids.contains(&id));
         let cards: Vec<_> = entries.iter().filter(wanted).map(|entry| self.draw_gallery_card(entry, cx)).collect();
         let none = cards.is_empty().then(|| small(cx).child(wrap(t(cx, "mods.missing_none"))));
-        Some(part.children(none).child(list(cards)))
+        Some(part.children(none).child(list(cards, 1)))
     }
 }
 
-fn list(cards: Vec<Stateful<Div>>) -> Div {
-    div().py(u(4.)).flex().flex_col().gap(u(8.)).children(cards)
+fn list(cards: Vec<Stateful<Div>>, beside: u16) -> Div {
+    div().py(u(4.)).grid().grid_cols(beside).gap(u(8.)).children(cards.into_iter().map(|card| div().min_w_0().child(card)))
+}
+
+/// What matters most of what it may do, and whether that needs care (P-6).
+fn words_of_does(entry: &Entry, cx: &gpui::App) -> Vec<(String, bool)> {
+    if entry.is_design {
+        return vec![(t(cx, "mods.does_colours").to_string(), false)];
+    }
+    let words = |(key, care, names): (&str, bool, String)| (tf(cx, key, &[("names", &names)]).to_string(), care);
+    entry.permissions.in_short().into_iter().map(words).collect()
+}
+
+fn draw_does(entry: &Entry, cx: &gpui::App) -> Div {
+    let t_ = theme(cx);
+    let chip = |(words, care): (String, bool)| {
+        let (line, tint) = if care { (t_.warning, t_.warning) } else { (t_.line, t_.muted) };
+        let chip = div().max_w_full().px(u(6.)).rounded(u(3.)).border_1().border_color(c(line)).text_color(c(tint));
+        chip.text_size(u(11.)).line_height(u(16.)).child(wrap(words))
+    };
+    div().flex().flex_wrap().gap(u(5.)).children(words_of_does(entry, cx).into_iter().map(chip))
 }

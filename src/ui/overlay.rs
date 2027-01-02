@@ -726,7 +726,10 @@ impl Shell {
                 self.load_tells_read(window, cx);
             }
             Page::Updates => self.load_updates(window, cx),
-            Page::Mods => self.load_mods(cx),
+            Page::Mods => {
+                self.load_mods(cx);
+                self.look_if_due(cx);
+            }
             Page::Terminals => {
                 self.look_at_sign_in(cx);
                 self.load_history(window, cx);
