@@ -225,7 +225,7 @@ impl Shell {
         if !self.chats.open.contains_key(id) {
             let agent = self.terminal(id).and_then(|terminal| terminal.agent.clone());
             let name = agent.unwrap_or_default();
-            let hint = tf(cx, "chat.write", &[("name", &name)]);
+            let hint = tf(cx, "chat.write_hint", &[("name", &name)]);
             let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx).hands_on());
             let of = id.to_owned();
             let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| match event {
@@ -283,7 +283,7 @@ impl Shell {
                     // Whoever has gone up in it reads there.
                     let at_end = chat.scroll.offset().y <= px(2.) - chat.scroll.max_offset().y;
                     let news = view.revision != chat.revision;
-                    let hint = tf(cx, "chat.write", &[("name", &view.name)]);
+                    let hint = tf(cx, "chat.write_hint", &[("name", &view.name)]);
                     chat.take(view);
                     chat.field.update(cx, |field, _| field.hint = hint);
                     if at_end && news {

@@ -1781,6 +1781,7 @@
   "chat.moving": "Değiştiriliyor…",
   "chat.loading": "Konuşma okunuyor…",
   "chat.write": "{name} için yaz",
+  "chat.write_hint": "{name} için yaz; dosya için @, komut için /",
   "chat.field": "Ajana mesaj",
   "chat.send": "Gönder",
   "chat.ask": "Onay iste",

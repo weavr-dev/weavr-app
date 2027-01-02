@@ -1781,6 +1781,7 @@
   "chat.moving": "Changing…",
   "chat.loading": "Reading the conversation…",
   "chat.write": "Write to {name}",
+  "chat.write_hint": "Write to {name}; @ for a file, / for a command",
   "chat.field": "Message to the agent",
   "chat.send": "Send",
   "chat.ask": "Ask first",

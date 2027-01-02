@@ -75,12 +75,15 @@ impl Shell {
             return;
         }
         (self.tokens.asking, self.tokens.asked_ms) = (true, now_ms());
-        self.try_ask(request, window, cx, |this, reply, _, cx| {
+        // The other numbers of the page are asked for at the same time, and say what is wrong.
+        let by_person = matches!(request, Request::CountTokens { .. });
+        self.try_ask(request, window, cx, move |this, reply, _, cx| {
             this.tokens.asking = false;
             match reply {
                 Ok(Response::TokenCounts { all }) => this.tokens.told = Some(*all),
                 Ok(_) => {}
-                Err(code) => this.say_refusal(&code, cx),
+                Err(code) if by_person => this.say_refusal(&code, cx),
+                Err(_) => {}
             }
             cx.notify();
         });

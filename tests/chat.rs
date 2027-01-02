@@ -195,7 +195,7 @@ fn only_the_modes_of_the_tool_are_there(cx: &mut TestAppContext) {
     assert!(has(cx, "slash Ask first") && !has(cx, "slash Accept edits") && has(cx, "slash Plan only"));
     news(&mut fake, &now, |view| view.name = "Antigravity".into(), cx);
     let hint = shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).hint.clone());
-    assert_eq!(hint, "Write to Antigravity");
+    assert_eq!(hint, "Write to Antigravity; @ for a file, / for a command");
 }
 
 /// `session-22`, S-1: what it may from the beginning is a choice, and every mode can be taken later.
