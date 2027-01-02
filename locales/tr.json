@@ -312,7 +312,7 @@
   "look.colours": "Renkler",
   "look.colours_hint": "Pencere ve terminaller birlikte değişir.",
   "look.column": "Terminal listesi",
-  "look.column_hint": "Panellerin yanında çalışma alanları ve terminaller. Kapalıyken küçülür.",
+  "look.column_hint": "Panellerin yanında çalışma alanları ve terminaller. Kapalıyken soldaki çubuktaki Çalışma alanları düğmesiyle açılır.",
   "look.dark": "Koyu",
   "look.english": "English",
   "look.f1": "F1 komut listesini açar",

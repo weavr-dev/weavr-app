@@ -312,7 +312,7 @@
   "look.colours": "Colours",
   "look.colours_hint": "The window and the terminals change together.",
   "look.column": "List of terminals",
-  "look.column_hint": "Workspaces and terminals beside the panes. Off: it is small.",
+  "look.column_hint": "Workspaces and terminals beside the panes. Off: it is closed, and Workspaces in the bar at the left opens it.",
   "look.dark": "Dark",
   "look.english": "English",
   "look.f1": "F1 opens the command list",
