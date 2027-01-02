@@ -158,6 +158,8 @@ pub fn said(revision: u64, pieces: &[weavr_types::ChatPiece]) -> weavr_client::C
         state: weavr_types::ChatState::Idle,
         mode: weavr_types::ChatMode::Ask,
         modes: Vec::new(),
+        all_modes: Vec::new(),
+        stops: false,
         question: None,
         items: (0..).zip(pieces).map(item).collect(),
         first: 0,
@@ -372,8 +374,23 @@ impl Fake {
             Request::ChatOpen { target, .. } => self.changes_view(target, true),
             Request::ChatClose { target, .. } => self.changes_view(target, false),
             Request::ChatRead { target, after, .. } => self.read_chat(target, *after),
-            Request::ChatSay { .. } | Request::ChatAnswer { .. } | Request::ChatMode { .. } => {
-                Response::Json { value: serde_json::Value::Null }
+            Request::ChatSay { .. }
+            | Request::ChatAnswer { .. }
+            | Request::ChatMode { .. }
+            | Request::ChatStop { .. }
+            | Request::ChatModel { .. } => Response::Json { value: serde_json::Value::Null },
+            Request::ChatOffers { .. } => {
+                let command = |name: &str, about: &str| weavr_types::ChatCommand {
+                    name: name.into(),
+                    about: about.into(),
+                    hint: String::new(),
+                };
+                let model = |id: &str, name: &str| weavr_types::ChatModel { id: id.into(), name: name.into() };
+                Response::ChatOffers(Box::new(weavr_client::ChatOffers {
+                    commands: vec![command("compact", "Shorten"), command("özet", "Sum up")],
+                    models: vec![model("opus", "Opus"), model("haiku", "Haiku")],
+                    model: None,
+                }))
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },

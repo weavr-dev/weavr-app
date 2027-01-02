@@ -607,7 +607,7 @@ fn stays<T: InteractiveElement>(part: T) -> T {
 }
 
 /// What stands over the messages, on top of the field or so far `below` the edge around it.
-fn sheet(id: &'static str, below: Option<f32>, cx: &gpui::App) -> Div {
+pub fn sheet(id: &'static str, below: Option<f32>, cx: &gpui::App) -> Div {
     let t_ = theme(cx);
     stays(div())
         .debug_selector(|| id.to_owned())

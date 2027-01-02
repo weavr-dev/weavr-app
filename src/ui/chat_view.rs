@@ -14,6 +14,7 @@ use weavr_app_model::watch::Mark;
 use weavr_client::{ChatView, Request, Response};
 use weavr_types::{ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionState, StepState};
 
+use super::chat_offers::{OFFERS, Slash};
 use super::clips::To;
 use super::dialogs::segments;
 use super::field::{Field, FieldEvent};
@@ -47,17 +48,20 @@ pub struct Chats {
     sent_back: HashSet<String>,
 }
 
-struct Chat {
+pub struct Chat {
     name: String,
-    state: ChatState,
+    pub state: ChatState,
     mode: ChatMode,
     /// Those to choose from; none: all.
-    modes: Vec<ChatMode>,
+    pub modes: Vec<ChatMode>,
+    /// Its person stopped it, and it has not ended yet.
+    pub stops: bool,
+    pub slash: Slash,
     question: Option<ChatQuestion>,
     /// By their numbers.
     items: BTreeMap<u64, ChatPiece>,
     revision: u64,
-    field: Entity<Field>,
+    pub field: Entity<Field>,
     scroll: ScrollHandle,
     /// How many of the last pieces are drawn.
     shown: usize,
@@ -68,8 +72,20 @@ struct Chat {
     /// The question that was answered here; the service may still name it.
     answered: Option<String>,
     /// What waits until the agent rests, and whether that waits for its person.
-    queue: VecDeque<String>,
-    held: bool,
+    pub queue: VecDeque<String>,
+    pub held: bool,
+    /// It waits because its person stopped the agent, not after an error.
+    pub stopped: bool,
+}
+
+impl Chats {
+    pub fn of(&self, id: &str) -> Option<&Chat> {
+        self.open.get(id)
+    }
+
+    pub fn of_mut(&mut self, id: &str) -> Option<&mut Chat> {
+        self.open.get_mut(id)
+    }
 }
 
 impl Chat {
@@ -82,7 +98,8 @@ impl Chat {
         self.items.retain(|number, _| *number >= view.first);
         self.revision = view.revision;
         self.came |= !view.more;
-        self.modes = view.modes;
+        self.modes = if view.all_modes.is_empty() { view.modes } else { view.all_modes };
+        self.stops = view.stops;
         (self.name, self.state, self.mode, self.question) = (view.name, view.state, view.mode, view.question);
         if self.answered.is_some() && self.answered != self.question.as_ref().map(|q| q.id.clone()) {
             self.answered = None;
@@ -123,7 +140,7 @@ impl Shell {
         }
         match self.terminal(id).and_then(|terminal| terminal.mark) {
             Some(Mark::Waiting) => Some("chat.waits_ask"),
-            Some(Mark::Background) => Some("chat.waits_left"),
+            Some(Mark::Background) if !self.is_chat(id) => Some("chat.waits_left"),
             Some(mark) if mark.works() => Some("chat.waits_work"),
             _ => None,
         }
@@ -173,7 +190,7 @@ impl Shell {
         }
         let (target, (cols, rows)) = (id.to_owned(), SIZE);
         let request = match to_chat {
-            true => Request::ChatOpen { target, drops_text, cols, rows },
+            true => Request::ChatOpen { target, drops_text, begins: self.chat_begins(), cols, rows },
             false => Request::ChatClose { target, cols, rows },
         };
         let front = self.current().as_deref() == Some(id);
@@ -209,10 +226,9 @@ impl Shell {
             let hint = tf(cx, "chat.write", &[("name", &name)]);
             let field = cx.new(|cx| Field::of_rows(t(cx, "chat.field"), hint, "", cx).hands_on());
             let of = id.to_owned();
-            let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| {
-                if let FieldEvent::Clip(clip) = event {
-                    this.on_clip(To::Chat(of.clone()), clip, window, cx);
-                }
+            let hears = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, window, cx| match event {
+                FieldEvent::Clip(clip) => this.on_clip(To::Chat(of.clone()), clip, window, cx),
+                FieldEvent::Changed => this.on_chat_written(&of, window, cx),
             });
             hears.detach();
             let chat = Chat {
@@ -220,6 +236,8 @@ impl Shell {
                 state: ChatState::Idle,
                 mode: ChatMode::Ask,
                 modes: Vec::new(),
+                stops: false,
+                slash: Slash::default(),
                 question: None,
                 items: BTreeMap::new(),
                 revision: 0,
@@ -231,6 +249,7 @@ impl Shell {
                 answered: None,
                 queue: VecDeque::new(),
                 held: false,
+                stopped: false,
             };
             chat.scroll.scroll_to_bottom();
             self.chats.open.insert(id.to_owned(), chat);
@@ -324,7 +343,16 @@ impl Shell {
     /// Enter sends; with Shift it begins a row, which is the field's to do.
     pub fn chat_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.current().filter(|id| self.chats.open.contains_key(id)) else { return false };
+        if !ev.keystroke.modifiers.shift && self.slash_key(&id, ev.keystroke.key.as_str(), window, cx) {
+            return true;
+        }
         match ev.keystroke.key.as_str() {
+            // What lies beside the conversation goes first, as at a terminal.
+            "escape" if self.changes.is_some() => {
+                self.close_changes(window, cx);
+                true
+            }
+            "escape" => self.stop_chat(&id, window, cx),
             "enter" if !ev.keystroke.modifiers.shift => {
                 if !ev.is_held && self.chat_field(&id).is_some_and(|field| !field.read(cx).is_marked()) {
                     self.send_to_chat(&id, window, cx);
@@ -370,10 +398,10 @@ impl Shell {
     }
 
     /// The first of those that wait.
-    fn send_next(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_next(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.open.get_mut(id).filter(|chat| chat.state == ChatState::Idle) else { return };
         let Some(text) = chat.queue.pop_front() else { return };
-        (chat.state, chat.held) = (ChatState::Working, false);
+        (chat.state, chat.held, chat.stopped) = (ChatState::Working, false, false);
         let (target, id) = (id.to_owned(), id.to_owned());
         self.try_ask(Request::ChatSay { target, text: text.clone() }, window, cx, move |this, reply, _, cx| {
             let Err(code) = reply else { return };
@@ -557,21 +585,28 @@ impl Shell {
 
     fn draw_chat_field(&self, id: &str, chat: &Chat, cx: &mut Context<Self>) -> Div {
         let t_ = theme(cx);
-        let modes = [(ChatMode::Ask, "chat.ask"), (ChatMode::Edits, "chat.edits"), (ChatMode::Plan, "chat.plan")];
-        // A service of contract 28 does not say which; its one tool has all.
-        let has = |mode: &ChatMode| chat.modes.is_empty() || chat.modes.contains(mode);
-        let modes = modes.into_iter().filter(|(mode, _)| has(mode));
+        let modes = Self::chat_modes(chat).into_iter();
         let modes = modes.map(|(mode, key)| (t(cx, key), mode == chat.mode, (id.to_owned(), mode))).collect();
         let modes = segments("chat-mode", modes, cx, |this, (target, mode): (String, ChatMode), window, cx| {
             this.ask(Request::ChatMode { target, mode }, window, cx, |_, _, _, _| {});
         });
         let of = id.to_owned();
-        let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx);
-        let send = send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)));
+        let send = if self.can_stop(id, cx) {
+            let words = t(cx, if chat.stops { "chat.stopping" } else { "chat.stop" });
+            let stop = button(key_of("chat-stop", id), words, Kind::Plain, cx);
+            stop.on_click(cx.listener(move |this, _, window, cx| {
+                this.stop_chat(&of, window, cx);
+            }))
+        } else {
+            let send = button(key_of("chat-send", id), t(cx, "chat.send"), Kind::Main, cx);
+            send.on_click(cx.listener(move |this, _, window, cx| this.send_to_chat(&of, window, cx)))
+        };
         let below = div().mt(u(8.)).flex().flex_wrap().items_center().justify_between().gap(u(8.));
         let below = below.child(modes.text_size(u(12.)).line_height(u(14.))).child(send);
         div()
             .debug_selector(|| format!("chat field {id}"))
+            .relative()
+            .children(self.draw_slash(id, cx))
             .px(u(12.))
             .py(u(10.))
             .border_1()
@@ -611,11 +646,22 @@ impl Shell {
             let sign = (!pictures.is_empty()).then(|| small(cx).flex_none().child(format!("+{}", pictures.len())));
             let (edit, out) =
                 (act("queue-edit", "back", "chat.queue_edit", true, cx), act("queue-out", "close", "chat.queue_out", false, cx));
+            // At rest the button below sends it, and an earlier service cannot stop the agent for it.
+            let now = (chat.state != ChatState::Idle && self.look.contract >= OFFERS).then(|| {
+                let of = id.to_owned();
+                let press = cx.listener(move |this, _, window, cx| this.send_now(&of, at, window, cx));
+                button(("queue-now", at), t(cx, "chat.queue_now"), Kind::Plain, cx).flex_none().on_click(press)
+            });
             let row = div().debug_selector(|| format!("queued {at}")).w_full().min_w_0().flex().items_center().gap(u(6.));
-            row.child(cut(first).flex_1()).children(sign).child(edit).child(out)
+            row.child(cut(first).flex_1()).children(sign).children(now).child(edit).child(out)
         });
         let rows: Vec<_> = rows.collect();
-        let title = t(cx, if chat.held { "chat.queue_held" } else { "chat.queue" });
+        let title = match (chat.held, chat.stopped) {
+            (true, true) => "chat.queue_stopped",
+            (true, false) => "chat.queue_held",
+            _ => "chat.queue",
+        };
+        let title = t(cx, title);
         let card = div().mb(u(8.)).px(u(10.)).py(u(7.)).rounded(u(6.)).bg(c(theme(cx).raised));
         Some(card.child(small(cx).child(wrap(title))).children(rows))
     }
@@ -627,6 +673,7 @@ impl Shell {
             return page.child(note(t(cx, "experimental.old"), cx));
         }
         page.child(self.flag("chat-view", "experimental.chat", "experimental.chat_hint", |s| &mut s.chat_view, cx))
+            .children(self.draw_chat_begins(cx).filter(|_| self.settings.chat_view))
             .child(note(t(cx, "experimental.chat_more"), cx))
     }
 }

@@ -10,7 +10,7 @@ use support::*;
 use weavr_app::ui::overlay::{MenuItem, Overlay, Page};
 use weavr_app::ui::shell::Shell;
 use weavr_app_model::settings::Settings;
-use weavr_client::{ChatView, Request};
+use weavr_client::{ChatBegins, ChatView, Request};
 use weavr_types::{ChatField, ChatMode, ChatPiece, ChatQuestion, ChatState, StepState};
 
 fn on() -> Settings {
@@ -195,6 +195,135 @@ fn only_the_modes_of_the_tool_are_there(cx: &mut TestAppContext) {
     news(&mut fake, &now, |view| view.name = "Antigravity".into(), cx);
     let hint = shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).hint.clone());
     assert_eq!(hint, "Write to Antigravity");
+}
+
+/// `session-22`, S-1: what it may from the beginning is a choice, and every mode can be taken later.
+#[gpui::test]
+fn it_begins_with_what_its_person_chose(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let begins = |fake: &Fake| {
+        fake.asked.iter().rev().find_map(|r| if let Request::ChatOpen { begins, .. } = r { Some(*begins) } else { None }).unwrap()
+    };
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    assert_eq!(begins(&fake), Some(ChatBegins::AsThere));
+    assert!(!has(cx, "choice Full access"), "this service has not said that there is more");
+    let all = vec![ChatMode::Ask, ChatMode::Edits, ChatMode::Plan, ChatMode::Auto, ChatMode::All];
+    news(&mut fake, &now, |view| view.all_modes = all, cx);
+    assert!(has(cx, "choice Automatic"));
+    click(&mut fake, "choice Full access", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatMode { mode: ChatMode::All, .. })), 1);
+
+    shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Experimental, window, cx));
+    read_it(cx);
+    click(&mut fake, "choice Full access", cx);
+    shell.update_in(cx, |s, window, cx| s.close_overlay(window, cx));
+    fake.show(cx);
+    shell.update_in(cx, |s, window, cx| s.turn_view(&now, false, window, cx));
+    settle(&mut fake, cx);
+    fake.show(cx);
+    let back = shell.read_with(cx, |s, _| s.current().unwrap());
+    fake.chats.insert("next".into(), said(5, &[person("go")]));
+    shell.update_in(cx, |s, window, cx| s.turn_view(&back, true, window, cx));
+    settle(&mut fake, cx);
+    assert_eq!(begins(&fake), Some(ChatBegins::With(ChatMode::All)));
+}
+
+/// S-4, S-5.
+#[gpui::test]
+fn a_slash_lists_what_the_agent_knows(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let text = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.chat_field(&now).unwrap().read(cx).text().to_owned());
+    let said = |fake: &Fake| fake.count(|r| matches!(r, Request::ChatSay { .. }));
+    cx.simulate_input("/");
+    settle(&mut fake, cx);
+    assert!(has(cx, "slash /model") && has(cx, "slash /compact") && has(cx, "slash /özet"));
+    cx.simulate_input("ö");
+    assert!(has(cx, "slash /özet") && !has(cx, "slash /compact"));
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert_eq!((text(cx), said(&fake)), ("/özet ".into(), 0), "it stands there, and more can be written");
+    assert!(!has(cx, "slash"));
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::ChatSay { text, .. } if text == "/özet")));
+    news(&mut fake, &now, |view| view.state = ChatState::Idle, cx);
+
+    cx.simulate_input("/");
+    settle(&mut fake, cx);
+    press(cx, "enter");
+    assert!(has(cx, "slash Opus") && has(cx, "slash Haiku"), "the models come next");
+    press(cx, "down");
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    assert!(fake.asked.iter().any(|r| matches!(r, Request::ChatModel { model, .. } if model == "haiku")));
+    assert_eq!((text(cx), said(&fake)), (String::new(), 1), "nothing of it is said to the agent");
+
+    cx.simulate_input("/comp");
+    assert!(has(cx, "slash /compact"));
+    press(cx, "escape");
+    assert!(!has(cx, "slash") && text(cx) == "/comp", "closed, and the words stay");
+}
+
+/// S-6: one button for both, and Esc.
+#[gpui::test]
+fn an_agent_that_works_is_stopped(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    let stops = |fake: &Fake| fake.count(|r| matches!(r, Request::ChatStop { .. }));
+    assert!(has(cx, "button Send") && !has(cx, "button Stop"));
+    press(cx, "escape");
+    assert_eq!(stops(&fake), 0, "it rests");
+    shell.update_in(cx, |s, window, cx| s.focus_terminal(window, cx));
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    assert!(has(cx, "button Stop") && !has(cx, "button Send"));
+    cx.simulate_input("sonra");
+    assert!(has(cx, "button Send") && !has(cx, "button Stop"), "words can be sent");
+    press(cx, "enter");
+    settle(&mut fake, cx);
+    click(&mut fake, "button Stop", cx);
+    assert_eq!(stops(&fake), 1);
+    news(&mut fake, &now, |view| view.stops = true, cx);
+    assert!(has(cx, "button Stopping…"));
+    news(&mut fake, &now, |view| (view.stops, view.state) = (false, ChatState::Idle), cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatSay { .. })), 0, "what waited does not go by itself");
+    assert!(has(cx, "words You stopped the agent, so this waits. Press Send to go on."));
+    click(&mut fake, "button Send", cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatSay { .. })), 1);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    press(cx, "escape");
+    settle(&mut fake, cx);
+    assert_eq!(stops(&fake), 2, "Esc, too");
+
+    shell.update(cx, |s, _| s.look.contract = 35);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    assert!(has(cx, "button Send") && !has(cx, "button Stop"), "an earlier service cannot");
+}
+
+/// A message that waits can go at once, before the others.
+#[gpui::test]
+fn one_that_waits_is_sent_now(cx: &mut TestAppContext) {
+    let (mut fake, shell, cx) = with(on(), cx);
+    let now = chat(&mut fake, &shell, &[person("go")], cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    for words in ["ilk", "ikinci"] {
+        cx.simulate_input(words);
+        press(cx, "enter");
+        settle(&mut fake, cx);
+    }
+    let said = |fake: &Fake| -> Vec<String> {
+        let text = |r: &Request| if let Request::ChatSay { text, .. } = r { Some(text.clone()) } else { None };
+        fake.asked.iter().filter_map(text).collect()
+    };
+    shell.update_in(cx, |s, window, cx| s.send_now(&now, 1, window, cx));
+    settle(&mut fake, cx);
+    assert_eq!(fake.count(|r| matches!(r, Request::ChatStop { .. })), 1);
+    assert!(said(&fake).is_empty() && has(cx, "button Send now"), "not before the agent has stopped");
+    news(&mut fake, &now, |view| view.state = ChatState::Idle, cx);
+    assert_eq!(said(&fake), ["ikinci"]);
+    news(&mut fake, &now, |view| view.state = ChatState::Working, cx);
+    news(&mut fake, &now, |view| view.state = ChatState::Idle, cx);
+    assert_eq!(said(&fake), ["ikinci", "ilk"], "the other one in its turn");
 }
 
 /// C-3.
