@@ -425,6 +425,45 @@ fn escape_goes_from_the_file_to_the_list_to_the_terminal(cx: &mut TestAppContext
     assert_eq!(fake.typed(1), "pwd", "the terminal has the keyboard again");
 }
 
+/// The list can be opened while the terminal keeps the keyboard; Esc closes it there too and does
+/// not go to the terminal.
+#[gpui::test]
+fn escape_closes_the_list_when_the_terminal_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let shop = Repository::new("keeps-keyboard");
+    let folder = shop.0.clone();
+    let (mut fake, shell, cx) = window_with(Settings::default(), cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    fake.project(API, tab_with(1), 10);
+    fake.look.sessions = vec![session(1, "api", API)];
+    let mut one = fake.look.workspaces[0].clone();
+    (one.path, one.updated_at_ms) = (folder, 0);
+    fake.look.workspaces.push(one);
+    fake.log_in();
+    fake.wrote(&[("elif", true, "Good morning")]);
+    fake.show(cx);
+    fake.run(cx);
+
+    cx.simulate_input("ls");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "ls");
+
+    shell.update_in(cx, |s, window, cx| s.run(Command::Changes, window, cx));
+    cx.executor().advance_clock(FOLLOWS);
+    fake.run(cx);
+    assert!(there(cx, "changes list"));
+    cx.simulate_input("x");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "x", "the keyboard stays with the terminal");
+
+    press(cx, "escape");
+    fake.run(cx);
+    assert!(!there(cx, "changes list"));
+    assert_eq!(fake.typed(1), "", "the Esc did not reach the terminal");
+    cx.simulate_input("pwd");
+    fake.run(cx);
+    assert_eq!(fake.typed(1), "pwd");
+}
+
 /// Nor is a program that the settings of a submodule name, also where the repository asks git to
 /// compare inside it.
 #[test]
