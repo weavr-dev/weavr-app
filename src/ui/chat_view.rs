@@ -183,7 +183,7 @@ impl Shell {
         self.terminal(id).is_some_and(|terminal| terminal.shared)
     }
 
-    fn move_view(&mut self, id: &str, to_chat: bool, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn move_view(&mut self, id: &str, to_chat: bool, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_of(id) else { return };
         if !self.chats.moving.insert(id.to_owned()) {
             return;
@@ -307,6 +307,7 @@ impl Shell {
 
     /// With every look at the service.
     pub fn look_at_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to_chats(window, cx);
         let gone: Vec<String> = self.chats.open.keys().filter(|id| !self.is_chat(id)).cloned().collect();
         if !gone.is_empty() {
             gone.iter().for_each(|id| drop(self.chats.open.remove(id)));

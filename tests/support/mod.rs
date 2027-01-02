@@ -108,6 +108,10 @@ pub struct Fake {
     /// The switch that keeps the computer awake: on, now, possible.
     pub awake: Option<(bool, bool, bool)>,
     pub refuse_awake: Option<&'static str>,
+    /// How each agent is started; `None`: as from a service with none (`adapter-20`).
+    pub entries: Option<weavr_client::AgentEntries>,
+    /// What the shell says of a command, by its name.
+    pub commands: Vec<(String, weavr_client::ReadCommand)>,
     /// The servers, as the service saw them last.
     pub servers: Vec<weavr_client::ServerView>,
     /// The work that starts at a set time.
@@ -283,6 +287,13 @@ impl Fake {
                 self.look.sessions.push(new.clone());
                 Response::Session { session: Box::new(new) }
             }
+            Request::StartEntry { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
+            Request::StartEntry { entry, alias, cwd, .. } => {
+                let before = self.asked.iter().filter(|asked| matches!(asked, Request::StartEntry { .. })).count();
+                let new = session(180 + before as u8, alias.as_deref().unwrap_or(entry), &cwd.display().to_string());
+                self.look.sessions.push(new.clone());
+                Response::Session { session: Box::new(new) }
+            }
             Request::SharesHere => Response::Shares { shares: self.look.shares.clone() },
             Request::StartAgain { .. } if self.refuse.is_some() => Response::Error { code: self.refuse.unwrap().into() },
             Request::StartAgain { session: ended, .. } => {
@@ -394,6 +405,34 @@ impl Fake {
             }
             Request::ToolVersions => Response::ToolVersions { tools: self.versions.clone() },
             Request::Usage { .. } => Response::Usage { tools: self.usage.clone() },
+            Request::AgentEntries
+            | Request::AgentEntrySet { .. }
+            | Request::AgentEntryRemove { .. }
+            | Request::AgentEntriesAll { .. } => {
+                let Some(all) = &mut self.entries else { return Response::Error { code: "unsupported_request".into() } };
+                match request {
+                    Request::AgentEntrySet { entry } if entry.id.is_empty() => {
+                        let of = all.entries.iter().position(|one| one.entry.tool == entry.tool).unwrap();
+                        let mut new = all.entries[of].clone();
+                        (new.entry, new.own) = ((**entry).clone(), true);
+                        new.entry.id = format!("own-{}", all.entries.len());
+                        all.entries.insert(of + 1, new);
+                    }
+                    Request::AgentEntrySet { entry } => {
+                        let one = all.entries.iter_mut().find(|one| one.entry.id == entry.id).unwrap();
+                        one.entry = (**entry).clone();
+                        one.all = one.entry.may == Some(weavr_types::ChatMode::All);
+                    }
+                    Request::AgentEntryRemove { id } => all.entries.retain(|one| one.entry.id != *id),
+                    Request::AgentEntriesAll { may, first } => (all.may, all.first) = (*may, first.clone()),
+                    _ => {}
+                }
+                Response::AgentEntries { all: Box::new(all.clone()) }
+            }
+            Request::ShellCommandRead { name } => match self.commands.iter().find(|(known, _)| known == name) {
+                Some((_, command)) => Response::ShellCommand { command: Box::new(command.clone()) },
+                None => Response::Error { code: "no_such_shell_command".into() },
+            },
             Request::Servers | Request::ServerSet { .. } => {
                 if let Request::ServerSet { name, on } = request {
                     let known = self.servers.iter().any(|one| one.name == *name);
@@ -974,6 +1013,8 @@ pub fn window_with(settings: Settings, cx: &mut TestAppContext) -> (Fake, Entity
         refuse_history: None,
         awake: None,
         refuse_awake: None,
+        entries: None,
+        commands: Vec::new(),
         servers: Vec::new(),
         jobs: Vec::new(),
         artifacts: Default::default(),

@@ -254,6 +254,9 @@ fn the_versions_stand_below_and_an_update_runs_in_a_terminal(cx: &mut TestAppCon
         version("codex", "Codex", Some("0.180.0"), &["C:\\bin\\codex.exe", "update"]),
         version("copilot", "GitHub Copilot", None, &[]),
     ];
+    // A later service has them on the page of the agents.
+    fake.look.contract = 36;
+    fake.show(cx);
     cx.simulate_resize(size(px(1400.), px(1100.)));
     shell.update_in(cx, |s, window, cx| s.open_settings_page(Page::Usage, window, cx));
     fake.run(cx);

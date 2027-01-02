@@ -1,6 +1,7 @@
 //! What a new terminal can start, for the window that asks, the page of an empty place and its
 //! keys: one list, so that a number means the same in all three (`adapter-15`).
 use gpui::{Context, SharedString};
+use weavr_app_model::entries::offered;
 use weavr_app_model::launch::{Choice, choices, renewed};
 use weavr_client::{Request, Response};
 
@@ -11,7 +12,11 @@ use super::style::t;
 
 impl Shell {
     pub fn startable(&self) -> Vec<Choice> {
-        choices(self.finds, self.other_tools.as_deref().unwrap_or_default(), &self.settings.started)
+        let all = choices(self.finds, self.other_tools.as_deref().unwrap_or_default(), &self.settings.started);
+        match &self.agents.told {
+            Some(kept) => offered(all, kept),
+            None => all,
+        }
     }
 
     /// Asks the service for the agents that only it knows how to start. Until it answers, those of

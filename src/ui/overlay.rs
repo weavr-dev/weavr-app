@@ -40,6 +40,8 @@ use crate::folders;
 pub enum Page {
     Look,
     Terminals,
+    /// How each agent is started (`adapter-20`).
+    Agents,
     Usage,
     Artifacts,
     Jobs,
@@ -369,7 +371,9 @@ impl Shell {
 
     pub fn open_new_terminal(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         let choices = self.startable();
-        let at = choices.iter().position(|c| Some(&c.id) == self.settings.last_start.as_ref()).unwrap_or(0);
+        let first = self.agents.told.as_ref().and_then(|kept| kept.first.as_ref());
+        let first = first.or(self.settings.last_start.as_ref());
+        let at = choices.iter().position(|c| Some(&c.id) == first).unwrap_or(0);
         let beside = self.spot_of_focus();
         self.open_overlay(Overlay::New(NewTerminal { place, choices, at, moved: Cell::new(true), beside }), window, cx);
         self.look_for_others(cx);
@@ -734,6 +738,7 @@ impl Shell {
                 self.look_at_sign_in(cx);
                 self.load_history(window, cx);
             }
+            Page::Agents => self.load_agents(window, cx),
             Page::Usage => self.load_usage(window, cx),
             Page::Artifacts => self.load_artifacts(window, cx),
             Page::Jobs => self.load_jobs(window, cx),
@@ -919,6 +924,9 @@ impl Shell {
             return true;
         }
         if matches!(self.overlay, Some(Overlay::Settings(Page::Mods))) && self.mods_key(key, window, cx) {
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Settings(Page::Agents))) && self.agents_key(key, window, cx) {
             return true;
         }
         if matches!(self.overlay, Some(Overlay::Settings(Page::Servers))) && self.servers_key(key, window, cx) {

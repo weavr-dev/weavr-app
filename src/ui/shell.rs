@@ -238,6 +238,7 @@ pub struct Shell {
     pub awake: Option<super::awake_view::Awake>,
     pub awake_moves: bool,
     pub usage: super::usage_view::Usage,
+    pub agents: super::agents_page::AgentsPage,
     pub artifacts: super::artifacts_view::Artifacts,
     pub jobs: super::jobs_view::Jobs,
     pub servers: super::servers_view::Servers,
@@ -346,6 +347,17 @@ const REFUSALS: &[(&str, &str)] = &[
     ("too_many_servers", "servers.too_many"),
     ("servers_not_saved", "refused.history_not_saved"),
     ("server_unknown", "servers.gone"),
+    ("entry_gone", "agents.gone"),
+    ("entry_invalid", "agents.invalid"),
+    ("variable_invalid", "agents.variable_invalid"),
+    ("variables_not_taken", "agents.variables_not_taken"),
+    ("looks_like_a_key", "agents.looks_like_a_key"),
+    ("entry_name_invalid", "agents.name_invalid"),
+    ("entry_name_taken", "agents.name_taken"),
+    ("too_many_entries", "agents.too_many"),
+    ("entries_not_saved", "refused.history_not_saved"),
+    ("program_unknown", "agents.program_unknown"),
+    ("no_such_shell_command", "agents.no_command"),
     ("ssh_asks", "servers.asks"),
     ("ssh_away", "servers.away"),
     ("ssh_no_weavr", "servers.no_weavr"),
@@ -602,6 +614,7 @@ impl Shell {
             awake: None,
             awake_moves: false,
             usage: Default::default(),
+            agents: Default::default(),
             artifacts: Default::default(),
             jobs: Default::default(),
             servers: Default::default(),
@@ -672,6 +685,7 @@ impl Shell {
                     (self.awake, self.awake_moves) = (None, false);
                     self.load_awake(window, cx);
                     self.look_at_servers(window, cx);
+                    self.ask_entries(Request::AgentEntries, window, cx);
                     (self.tells_read, self.tells_read_moves) = (None, false);
                     self.mods.tools_asked = false;
                     self.looked_at.forget();
@@ -1605,6 +1619,10 @@ impl Shell {
         let by_tab = open.layout.active().filter(|_| place != Place::Tab).and_then(|tab| panes::name_in_tab(tab, alias));
         let by_program = || choice.name.as_deref().and_then(weavr_types::Alias::from_text).map(|a| a.free(taken).to_string());
         let name = by_tab.or_else(by_program);
+        if choice.by_entry {
+            let request = Request::StartEntry { entry: choice.id, alias: name, cwd: open.path.clone(), cols: 100, rows: 30 };
+            return self.start_with(request, place, true, window, cx);
+        }
         if choice.by_service {
             let (tool, cwd) = (choice.id, open.path.clone());
             let request = Request::StartAgent { tool, model: None, task: None, alias: name, cwd, cols: 100, rows: 30 };
@@ -1645,6 +1663,7 @@ impl Shell {
         if once.as_ref().is_some_and(|once| !self.starting.insert(once.clone())) {
             return;
         }
+        let as_chat = self.opens_as_chat(&request);
         let typed = self.typed();
         self.asked_to_start += 1;
         self.try_ask(request, window, cx, move |this, reply, window, cx| {
@@ -1703,6 +1722,9 @@ impl Shell {
                 Err(code) => return this.say_refusal(&code, cx),
             };
             let Ok(id) = SessionId::parse(&session.id) else { return };
+            if as_chat {
+                this.agents.to_chat.insert(session.id.clone(), false);
+            }
             if let Some(before) = &before {
                 this.goes_on_of_a_mod(before, id.as_str());
             }
@@ -2274,7 +2296,7 @@ pub fn refusal(code: &str, cx: &gpui::App) -> SharedString {
 }
 
 pub fn shell_choice() -> Choice {
-    Choice { id: "shell".into(), label: None, program: None, args: Vec::new(), by_service: false, name: None }
+    weavr_app_model::launch::shell()
 }
 
 fn sample(agent: &StageView) -> Sample {

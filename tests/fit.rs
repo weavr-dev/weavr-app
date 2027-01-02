@@ -62,9 +62,10 @@ const SMALL: f32 = 12. / 13.;
 
 type Open = fn(&mut Shell, &mut Window, &mut gpui::Context<Shell>);
 
-const PAGES: [Page; 11] = [
+const PAGES: [Page; 12] = [
     Page::Look,
     Page::Terminals,
+    Page::Agents,
     Page::Usage,
     Page::Mods,
     Page::Alerts,

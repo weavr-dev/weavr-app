@@ -9,6 +9,7 @@ pub mod design;
 pub mod diff;
 pub mod drop_place;
 pub mod emojis;
+pub mod entries;
 pub mod gallery;
 pub mod gh;
 pub mod guests;
